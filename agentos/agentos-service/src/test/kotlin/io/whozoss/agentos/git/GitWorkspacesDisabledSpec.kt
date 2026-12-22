@@ -50,9 +50,9 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
     lateinit var mockMvc: MockMvc
 
     init {
-        "without agentos.git.workspaces.enabled no binding service or repository is registered" {
-            context.getBeanNamesForType(CaseResourceBindingService::class.java).toList().shouldBeEmpty()
-            context.getBeanNamesForType(CaseResourceBindingRepository::class.java).toList().shouldBeEmpty()
+        "without agentos.git.workspaces.enabled no work environment service or repository is registered" {
+            context.getBeanNamesForType(WorkEnvironmentService::class.java).toList().shouldBeEmpty()
+            context.getBeanNamesForType(WorkEnvironmentRepository::class.java).toList().shouldBeEmpty()
         }
 
         "without agentos.git.workspaces.enabled no launch gate is installed and cases keep their own Exchange directory" {
@@ -60,12 +60,13 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
             exchangeRootResolver.shouldBeInstanceOf<DefaultExchangeRootResolver>()
         }
 
-        // The absent bean is the whole contract: CaseResourceBindingSchemaInitializer is the only
-        // declaration of the `case_resource_binding*` constraints and indexes, so a context without it
-        // creates none. Asserting that the database holds none is a claim about every other spec of the
+        // The absent bean is the whole contract: WorkEnvironmentSchemaInitializer is the only
+        // declaration of the `work_environment*` constraints and indexes (and runs the migration), so a context
+        // without it creates none. Asserting that the database holds none is a claim about every other spec of the
         // run, now that they share one database (EmbeddedNeo4jHarness), and not this spec's to make.
-        "without agentos.git.workspaces.enabled the binding schema initializer is not registered" {
-            context.getBeanNamesForType(CaseResourceBindingSchemaInitializer::class.java).toList().shouldBeEmpty()
+        "without agentos.git.workspaces.enabled the work environment schema initializer and migration are not registered" {
+            context.getBeanNamesForType(WorkEnvironmentSchemaInitializer::class.java).toList().shouldBeEmpty()
+            context.getBeanNamesForType(WorkEnvironmentMigration::class.java).toList().shouldBeEmpty()
         }
 
         "without agentos.git.workspaces.enabled no workspace provisioning, cleanup or status bean is loaded" {

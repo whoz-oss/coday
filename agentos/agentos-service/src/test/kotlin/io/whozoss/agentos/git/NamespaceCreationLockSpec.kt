@@ -69,7 +69,7 @@ class NamespaceCreationLockSpec : StringSpec({
             UUID.randomUUID(), namespaceId, "https://forge.example/repo.git", "main", UUID.randomUUID(), true, null,
             gitRootPath = "/srv/clone",
         )
-        val bindings = InMemoryCaseResourceBindingService()
+        val bindings = InMemoryWorkEnvironmentService()
         val provisioning = GitCaseWorkspaceProvisioning(mockk {
             every { worktreeAutomation(namespaceId) } returns WorktreeAutomation.ENABLED
             every { findAutomaticSettings(namespaceId) } returns settings
@@ -109,8 +109,11 @@ class NamespaceCreationLockSpec : StringSpec({
             attemptedCaseWrite.await(200, TimeUnit.MILLISECONDS) shouldBe false
             allowConfigWrite.countDown()
             association.get(8, TimeUnit.SECONDS)
-            creation.get(8, TimeUnit.SECONDS).id shouldBe case.id
-            bindings.findByRootCaseId(case.id)?.settings shouldBe settings
+            val created = creation.get(8, TimeUnit.SECONDS)
+            created.id shouldBe case.id
+            // The case carries the environment that was allocated for it, in the same write that created it.
+            created.environmentId shouldBe case.id
+            bindings.findActiveById(case.id)?.settings shouldBe settings
             db.beginTx().use { tx ->
                 tx.execute("MATCH (:Namespace {id: \$ns})<-[:BELONGS_TO]-(e) RETURN count(e) AS count", mapOf("ns" to namespaceId.toString())).use {
                     it.next()["count"] shouldBe 2L

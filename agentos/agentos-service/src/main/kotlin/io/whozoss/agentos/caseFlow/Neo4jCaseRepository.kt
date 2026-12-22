@@ -87,6 +87,15 @@ open class Neo4jCaseRepository(
                 }
         }
 
+    override fun findByEnvironmentId(
+        environmentId: UUID,
+        withRemoved: Boolean,
+    ): List<Case> =
+        caseNodeNeo4jRepository
+            .findByEnvironmentId(environmentId.toString())
+            .filter { withRemoved || it.removed != true }
+            .map { it.toDomain() }
+
     override fun delete(id: UUID): Boolean =
         findByIds(listOf(id))
             .firstOrNull()

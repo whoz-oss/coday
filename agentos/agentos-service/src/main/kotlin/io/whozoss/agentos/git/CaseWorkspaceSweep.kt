@@ -7,11 +7,10 @@ import io.whozoss.agentos.caseFlow.CaseService
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
-import java.util.UUID
 
 /**
- * The case workspace part of the Git worker's sweep: requeue preparations a crash interrupted,
- * clean up deleted families, prepare requested workspaces, and hand the turns their families held
+ * The work environment part of the Git worker's sweep: requeue preparations a crash interrupted,
+ * clean up deleted environments, prepare requested ones, and hand the turns their cases held
  * back to the launch gate.
  *
  * Installed only with `agentos.git.workspaces.enabled`. [CaseWorkspaceWorker] drives it with its own
@@ -20,7 +19,7 @@ import java.util.UUID
 @Component
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class CaseWorkspaceSweep(
-    private val bindingService: CaseResourceBindingService,
+    private val environmentService: WorkEnvironmentService,
     private val provisioner: CaseWorktreeProvisioner,
     private val lifecycle: GitWorkspaceLifecycleService,
     private val caseRepository: CaseRepository,
@@ -30,10 +29,10 @@ class CaseWorkspaceSweep(
     /**
      * Hand back to the worker's sweep any workspace left mid-preparation by a crash.
      *
-     * [CaseWorktreeProvisioner.ensureReady] marks a binding `PREPARING` before work that can run for
+     * [CaseWorktreeProvisioner.ensureReady] marks an environment `PREPARING` before work that can run for
      * tens of minutes (clone, fetch, `worktree add`, setup). Kill the process in that window and the
-     * binding stays `PREPARING` forever, because the sweep only looks at `REQUESTED`. Nothing else
-     * re-drives a binding, so the family is bricked: the launch gate defers every message and every
+     * environment stays `PREPARING` forever, because the sweep only looks at `REQUESTED`. Nothing else
+     * re-drives it, so its cases are bricked: the launch gate defers every message and every
      * file access answers 409, with no error surfaced anywhere.
      *
      * Re-driving reuses the frozen base SHA and the registered worktree, including a branch
@@ -48,99 +47,103 @@ class CaseWorkspaceSweep(
      */
     fun reclaimInterruptedPreparations() {
         try {
-            val interrupted = bindingService.findByStatusIn(listOf(CaseResourceStatus.PREPARING), RECLAIM_LIMIT)
+            val interrupted = environmentService.findByStatusIn(listOf(CaseResourceStatus.PREPARING), RECLAIM_LIMIT)
             if (interrupted.isEmpty()) return
             logger.warn {
                 "Found ${interrupted.size} workspace(s) left preparing by a previous run; queueing them again"
             }
-            interrupted.forEach { binding ->
-                bindingService.markStatus(binding.id, CaseResourceStatus.REQUESTED, null)
+            interrupted.forEach { environment ->
+                environmentService.markStatus(environment.id, CaseResourceStatus.REQUESTED, null)
             }
         } catch (e: Exception) {
             // Startup must not fail because reconciliation did: the sweep still works for everything
-            // that was REQUESTED, and these bindings stay visible as PREPARING.
+            // that was REQUESTED, and these environments stay visible as PREPARING.
             logger.error(e) { "Could not reclaim interrupted workspace preparations" }
         }
     }
 
-    /** Remove the workspaces of deleted families, a few per pass. */
+    /** Remove the workspaces of deleted environments, a few per pass. */
     fun cleanupDeletedCases(stopRequested: () -> Boolean) = lifecycle.cleanupDeletedCases(stopRequested)
 
     /** The oldest workspaces waiting for preparation. */
-    fun requested(limit: Int): List<CaseResourceBinding> =
-        bindingService.findByStatusIn(listOf(CaseResourceStatus.REQUESTED), limit)
+    fun requested(limit: Int): List<WorkEnvironment> =
+        environmentService.findByStatusIn(listOf(CaseResourceStatus.REQUESTED), limit)
 
-    /** Prepare one requested workspace, then release its family's held turns once preparation settled. */
-    fun provision(binding: CaseResourceBinding) {
-        val outcome = WorkspaceLifecycleLocks.withRoot(binding.rootCaseId) { provisionLocked(binding) }
-        if (outcome != null && !outcome.isPending) releaseHeldTurns(binding.rootCaseId)
+    /** Prepare one requested workspace, then release its cases' held turns once preparation settled. */
+    fun provision(environment: WorkEnvironment) {
+        val outcome = WorkspaceLifecycleLocks.withEnvironment(environment.id) { provisionLocked(environment) }
+        if (outcome != null && !outcome.isPending) releaseHeldTurns(environment)
     }
 
-    /** The status this pass left the workspace in, or null when it did not handle the binding. */
-    private fun provisionLocked(requested: CaseResourceBinding): CaseResourceStatus? =
-        bindingService
-            .findByRootCaseId(requested.rootCaseId)
+    /** The status this pass left the workspace in, or null when it did not handle the environment. */
+    private fun provisionLocked(requested: WorkEnvironment): CaseResourceStatus? =
+        environmentService
+            .findActiveById(requested.id)
             ?.takeIf { it.status == CaseResourceStatus.REQUESTED }
-            ?.let { binding -> removalStarted(binding) ?: prepare(binding) }
+            ?.let { environment -> removalStarted(environment) ?: prepare(environment) }
 
     /** Deletion may have happened after the pending batch was read. */
-    private fun removalStarted(binding: CaseResourceBinding): CaseResourceStatus? =
-        lifecycle.cleanupDeleted(binding.rootCaseId).status.takeIf { it.isRemovalStarted }
+    private fun removalStarted(environment: WorkEnvironment): CaseResourceStatus? =
+        lifecycle.cleanupDeleted(environment.id).status.takeIf { it.isRemovalStarted }
 
-    private fun prepare(binding: CaseResourceBinding): CaseResourceStatus =
+    private fun prepare(environment: WorkEnvironment): CaseResourceStatus =
         try {
-            val rootCase = caseRepository.findByIds(listOf(binding.rootCaseId), withRemoved = true).firstOrNull()
-            val settings = binding.settings
+            val ownerCase = caseRepository.findByIds(listOf(environment.createdForCaseId), withRemoved = true).firstOrNull()
+            val settings = environment.settings
             when {
-                // The case vanished under its binding: left REQUESTED, the sweep would retry it forever.
-                rootCase == null -> fail(binding, OWNER_GONE)
-                // The family keeps the settings frozen when it was equipped, never the namespace's current ones.
-                settings == null -> fail(binding, NO_READABLE_SETTINGS)
-                else -> provisioner.ensureReady(binding, settings, rootCase).status
+                // The case vanished under its environment: left REQUESTED, the sweep would retry it forever.
+                ownerCase == null -> fail(environment, OWNER_GONE)
+                // The environment keeps the settings frozen when it was allocated, never the namespace's current ones.
+                settings == null -> fail(environment, NO_READABLE_SETTINGS)
+                else -> provisioner.ensureReady(environment, settings, ownerCase).status
             }
         } catch (e: Exception) {
             // ensureReady records FAILED with the cause. An error before it, such as an unavailable
-            // database, leaves the binding REQUESTED for the next pass. Keep going through the batch so
+            // database, leaves the environment REQUESTED for the next pass. Keep going through the batch so
             // one broken workspace does not block every other one behind it. Held turns are handed
-            // back to the gate, which reads the binding again: one still pending keeps them waiting.
+            // back to the gate, which reads the environment again: one still pending keeps them waiting.
             meterRegistry.counter(CaseWorkspaceWorker.ERROR_COUNTER, "operation", CaseWorkspaceWorker.OPERATION_WORKTREE)
                 .increment()
-            logger.error(e) { "Could not provision workspace ${binding.id} for case ${binding.rootCaseId}" }
+            logger.error(e) { "Could not provision work environment ${environment.id} (created for case ${environment.createdForCaseId})" }
             CaseResourceStatus.FAILED
         }
 
-    /** Record why preparation cannot happen, so the sweep never picks the binding up again. */
+    /** Record why preparation cannot happen, so the sweep never picks the environment up again. */
     private fun fail(
-        binding: CaseResourceBinding,
+        environment: WorkEnvironment,
         reason: String,
     ): CaseResourceStatus {
-        logger.warn { "Workspace ${binding.id} of case ${binding.rootCaseId} cannot be prepared: $reason" }
-        return bindingService.markStatus(binding.id, CaseResourceStatus.FAILED, reason).status
+        logger.warn { "Work environment ${environment.id} (created for case ${environment.createdForCaseId}) cannot be prepared: $reason" }
+        return environmentService.markStatus(environment.id, CaseResourceStatus.FAILED, reason).status
     }
 
     /**
-     * Release every turn the launch gate held back for this family, not just the root's.
+     * Release every turn the launch gate held back for this environment, not just its first case's.
      *
      * Called once preparation has settled, whatever the outcome: the gate starts held turns on a
      * ready workspace, and refuses them with a warning on a failed or removed one rather than
      * leaving them `PENDING` with no explanation. A refused turn is not replayed after a retry.
      *
-     * The whole family shares one workspace, so the gate defers the whole family. A sub-case created
+     * Every case that uses the environment is deferred by the gate. A sub-case created
      * by delegation while the workspace was preparing had its message persisted and its run refused
-     * exactly like the root's — and resuming only the root left the delegating parent waiting on a
+     * exactly like its parent's — and resuming only the parent left the delegating case waiting on a
      * child that would never run.
      *
+     * The case the environment was created for is released too, whether or not it still uses it: that is what the
+     * previous model did with its root case, and this step changes no behaviour. (Transitional, see
+     * [WorkEnvironment.createdForCaseId].)
+     *
      * [CaseService.resumeIfPending] is the filter: it starts a case only when it is still `PENDING`,
-     * so descendants that already ran, were killed or never had a held-back turn are untouched. That
+     * so cases that already ran, were killed or never had a held-back turn are untouched. That
      * is what makes casting this net wider safe.
      */
-    private fun releaseHeldTurns(rootCaseId: UUID) {
-        caseService.resumeIfPending(rootCaseId)
-        val descendants =
-            runCatching { caseRepository.findActiveDescendants(rootCaseId) }
-                .onFailure { logger.error(it) { "Could not list descendants of $rootCaseId to resume them" } }
+    private fun releaseHeldTurns(environment: WorkEnvironment) {
+        caseService.resumeIfPending(environment.createdForCaseId)
+        val users =
+            runCatching { caseRepository.findByEnvironmentId(environment.id) }
+                .onFailure { logger.error(it) { "Could not list the cases of work environment ${environment.id} to resume them" } }
                 .getOrDefault(emptyList())
-        descendants.forEach { caseService.resumeIfPending(it.id) }
+        users.filter { it.id != environment.createdForCaseId }.forEach { caseService.resumeIfPending(it.id) }
     }
 
     companion object : KLogging() {

@@ -23,8 +23,9 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * A binding that froze a worktree path gets its worktree there, outside every Exchange, and the
- * rest of the workspace lifecycle follows the binding rather than the legacy `repo/` rule.
+ * An environment that froze a worktree path gets its worktree there, outside every Exchange, and the
+ * rest of the workspace lifecycle follows the environment rather than the legacy `repo/` rule. Every name is
+ * the environment's id, which is the id of the case it was created for.
  *
  * Real repositories, like the specs of the legacy layout, which keep covering `repo/` unchanged.
  */
@@ -74,7 +75,7 @@ class CaseWorktreeNewLayoutSpec :
             val created = layoutBinding(f, root, configured, freshWorktreesRoot())
 
             val first = f.provisioner.ensureReady(created, configured, root)
-            val second = f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root)
+            val second = f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root)
 
             second.baseSha shouldBe first.baseSha
             second.worktreePath shouldBe created.worktreePath
@@ -92,9 +93,9 @@ class CaseWorktreeNewLayoutSpec :
             advanceOrigin(origin)
             rawGit(f.storage.namespaceGitDirectory(f.namespaceId), "worktree", "remove", worktree.toString())
             worktree.exists() shouldBe false
-            f.bindings.markStatus(first.id, CaseResourceStatus.FAILED)
+            f.environments.markStatus(first.id, CaseResourceStatus.FAILED)
 
-            val retried = f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root)
+            val retried = f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root)
 
             retried.baseSha shouldBe frozen
             rawGit(worktree, "rev-parse", "HEAD").trim() shouldBe frozen
@@ -154,7 +155,7 @@ class CaseWorktreeNewLayoutSpec :
 
             error.message!! shouldContain "already holds"
             target.resolve("stray.txt").exists() shouldBe true
-            f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.FAILED
+            f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.FAILED
         }
 
         "a checkout interrupted before the workspace was ever ready is set aside in the worktrees root, then recreated" {
@@ -164,7 +165,7 @@ class CaseWorktreeNewLayoutSpec :
             val first = rootCase(f.namespaceId, "Prepare namespace repository")
             val ready = f.provisioner.ensureReady(layoutBinding(f, first, configured, worktrees), configured, first)
             val root = rootCase(f.namespaceId, "Interrupted checkout")
-            val pending = f.bindings.update(layoutBinding(f, root, configured, worktrees).copy(baseSha = ready.baseSha))
+            val pending = f.environments.update(layoutBinding(f, root, configured, worktrees).copy(baseSha = ready.baseSha))
             val common = f.storage.namespaceGitDirectory(f.namespaceId)
             val path = worktrees.resolve(root.id.toString())
             // Git's own pre-checkout state has valid HEAD/pointers but no index or tracked files.
@@ -248,7 +249,7 @@ class CaseWorktreeNewLayoutSpec :
             val ready = f.provisioner.ensureReady(layoutBinding(f, root, configured, worktrees), configured, root)
             f.provisioner.ensureReady(layoutBinding(f, other, configured, worktrees), configured, other)
             val path = f.provisioner.worktreePath(ready, root)
-            val otherPath = f.provisioner.worktreePath(f.bindings.findByRootCaseId(other.id)!!, other)
+            val otherPath = f.provisioner.worktreePath(f.environments.findActiveById(other.id)!!, other)
             val exchange = f.storage.caseRoot(f.namespaceId, root.id, root.metadata.created)
             Files.createDirectories(exchange).resolve("attachment.txt").writeText("Keep this document")
             val interrupted = Files.createDirectories(worktrees.resolve(".interrupted"))

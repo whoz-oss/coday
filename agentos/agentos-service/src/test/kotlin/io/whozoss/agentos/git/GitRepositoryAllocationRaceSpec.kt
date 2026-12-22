@@ -38,7 +38,7 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
             val oldUrl = "https://forge.example/old.git"
             val newUrl = "https://forge.example/correct.git"
             val checkouts = InMemoryRepositoryCheckoutService()
-            val bindings = InMemoryCaseResourceBindingService()
+            val bindings = InMemoryWorkEnvironmentService()
             val root = Files.createTempDirectory("git-allocation-race-")
             // Automation equips nothing without a Git root, which must hold a .git to be saved.
             val gitRoot = Files.createDirectories(root.resolve("clone")).also { Files.createDirectories(it.resolve(".git")) }
@@ -96,7 +96,7 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
                 validated.await(5, TimeUnit.SECONDS) shouldBe true
                 val allocate = executor.submit {
                     allocationStarted.countDown()
-                    allocation.aroundCreation(case, null) { allocation.onCaseCreated(case, null) }
+                    allocation.aroundCreation(case, null) { allocation.allocateEnvironment(case, null) }
                 }
                 allocationStarted.await(5, TimeUnit.SECONDS) shouldBe true
                 if (coordinated) {
@@ -108,7 +108,7 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
                 repair.get(5, TimeUnit.SECONDS)
                 allocate.get(5, TimeUnit.SECONDS)
                 associations.findSettings(namespaceId)!!.repositoryUrl shouldBe newUrl
-                val boundSettings = bindings.findByRootCaseId(case.id)!!.settings!!
+                val boundSettings = bindings.findActiveById(case.id)!!.settings!!
                 boundSettings.repositoryUrl shouldBe if (coordinated) newUrl else oldUrl
                 checkouts.findByNamespaceId(namespaceId)!!.repositoryUrl shouldBe if (coordinated) newUrl else oldUrl
             } finally {

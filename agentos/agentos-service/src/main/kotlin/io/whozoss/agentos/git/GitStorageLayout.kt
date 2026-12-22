@@ -17,16 +17,16 @@ fun ExchangeStorageService.namespaceGitDirectory(namespaceId: UUID): Path =
 /** Workspace-owned setup state, outside both browsable Exchange roots and the Git checkout. */
 fun ExchangeStorageService.workspaceSupportDirectory(
     namespaceId: UUID,
-    rootCaseId: UUID,
-): Path = namespaceDirectory(namespaceId).resolve("workspace-support").resolve(rootCaseId.toString())
+    environmentId: UUID,
+): Path = namespaceDirectory(namespaceId).resolve("workspace-support").resolve(environmentId.toString())
 
-/** Git's administrative directory for the worktree of [rootCaseId], in this namespace repository. */
-fun Path.worktreeRegistration(rootCaseId: UUID): Path = resolve(GitLayout.WORKTREES_DIR).resolve(rootCaseId.toString())
+/** Git's administrative directory for the worktree of [environmentId], in this namespace repository. */
+fun Path.worktreeRegistration(environmentId: UUID): Path = resolve(GitLayout.WORKTREES_DIR).resolve(environmentId.toString())
 
 /**
  * Hidden folder of a worktrees root where a checkout interrupted before its workspace was ever ready is
- * set aside, as `<rootCaseId>-<millis>`. In the worktrees root so the move is a same-volume rename, and
- * dot-prefixed so it can never collide with a root case id, which names the worktrees.
+ * set aside, as `<environmentId>-<millis>`. In the worktrees root so the move is a same-volume rename, and
+ * dot-prefixed so it can never collide with an environment id, which names the worktrees.
  */
 internal const val INTERRUPTED_CHECKOUTS_DIRECTORY = ".interrupted"
 

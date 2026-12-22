@@ -105,6 +105,12 @@ class Neo4jSchemaInitializer(
 
         neo4jClient
             .query(
+                "CREATE INDEX case_environment_id IF NOT EXISTS FOR (c:Case) ON (c.environmentId)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index case_environment_id created" }
+
+        neo4jClient
+            .query(
                 "CREATE INDEX project_namespace_id IF NOT EXISTS FOR (p:Project) ON (p.namespaceId)",
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index project_namespace_id created" }

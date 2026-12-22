@@ -15,16 +15,16 @@ import org.springframework.stereotype.Component
 import java.util.UUID
 
 /**
- * Binds the `GIT` tool integration to the family's worktree for each run of an equipped family.
+ * Binds the `GIT` tool integration to the case's work environment for each run of a case that has one.
  *
- * There the tools only ever work in the worktree, with the Git context recorded when the family was
- * equipped. The administrative directory is pinned by name, so they never trust the worktree's own
+ * There the tools only ever work in the worktree, with the Git context recorded when the environment was
+ * allocated. The administrative directory is pinned by name, so they never trust the worktree's own
  * `.git` pointer file, which an agent can rewrite, and saved values never override this context. A
- * user who cannot write to the workspace gets no Git tool: the right is Case `WRITE` on the **root case**
- * that owns the workspace ([CaseWorkspaceAccess]), whichever case of the family the run belongs to, since
+ * user who cannot write to the workspace gets no Git tool: the right is Case `WRITE` on the case the environment
+ * was created for ([CaseWorkspaceAccess]), whichever case of the environment the run belongs to, since
  * delegation does not confer rights. The worktree is [CaseWorkspace.worktreePath], wherever it is: outside
- * every exchange for a new binding, `repo/` in the root case's exchange for a legacy one. Outside an
- * equipped family, a `GIT`
+ * every exchange for a new environment, `repo/` in the exchange of that case for a legacy one. For a case on the
+ * namespace root, a `GIT`
  * integration is an ordinary one and reaches the run as configured, as it does on an instance
  * without `agentos.git.workspaces.enabled`, where this customizer is not installed.
  */
@@ -54,14 +54,14 @@ class GitToolsRunIntegration(
         workspace: CaseWorkspace,
         userId: UUID?,
     ): Map<String, String>? {
-        val binding = workspace.binding
-        val settings = binding.settings ?: return null
+        val environment = workspace.environment
+        val settings = environment.settings ?: return null
         if (!access.can(userId?.toString(), workspace, Action.WRITE)) return null
         val worktree = workspace.requireUsable()
-        val common = exchangeStorageService.namespaceGitDirectory(binding.namespaceId).toAbsolutePath().normalize()
+        val common = exchangeStorageService.namespaceGitDirectory(environment.namespaceId).toAbsolutePath().normalize()
         return mapOf(
             GitToolParameters.WORKING_DIRECTORY to worktree.toString(),
-            GitToolParameters.GIT_DIR to common.worktreeRegistration(binding.rootCaseId).toString(),
+            GitToolParameters.GIT_DIR to common.worktreeRegistration(environment.id).toString(),
             GitToolParameters.COMMON_GIT_DIR to common.toString(),
             GitToolParameters.REPOSITORY_URL to settings.repositoryUrl,
             GitToolParameters.MAIN_BRANCH to settings.mainBranch,

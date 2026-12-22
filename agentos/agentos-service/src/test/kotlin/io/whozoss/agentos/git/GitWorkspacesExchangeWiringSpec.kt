@@ -56,12 +56,13 @@ class GitWorkspacesExchangeWiringSpec : SuperAdminCallerSpec() {
         "the exchange of a sub-case of an equipped family is its own directory, never its root's" {
             val namespaceId = UUID.randomUUID()
             val root = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Equipped root")
-            val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Sub-case", parentCaseId = root.id)
+            val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Sub-case", parentCaseId = root.id, environmentId = root.id)
             // The family is equipped: nothing the exchange does may depend on that.
-            val bindings = context.getBean(CaseResourceBindingService::class.java)
-            bindings.create(
-                CaseResourceBinding(
-                    rootCaseId = root.id,
+            val environments = context.getBean(WorkEnvironmentService::class.java)
+            environments.create(
+                WorkEnvironment(
+                    metadata = EntityMetadata(id = root.id),
+                    createdForCaseId = root.id,
                     namespaceId = namespaceId,
                     integrationConfigId = UUID.randomUUID(),
                     status = CaseResourceStatus.PREPARING,
@@ -80,7 +81,7 @@ class GitWorkspacesExchangeWiringSpec : SuperAdminCallerSpec() {
             childExchange.unavailableReason shouldBe null
             // File mutations take no family lock: they run while the family's workspace lock is held.
             val ran =
-                WorkspaceLifecycleLocks.withRoot(root.id) {
+                WorkspaceLifecycleLocks.withEnvironment(root.id) {
                     exchangeRootResolver.withFileMutation(child) { it.ownerCaseId }
                 }
             ran shouldBe child.id

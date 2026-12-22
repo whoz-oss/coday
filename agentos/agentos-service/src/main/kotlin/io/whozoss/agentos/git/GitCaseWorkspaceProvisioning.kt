@@ -5,18 +5,20 @@ import io.whozoss.agentos.caseFlow.CaseWorkspaceProvisioning
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
+import java.util.UUID
 
 /**
- * Decides, at creation time, whether a case starts a family that owns a Git workspace.
+ * Decides, at creation time, whether a case starts a work environment of its own.
  *
- * Only a **root** case can. A sub-case never allocates anything: it resolves through its root, so
- * the whole family shares one branch and one worktree. That is also why the decision is taken here
- * and persisted as a binding rather than re-derived later from the namespace's configuration —
- * re-deriving would make the automation switch retroactive in both directions.
+ * Only a **root** case can. A sub-case never allocates anything: it starts in its parent's environment (the case
+ * service copies [Case.environmentId]), so the whole family shares one branch and one worktree. That is also why
+ * the decision is taken here and persisted as an environment rather than re-derived later from the namespace's
+ * configuration: re-deriving would make the automation switch retroactive in both directions.
  *
  * The namespace's automation decides; the creator can only decline it, never equip a root case the
  * namespace would not. A creator who requires the worktree gets it, or the creation is refused:
@@ -25,31 +27,34 @@ import org.springframework.stereotype.Component
  * "The namespace's automation" is [WorktreeAutomation], not the stored switch alone: a namespace with
  * the switch on and no Git root path ([GitRepositoryIntegration.PARAM_GIT_ROOT_PATH]) equips nothing,
  * since a worktree has nowhere to be placed from and that path has no default. Such a creation is
- * logged, and refused with a conflict when the creator required a worktree. Families already
- * equipped are untouched: a family is equipped by the presence of its binding.
+ * logged, and refused with a conflict when the creator required a worktree. Environments already
+ * allocated are untouched: a case is equipped by its environment, never by the namespace's settings.
  *
  * Allocation also decides, once, where the worktree goes: [GitWorkspaceLocations] resolves the frozen
- * settings against the namespace's **current** config path, and the binding stores the result
- * ([CaseResourceBinding.worktreePath], [CaseResourceBinding.configPathInRepository]). Nothing recomputes
+ * settings against the namespace's **current** config path, and the environment stores the result
+ * ([WorkEnvironment.worktreePath], [WorkEnvironment.configPathInRepository]). Nothing recomputes
  * it afterwards, so later changes to the Git root, the worktrees folder or the config path move no
  * existing worktree. If the namespace's config path no longer fits the Git root, the creation is
  * refused like any other invalid namespace Git setting: only an admin can fix it. Only the expressions
  * are resolved here; that the Git root holds a `.git` was checked when the settings were saved.
  *
+ * The environment takes the id of the case it is allocated for, which is what keeps the path, the Git
+ * registration and the refs of the worktree named after that case, as they were before environments existed.
+ *
  * This records the intent only. Cloning, worktree creation and setup happen in
  * [CaseWorktreeProvisioner], driven separately, so creating a case stays fast and a failed
  * preparation never turns into a failure to create the conversation. Invalid namespace settings do
- * refuse a root case that automation should equip: the family could never be equipped later, and
+ * refuse a root case that automation should equip: it could never be equipped later, and
  * only a namespace admin can fix them.
  *
- * Installed only with `agentos.git.workspaces.enabled`. No family is equipped while the worker is
- * disabled: nothing would prepare its workspace, and its turns would wait forever.
+ * Installed only with `agentos.git.workspaces.enabled`. No environment is allocated while the worker is
+ * disabled: nothing would prepare it, and the turns of its cases would wait forever.
  */
 @Component
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class GitCaseWorkspaceProvisioning(
     private val associationService: GitRepositoryAssociationService,
-    private val bindingService: CaseResourceBindingService,
+    private val environmentService: WorkEnvironmentService,
     private val gitAvailability: GitAvailability,
     private val worker: ObjectProvider<CaseWorkspaceWorker>,
     private val namespaceService: NamespaceService,
@@ -68,7 +73,7 @@ class GitCaseWorkspaceProvisioning(
                     "but no '${GitRepositoryIntegration.PARAM_GIT_ROOT_PATH}' set"
             }
         }
-        // Only a namespace that equips new families has settings to freeze: creations elsewhere never wait.
+        // Only a namespace that equips new cases has settings to freeze: creations elsewhere never wait.
         return if (automation == WorktreeAutomation.ENABLED) {
             WorkspaceLifecycleLocks.withNamespace(case.namespaceId, action)
         } else {
@@ -76,17 +81,18 @@ class GitCaseWorkspaceProvisioning(
         }
     }
 
-    override fun onCaseCreated(
+    override fun allocateEnvironment(
         case: Case,
         worktree: Boolean?,
-    ) {
-        if (case.parentCaseId != null || worktree == false) return
+    ): UUID? {
+        if (case.parentCaseId != null || worktree == false) return null
         // Equip only a creation that [aroundCreation] serialized with settings saves. Taking the lock
-        // now, after the case write, could deadlock with a save waiting for that write's database lock.
-        if (WorkspaceLifecycleLocks.holdsNamespace(case.namespaceId)) {
+        // now, inside the case write, could deadlock with a save waiting for that write's database lock.
+        return if (WorkspaceLifecycleLocks.holdsNamespace(case.namespaceId)) {
             allocate(case, required = worktree == true)
         } else {
             check(worktree != true) { "Case ${case.id} requires a worktree but was not created through aroundCreation" }
+            null
         }
     }
 
@@ -106,17 +112,21 @@ class GitCaseWorkspaceProvisioning(
     private fun allocate(
         case: Case,
         required: Boolean,
-    ) {
+    ): UUID? {
         val settings = equippingSettings(case)
         // A settings save this creation waited for may have turned automation off.
         if (settings == null && required) throw ConflictException("$WORKTREE_REFUSED: $NAMESPACE_WITHOUT_WORKTREES")
-        settings?.let {
+        return settings?.let {
             val locations = locationsOf(case, it)
-            val binding =
-                bindingService.create(
-                    CaseResourceBinding(
-                        rootCaseId = case.id,
+            val environment =
+                environmentService.create(
+                    WorkEnvironment(
+                        // The environment takes the id of the case it is created for, see the class documentation.
+                        metadata = EntityMetadata(id = case.id),
                         namespaceId = case.namespaceId,
+                        name = WorkEnvironment.defaultName(case.id, case.title),
+                        method = BuildMethod.WORKTREE,
+                        createdForCaseId = case.id,
                         integrationConfigId = it.configId,
                         status = CaseResourceStatus.REQUESTED,
                         settings = it,
@@ -124,7 +134,8 @@ class GitCaseWorkspaceProvisioning(
                         configPathInRepository = locations.configPathInRepository,
                     ),
                 )
-            logger.info { "Case ${case.id} equipped with workspace ${binding.id} at ${binding.worktreePath} (title '${case.title}')" }
+            logger.info { "Case ${case.id} equipped with work environment ${environment.id} at ${environment.worktreePath} (title '${case.title}')" }
+            environment.id
         }
     }
 
@@ -153,7 +164,7 @@ class GitCaseWorkspaceProvisioning(
     /** The settings a new root case is equipped with, or null when this instance or namespace equips nothing. */
     private fun equippingSettings(case: Case): GitRepositorySettings? =
         when {
-            // Without the GIT plugin no new family is equipped; families equipped earlier keep working.
+            // Without the GIT plugin no new environment is allocated; existing ones keep working.
             !gitAvailability.isAvailable() -> {
                 null
             }

@@ -8,12 +8,13 @@ import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.UUID
 
-/** The frozen settings of a binding outlive the code that wrote them: their stored form is a contract. */
-class CaseResourceBindingNodeSpec : StringSpec({
+/** The frozen settings of a work environment outlive the code that wrote them: their stored form is a contract. */
+class WorkEnvironmentNodeSpec : StringSpec({
     val configId = UUID.fromString("6f1c2b0e-6a8f-4f5e-9a51-2f4f3f0d9c11")
     val namespaceId = UUID.fromString("0b7d1c4e-3e5a-4c1f-8d2b-7a9e6f5c4d32")
     val serviceAuthSettingId = UUID.fromString("c2d4e6f8-1a3b-4c5d-8e7f-9a0b1c2d3e43")
@@ -23,10 +24,23 @@ class CaseResourceBindingNodeSpec : StringSpec({
         setupCommand = "pnpm install --ignore-scripts",
     )
 
-    fun node(settingsJson: String?, summaryJson: String? = null) = CaseResourceBindingNode(
-        id = UUID.randomUUID().toString(), rootCaseId = UUID.randomUUID().toString(), namespaceId = namespaceId.toString(),
-        integrationConfigId = configId.toString(), status = CaseResourceStatus.REQUESTED.name, settingsJson = settingsJson,
-        summaryJson = summaryJson,
+    fun environment(
+        settings: GitRepositorySettings? = null,
+        summary: GitWorkspaceSummary? = null,
+        metadata: EntityMetadata = EntityMetadata(),
+    ) = WorkEnvironment(
+        metadata = metadata,
+        createdForCaseId = UUID.randomUUID(),
+        namespaceId = namespaceId,
+        integrationConfigId = configId,
+        settings = settings,
+        summary = summary,
+    )
+
+    fun node(settingsJson: String?, summaryJson: String? = null) = WorkEnvironmentNode(
+        id = UUID.randomUUID().toString(), name = "Environment", createdForCaseId = UUID.randomUUID().toString(),
+        namespaceId = namespaceId.toString(), integrationConfigId = configId.toString(),
+        status = CaseResourceStatus.REQUESTED.name, settingsJson = settingsJson, summaryJson = summaryJson,
     )
     val head = "c".repeat(40)
     val observed = GitWorkspaceSummary(
@@ -37,7 +51,7 @@ class CaseResourceBindingNodeSpec : StringSpec({
 
     "settings stored in the current format still read, field for field" {
         // Never edit this literal to make a change pass: rows already stored keep this shape.
-        // A new field needs a default value, and a renamed one breaks every equipped family.
+        // A new field needs a default value, and a renamed one breaks every equipped environment.
         val stored = """{"autoWorktreeForRootCases":true,"configId":"$configId","mainBranch":"develop",""" +
             """"namespaceId":"$namespaceId","repositoryUrl":"https://forge.example/org/project.git",""" +
             """"serviceAuthSettingId":"$serviceAuthSettingId","setupCommand":"pnpm install --ignore-scripts"}"""
@@ -47,9 +61,7 @@ class CaseResourceBindingNodeSpec : StringSpec({
 
     "settings stored by name round-trip, and a snapshot written before names existed reads with no name" {
         val byName = expected.copy(serviceAuthSettingId = null, serviceAuthSettingName = "GITHUB_TOKEN")
-        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
-            settings = byName)
-        val roundTripped = CaseResourceBindingNode.fromDomain(binding).toDomain().settings!!
+        val roundTripped = WorkEnvironmentNode.fromDomain(environment(settings = byName)).toDomain().settings!!
         roundTripped shouldBe byName
         roundTripped.serviceAuthSettingId shouldBe null
 
@@ -62,16 +74,13 @@ class CaseResourceBindingNodeSpec : StringSpec({
         }
     }
 
-    "the family user is the creator of the binding, and null when absent or not a UUID" {
+    "the user the environment acts for is its creator, and null when absent or not a UUID" {
         val creator = UUID.randomUUID()
-        fun binding(createdBy: String?) = CaseResourceBinding(
-            metadata = io.whozoss.agentos.sdk.entity.EntityMetadata(createdBy = createdBy),
-            rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
-        )
-        binding(creator.toString()).familyUserId shouldBe creator
-        binding(null).familyUserId shouldBe null
-        binding("").familyUserId shouldBe null
-        binding("not-a-uuid").familyUserId shouldBe null
+        fun created(createdBy: String?) = environment(metadata = EntityMetadata(createdBy = createdBy))
+        created(creator.toString()).familyUserId shouldBe creator
+        created(null).familyUserId shouldBe null
+        created("").familyUserId shouldBe null
+        created("not-a-uuid").familyUserId shouldBe null
     }
 
     "a field this version does not know is ignored" {
@@ -84,20 +93,18 @@ class CaseResourceBindingNodeSpec : StringSpec({
 
     "the Git root and worktrees paths round-trip, and a snapshot written before them reads null" {
         val withPaths = expected.copy(gitRootPath = "{{NAMESPACE_CONFIG_PATH}}/..", worktreesPath = "/srv/trees")
-        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
-            settings = withPaths)
 
-        CaseResourceBindingNode.fromDomain(binding).toDomain().settings shouldBe withPaths
+        WorkEnvironmentNode.fromDomain(environment(settings = withPaths)).toDomain().settings shouldBe withPaths
         expected.gitRootPath shouldBe null
         expected.worktreesPath shouldBe null
     }
 
     "the worktree path and the config path in the repository round-trip, with and without them" {
-        fun roundTrip(binding: CaseResourceBinding) = CaseResourceBindingNode.fromDomain(binding).toDomain()
-        val base = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId, settings = expected)
+        fun roundTrip(environment: WorkEnvironment) = WorkEnvironmentNode.fromDomain(environment).toDomain()
+        val base = environment(settings = expected)
 
-        val located = roundTrip(base.copy(worktreePath = "/srv/clone-worktrees/${base.rootCaseId}", configPathInRepository = ".agentos"))
-        located.worktreePath shouldBe "/srv/clone-worktrees/${base.rootCaseId}"
+        val located = roundTrip(base.copy(worktreePath = "/srv/clone-worktrees/${base.id}", configPathInRepository = ".agentos"))
+        located.worktreePath shouldBe "/srv/clone-worktrees/${base.id}"
         located.configPathInRepository shouldBe ".agentos"
 
         // The empty string (config path equal to the Git root) is a value, not an absence.
@@ -108,31 +115,55 @@ class CaseResourceBindingNodeSpec : StringSpec({
         legacy.configPathInRepository shouldBe null
     }
 
-    "a row stored before the worktree path existed reads as a legacy binding" {
+    "the name, the build method and the case it was created for round-trip" {
+        val created = environment().copy(name = "Corriger les exports", method = BuildMethod.CLONE)
+
+        val read = WorkEnvironmentNode.fromDomain(created).toDomain()
+
+        read.name shouldBe "Corriger les exports"
+        read.method shouldBe BuildMethod.CLONE
+        read.createdForCaseId shouldBe created.createdForCaseId
+    }
+
+    "a row stored before the worktree path existed reads as a legacy environment" {
         node("""{"configId":"$configId","namespaceId":"$namespaceId"}""").toDomain().let {
             it.worktreePath shouldBe null
             it.configPathInRepository shouldBe null
         }
     }
 
-    "the worktree directory is the frozen path, else repo/ in the root case Exchange" {
+    "the worktree directory is the frozen path, else repo/ in the Exchange of the case it was created for" {
         val exchange = java.nio.file.Path.of("/mnt/exchange/ns/cases/2026/01/01/root")
-        val legacy = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId)
+        val legacy = environment()
 
         legacy.worktreeDirectory(exchange) shouldBe exchange.resolve("repo")
         legacy.copy(worktreePath = "/srv/clone-worktrees/abc").worktreeDirectory(exchange) shouldBe
             java.nio.file.Path.of("/srv/clone-worktrees/abc")
     }
 
-    "settings written by the node read back identically" {
-        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
-            settings = expected)
+    "a frozen worktree path never reads the legacy Exchange" {
+        val environment = environment().copy(worktreePath = "/srv/clone-worktrees/abc")
 
-        CaseResourceBindingNode.fromDomain(binding).toDomain().settings shouldBe expected
+        environment.worktreeDirectory { error("the case Exchange must not be read") } shouldBe
+            java.nio.file.Path.of("/srv/clone-worktrees/abc")
+    }
+
+    "the default name is the title of the case cut to 120 characters, else the start of the id" {
+        val id = UUID.fromString("0b7d1c4e-3e5a-4c1f-8d2b-7a9e6f5c4d32")
+
+        WorkEnvironment.defaultName(id, "A title") shouldBe "A title"
+        WorkEnvironment.defaultName(id, "  padded  ") shouldBe "padded"
+        WorkEnvironment.defaultName(id, "x".repeat(500)) shouldBe "x".repeat(120)
+        WorkEnvironment.defaultName(id, null) shouldBe "Environment 0b7d1c4e"
+        WorkEnvironment.defaultName(id, "   ") shouldBe "Environment 0b7d1c4e"
+    }
+
+    "settings written by the node read back identically" {
+        WorkEnvironmentNode.fromDomain(environment(settings = expected)).toDomain().settings shouldBe expected
     }
 
     "unreadable settings read as none, and the warning never repeats them" {
-        val logger = LoggerFactory.getLogger(CaseResourceBindingNode::class.java) as Logger
+        val logger = LoggerFactory.getLogger(WorkEnvironmentNode::class.java) as Logger
         val logs = ListAppender<ILoggingEvent>().also { it.start() }
         logger.addAppender(logs)
         try {
@@ -164,10 +195,7 @@ class CaseResourceBindingNodeSpec : StringSpec({
     }
 
     "a summary written by the node reads back identically, and an unreadable one reads as none" {
-        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
-            summary = observed)
-
-        CaseResourceBindingNode.fromDomain(binding).toDomain().summary shouldBe observed
+        WorkEnvironmentNode.fromDomain(environment(summary = observed)).toDomain().summary shouldBe observed
         node(settingsJson = null, summaryJson = """{"prState":"QUEUED"}""").toDomain().summary shouldBe null
     }
 })

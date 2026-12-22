@@ -16,6 +16,7 @@ one name, one meaning everywhere.
 | **Tool** | One action an agent can call, with a clear input and output. |  |
 | **Integration** | A set of tools and settings for one external system (GitHub, Jira, an MCP server). | a plugin (code that provides integrations or agents) |
 | **Memory** | Knowledge kept across cases, at user or namespace level. | the history of a case |
+| **Work environment** | A working directory on the code of the namespace, built from its root by the namespace recipe, with its own lifecycle. Cases use it; several cases can write in it at once. The namespace root is the default work environment. | the Exchange (a case's documents), a Workstream, a project or sub-namespace (it has no members, exchange, memory or configuration of its own) |
 | **Workstream** | A multi-issue initiative delivered and reviewed together before reaching `master`. | a case |
 
 Before adding a concept, check that none of these covers it. A new concept is added here first, with its name and

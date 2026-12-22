@@ -14,12 +14,12 @@ class GitWorkspaceChangesService(
     private val diffs: ExchangeGitDiff,
 ) {
     fun environment(workspace: CaseWorkspace?): ExchangeEnvironment {
-        val binding = workspace?.binding ?: return ExchangeEnvironment(false)
-        val view = ExchangeEnvironment(true, binding.status.name, workspace.worktreePath.toString(), git = binding.summary)
-        if (binding.status != CaseResourceStatus.READY) return view
+        val environment = workspace?.environment ?: return ExchangeEnvironment(false)
+        val view = ExchangeEnvironment(true, environment.status.name, workspace.worktreePath.toString(), git = environment.summary)
+        if (environment.status != CaseResourceStatus.READY) return view
         val observed = inspect(view, target(workspace))
         // The forge monitor is asynchronous; never attach its previous branch's PR to a new HEAD.
-        return observed.copy(git = observed.git.takeIf { observed.branch == binding.branchName })
+        return observed.copy(git = observed.git.takeIf { observed.branch == environment.branchName })
     }
 
     fun diff(
@@ -35,7 +35,7 @@ class GitWorkspaceChangesService(
     }
 
     private fun target(workspace: CaseWorkspace?): ExchangeGitTarget {
-        val b = workspace?.binding ?: throw ResourceNotFoundException("This case has no repository")
+        val b = workspace?.environment ?: throw ResourceNotFoundException("This case has no repository")
         if (b.status != CaseResourceStatus.READY) throw ConflictException("The worktree is not available yet")
         return ExchangeGitTarget(workspace.worktreePath, status.worktreeGitDir(b), status.commonGitDir(b), status.settings(b).mainBranch, b.baseSha)
     }

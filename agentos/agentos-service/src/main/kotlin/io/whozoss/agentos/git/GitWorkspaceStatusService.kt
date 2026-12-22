@@ -15,45 +15,46 @@ import java.time.Clock
 @Service
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class GitWorkspaceStatusService(
-    private val bindings: CaseResourceBindingService,
+    private val environments: WorkEnvironmentService,
     private val storage: ExchangeStorageService,
     private val runner: GitCommandRunner,
     private val accounts: GitServiceAccountResolver,
     private val hosting: GitHostingProvider,
     private val clock: Clock,
 ) {
-    /** The settings frozen when the family was equipped, never the namespace's current ones. */
-    fun settings(binding: CaseResourceBinding): GitRepositorySettings =
-        binding.settings ?: throw ConflictException("No readable settings were recorded for this workspace")
+    /** The settings frozen when the environment was allocated, never the namespace's current ones. */
+    fun settings(environment: WorkEnvironment): GitRepositorySettings =
+        environment.settings ?: throw ConflictException("No readable settings were recorded for this workspace")
 
-    fun commonGitDir(binding: CaseResourceBinding): Path =
-        storage.namespaceGitDirectory(binding.namespaceId).toAbsolutePath().normalize()
+    fun commonGitDir(environment: WorkEnvironment): Path =
+        storage.namespaceGitDirectory(environment.namespaceId).toAbsolutePath().normalize()
 
-    /** Git's administrative directory of the family's worktree, pinned rather than read from its `.git` file. */
-    fun worktreeGitDir(binding: CaseResourceBinding): Path =
-        commonGitDir(binding).worktreeRegistration(binding.rootCaseId)
+    /** Git's administrative directory of the environment's worktree, pinned rather than read from its `.git` file. */
+    fun worktreeGitDir(environment: WorkEnvironment): Path =
+        commonGitDir(environment).worktreeRegistration(environment.id)
 
     fun view(workspace: CaseWorkspace?): CaseWorkspaceView {
-        val binding = workspace?.binding ?: return CaseWorkspaceView(equipped = false)
+        val environment = workspace?.environment ?: return CaseWorkspaceView(equipped = false)
         return CaseWorkspaceView(
             equipped = true,
-            rootCaseId = binding.rootCaseId,
-            status = binding.status,
-            branchName = binding.branchName,
-            failureReason = binding.failureReason,
-            cleanupReason = binding.cleanupReason,
-            git = binding.summary,
+            // The UI still reads the case the environment was created for, see WorkEnvironment.createdForCaseId.
+            rootCaseId = environment.createdForCaseId,
+            status = environment.status,
+            branchName = environment.branchName,
+            failureReason = environment.failureReason,
+            cleanupReason = environment.cleanupReason,
+            git = environment.summary,
         )
     }
 
-    fun refresh(binding: CaseResourceBinding, path: Path): CaseResourceBinding =
+    fun refresh(environment: WorkEnvironment, path: Path): WorkEnvironment =
         // Network observation must not block message admission or file mutations.
         WorkspaceLifecycleLocks
-            .tryWithRoot(binding.rootCaseId, onBusy = { null }) { bindings.findByRootCaseId(binding.rootCaseId) }
+            .tryWithEnvironment(environment.id, onBusy = { null }) { environments.findActiveById(environment.id) }
             ?.let { current ->
                 if (current.status == CaseResourceStatus.READY) publish(current, observe(current, path)) else current
             }
-            ?: binding
+            ?: environment
 
     /** What one observation found: the branch HEAD is on, and the summary of everything it could read. */
     private data class Observation(
@@ -68,7 +69,7 @@ class GitWorkspaceStatusService(
      * Each step reads more, and a failure keeps what the earlier steps read. A detached HEAD has no
      * remote branch and no pull request to look for.
      */
-    private fun observe(current: CaseResourceBinding, path: Path): Observation =
+    private fun observe(current: WorkEnvironment, path: Path): Observation =
         listOf<(Observation) -> Observation>(
             { observeBranch(current, it) },
             { observeHead(current, path, it) },
@@ -82,14 +83,14 @@ class GitWorkspaceStatusService(
      * The status poll runs on every workspace every few seconds: a failure is reported when it starts (WARN in
      * [attempt]) and its end here, not on each pass. The previous state is the summary persisted by the last poll.
      */
-    private fun reportRecovery(current: CaseResourceBinding, observation: Observation) {
+    private fun reportRecovery(current: WorkEnvironment, observation: Observation) {
         if (!observation.failed && current.summary?.error != null) {
-            logger.info { "Git status available again for case ${current.rootCaseId}" }
+            logger.info { "Git status available again for work environment ${current.id}" }
         }
     }
 
     private fun attempt(
-        current: CaseResourceBinding,
+        current: WorkEnvironment,
         progress: Observation,
         step: (Observation) -> Observation,
     ): Observation =
@@ -102,16 +103,16 @@ class GitWorkspaceStatusService(
             // the status becomes unavailable (the previous poll had no error), DEBUG while it stays so, and the
             // stack trace always at DEBUG. The end of the failure is reported by [reportRecovery].
             if (current.summary?.error == null) {
-                logger.warn { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
+                logger.warn { "Git status unavailable for work environment ${current.id}: ${e.message}" }
             } else {
-                logger.debug { "Git status still unavailable for case ${current.rootCaseId}: ${e.message}" }
+                logger.debug { "Git status still unavailable for work environment ${current.id}: ${e.message}" }
             }
-            logger.debug(e) { "Git status failure for case ${current.rootCaseId}" }
+            logger.debug(e) { "Git status failure for work environment ${current.id}" }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }
 
     /** The branch HEAD is on. A family without readable settings is not observed. */
-    private fun observeBranch(current: CaseResourceBinding, progress: Observation): Observation {
+    private fun observeBranch(current: WorkEnvironment, progress: Observation): Observation {
         settings(current)
         runner.assertNoHostileLocalConfig(commonGitDir(current))
         val symbolic = runner.run(
@@ -131,7 +132,7 @@ class GitWorkspaceStatusService(
     }
 
     /** The commit and the local changes of the worktree. */
-    private fun observeHead(current: CaseResourceBinding, path: Path, progress: Observation): Observation {
+    private fun observeHead(current: WorkEnvironment, path: Path, progress: Observation): Observation {
         val head = runner.runOrThrow(
             GitInvocation(listOf("rev-parse", "--verify", "HEAD^{commit}"), gitDir = worktreeGitDir(current)),
         )
@@ -146,7 +147,7 @@ class GitWorkspaceStatusService(
     }
 
     /** Whether the remote holds [branch], and how many of the worktree's commits it lacks. */
-    private fun observeRemote(current: CaseResourceBinding, branch: String, progress: Observation): Observation {
+    private fun observeRemote(current: WorkEnvironment, branch: String, progress: Observation): Observation {
         val settings = settings(current)
         val head = progress.summary.headSha
         val remote = runner.runOrThrow(
@@ -170,13 +171,13 @@ class GitWorkspaceStatusService(
      * uses the fetched commit rather than the one listed before: the remote may move in between.
      */
     private fun compareWithRemote(
-        current: CaseResourceBinding,
+        current: WorkEnvironment,
         settings: GitRepositorySettings,
         branch: String,
         summary: GitWorkspaceSummary,
     ): GitWorkspaceSummary {
         val common = commonGitDir(current)
-        val observed = GitRefs.AGENTOS_OBSERVED + current.rootCaseId
+        val observed = GitRefs.AGENTOS_OBSERVED + current.id
         // Only the objects are needed to count unpushed commits. Never update the agent's
         // refs/remotes/origin/*: `push --force-with-lease` uses them as its expected value.
         runner.runOrThrow(
@@ -200,7 +201,7 @@ class GitWorkspaceStatusService(
     }
 
     /** The pull request of [branch], as the forge reports it. */
-    private fun observePullRequest(current: CaseResourceBinding, branch: String, progress: Observation): Observation {
+    private fun observePullRequest(current: WorkEnvironment, branch: String, progress: Observation): Observation {
         // A PR checkout can use a local alias (e.g. pr-1301) instead of its remote branch name.
         // Do not infer a PR from the untouched starting commit shared by every new workspace.
         val head = progress.summary.headSha.takeUnless { it == current.baseSha }
@@ -215,19 +216,19 @@ class GitWorkspaceStatusService(
         )
     }
 
-    private fun publish(binding: CaseResourceBinding, observation: Observation): CaseResourceBinding =
-        WorkspaceLifecycleLocks.tryWithRoot(binding.rootCaseId, onBusy = { binding }) {
-            val fresh = bindings.findByRootCaseId(binding.rootCaseId)
+    private fun publish(environment: WorkEnvironment, observation: Observation): WorkEnvironment =
+        WorkspaceLifecycleLocks.tryWithEnvironment(environment.id, onBusy = { environment }) {
+            val fresh = environments.findActiveById(environment.id)
             // A deletion or a newer observer may have won while the network calls were running.
             when {
-                fresh == null -> binding
+                fresh == null -> environment
                 fresh.status != CaseResourceStatus.READY -> fresh
                 fresh.summary?.observedAt?.isAfter(observation.summary.observedAt) == true -> fresh
-                else -> bindings.update(fresh.copy(branchName = observation.branch, summary = observation.summary))
+                else -> environments.update(fresh.copy(branchName = observation.branch, summary = observation.summary))
             }
         }
 
-    private fun isDirty(binding: CaseResourceBinding, path: Path): Boolean {
+    private fun isDirty(environment: WorkEnvironment, path: Path): Boolean {
         // Submodule contents are not inspected: that would run the submodule's own filters.
         // `--no-optional-locks` keeps the observer from refreshing the index the agent is using.
         val result = runner.run(
@@ -236,7 +237,7 @@ class GitWorkspaceStatusService(
                     "--no-optional-locks", "status", "--porcelain",
                     "--untracked-files=normal", "--ignore-submodules=dirty",
                 ),
-                gitDir = worktreeGitDir(binding),
+                gitDir = worktreeGitDir(environment),
                 workTree = path,
             ),
         )

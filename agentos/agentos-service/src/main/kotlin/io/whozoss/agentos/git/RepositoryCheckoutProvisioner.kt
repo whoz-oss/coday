@@ -23,7 +23,7 @@ class RepositoryCheckoutProvisioner(
     private val exchangeStorageService: ExchangeStorageService,
     private val checkoutService: RepositoryCheckoutService,
     private val serviceAccountResolver: GitServiceAccountResolver,
-    private val bindingService: CaseResourceBindingService? = null,
+    private val environmentService: WorkEnvironmentService? = null,
 ) {
     /**
      * Return the namespace's ready checkout, preparing it if needed.
@@ -108,18 +108,18 @@ class RepositoryCheckoutProvisioner(
     }
 
     /**
-     * A failed first attempt is replaceable only while no repository or active family can be orphaned.
+     * A failed first attempt is replaceable only while no repository or active work environment can be orphaned.
      *
-     * Without `agentos.git.workspaces.enabled` there is no binding service and no family to check:
+     * Without `agentos.git.workspaces.enabled` there is no environment service and no environment to check:
      * a checkout that never fetched and never published its directory cannot hold any worktree.
      */
     fun canReplaceFailedCheckout(checkout: RepositoryCheckout): Boolean =
         checkout.status == RepositoryCheckoutStatus.FAILED &&
             checkout.lastFetchedAt == null &&
             !Files.exists(exchangeStorageService.namespaceGitDirectory(checkout.namespaceId), NOFOLLOW_LINKS) &&
-            // Deleted, never-provisioned families retain their audit rows. They must not
+            // Deleted, never-provisioned environments retain their audit rows. They must not
             // permanently prevent an admin from correcting an unused failed association.
-            bindingService?.findByParent(checkout.namespaceId)?.all { it.removedBeforePreparation } ?: true
+            environmentService?.findByParent(checkout.namespaceId)?.all { it.removedBeforePreparation } ?: true
 
     /**
      * The checkout [settings] use: the same repository is adopted, a failed unused first attempt is

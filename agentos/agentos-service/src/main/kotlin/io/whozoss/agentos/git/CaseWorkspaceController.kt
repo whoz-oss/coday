@@ -13,11 +13,12 @@ import org.springframework.web.bind.annotation.*
 import java.util.UUID
 
 /**
- * The Git workspace of a case family: its state, its changes, and the actions on it.
+ * The Git workspace of a case, that is its work environment: its state, its changes, and the actions on it.
  *
  * Every route is authorized twice, on purpose. `@PreAuthorize` checks the case the request names; the
- * workspace itself belongs to the **root** case of the family, so for an equipped family the same action
- * is required on the root ([CaseWorkspaceAccess]). Holding a sub-case never gives the worktree of its
+ * workspace itself is checked on the case the environment was created for (transitional, see
+ * [WorkEnvironment.createdForCaseId]), so for a case with an environment the same action
+ * is required there ([CaseWorkspaceAccess]). Holding a sub-case never gives the worktree of its
  * root: delegation does not confer rights. Files are not concerned, each case has its own exchange.
  */
 @RestController
@@ -28,7 +29,7 @@ class CaseWorkspaceController(
     private val status: GitWorkspaceStatusService,
     private val lifecycle: GitWorkspaceLifecycleService,
     private val workspaceChanges: GitWorkspaceChangesService,
-    private val bindings: CaseResourceBindingService,
+    private val environments: WorkEnvironmentService,
     private val users: UserService,
     private val permissions: PermissionService,
     private val access: CaseWorkspaceAccess,
@@ -40,8 +41,8 @@ class CaseWorkspaceController(
 
     @GetMapping("/api/namespaces/{namespaceId}/workspaces")
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
-    fun list(@PathVariable namespaceId: UUID): List<CaseWorkspaceView> = bindings.findByParent(namespaceId)
-        .filter { canRead(it.rootCaseId) }.mapNotNull { viewUnlessVanished(it.rootCaseId) }
+    fun list(@PathVariable namespaceId: UUID): List<CaseWorkspaceView> = environments.findByParent(namespaceId)
+        .filter { canRead(it.createdForCaseId) }.mapNotNull { viewUnlessVanished(it.createdForCaseId) }
 
     @GetMapping("/api/cases/{caseId}/workspace/changes")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
@@ -55,19 +56,22 @@ class CaseWorkspaceController(
     @PostMapping("/api/cases/{caseId}/workspace/refresh")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
     fun refresh(@PathVariable caseId: UUID): CaseWorkspaceView {
-        authorizedWorkspace(caseId, Action.WRITE)?.let { status.refresh(it.binding, it.worktreePath) }
+        authorizedWorkspace(caseId, Action.WRITE)?.let { status.refresh(it.environment, it.worktreePath) }
         return get(caseId)
     }
 
     @PostMapping("/api/cases/{caseId}/workspace/retry")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
     fun retry(@PathVariable caseId: UUID, @RequestBody(required = false) request: WorkspaceRetryRequest?): CaseWorkspaceView {
-        authorizedWorkspace(caseId, Action.WRITE)
-        if (request?.acknowledgeSetupReplay == true) lifecycle.acknowledgeSetup(caseId) else lifecycle.retry(caseId)
+        val workspace = authorizedWorkspace(caseId, Action.WRITE)
+        // Only the case the environment was created for may drive its preparation, as only a root case could before
+        // environments: from any other case the id names no environment and the lifecycle refuses. Transitional.
+        val environmentId = workspace?.takeIf { it.ownerCaseId == caseId }?.environment?.id ?: caseId
+        if (request?.acknowledgeSetupReplay == true) lifecycle.acknowledgeSetup(environmentId) else lifecycle.retry(environmentId)
         return get(caseId)
     }
 
-    /** The family's workspace, null for an ordinary family, once [action] is established on the root case that owns it. */
+    /** The case's workspace, null for a case on the namespace root, once [action] is established on the case that owns it. */
     private fun authorizedWorkspace(caseId: UUID, action: Action): CaseWorkspace? = workspaces.resolve(caseId)?.also {
         access.require(users.getCurrentUser().id.toString(), it, action)
     }

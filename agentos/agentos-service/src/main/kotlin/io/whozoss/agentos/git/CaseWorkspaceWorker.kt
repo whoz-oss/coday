@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * two instances against one database would have both provision the same workspace.
  *
  * What makes that acceptable for now is that [CaseWorktreeProvisioner.ensureReady] is idempotent
- * and the per-root-case constraint prevents duplicate bindings, so a repeat pass converges rather
+ * and the unique id of a work environment prevents duplicates, so a repeat pass converges rather
  * than corrupts. Moving to several instances requires a real claim/lease runner, which is a
  * separate piece of work.
  *
@@ -155,7 +155,7 @@ class CaseWorkspaceWorker(
         if (pending.isNotEmpty()) logger.info { "Provisioning ${pending.size} pending workspace(s)" }
         pending.forEach {
             if (stopRequested()) return
-            current = "workspace ${it.rootCaseId}" to Instant.now()
+            current = "workspace ${it.id}" to Instant.now()
             try {
                 sweep.provision(it)
             } finally {

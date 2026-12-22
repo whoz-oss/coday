@@ -6,9 +6,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 
-/** Coordinates work on a family's workspace and the admission of its runs on this single AgentOS instance. */
+/** Coordinates work on a work environment and the admission of the runs of its cases on this single AgentOS instance. */
 object WorkspaceLifecycleLocks {
-    private class RootLock {
+    private class EnvironmentLock {
         val lock = ReentrantLock()
         val waiting = ConcurrentHashMap<UUID, () -> Unit>()
 
@@ -22,9 +22,9 @@ object WorkspaceLifecycleLocks {
     }
 
     private val namespaces = ConcurrentHashMap<UUID, ReentrantLock>()
-    private val locks = ConcurrentHashMap<UUID, RootLock>()
+    private val locks = ConcurrentHashMap<UUID, EnvironmentLock>()
 
-    private fun root(id: UUID) = locks.computeIfAbsent(id) { RootLock() }
+    private fun environment(id: UUID) = locks.computeIfAbsent(id) { EnvironmentLock() }
 
     /**
      * Serialize a settings save with the allocation that freezes those settings. These sections
@@ -62,48 +62,48 @@ object WorkspaceLifecycleLocks {
     /** Whether the current thread holds [namespaceId]'s lock, taken through [withNamespace]. */
     fun holdsNamespace(namespaceId: UUID): Boolean = namespaces[namespaceId]?.isHeldByCurrentThread == true
 
-    fun <T> withRoot(
-        rootId: UUID,
+    fun <T> withEnvironment(
+        environmentId: UUID,
         action: () -> T,
     ): T {
-        val root = root(rootId)
-        root.lock.lock()
+        val environment = environment(environmentId)
+        environment.lock.lock()
         return try {
             action()
         } finally {
-            root.lock.unlock()
-            root.notifyAvailable()
+            environment.lock.unlock()
+            environment.notifyAvailable()
         }
     }
 
     /** Request threads never wait for preparation, cleanup or another file mutation. */
-    fun <T> tryWithRoot(
-        rootId: UUID,
+    fun <T> tryWithEnvironment(
+        environmentId: UUID,
         onBusy: () -> T,
         action: () -> T,
     ): T {
-        val root = root(rootId)
-        if (!root.lock.tryLock()) return onBusy()
+        val environment = environment(environmentId)
+        if (!environment.lock.tryLock()) return onBusy()
         return try {
             action()
         } finally {
-            root.lock.unlock()
-            root.notifyAvailable()
+            environment.lock.unlock()
+            environment.notifyAvailable()
         }
     }
 
     /**
-     * Call [callback] once the root's lock is free, including a short status publication.
+     * Call [callback] once the environment's lock is free, including a short status publication.
      * Registering after an unlock is handled too. The callback only schedules a fresh admission
      * attempt, which rechecks the waiting turn; nothing is replayed after a restart.
      */
     fun whenAvailable(
-        rootId: UUID,
+        environmentId: UUID,
         caseId: UUID,
         callback: () -> Unit,
     ) {
-        val root = root(rootId)
-        root.waiting[caseId] = callback
-        root.notifyAvailable()
+        val environment = environment(environmentId)
+        environment.waiting[caseId] = callback
+        environment.notifyAvailable()
     }
 }

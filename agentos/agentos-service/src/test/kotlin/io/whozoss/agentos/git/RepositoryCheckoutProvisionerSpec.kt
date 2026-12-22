@@ -75,7 +75,7 @@ class RepositoryCheckoutProvisionerSpec :
 
         fun fixture(
             checkoutStore: InMemoryRepositoryCheckoutService = InMemoryRepositoryCheckoutService(),
-            bindings: CaseResourceBindingService? = mockk { every { findByParent(any()) } returns emptyList() },
+            bindings: WorkEnvironmentService? = mockk { every { findByParent(any()) } returns emptyList() },
             properties: GitExecutionProperties = gitProperties,
         ): Triple<ExchangeStorageService, RepositoryCheckoutProvisioner, UUID> {
             val mount = Files.createTempDirectory("agentos-mount-")
@@ -103,7 +103,7 @@ class RepositoryCheckoutProvisionerSpec :
                     exchangeStorageService = storage,
                     checkoutService = checkoutStore,
                     serviceAccountResolver = GitServiceAccountResolver(authSettings),
-                    bindingService = bindings,
+                    environmentService = bindings,
                 )
             return Triple(storage, provisioner, namespaceId)
         }
@@ -254,13 +254,13 @@ class RepositoryCheckoutProvisionerSpec :
 
         "a failed checkout is not re-pointed while a family is recorded on it" {
             val store = InMemoryRepositoryCheckoutService()
-            val bindings = mockk<CaseResourceBindingService>()
+            val bindings = mockk<WorkEnvironmentService>()
             every { bindings.findByParent(any()) } returns emptyList()
             val (_, provisioner, namespaceId) = fixture(store, bindings)
             val original = settings(namespaceId, originRepository()).copy(mainBranch = "missing")
             shouldThrow<GitCommandException> { provisioner.ensureReady(original) }
             every { bindings.findByParent(namespaceId) } returns listOf(
-                CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = original.configId),
+                WorkEnvironment(createdForCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = original.configId),
             )
             shouldThrow<IllegalStateException> { provisioner.requestPreparation(original.copy(mainBranch = "main")) }
             store.findByNamespaceId(namespaceId)!!.mainBranch shouldBe "missing"
@@ -269,7 +269,7 @@ class RepositoryCheckoutProvisionerSpec :
         "a failed checkout is replaceable only while no repository, fetch or family depends on it" {
             val storage = mockk<ExchangeStorageService>()
             val namespaceId = UUID.randomUUID()
-            val removedUnprepared = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId,
+            val removedUnprepared = WorkEnvironment(createdForCaseId = UUID.randomUUID(), namespaceId = namespaceId,
                 integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.REMOVED)
             table(
                 headers("situation", "status", "fetched", "published", "families", "replaceable"),
@@ -292,7 +292,7 @@ class RepositoryCheckoutProvisionerSpec :
                 val directory = Files.createTempDirectory("replaceable-checkout-").resolve("repository.git")
                 if (published) Files.createDirectory(directory)
                 every { storage.namespaceGitDirectory(namespaceId) } returns directory
-                val bindings = families?.let { rows -> mockk<CaseResourceBindingService> { every { findByParent(namespaceId) } returns rows } }
+                val bindings = families?.let { rows -> mockk<WorkEnvironmentService> { every { findByParent(namespaceId) } returns rows } }
                 val provisioner = RepositoryCheckoutProvisioner(mockk(), gitProperties, storage, InMemoryRepositoryCheckoutService(), mockk(), bindings)
                 val checkout = RepositoryCheckout(namespaceId = namespaceId, integrationConfigId = UUID.randomUUID(),
                     repositoryUrl = "https://forge.example/org/project.git", mainBranch = "main", status = status,

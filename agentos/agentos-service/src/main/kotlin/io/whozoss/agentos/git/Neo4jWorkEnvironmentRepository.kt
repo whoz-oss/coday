@@ -6,18 +6,17 @@ import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
 /**
- * Neo4j-backed implementation of [CaseResourceBindingRepository].
+ * Neo4j-backed implementation of [WorkEnvironmentRepository].
  *
- * Writes are `@Transactional` so a node and its `ActiveCaseResourceBinding` label land together:
- * a second active binding for a root case must roll back rather than stay unlabelled.
+ * Writes are `@Transactional` so a node and its `ActiveWorkEnvironment` label land together.
  */
-open class Neo4jCaseResourceBindingRepository(
-    private val neo4jRepository: CaseResourceBindingNodeNeo4jRepository,
-) : CaseResourceBindingRepository {
+open class Neo4jWorkEnvironmentRepository(
+    private val neo4jRepository: WorkEnvironmentNodeNeo4jRepository,
+) : WorkEnvironmentRepository {
     @Transactional
-    open override fun save(entity: CaseResourceBinding): CaseResourceBinding =
+    open override fun save(entity: WorkEnvironment): WorkEnvironment =
         neo4jRepository
-            .save(CaseResourceBindingNode.fromDomain(entity))
+            .save(WorkEnvironmentNode.fromDomain(entity))
             .also { saved ->
                 if (entity.metadata.removed) neo4jRepository.setInactive(saved.id) else neo4jRepository.setActive(saved.id)
             }.toDomain()
@@ -26,30 +25,30 @@ open class Neo4jCaseResourceBindingRepository(
     open override fun findByIds(
         ids: Collection<UUID>,
         withRemoved: Boolean,
-    ): List<CaseResourceBinding> =
+    ): List<WorkEnvironment> =
         neo4jRepository
             .findAllById(ids.map { it.toString() })
             .filter { withRemoved || it.removed != true }
             .map { it.toDomain() }
 
     @Transactional(readOnly = true)
-    open override fun findByParent(parentId: UUID): List<CaseResourceBinding> =
+    open override fun findByParent(parentId: UUID): List<WorkEnvironment> =
         neo4jRepository
             .findActiveByNamespaceId(parentId.toString())
             .map { it.toDomain() }
 
     @Transactional(readOnly = true)
-    open override fun findByRootCaseId(rootCaseId: UUID): CaseResourceBinding? =
+    open override fun findActiveById(id: UUID): WorkEnvironment? =
         neo4jRepository
-            .findActiveByRootCaseId(rootCaseId.toString())
+            .findActiveById(id.toString())
             ?.toDomain()
 
     @Transactional(readOnly = true)
     open override fun findByStatusIn(
         statuses: Collection<CaseResourceStatus>,
         limit: Int,
-        after: CaseResourceBindingCursor?,
-    ): List<CaseResourceBinding> {
+        after: WorkEnvironmentCursor?,
+    ): List<WorkEnvironment> {
         val names = statuses.map { it.name }
         return when (after) {
             null -> neo4jRepository.findActiveByStatusIn(names, limit)
@@ -65,7 +64,7 @@ open class Neo4jCaseResourceBindingRepository(
             ?.let { node ->
                 neo4jRepository.save(node.copy(removed = true))
                 neo4jRepository.setInactive(node.id)
-                logger.debug { "[Neo4jCaseResourceBindingRepository] Soft-deleted binding $id" }
+                logger.debug { "[Neo4jWorkEnvironmentRepository] Soft-deleted work environment $id" }
                 true
             } ?: false
 

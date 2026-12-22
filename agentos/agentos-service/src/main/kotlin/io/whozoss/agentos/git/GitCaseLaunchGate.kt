@@ -11,15 +11,14 @@ import org.springframework.stereotype.Component
 import java.util.UUID
 
 /**
- * Holds a run back while its family's workspace is still being prepared.
+ * Holds a run back while its work environment is still being prepared.
  *
  * Cloning a repository and installing its dependencies takes minutes. Starting a run before the
  * worktree exists would have the agent's tools resolve to a directory that is not there yet, so
  * the case waits instead. Its message is already persisted, and whatever prepares the workspace must
- * call [io.whozoss.agentos.caseFlow.CaseService.resumeIfPending] once it is ready. Nothing creates a
- * binding yet: worktree allocation, and the sweep that resumes held turns, come with the next change.
+ * call [io.whozoss.agentos.caseFlow.CaseService.resumeIfPending] once it is ready ([CaseWorkspaceSweep]).
  *
- * Failed and removed resources also refuse execution.
+ * Failed and removed environments also refuse execution.
  *
  * Installed only with `agentos.git.workspaces.enabled`: without it, runs start immediately.
  */
@@ -34,7 +33,7 @@ class GitCaseLaunchGate(
         // equipped or not, with nothing left to resume it; the case service reports it instead.
         val workspace = workspaces.resolve(caseId)
 
-        // A terminal case with a binding must not run: the workspace may still exist but the
+        // A terminal case with an environment must not run: the workspace may still exist but the
         // case itself is closed. Refuse rather than Wait so the caller cleans up immediately.
         if (workspace != null && caseRepository.findById(caseId)?.status?.isTerminal() != false) {
             return LaunchDecision.Refuse("Case $caseId is in a terminal status and cannot run")
@@ -43,25 +42,25 @@ class GitCaseLaunchGate(
         return when {
             workspace == null -> LaunchDecision.Admit
             workspace.isPending -> {
-                val status = workspace.binding.status
-                logger.info { "Case $caseId is waiting for workspace ${workspace.binding.id} ($status)" }
-                LaunchDecision.Wait("Workspace ${workspace.binding.id} is $status")
+                val status = workspace.environment.status
+                logger.info { "Case $caseId is waiting for workspace ${workspace.environment.id} ($status)" }
+                LaunchDecision.Wait("Workspace ${workspace.environment.id} is $status")
             }
             workspace.isUsable -> LaunchDecision.Admit
             else -> {
                 // FAILED, DELETING, REMOVED, or any other non-usable, non-pending state.
                 // These will never become usable on their own: refuse immediately.
-                LaunchDecision.Refuse("Workspace ${workspace.binding.id} is ${workspace.binding.status} and cannot be used")
+                LaunchDecision.Refuse("Workspace ${workspace.environment.id} is ${workspace.environment.status} and cannot be used")
             }
         }
     }
 
     override fun withAdmission(caseId: UUID, onAvailable: () -> Unit, action: () -> Unit) {
-        val rootId = workspaces.resolve(caseId)?.ownerCaseId
-        if (rootId == null) action()
-        else WorkspaceLifecycleLocks.tryWithRoot(
-            rootId,
-            onBusy = { WorkspaceLifecycleLocks.whenAvailable(rootId, caseId, onAvailable) },
+        val environmentId = workspaces.resolve(caseId)?.environment?.id
+        if (environmentId == null) action()
+        else WorkspaceLifecycleLocks.tryWithEnvironment(
+            environmentId,
+            onBusy = { WorkspaceLifecycleLocks.whenAvailable(environmentId, caseId, onAvailable) },
             action = action,
         )
     }
@@ -79,8 +78,8 @@ class GitCaseLaunchGate(
         }
 
     override fun requireAccepting(caseId: UUID) {
-        workspaces.resolve(caseId)?.binding?.let { binding ->
-            if (binding.status.isRemovalStarted) {
+        workspaces.resolve(caseId)?.environment?.let { environment ->
+            if (environment.status.isRemovalStarted) {
                 throw ConflictException("The workspace is being removed or has been removed")
             }
             if (caseRepository.findById(caseId)?.status?.isTerminal() != false) {
@@ -90,15 +89,15 @@ class GitCaseLaunchGate(
     }
 
     /**
-     * Rejects reopening only when the workspace binding exists AND its removal has started.
+     * Rejects reopening only when the work environment exists AND its removal has started.
      *
      * Deliberately omits the terminal-status check: that is exactly the condition we are
      * undoing when reopening a killed case. A case whose worktree is gone cannot meaningfully
      * run again, so we block only on the resource lifecycle — not on the case status.
      */
     override fun requireReopenable(caseId: UUID) {
-        workspaces.resolve(caseId)?.binding?.let { binding ->
-            if (binding.status.isRemovalStarted) {
+        workspaces.resolve(caseId)?.environment?.let { environment ->
+            if (environment.status.isRemovalStarted) {
                 throw ConflictException("The workspace is being removed or has been removed")
             }
         }

@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class GitCaseLaunchGateSpec : StringSpec({
     val root = UUID.randomUUID()
     val child = UUID.randomUUID()
-    val binding = CaseResourceBinding(rootCaseId = root, namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID())
+    val binding = WorkEnvironment(metadata = EntityMetadata(id = root), createdForCaseId = root, namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID())
     val roots = mockk<CaseWorkspaceResolver>()
     val cases = InMemoryCaseRepository()
     val gate = GitCaseLaunchGate(roots, cases)
@@ -107,7 +107,7 @@ class GitCaseLaunchGateSpec : StringSpec({
         val admitted = AtomicInteger()
         every { roots.resolve(child) } returns workspace(CaseResourceStatus.READY)
         val holder = Thread {
-            WorkspaceLifecycleLocks.withRoot(root) {
+            WorkspaceLifecycleLocks.withEnvironment(root) {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 every { roots.resolve(child) } returns workspace(CaseResourceStatus.REMOVED)

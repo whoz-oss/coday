@@ -41,6 +41,19 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findActiveByProjectId(projectId: String): List<CaseNode>
 
     /**
+     * Every case, removed ones included, whose `environmentId` is [environmentId], with its namespace edge. Served by
+     * the `case_environment_id` index; the caller filters on `removed`, which is rarely worth an index of its own.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace)
+            WHERE c.environmentId = $environmentId
+            RETURN c, r, ns ORDER BY c.created ASC
+            """,
+    )
+    fun findByEnvironmentId(environmentId: String): List<CaseNode>
+
+    /**
      * The most recent `modified` of the non-removed cases of each of [projectIds], one row per project that has at least
      * one case. Single-column `collect` of maps, like
      * [io.whozoss.agentos.caseEvent.CaseEventNodeNeo4jRepository.findLastMessageTimestamps]; the driver returns the

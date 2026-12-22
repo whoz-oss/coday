@@ -41,7 +41,7 @@ class CaseWorkspaceConfigPathResolverSpec :
         class Fixture(
             val resolver: CaseWorkspaceConfigPathResolver,
             val storage: ExchangeStorageService,
-            val bindings: InMemoryCaseResourceBindingService,
+            val bindings: InMemoryWorkEnvironmentService,
             val permissions: PermissionService,
             val root: Case,
             val child: Case,
@@ -53,14 +53,17 @@ class CaseWorkspaceConfigPathResolverSpec :
                     ExchangeStorageConfigProperties(mountRoot = Files.createTempDirectory("config-path-").toString()),
                     listOf(GitMetadataEntries()),
                 )
-            val root = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Root")
-            val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Child", parentCaseId = root.id)
+            // Both cases point at the environment [equip] creates, which takes the id of the root. Until it exists,
+            // the id names nothing and they resolve no workspace, which is what an ordinary case does.
+            val rootId = UUID.randomUUID()
+            val root = Case(metadata = EntityMetadata(id = rootId), namespaceId = namespaceId, title = "Root", environmentId = rootId)
+            val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Child", parentCaseId = root.id, environmentId = rootId)
             val cases =
                 mockk<CaseRepository> {
                     every { findByIds(any(), any()) } answers
                         { listOf(root, child).filter { it.id in firstArg<Collection<UUID>>() } }
                 }
-            val bindings = InMemoryCaseResourceBindingService()
+            val bindings = InMemoryWorkEnvironmentService()
             val permissions = mockk<PermissionService>()
             val namespaces =
                 mockk<NamespaceService> {
@@ -90,8 +93,9 @@ class CaseWorkspaceConfigPathResolverSpec :
             worktree: Path? = null,
             configPathInRepository: String? = null,
         ) = bindings.create(
-            CaseResourceBinding(
-                rootCaseId = root.id,
+            WorkEnvironment(
+                metadata = EntityMetadata(id = root.id),
+                createdForCaseId = root.id,
                 namespaceId = namespaceId,
                 integrationConfigId = UUID.randomUUID(),
                 status = status,
@@ -111,7 +115,7 @@ class CaseWorkspaceConfigPathResolverSpec :
             f.resolver.resolve(f.context(of = null)) shouldBe NamespaceConfigPathResolution.Resolved(namespaceConfigPath)
         }
 
-        "a case of a family with no workspace gets the namespace config path" {
+        "a case of an environment that does not exist gets the namespace config path" {
             val f = fixture()
 
             f.resolver.resolve(f.context()) shouldBe NamespaceConfigPathResolution.Resolved(namespaceConfigPath)
@@ -246,7 +250,7 @@ class CaseWorkspaceConfigPathResolverSpec :
 
         "nothing is read until a resolution is asked for" {
             val cases = mockk<CaseRepository>()
-            val bindings = mockk<CaseResourceBindingService>()
+            val bindings = mockk<WorkEnvironmentService>()
             val namespaces = mockk<NamespaceService>()
             val storage = mockk<ExchangeStorageService>()
 

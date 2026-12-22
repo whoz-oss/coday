@@ -129,4 +129,13 @@ data class Case(
      * of a case with a project is documented on [io.whozoss.agentos.permissions.Neo4jPermissionRepository].
      */
     val projectId: UUID? = null,
+    /**
+     * The work environment the case works in ([io.whozoss.agentos.git.WorkEnvironment]); null = the namespace root.
+     * Set at creation, `PUT /api/cases/{id}` ignores it.
+     *
+     * A top-level case takes the environment allocated for it, if any ([CaseWorkspaceProvisioning.allocateEnvironment]);
+     * a sub-case copies its parent's. Like [projectId] a property only, no edge, and the environment is looked up by
+     * id: nothing walks the case hierarchy to find it.
+     */
+    val environmentId: UUID? = null,
 ) : Entity

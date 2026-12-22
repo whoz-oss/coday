@@ -28,8 +28,8 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         branchName: String? = "feature/work",
         baseSha: String? = "abc123",
         settings: GitRepositorySettings? = null,
-    ) = CaseResourceBinding(
-        rootCaseId = UUID.randomUUID(),
+    ) = WorkEnvironment(
+        createdForCaseId = UUID.randomUUID(),
         namespaceId = UUID.randomUUID(),
         integrationConfigId = UUID.randomUUID(),
         status = status,
@@ -41,7 +41,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
 
     fun makeRoot(
         path: Path = Path.of("/tmp/exchange/case-1"),
-        binding: CaseResourceBinding? = null,
+        binding: WorkEnvironment? = null,
     ): CaseWorkspace? = binding?.let { CaseWorkspace(it, Path.of(it.worktreePath ?: "$path/repo")) }
 
     fun makeSettings(mainBranch: String = "main") = GitRepositorySettings(
@@ -115,7 +115,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val binding = makeBinding(CaseResourceStatus.READY).copy(worktreePath = frozen.toString())
         val root = makeRoot(binding = binding)
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns makeSettings()
         }
@@ -137,7 +137,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val root = makeRoot(binding = binding)
         val changes = ExchangeGitChanges(base = "abc", files = emptyList())
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -168,7 +168,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val root = makeRoot(binding = binding)
         val changes = ExchangeGitChanges(base = "abc", files = emptyList())
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -198,7 +198,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val root = makeRoot(binding = binding)
         val changes = ExchangeGitChanges(base = "deadbeef", files = emptyList())
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -224,7 +224,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val settings = makeSettings()
         val root = makeRoot(binding = binding)
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -249,7 +249,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val settings = makeSettings()
         val root = makeRoot(binding = binding)
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -301,7 +301,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val settings = makeSettings(mainBranch = "main")
         val root = makeRoot(binding = binding)
         val expectedPath = root!!.worktreePath
-        val worktreeGitDir = Path.of("/tmp/worktrees/${binding.rootCaseId}")
+        val worktreeGitDir = Path.of("/tmp/worktrees/${binding.id}")
         val commonGitDir = Path.of("/tmp/common.git")
         val expectedDiff = ExchangeFileDiff(patch = "@@ -1 +1 @@\n-old\n+new")
 
@@ -331,7 +331,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val settings = makeSettings()
         val root = makeRoot(binding = binding)
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } returns settings
         }
@@ -351,7 +351,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val binding = makeBinding(CaseResourceStatus.READY)
         val root = makeRoot(binding = binding)
         val status = mockk<GitWorkspaceStatusService> {
-            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.id}")
             every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
             every { settings(binding) } throws ConflictException("The namespace no longer has a Git repository association")
         }

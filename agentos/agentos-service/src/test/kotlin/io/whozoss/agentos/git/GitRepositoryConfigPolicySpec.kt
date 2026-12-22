@@ -287,7 +287,7 @@ class GitRepositoryConfigPolicySpec :
         }
         "an unused first failed checkout can be corrected through the ordinary config API" {
             val checkoutStore = InMemoryRepositoryCheckoutService()
-            val bindingStore = InMemoryCaseResourceBindingService()
+            val bindingStore = InMemoryWorkEnvironmentService()
             val root = java.nio.file.Files.createTempDirectory("unused-checkout-policy-")
             val storage = mockk<io.whozoss.agentos.exchange.ExchangeStorageService> {
                 every { namespaceGitDirectory(namespaceId) } returns root.resolve("repository.git")

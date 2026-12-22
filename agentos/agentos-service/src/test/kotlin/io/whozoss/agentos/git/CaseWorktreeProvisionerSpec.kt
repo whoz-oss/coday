@@ -54,7 +54,7 @@ class CaseWorktreeProvisionerSpec :
             val created = binding(f, root, configured)
 
             val first = f.provisioner.ensureReady(created, configured, root)
-            val second = f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root)
+            val second = f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root)
 
             second.baseSha shouldBe first.baseSha
         }
@@ -74,9 +74,9 @@ class CaseWorktreeProvisionerSpec :
             val worktree = f.provisioner.worktreePath(root)
             rawGit(f.storage.namespaceGitDirectory(f.namespaceId), "worktree", "remove", worktree.toString())
             worktree.exists() shouldBe false
-            f.bindings.markStatus(first.id, CaseResourceStatus.FAILED)
+            f.environments.markStatus(first.id, CaseResourceStatus.FAILED)
 
-            val retried = f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root)
+            val retried = f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root)
 
             retried.baseSha shouldBe frozen
         }
@@ -95,13 +95,13 @@ class CaseWorktreeProvisionerSpec :
             val offline = path.resolveSibling("offline")
             Files.move(path, offline)
             try {
-                val requested = f.bindings.update(ready.copy(status = CaseResourceStatus.REQUESTED))
+                val requested = f.environments.update(ready.copy(status = CaseResourceStatus.REQUESTED))
                 shouldThrow<GitCommandException> { f.provisioner.ensureReady(requested, configured, root) }
                 Files.readAllBytes(admin.resolve("index")).toList() shouldBe index
             } finally {
                 Files.move(offline, path)
             }
-            f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root).status shouldBe CaseResourceStatus.READY
+            f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root).status shouldBe CaseResourceStatus.READY
             rawGit(path, "show", ":README.md").trim() shouldBe "Unique staged work"
             path.resolve("README.md").readText() shouldBe "Different working copy\n"
         }
@@ -119,7 +119,7 @@ class CaseWorktreeProvisionerSpec :
             // with Git versions that predate the worktree.useRelativePaths configuration switch.
             path.resolve(".git").writeText("gitdir: ${path.relativize(allocated)}\n")
             allocated.resolve("gitdir").writeText("${allocated.relativize(path.resolve(".git"))}\n")
-            val requested = f.bindings.update(ready.copy(status = CaseResourceStatus.REQUESTED))
+            val requested = f.environments.update(ready.copy(status = CaseResourceStatus.REQUESTED))
             f.provisioner.ensureReady(requested, configured, root).status shouldBe CaseResourceStatus.READY
             rawGit(path, "rev-parse", "HEAD").trim() shouldBe ready.baseSha
             pinned.resolve("index").exists() shouldBe true
@@ -192,7 +192,7 @@ class CaseWorktreeProvisionerSpec :
                 if (crashPoint == "before metadata rename") Files.move(pinned, allocated)
                 path.resolve(".git").writeText("gitdir: $allocated\n")
                 path.resolve("local.txt").writeText("Keep the interrupted workspace")
-                val interrupted = f.bindings.update(ready.copy(status = CaseResourceStatus.REQUESTED))
+                val interrupted = f.environments.update(ready.copy(status = CaseResourceStatus.REQUESTED))
 
                 f.provisioner.ensureReady(interrupted, configured, root).status shouldBe CaseResourceStatus.READY
 
@@ -212,7 +212,7 @@ class CaseWorktreeProvisionerSpec :
             val path = f.provisioner.worktreePath(root)
             path.resolve(".git").writeText(f.provisioner.worktreePath(other).resolve(".git").readText())
             shouldThrow<IllegalStateException> { f.provisioner.ensureReady(ready, configured, root) }
-            f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.FAILED
+            f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.FAILED
             path.resolve("README.md").readText() shouldBe "v1\n"
         }
 
@@ -228,7 +228,7 @@ class CaseWorktreeProvisionerSpec :
 
             error.message!! shouldContain "already holds"
             worktree.resolve("stray-upload.txt").exists() shouldBe true
-            f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.FAILED
+            f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.FAILED
         }
 
         "an empty target directory is fine, since a tool grant routinely creates one" {
@@ -246,7 +246,7 @@ class CaseWorktreeProvisionerSpec :
             val first = rootCase(f.namespaceId, "Prepare namespace repository")
             val ready = f.provisioner.ensureReady(binding(f, first, configured), configured, first)
             val root = rootCase(f.namespaceId, "Interrupted checkout")
-            val pending = f.bindings.update(binding(f, root, configured).copy(baseSha = ready.baseSha))
+            val pending = f.environments.update(binding(f, root, configured).copy(baseSha = ready.baseSha))
             val common = f.storage.namespaceGitDirectory(f.namespaceId)
             val path = f.provisioner.worktreePath(root)
             Files.createDirectories(path.parent)
@@ -281,21 +281,21 @@ class CaseWorktreeProvisionerSpec :
                 path.resolve("local.txt").writeText("Keep my work")
                 if (incompleteState == "initializing") admin.resolve("locked").writeText("initializing\n")
                 else Files.delete(admin.resolve("index"))
-                val requested = f.bindings.update(ready.copy(status = CaseResourceStatus.REQUESTED))
+                val requested = f.environments.update(ready.copy(status = CaseResourceStatus.REQUESTED))
 
                 shouldThrow<IllegalStateException> { f.provisioner.ensureReady(requested, configured, root) }
-                f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.FAILED
+                f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.FAILED
                 path.resolve("local.txt").readText() shouldBe "Keep my work"
                 // An ordinary retry cannot overwrite the incomplete checkout or run setup over it.
                 shouldThrow<IllegalStateException> {
-                    f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root)
+                    f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root)
                 }
                 path.resolve("local.txt").readText() shouldBe "Keep my work"
 
                 // Explicit inspection/recovery restores the valid checkout; retry then converges.
                 Files.deleteIfExists(admin.resolve("locked"))
                 Files.write(admin.resolve("index"), index)
-                f.provisioner.ensureReady(f.bindings.findByRootCaseId(root.id)!!, configured, root).status shouldBe CaseResourceStatus.READY
+                f.provisioner.ensureReady(f.environments.findActiveById(root.id)!!, configured, root).status shouldBe CaseResourceStatus.READY
                 path.resolve("local.txt").readText() shouldBe "Keep my work"
             }
         }
@@ -338,7 +338,7 @@ class CaseWorktreeProvisionerSpec :
             logger.addAppender(logs)
             try {
                 shouldThrow<IllegalStateException> { f.provisioner.ensureReady(binding(f, root, configured), configured, root) }
-                val failed = f.bindings.findByRootCaseId(root.id)!!
+                val failed = f.environments.findActiveById(root.id)!!
                 failed.status shouldBe CaseResourceStatus.FAILED
                 failed.failureReason!!.contains("synthetic-secret") shouldBe false
                 failed.failureReason shouldContain "Setup failed"

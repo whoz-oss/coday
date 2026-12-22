@@ -65,7 +65,7 @@ class WorkspaceControllersMvcSpec : StringSpec() {
     @MockkBean(relaxed = true) lateinit var permissions: PermissionService
     @MockkBean(relaxed = true) lateinit var cases: CaseRepository
     @MockkBean(relaxed = true) lateinit var caseService: CaseService
-    @MockkBean(relaxed = true) lateinit var bindings: CaseResourceBindingService
+    @MockkBean(relaxed = true) lateinit var environments: WorkEnvironmentService
     @MockkBean(relaxed = true) lateinit var storage: ExchangeStorageService
     @MockkBean(relaxed = true) lateinit var lifecycle: GitWorkspaceLifecycleService
     @MockkBean(relaxed = true) lateinit var diffs: ExchangeGitDiff
@@ -86,12 +86,30 @@ class WorkspaceControllersMvcSpec : StringSpec() {
         every { permissions.hasPermission(user.id.toString(), type, id.toString(), action) } returns true
     }
 
-    private fun stubCase(case: Case, binding: CaseResourceBinding? = null) {
-        every { cases.findByIds(listOf(case.id), any()) } returns listOf(case)
-        every { caseService.findById(case.id) } returns case
+    /**
+     * Stubs [case] and the environment it points at. The environment takes the id of the case it was created for, as
+     * allocation does, and the case carries it as `environmentId`.
+     */
+    private fun stubCase(case: Case, binding: WorkEnvironment? = null) {
+        val carrying = if (binding != null) case.copy(environmentId = binding.id) else case
+        every { cases.findByIds(listOf(case.id), any()) } returns listOf(carrying)
+        every { caseService.findById(case.id) } returns carrying
         every { storage.caseRoot(case.namespaceId, case.id, case.metadata.created) } returns Path.of("/fixture/exchange/${case.id}")
-        every { bindings.findByRootCaseId(case.id) } returns binding
+        binding?.let { every { environments.findActiveById(it.id) } returns it }
     }
+
+    /** An environment created for [owner]: it takes the id of the case. */
+    private fun environmentOf(
+        owner: UUID,
+        namespaceId: UUID,
+        status: CaseResourceStatus = CaseResourceStatus.REQUESTED,
+    ) = WorkEnvironment(
+        metadata = EntityMetadata(id = owner),
+        createdForCaseId = owner,
+        namespaceId = namespaceId,
+        integrationConfigId = UUID.randomUUID(),
+        status = status,
+    )
 
     init {
         beforeTest {
@@ -156,7 +174,7 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                     .andExpect(status().isForbidden)
             }
             verify(exactly = 0) { associations.findSettings(namespaceId) }
-            verify(exactly = 0) { bindings.findByParent(namespaceId) }
+            verify(exactly = 0) { environments.findByParent(namespaceId) }
         }
 
         "case READ alone cannot refresh or retry a workspace" {
@@ -181,15 +199,15 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             verify(exactly = 0) { integrationConfigs.findActiveNamespaceSingleton(namespaceId, GitRepositoryIntegration.TYPE) }
         }
 
-        "namespace inventory excludes private cases even when their bindings exist" {
+        "namespace inventory excludes private cases even when their environments exist" {
             val namespaceId = UUID.randomUUID()
             val visible = Case(namespaceId = namespaceId)
             val hidden = Case(namespaceId = namespaceId)
-            val visibleBinding = CaseResourceBinding(rootCaseId = visible.id, namespaceId = namespaceId, integrationConfigId = UUID.randomUUID())
-            val hiddenBinding = CaseResourceBinding(rootCaseId = hidden.id, namespaceId = namespaceId, integrationConfigId = UUID.randomUUID())
+            val visibleBinding = environmentOf(visible.id, namespaceId)
+            val hiddenBinding = environmentOf(hidden.id, namespaceId)
             stubCase(visible, visibleBinding)
             stubCase(hidden, hiddenBinding)
-            every { bindings.findByParent(namespaceId) } returns listOf(visibleBinding, hiddenBinding)
+            every { environments.findByParent(namespaceId) } returns listOf(visibleBinding, hiddenBinding)
             allow(EntityType.NAMESPACE, namespaceId, Action.READ)
             allow(EntityType.CASE, visible.id, Action.READ)
 
@@ -224,11 +242,11 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             val namespaceId = UUID.randomUUID()
             val listed = Case(namespaceId = namespaceId)
             val vanishedId = UUID.randomUUID()
-            val listedBinding = CaseResourceBinding(rootCaseId = listed.id, namespaceId = namespaceId, integrationConfigId = UUID.randomUUID())
-            val vanishedBinding = CaseResourceBinding(rootCaseId = vanishedId, namespaceId = namespaceId, integrationConfigId = UUID.randomUUID())
+            val listedBinding = environmentOf(listed.id, namespaceId)
+            val vanishedBinding = environmentOf(vanishedId, namespaceId)
             stubCase(listed, listedBinding)
             every { cases.findByIds(listOf(vanishedId), any()) } returns emptyList()
-            every { bindings.findByParent(namespaceId) } returns listOf(vanishedBinding, listedBinding)
+            every { environments.findByParent(namespaceId) } returns listOf(vanishedBinding, listedBinding)
             allow(EntityType.NAMESPACE, namespaceId, Action.READ)
             allow(EntityType.CASE, listed.id, Action.READ)
             allow(EntityType.CASE, vanishedId, Action.READ)
@@ -239,13 +257,12 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                 .andExpect(jsonPath("$[0].rootCaseId").value(listed.id.toString()))
         }
 
-        "a sub-case permission never grants access to its root's worktree, and its files are its own" {
+        "a sub-case permission never grants access to its environment's worktree, and its files are its own" {
             val root = Case(namespaceId = UUID.randomUUID())
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
-            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            val binding = environmentOf(root.id, root.namespaceId, CaseResourceStatus.READY)
             stubCase(root, binding)
-            stubCase(child)
+            stubCase(child, binding)
             every { storage.listManifest(any(), any()) } returns emptyList()
             allow(EntityType.CASE, child.id, Action.READ)
             allow(EntityType.CASE, child.id, Action.WRITE)
@@ -266,13 +283,12 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             verify(exactly = 0) { storage.delete(Path.of("/fixture/exchange/${root.id}"), any()) }
         }
 
-        "holding the root gives the worktree of the family from a sub-case, for reading and for writing" {
+        "holding the case an environment was created for gives its worktree from a sub-case, for reading and for writing" {
             val root = Case(namespaceId = UUID.randomUUID())
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
-            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.PREPARING)
+            val binding = environmentOf(root.id, root.namespaceId, CaseResourceStatus.PREPARING)
             stubCase(root, binding)
-            stubCase(child)
+            stubCase(child, binding)
             allow(EntityType.CASE, child.id, Action.READ)
             allow(EntityType.CASE, root.id, Action.READ)
 
@@ -291,10 +307,9 @@ class WorkspaceControllersMvcSpec : StringSpec() {
         "a sub-case's exchange capability follows its own permission, not its root's" {
             val root = Case(namespaceId = UUID.randomUUID())
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
-            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            val binding = environmentOf(root.id, root.namespaceId, CaseResourceStatus.READY)
             stubCase(root, binding)
-            stubCase(child)
+            stubCase(child, binding)
             every { storage.listManifest(any(), any()) } returns emptyList()
             allow(EntityType.CASE, child.id, Action.READ)
             mockMvc.perform(get("/api/cases/${child.id}/files/manifest"))
@@ -306,13 +321,12 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                 .andExpect(status().isOk).andExpect(jsonPath("$.capability").value("READ_WRITE"))
         }
 
-        "surviving children keep their own files and their family's workspace when their root is soft-deleted" {
+        "surviving children keep their own files and their environment's workspace when the case it was created for is soft-deleted" {
             val root = Case(namespaceId = UUID.randomUUID(), metadata = EntityMetadata(removed = true))
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
-            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            val binding = environmentOf(root.id, root.namespaceId, CaseResourceStatus.READY)
             stubCase(root, binding)
-            stubCase(child)
+            stubCase(child, binding)
             every { cases.findByIds(listOf(root.id), false) } returns emptyList()
             every { storage.listManifest(any(), any()) } returns emptyList()
             allow(EntityType.CASE, root.id, Action.READ)
@@ -344,17 +358,16 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             verify(exactly = 0) { lifecycle.retry(case.id) }
         }
 
-        "a writer refreshes the family's repository and receives what was observed" {
+        "a writer refreshes the environment's repository and receives what was observed" {
             val case = Case(namespaceId = UUID.randomUUID())
-            val ready = CaseResourceBinding(rootCaseId = case.id, namespaceId = case.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            val ready = environmentOf(case.id, case.namespaceId, CaseResourceStatus.READY)
             val observed = ready.copy(
                 branchName = "agent-branch",
                 summary = GitWorkspaceSummary(branchState = BranchState.PUSHED, prState = PrState.OPEN, prNumber = 42),
             )
             var refreshed = false
-            stubCase(case)
-            every { bindings.findByRootCaseId(case.id) } answers { if (refreshed) observed else ready }
+            stubCase(case, ready)
+            every { environments.findActiveById(case.id) } answers { if (refreshed) observed else ready }
             every { statuses.refresh(any(), any()) } answers { observed.also { refreshed = true } }
             allow(EntityType.CASE, case.id, Action.WRITE)
             allow(EntityType.CASE, case.id, Action.READ)
@@ -452,12 +465,7 @@ class WorkspaceControllersMvcSpec : StringSpec() {
 
         "a PREPARING worktree returns 409 on workspace/diff" {
             val case = Case(namespaceId = UUID.randomUUID())
-            val binding = CaseResourceBinding(
-                rootCaseId = case.id,
-                namespaceId = case.namespaceId,
-                integrationConfigId = UUID.randomUUID(),
-                status = CaseResourceStatus.PREPARING,
-            )
+            val binding = environmentOf(case.id, case.namespaceId, CaseResourceStatus.PREPARING)
             stubCase(case, binding)
             allow(EntityType.CASE, case.id, Action.READ)
 
@@ -467,12 +475,7 @@ class WorkspaceControllersMvcSpec : StringSpec() {
 
         "a PREPARING worktree returns 200 on workspace/changes with equipped=true and status" {
             val case = Case(namespaceId = UUID.randomUUID())
-            val binding = CaseResourceBinding(
-                rootCaseId = case.id,
-                namespaceId = case.namespaceId,
-                integrationConfigId = UUID.randomUUID(),
-                status = CaseResourceStatus.PREPARING,
-            )
+            val binding = environmentOf(case.id, case.namespaceId, CaseResourceStatus.PREPARING)
             stubCase(case, binding)
             allow(EntityType.CASE, case.id, Action.READ)
 

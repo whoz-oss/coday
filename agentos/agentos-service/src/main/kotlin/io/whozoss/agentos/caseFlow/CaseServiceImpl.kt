@@ -264,18 +264,51 @@ class CaseServiceImpl(
                     null
                 }
         val caseToSave =
-            entity.copy(runCostThreshold = resolvedThreshold, projectId = inheritedProjectId(entity, parent))
+            entity.copy(
+                runCostThreshold = resolvedThreshold,
+                projectId = inheritedProjectId(entity, parent),
+                environmentId = environmentOf(entity, parent, worktree),
+            )
 
         val saved = saveNewCase(caseToSave)
         // The [:PARENT_OF] edge lets countAncestorDepth walk the chain. It is written in this
         // transaction, so a failed link rolls the case back instead of leaving an orphan.
         saved.parentCaseId?.let { caseRepository.linkParentToChild(it, saved.id) }
-        caseWorkspaceProvisioning?.onCaseCreated(saved, worktree)
         activeRuntimes[saved.id] = buildRuntime(saved)
         logger.info { "Case created: ${saved.id} for namespace ${entity.namespaceId}" }
         // Watcher is started inside buildRuntime via .also { startEvictionWatcher(...) }
         return saved
     }
+
+    /**
+     * The work environment a new case works in, never the one the caller put in [entity]: a client cannot choose it
+     * yet. A sub-case starts in its parent's, whatever the parent's is at that moment; a top-level case gets the one
+     * the workspace provisioning allocates for it, null (the namespace root) when it allocates none.
+     *
+     * The environment takes the id of the case, so a taken id is refused here, before anything is allocated, with the
+     * same conflict [saveNewCase] answers: it would otherwise reach the unique id of the environments first.
+     */
+    private fun environmentOf(
+        entity: Case,
+        parent: Case?,
+        worktree: Boolean?,
+    ): UUID? =
+        when {
+            parent != null -> {
+                parent.environmentId
+            }
+
+            caseWorkspaceProvisioning == null -> {
+                null
+            }
+
+            else -> {
+                if (caseRepository.findByIds(listOf(entity.id), withRemoved = true).isNotEmpty()) {
+                    throw ConflictException("Duplicate entity id: ${entity.id}")
+                }
+                caseWorkspaceProvisioning.allocateEnvironment(entity, worktree)
+            }
+        }
 
     /**
      * Inserts a new case. A versioned node is only created when its id is free, soft-deleted

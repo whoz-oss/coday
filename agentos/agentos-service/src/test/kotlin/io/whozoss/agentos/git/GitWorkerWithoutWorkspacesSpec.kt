@@ -57,8 +57,8 @@ class GitWorkerWithoutWorkspacesSpec : StringSpec() {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
 
         "the worker starts without any workspace bean" {
-            context.getBeanNamesForType(CaseResourceBindingService::class.java).toList().shouldBeEmpty()
-            context.getBeanNamesForType(CaseResourceBindingRepository::class.java).toList().shouldBeEmpty()
+            context.getBeanNamesForType(WorkEnvironmentService::class.java).toList().shouldBeEmpty()
+            context.getBeanNamesForType(WorkEnvironmentRepository::class.java).toList().shouldBeEmpty()
             context.getBeanNamesForType(CaseWorktreeProvisioner::class.java).toList().shouldBeEmpty()
             context.getBeanNamesForType(CaseWorkspaceSweep::class.java).toList().shouldBeEmpty()
         }

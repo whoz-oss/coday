@@ -20,7 +20,7 @@ import java.util.UUID
  * `.git` check the filesystem alone can answer) and the worktree provisioning, with one set of
  * rules. A violation is a [BadRequestException] with a message the admin can act on.
  *
- * Worktrees are placed at `<worktreesRoot>/<rootCaseId>` ([worktreeOf]). The default worktrees root
+ * Worktrees are placed at `<worktreesRoot>/<environmentId>` ([worktreeOf]). The default worktrees root
  * is `<parent of the Git root>/<Git root folder name>-worktrees`, which depends on the Git root
  * only: two namespaces sharing a clone share a worktrees root, and the case id keeps them apart.
  *
@@ -36,8 +36,8 @@ data class GitWorkspaceLocations(
     val worktreesRoot: Path,
     val configPathInRepository: String?,
 ) {
-    /** The directory of the worktree of the family rooted at [rootCaseId]. */
-    fun worktreeOf(rootCaseId: UUID): Path = worktreesRoot.resolve(rootCaseId.toString())
+    /** The directory of the worktree of the work environment [environmentId]. */
+    fun worktreeOf(environmentId: UUID): Path = worktreesRoot.resolve(environmentId.toString())
 
     companion object {
         /** Suffix of the default worktrees folder, appended to the name of the Git root folder. */

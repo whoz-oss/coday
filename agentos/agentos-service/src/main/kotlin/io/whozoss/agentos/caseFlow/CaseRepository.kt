@@ -56,6 +56,16 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     fun findByProject(projectId: UUID): List<Case>
 
     /**
+     * Find the cases that use the work environment [environmentId], sub-cases included, by their
+     * [Case.environmentId] only (no walk up the hierarchy). Removed cases are left out unless [withRemoved] is true,
+     * and then they come with the others.
+     */
+    fun findByEnvironmentId(
+        environmentId: UUID,
+        withRemoved: Boolean = false,
+    ): List<Case>
+
+    /**
      * The most recent modification of a non-removed case of each of [projectIds]. A project with no case is absent from
      * the result. One query for the whole set.
      */

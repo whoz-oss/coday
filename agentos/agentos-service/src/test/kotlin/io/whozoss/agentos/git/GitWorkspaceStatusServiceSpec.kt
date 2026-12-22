@@ -49,7 +49,7 @@ class GitWorkspaceStatusServiceSpec :
             clock: Clock = Clock.systemUTC(),
         ) =
             GitWorkspaceStatusService(
-                bindings = f.bindings,
+                environments = f.environments,
                 storage = f.storage,
                 runner = statusRunner,
                 accounts = mockk { every { resolve(settings, any()) } returns GitCredentials.UsernamePassword("test", "unused") },
@@ -215,7 +215,7 @@ class GitWorkspaceStatusServiceSpec :
 
             late.summary!!.observedAt shouldBe recent
             late.summary!!.branchState shouldBe BranchState.DETACHED
-            f.bindings.findByRootCaseId(root.id)!!.branchName shouldBe null
+            f.environments.findActiveById(root.id)!!.branchName shouldBe null
         }
 
         "a workspace without readable settings is reported unavailable, never observed with other settings" {
@@ -223,7 +223,7 @@ class GitWorkspaceStatusServiceSpec :
             val configured = settings(f.namespaceId, originRepository())
             val root = rootCase(f.namespaceId, "No settings")
             val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
-            val unreadable = f.bindings.update(ready.copy(settings = null))
+            val unreadable = f.environments.update(ready.copy(settings = null))
             val hosting = mockk<GitHostingProvider>()
 
             val status = statusService(f, configured, hosting)
@@ -298,7 +298,7 @@ class GitWorkspaceStatusServiceSpec :
             val observed = saved.summary!!
             observed.prState shouldBe PrState.UNKNOWN
             observed.error shouldBe "Git status unavailable. Check repository access and service account settings."
-            CaseResourceBindingNode.fromDomain(saved).summaryJson!! shouldNotContain secret
+            WorkEnvironmentNode.fromDomain(saved).summaryJson!! shouldNotContain secret
         }
 
         "slow forge observation does not hold admission lock or overwrite a concurrent lifecycle transition" {
@@ -320,15 +320,15 @@ class GitWorkspaceStatusServiceSpec :
             val status = statusService(f, configured, hosting)
             val executor = Executors.newSingleThreadExecutor()
             try {
-                val future = executor.submit<CaseResourceBinding> { status.refresh(ready, path) }
+                val future = executor.submit<WorkEnvironment> { status.refresh(ready, path) }
                 entered.await(10, TimeUnit.SECONDS) shouldBe true
-                WorkspaceLifecycleLocks.tryWithRoot(root.id, onBusy = { false }) { true } shouldBe true
-                WorkspaceLifecycleLocks.withRoot(root.id) {
-                    f.bindings.markStatus(ready.id, CaseResourceStatus.DELETING)
+                WorkspaceLifecycleLocks.tryWithEnvironment(root.id, onBusy = { false }) { true } shouldBe true
+                WorkspaceLifecycleLocks.withEnvironment(root.id) {
+                    f.environments.markStatus(ready.id, CaseResourceStatus.DELETING)
                 }
                 release.countDown()
                 future.get(10, TimeUnit.SECONDS).status shouldBe CaseResourceStatus.DELETING
-                f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.DELETING
+                f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.DELETING
             } finally {
                 release.countDown()
                 executor.shutdownNow()

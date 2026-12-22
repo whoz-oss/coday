@@ -20,11 +20,17 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.UUID
 
-/** Preparation recovery and local resource cleanup after AgentOS's ordinary soft deletion. */
+/**
+ * Preparation recovery and local resource cleanup after AgentOS's ordinary soft deletion.
+ *
+ * Everything here is keyed by the id of the [WorkEnvironment]: its lock, its Git registration, its refs, its
+ * support directory. Cleanup is unchanged by the introduction of environments: an environment is removed once the
+ * case it was created for is deleted and no live case uses it any more.
+ */
 @Service
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class GitWorkspaceLifecycleService(
-    private val bindings: CaseResourceBindingService,
+    private val environments: WorkEnvironmentService,
     private val cases: CaseRepository,
     private val caseService: ObjectProvider<CaseService>,
     private val workspaces: CaseWorkspaceResolver,
@@ -38,23 +44,23 @@ class GitWorkspaceLifecycleService(
      * so passes on different pool threads always see the last position.
      */
     @Volatile
-    private var cleanupCursor: CaseResourceBindingCursor? = null
+    private var cleanupCursor: WorkEnvironmentCursor? = null
 
-    fun retry(rootId: UUID): CaseResourceBinding = requested(rootId) {
-        val b = requireBinding(rootId)
-        if (b.status != CaseResourceStatus.FAILED) throw ConflictException("Only failed preparation can be retried")
-        if (b.setup == SetupState.STARTED) throw ConflictException("Setup was interrupted; inspect its effects and acknowledge setup recovery first")
-        bindings.markStatus(b.id, CaseResourceStatus.REQUESTED)
+    fun retry(environmentId: UUID): WorkEnvironment = requested(environmentId) {
+        val e = requireEnvironment(environmentId)
+        if (e.status != CaseResourceStatus.FAILED) throw ConflictException("Only failed preparation can be retried")
+        if (e.setup == SetupState.STARTED) throw ConflictException("Setup was interrupted; inspect its effects and acknowledge setup recovery first")
+        environments.markStatus(e.id, CaseResourceStatus.REQUESTED)
     }
 
-    fun acknowledgeSetup(rootId: UUID): CaseResourceBinding = requested(rootId) {
-        val b = requireBinding(rootId)
-        if (b.status != CaseResourceStatus.FAILED) throw ConflictException("Workspace is not failed")
+    fun acknowledgeSetup(environmentId: UUID): WorkEnvironment = requested(environmentId) {
+        val e = requireEnvironment(environmentId)
+        if (e.status != CaseResourceStatus.FAILED) throw ConflictException("Workspace is not failed")
         // Only an interrupted setup needs its replay acknowledged. A completed one is never run again.
-        if (b.setup != SetupState.STARTED) {
+        if (e.setup != SetupState.STARTED) {
             throw ConflictException("No interrupted setup to acknowledge: retry the preparation instead")
         }
-        bindings.update(b.copy(setup = SetupState.NOT_STARTED, status = CaseResourceStatus.REQUESTED, failureReason = null))
+        environments.update(e.copy(setup = SetupState.NOT_STARTED, status = CaseResourceStatus.REQUESTED, failureReason = null))
     }
 
     /**
@@ -64,48 +70,48 @@ class GitWorkspaceLifecycleService(
      */
     fun cleanupDeletedCases(stopRequested: () -> Boolean = { Thread.currentThread().isInterrupted }) {
         val statuses = CaseResourceStatus.entries.filter { it != CaseResourceStatus.REMOVED }
-        val page = bindings.findByStatusIn(statuses, CLEANUP_BATCH_SIZE, cleanupCursor)
-        val batch = if (page.isEmpty() && cleanupCursor != null) bindings.findByStatusIn(statuses, CLEANUP_BATCH_SIZE) else page
-        // Advance even when cleanup fails, so blocked workspaces cannot starve later families.
+        val page = environments.findByStatusIn(statuses, CLEANUP_BATCH_SIZE, cleanupCursor)
+        val batch = if (page.isEmpty() && cleanupCursor != null) environments.findByStatusIn(statuses, CLEANUP_BATCH_SIZE) else page
+        // Advance even when cleanup fails, so blocked workspaces cannot starve later environments.
         // At the end, start a new sweep to retry earlier rows and observe newly deleted cases.
-        cleanupCursor = batch.takeIf { it.size == CLEANUP_BATCH_SIZE }?.last()?.let(CaseResourceBindingCursor::after)
-        batch.forEach { binding ->
+        cleanupCursor = batch.takeIf { it.size == CLEANUP_BATCH_SIZE }?.last()?.let(WorkEnvironmentCursor::after)
+        batch.forEach { environment ->
             if (stopRequested()) return
             try {
-                cleanupDeleted(binding.rootCaseId)
+                cleanupDeleted(environment.id)
             } catch (e: Exception) {
-                logger.warn(e) { "Could not clean worktree of deleted case ${binding.rootCaseId}" }
+                logger.warn(e) { "Could not clean work environment ${environment.id} of deleted case ${environment.createdForCaseId}" }
             }
         }
     }
 
-    /** Removed members may still be stopping, and only a case with a runtime in this process can be. */
-    private fun stoppingMembers(
-        service: CaseService,
-        root: Case,
-    ): List<UUID> {
-        val withRuntime = service.getAllActiveCases().filter { it.namespaceId == root.namespaceId }.map { it.id }
-        if (withRuntime.isEmpty()) return listOf(root.id)
-        return listOf(root.id) + workspaces.familyAmong(root, cases.findByIds(withRuntime, withRemoved = true)).map { it.id }
+    /**
+     * The cases that may still be stopping their execution: every case that uses [environment], removed ones
+     * included, and the case it was created for. Only a case with a runtime in this process can be running.
+     */
+    private fun stoppingMembers(environment: WorkEnvironment): List<UUID> =
+        (listOf(environment.createdForCaseId) + cases.findByEnvironmentId(environment.id, withRemoved = true).map { it.id }).distinct()
+
+    fun cleanupDeleted(environmentId: UUID): WorkEnvironment {
+        // Deletion is final, so read the owner once, outside the lock: a live environment's lock is never held.
+        val environment = requireEnvironment(environmentId)
+        val owner = cases.findByIds(listOf(environment.createdForCaseId), withRemoved = true).firstOrNull()
+        if (owner == null || !owner.metadata.removed) return environment
+        return locked(environmentId) { cleanupRemoved(environmentId, owner) }
     }
 
-    fun cleanupDeleted(rootId: UUID): CaseResourceBinding {
-        // Deletion is final, so read the root once, outside the lock: a live family's lock is never held.
-        val root = cases.findByIds(listOf(rootId), withRemoved = true).firstOrNull()
-        if (root == null || !root.metadata.removed) return requireBinding(rootId)
-        return locked(rootId) { cleanupRemoved(root) }
-    }
-
-    private fun cleanupRemoved(root: Case): CaseResourceBinding {
-        val rootId = root.id
-        var b = requireBinding(rootId)
+    private fun cleanupRemoved(
+        environmentId: UUID,
+        owner: Case,
+    ): WorkEnvironment {
+        var b = requireEnvironment(environmentId)
         if (b.status == CaseResourceStatus.REMOVED) return b
         // Deleting a case never cascaded to its children. Their shared files must remain usable.
-        if (workspaces.familyAmong(root, cases.findByParent(root.namespaceId)).isNotEmpty()) return b
-        b = bindings.update(b.copy(status = CaseResourceStatus.DELETING))
+        if (cases.findByEnvironmentId(environmentId).isNotEmpty()) return b
+        b = environments.update(b.copy(status = CaseResourceStatus.DELETING))
         var reason = "Cannot confirm that the deleted case has stopped its execution."
         return try {
-            if (caseService.getObject().let { it.hasRunningExecutions(stoppingMembers(it, root)) }) {
+            if (caseService.getObject().hasRunningExecutions(stoppingMembers(b))) {
                 throw ConflictException("A deleted case is still stopping its execution")
             }
             reason = "Cannot resolve the deleted case's workspace directory."
@@ -117,23 +123,23 @@ class GitWorkspaceLifecycleService(
                 // Background jobs, tmux shells or MCP servers an agent left in the worktree.
                 processes.stopProcesses(path)
                 processes.assertIdle(path)
-                val admin = commonGitDir(b).worktreeRegistration(rootId)
-                if (isInterruptedRemoval(b, admin, rootId)) {
+                val admin = commonGitDir(b).worktreeRegistration(environmentId)
+                if (isInterruptedRemoval(b, admin, environmentId)) {
                     // Only this service writes the marker, after the inspection below passed and the
                     // commit was retained: what is missing now is what the killed removal deleted.
                     reason = "Cannot finish a worktree removal that was interrupted."
                     deleteTreeWithoutFollowingLinks(path)
                     deleteTreeWithoutFollowingLinks(admin)
                 } else {
-                    removeWorktree(b, admin, path, rootId)
+                    removeWorktree(b, admin, path, environmentId)
                 }
             } else if (Files.isDirectory(commonGitDir(b))) {
-                // Reconcile only this deleted family's registration. Other checkouts may merely
+                // Reconcile only this deleted environment's registration. Other checkouts may merely
                 // be temporarily unavailable and still own indexes, refs and submodule metadata.
                 reason = "Cannot safely remove the missing worktree registration. Inspect its index, locks and submodules."
-                removeMissingWorktreeRegistration(runner, commonGitDir(b), rootId, path)
+                removeMissingWorktreeRegistration(runner, commonGitDir(b), environmentId, path)
             }
-            val support = storage.workspaceSupportDirectory(b.namespaceId, rootId)
+            val support = storage.workspaceSupportDirectory(b.namespaceId, environmentId)
             if (Files.exists(support)) {
                 reason = "Workspace support files are still in use or cannot be deleted."
                 processes.stopProcesses(support)
@@ -141,40 +147,40 @@ class GitWorkspaceLifecycleService(
                 // Setup can create symlinks. Delete links themselves, never their external targets.
                 deleteTreeWithoutFollowingLinks(support)
             }
-            // A new-layout family sets an interrupted checkout aside next to its worktree, not in workspace
-            // support: remove the copies of this family, and only those (the folder is shared by the others).
+            // A new-layout environment sets an interrupted checkout aside next to its worktree, not in workspace
+            // support: remove the copies of this environment, and only those (the folder is shared by the others).
             setAsideCheckouts(b).forEach { copy ->
                 reason = "A checkout set aside during preparation is still in use or cannot be deleted."
                 processes.stopProcesses(copy)
                 processes.assertIdle(copy)
                 deleteTreeWithoutFollowingLinks(copy)
             }
-            bindings.update(b.copy(status = CaseResourceStatus.REMOVED, cleanupReason = null))
+            environments.update(b.copy(status = CaseResourceStatus.REMOVED, cleanupReason = null))
         } catch (e: Exception) {
             val recorded = (e as? CleanupStepFailed)?.reason ?: reason
-            if (b.cleanupReason != recorded) logger.warn(e) { "Worktree of deleted case $rootId retained: $recorded" }
-            bindings.update(b.copy(cleanupReason = recorded))
+            if (b.cleanupReason != recorded) logger.warn(e) { "Worktree of work environment $environmentId (deleted case ${owner.id}) retained: $recorded" }
+            environments.update(b.copy(cleanupReason = recorded))
         }
     }
 
     /**
      * The interrupted checkouts [CaseWorktreeProvisioner] set aside for [b] in its worktrees root, named
-     * `<root case id>-<millis>`. None for a legacy binding, whose copies live in workspace support storage
+     * `<environment id>-<millis>`. None for a legacy environment, whose copies live in workspace support storage
      * and go with it.
      */
-    private fun setAsideCheckouts(b: CaseResourceBinding): List<Path> {
+    private fun setAsideCheckouts(b: WorkEnvironment): List<Path> {
         val directory = b.worktreePath?.let { interruptedCheckoutsDirectory(Path.of(it)) } ?: return emptyList()
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return emptyList()
-        val prefix = "${b.rootCaseId}-"
+        val prefix = "${b.id}-"
         return Files.list(directory).use { entries -> entries.filter { it.fileName.toString().startsWith(prefix) }.toList() }
     }
 
     /** Each step fails with the reason recorded for the user, never Git's own output. */
     private fun removeWorktree(
-        b: CaseResourceBinding,
+        b: WorkEnvironment,
         admin: Path,
         path: Path,
-        rootId: UUID,
+        environmentId: UUID,
     ) {
         // Removal honours status.showUntrackedFiles. Inspect explicitly so a display preference
         // cannot make cleanup discard ordinary untracked agent work. Submodule contents are not
@@ -195,13 +201,13 @@ class GitWorkspaceLifecycleService(
         cleanupStep("Cannot preserve the worktree's current commit before cleanup.") {
             val head = runner.runOrThrow(GitInvocation(listOf("rev-parse", "--verify", "HEAD^{commit}"), gitDir = admin))
             runner.runOrThrow(GitInvocation(
-                listOf("update-ref", "--no-deref", GitRefs.AGENTOS_RETAINED + rootId, head), gitDir = commonGitDir(b),
+                listOf("update-ref", "--no-deref", GitRefs.AGENTOS_RETAINED + environmentId, head), gitDir = commonGitDir(b),
             ))
         }
         // Git's remaining safety checks still retain locked worktrees. Documents stay.
         cleanupStep("Git refused to remove the worktree. Inspect its locks and submodules.") {
             val marker = admin.resolve(REMOVAL_MARKER)
-            Files.writeString(marker, "$rootId\n")
+            Files.writeString(marker, "$environmentId\n")
             val removal = runner.run(GitInvocation(listOf("worktree", "remove", path.toString()),
                 gitDir = commonGitDir(b), timeout = gitProperties.cloneTimeout))
             // A refusal changed nothing: forget the marker. A killed or timed-out removal keeps it.
@@ -221,7 +227,7 @@ class GitWorkspaceLifecycleService(
             throw CleanupStepFailed(reason, e)
         }
 
-    /** A cleanup step that failed, with the reason recorded on the binding for the user. */
+    /** A cleanup step that failed, with the reason recorded on the environment for the user. */
     private class CleanupStepFailed(
         val reason: String,
         cause: Throwable? = null,
@@ -233,13 +239,13 @@ class GitWorkspaceLifecycleService(
      * marker is present, the commit retained before removal is still the worktree's HEAD, and no
      * lock or submodule could hold work the inspection did not cover.
      */
-    private fun isInterruptedRemoval(b: CaseResourceBinding, admin: Path, rootId: UUID): Boolean {
+    private fun isInterruptedRemoval(b: WorkEnvironment, admin: Path, environmentId: UUID): Boolean {
         if (!Files.isRegularFile(admin.resolve(REMOVAL_MARKER), NOFOLLOW_LINKS)) return false
         if (Files.exists(admin.resolve(GitLayout.LOCKED_FILE), NOFOLLOW_LINKS) || Files.exists(admin.resolve(GitLayout.MODULES_DIR), NOFOLLOW_LINKS)) {
             return false
         }
         val retained = runner.run(GitInvocation(
-            listOf("rev-parse", "--verify", "--quiet", "${GitRefs.AGENTOS_RETAINED}$rootId^{commit}"), gitDir = commonGitDir(b),
+            listOf("rev-parse", "--verify", "--quiet", "${GitRefs.AGENTOS_RETAINED}$environmentId^{commit}"), gitDir = commonGitDir(b),
         ))
         val head = runner.run(GitInvocation(listOf("rev-parse", "--verify", "--quiet", "HEAD^{commit}"), gitDir = admin))
         return retained is GitCommandResult.Completed && retained.successful &&
@@ -248,7 +254,7 @@ class GitWorkspaceLifecycleService(
     }
 
     /** Linked worktrees registered inside [path]: a non-forced removal of [path] would delete them. */
-    private fun nestedWorktrees(b: CaseResourceBinding, path: Path): List<Path> {
+    private fun nestedWorktrees(b: WorkEnvironment, path: Path): List<Path> {
         val root = path.toRealPath()
         return runner.runOrThrow(GitInvocation(listOf("worktree", "list", "--porcelain"), gitDir = commonGitDir(b)))
             .lineSequence()
@@ -259,22 +265,22 @@ class GitWorkspaceLifecycleService(
             .toList()
     }
 
-    private fun commonGitDir(binding: CaseResourceBinding) =
-        storage.namespaceGitDirectory(binding.namespaceId).toAbsolutePath().normalize()
+    private fun commonGitDir(environment: WorkEnvironment) =
+        storage.namespaceGitDirectory(environment.namespaceId).toAbsolutePath().normalize()
 
-    private fun requireBinding(id: UUID): CaseResourceBinding = bindings.findByRootCaseId(id)
+    private fun requireEnvironment(id: UUID): WorkEnvironment = environments.findActiveById(id)
         ?: throw ConflictException("Only the owning root case can retry workspace preparation")
-    private fun <T> requested(id: UUID, action: () -> T): T = WorkspaceLifecycleLocks.tryWithRoot(
+    private fun <T> requested(id: UUID, action: () -> T): T = WorkspaceLifecycleLocks.tryWithEnvironment(
         id,
         onBusy = { throw ConflictException("The workspace is busy; retry after its current operation completes") },
         action = action,
     )
-    private fun <T> locked(id: UUID, action: () -> T): T = WorkspaceLifecycleLocks.withRoot(id, action)
+    private fun <T> locked(id: UUID, action: () -> T): T = WorkspaceLifecycleLocks.withEnvironment(id, action)
     companion object : KLogging() {
         /** Written in the registration right before `worktree remove`, which deletes it on success. */
         internal const val REMOVAL_MARKER = "agentos-removal-started"
 
-        /** Bindings inspected per worker tick, so a slow cleanup never holds the sweep for long. */
+        /** Environments inspected per worker tick, so a slow cleanup never holds the sweep for long. */
         private const val CLEANUP_BATCH_SIZE = 5
     }
 }

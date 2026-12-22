@@ -19,7 +19,7 @@ class GitWorkspaceBeanConditionSpec :
     StringSpec({
         val contexts =
             ApplicationContextRunner()
-                .withBean(CaseResourceBindingService::class.java, { mockk<CaseResourceBindingService>() })
+                .withBean(WorkEnvironmentService::class.java, { mockk<WorkEnvironmentService>() })
                 .withBean(GitRepositoryAssociationService::class.java, { mockk<GitRepositoryAssociationService>() })
                 .withBean(ExchangeStorageService::class.java, { mockk<ExchangeStorageService>() })
                 .withBean(GitCommandRunner::class.java, { mockk<GitCommandRunner>() })

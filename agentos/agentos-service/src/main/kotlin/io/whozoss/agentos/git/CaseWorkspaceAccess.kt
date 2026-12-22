@@ -9,11 +9,11 @@ import org.springframework.stereotype.Service
 import java.util.UUID
 
 /**
- * Who may use a case family's Git workspace: the permission is checked on the **root case** that owns
- * the binding ([CaseWorkspace.ownerCaseId]), whichever case of the family the request came through.
+ * Who may use a case's work environment: the permission is checked on the case the environment was created for
+ * ([CaseWorkspace.ownerCaseId], transitional, see #2242), whichever case using it the request came through.
  *
- * Delegation does not confer rights. A user who holds a sub-case but not its root cannot read the
- * worktree, run Git in it or have `{{NAMESPACE_CONFIG_PATH}}` follow it, and a user who holds the root
+ * Delegation does not confer rights. A user who holds a sub-case but not that case cannot read the
+ * worktree, run Git in it or have `{{NAMESPACE_CONFIG_PATH}}` follow it, and a user who holds it
  * keeps those rights from a sub-case of someone else's. File access is unrelated and stays on the
  * case's own exchange, see [io.whozoss.agentos.exchange.ExchangeCapabilityService].
  *
@@ -24,7 +24,7 @@ import java.util.UUID
 class CaseWorkspaceAccess(
     private val permissionService: PermissionService,
 ) {
-    /** Whether [userId] holds [action] on the root case owning [workspace]. A run with no user is denied. */
+    /** Whether [userId] holds [action] on the case owning [workspace]. A run with no user is denied. */
     fun can(
         userId: String?,
         workspace: CaseWorkspace,
@@ -33,9 +33,9 @@ class CaseWorkspaceAccess(
 
     fun can(
         userId: String,
-        rootCaseId: UUID,
+        ownerCaseId: UUID,
         action: Action,
-    ): Boolean = permissionService.hasPermission(userId, EntityType.CASE, rootCaseId.toString(), action)
+    ): Boolean = permissionService.hasPermission(userId, EntityType.CASE, ownerCaseId.toString(), action)
 
     fun require(
         userId: String?,

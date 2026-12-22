@@ -65,34 +65,39 @@ object GitWorktreeTestKit {
     class Fixture(
         val storage: ExchangeStorageService,
         val provisioner: CaseWorktreeProvisioner,
-        val bindings: InMemoryCaseResourceBindingService,
+        val environments: InMemoryWorkEnvironmentService,
         val namespaceId: UUID,
     )
 
     /**
-     * The bindings of each fixture's provisioner, which say which layout a family uses. Weak, so a fixture's
+     * The environments of each fixture's provisioner, which say which layout a case uses. Weak, so a fixture's
      * entry never outlives it.
      */
-    private val fixtureBindings = Collections.synchronizedMap(WeakHashMap<CaseWorktreeProvisioner, CaseResourceBindingService>())
+    private val fixtureEnvironments = Collections.synchronizedMap(WeakHashMap<CaseWorktreeProvisioner, WorkEnvironmentService>())
 
     /**
-     * Where the worktree of [rootCase] is, as its binding says: the frozen path of a new-layout binding, `repo/` in
-     * the case Exchange otherwise (also when the family has no binding yet). Lets the specs ask after preparing a
-     * family without spelling the layout out, whichever one it uses.
+     * Where the worktree of [rootCase] is, as its environment says: the frozen path of a new-layout environment,
+     * `repo/` in the case Exchange otherwise (also when the case has no environment yet). Lets the specs ask after
+     * preparing an environment without spelling the layout out, whichever one it uses.
      */
     fun CaseWorktreeProvisioner.worktreePath(rootCase: Case): Path {
-        val bindings = checkNotNull(fixtureBindings[this]) { "Not a provisioner built by GitWorktreeTestKit.fixture()" }
-        val binding =
-            bindings.findByRootCaseId(rootCase.id)
-                ?: CaseResourceBinding(rootCaseId = rootCase.id, namespaceId = rootCase.namespaceId, integrationConfigId = UUID.randomUUID())
-        return worktreePath(binding, rootCase)
+        val environments = checkNotNull(fixtureEnvironments[this]) { "Not a provisioner built by GitWorktreeTestKit.fixture()" }
+        val environment =
+            environments.findActiveById(rootCase.id)
+                ?: WorkEnvironment(
+                    metadata = EntityMetadata(id = rootCase.id),
+                    namespaceId = rootCase.namespaceId,
+                    createdForCaseId = rootCase.id,
+                    integrationConfigId = UUID.randomUUID(),
+                )
+        return worktreePath(environment, rootCase)
     }
 
     fun fixture(): Fixture {
         val mount = Files.createTempDirectory("agentos-mount-")
         val storage = ExchangeStorageService(ExchangeStorageConfigProperties(mountRoot = mount.toString()), listOf(GitMetadataEntries()))
         val namespaceId = UUID.randomUUID()
-        val bindings = InMemoryCaseResourceBindingService()
+        val environments = InMemoryWorkEnvironmentService()
 
         val authSettings =
             mockk<AuthSettingService> {
@@ -112,7 +117,7 @@ object GitWorktreeTestKit {
                 runner = runner,
                 gitProperties = gitProperties,
                 exchangeStorageService = storage,
-                bindingService = bindings,
+                environmentService = environments,
                 checkoutProvisioner =
                     RepositoryCheckoutProvisioner(
                         runner = runner,
@@ -125,8 +130,8 @@ object GitWorktreeTestKit {
                 setupRunner = WorktreeSetupRunner(gitProperties),
                 clock = Clock.systemUTC(),
             )
-        fixtureBindings[provisioner] = bindings
-        return Fixture(storage, provisioner, bindings, namespaceId)
+        fixtureEnvironments[provisioner] = environments
+        return Fixture(storage, provisioner, environments, namespaceId)
     }
 
     fun settings(
@@ -149,23 +154,25 @@ object GitWorktreeTestKit {
         title: String,
     ): Case = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = title)
 
+    /** An environment created for [rootCase], as allocation does: it takes the id of the case. */
     fun binding(
         fixture: Fixture,
         rootCase: Case,
         configured: GitRepositorySettings,
-    ): CaseResourceBinding =
-        fixture.bindings.create(
-            CaseResourceBinding(
-                rootCaseId = rootCase.id,
+    ): WorkEnvironment =
+        fixture.environments.create(
+            WorkEnvironment(
+                metadata = EntityMetadata(id = rootCase.id),
+                createdForCaseId = rootCase.id,
                 namespaceId = fixture.namespaceId,
                 integrationConfigId = configured.configId,
-                // Frozen on every binding, as case creation records them.
+                // Frozen on every environment, as case creation records them.
                 settings = configured,
             ),
         )
 
     /**
-     * A binding of the new layout: its worktree is frozen at `<worktreesRoot>/<root case id>`, outside the case
+     * An environment of the new layout: its worktree is frozen at `<worktreesRoot>/<environment id>`, outside the case
      * Exchange, as allocation records it. [worktreesRoot] need not exist: preparation creates it.
      */
     fun layoutBinding(
@@ -174,10 +181,11 @@ object GitWorktreeTestKit {
         configured: GitRepositorySettings,
         worktreesRoot: Path,
         configPathInRepository: String? = null,
-    ): CaseResourceBinding =
-        fixture.bindings.create(
-            CaseResourceBinding(
-                rootCaseId = rootCase.id,
+    ): WorkEnvironment =
+        fixture.environments.create(
+            WorkEnvironment(
+                metadata = EntityMetadata(id = rootCase.id),
+                createdForCaseId = rootCase.id,
                 namespaceId = fixture.namespaceId,
                 integrationConfigId = configured.configId,
                 settings = configured,
@@ -189,16 +197,20 @@ object GitWorktreeTestKit {
     /** A worktrees root that does not exist yet, in a fresh temporary directory. */
     fun freshWorktreesRoot(): Path = Files.createTempDirectory("agentos-worktrees-").resolve("clone-worktrees")
 
-    /** Cleanup as the worker runs it once every case of the family has been deleted. */
+    /**
+     * Cleanup as the worker runs it once the case an environment was created for has been deleted. The environment
+     * is [GitWorktreeTestKit.Fixture.environments]'s, the cases that use it are only [root] (deleted).
+     */
     fun deletedFamilyLifecycle(f: Fixture, root: Case): GitWorkspaceLifecycleService {
         val removed = root.copy(metadata = root.metadata.copy(removed = true))
         val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
             every { findByIds(any(), any()) } returns listOf(removed)
             every { findByParent(any()) } returns emptyList()
+            every { findByEnvironmentId(any(), any()) } answers { if (secondArg()) listOf(removed) else emptyList() }
         }
-        return GitWorkspaceLifecycleService(f.bindings, cases,
+        return GitWorkspaceLifecycleService(f.environments, cases,
             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-            CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
+            CaseWorkspaceResolver(cases, f.environments, f.storage), f.storage, runner)
     }
 
     fun commitIdentity(path: Path) {

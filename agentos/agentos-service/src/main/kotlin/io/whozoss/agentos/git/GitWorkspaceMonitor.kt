@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
     "'\${agentos.git.workspaces.enabled:false}'.equalsIgnoreCase('true') and '\${agentos.git.worker.enabled:false}'.equalsIgnoreCase('true')",
 )
 class GitWorkspaceMonitor(
-    private val bindings: CaseResourceBindingService,
+    private val environments: WorkEnvironmentService,
     private val workspaces: CaseWorkspaceResolver,
     private val statuses: GitWorkspaceStatusService,
     private val executor: GitWorkRunner = GitWorkRunner { it.run() },
@@ -39,7 +39,7 @@ class GitWorkspaceMonitor(
      * sweep guard orders them.
      */
     @Volatile
-    private var cursor: CaseResourceBindingCursor? = null
+    private var cursor: WorkEnvironmentCursor? = null
 
     @Scheduled(
         fixedDelayString = "\${agentos.git.status.interval-ms:60000}",
@@ -53,10 +53,10 @@ class GitWorkspaceMonitor(
     private fun pollBatch() {
         val sample = Timer.start(meterRegistry)
         try {
-            val page = bindings.findByStatusIn(READY_ONLY, PAGE_SIZE, cursor)
+            val page = environments.findByStatusIn(READY_ONLY, PAGE_SIZE, cursor)
             // An exhausted cursor means the last page is behind us: restart from the beginning.
-            val batch = if (page.isEmpty() && cursor != null) bindings.findByStatusIn(READY_ONLY, PAGE_SIZE) else page
-            cursor = batch.takeIf { it.size == PAGE_SIZE }?.last()?.let(CaseResourceBindingCursor::after)
+            val batch = if (page.isEmpty() && cursor != null) environments.findByStatusIn(READY_ONLY, PAGE_SIZE) else page
+            cursor = batch.takeIf { it.size == PAGE_SIZE }?.last()?.let(WorkEnvironmentCursor::after)
             // A pause or a shutdown stops this page: the cursor already points past it.
             batch.asSequence().takeWhile { !stopRequested() }.forEach(::observe)
         } catch (e: Exception) {
@@ -70,14 +70,14 @@ class GitWorkspaceMonitor(
     /** Checked between workspaces: a pause or a shutdown never interrupts the observation in progress. */
     private fun stopRequested(): Boolean = control.isMonitorPaused() || Thread.currentThread().isInterrupted
 
-    private fun observe(binding: CaseResourceBinding) {
+    private fun observe(environment: WorkEnvironment) {
         try {
-            val repository = workspaces.of(binding).worktreePath
+            val repository = workspaces.of(environment).worktreePath
             // The service records an unavailable status rather than throwing: count both.
-            if (statuses.refresh(binding, repository).summary?.error != null) countError()
+            if (statuses.refresh(environment, repository).summary?.error != null) countError()
         } catch (e: Exception) {
             countError()
-            logger.warn(e) { "Workspace status refresh failed for ${binding.rootCaseId}" }
+            logger.warn(e) { "Workspace status refresh failed for ${environment.id}" }
         }
     }
 

@@ -31,9 +31,9 @@ import io.whozoss.agentos.encryption.FieldEncryptor
 import io.whozoss.agentos.feedback.FeedbackNodeNeo4jRepository
 import io.whozoss.agentos.feedback.FeedbackRepository
 import io.whozoss.agentos.feedback.Neo4jFeedbackRepository
-import io.whozoss.agentos.git.CaseResourceBindingNodeNeo4jRepository
-import io.whozoss.agentos.git.CaseResourceBindingRepository
-import io.whozoss.agentos.git.Neo4jCaseResourceBindingRepository
+import io.whozoss.agentos.git.WorkEnvironmentNodeNeo4jRepository
+import io.whozoss.agentos.git.WorkEnvironmentRepository
+import io.whozoss.agentos.git.Neo4jWorkEnvironmentRepository
 import io.whozoss.agentos.git.Neo4jRepositoryCheckoutRepository
 import io.whozoss.agentos.git.RepositoryCheckoutNodeNeo4jRepository
 import io.whozoss.agentos.git.RepositoryCheckoutRepository
@@ -184,14 +184,14 @@ class Neo4jPersistenceConfiguration {
         return Neo4jRepositoryCheckoutRepository(repositoryCheckoutNodeNeo4jRepository, childLinkService)
     }
 
-    /** Case-family workspace bindings: registered only with `agentos.git.workspaces.enabled`. */
+    /** Work environments: registered only with `agentos.git.workspaces.enabled`. */
     @Bean
     @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
-    fun neo4jCaseResourceBindingRepository(
-        caseResourceBindingNodeNeo4jRepository: CaseResourceBindingNodeNeo4jRepository,
-    ): CaseResourceBindingRepository {
-        logger.debug { "[Persistence] Neo4jCaseResourceBindingRepository active" }
-        return Neo4jCaseResourceBindingRepository(caseResourceBindingNodeNeo4jRepository)
+    fun neo4jWorkEnvironmentRepository(
+        workEnvironmentNodeNeo4jRepository: WorkEnvironmentNodeNeo4jRepository,
+    ): WorkEnvironmentRepository {
+        logger.debug { "[Persistence] Neo4jWorkEnvironmentRepository active" }
+        return Neo4jWorkEnvironmentRepository(workEnvironmentNodeNeo4jRepository)
     }
 
     @Bean

@@ -10,11 +10,11 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.UUID
 
-/** Reconcile one explicitly deleted family's missing checkout, never prune other worktrees. */
+/** Reconcile one deleted environment's missing checkout, never prune other worktrees. */
 internal fun removeMissingWorktreeRegistration(
     runner: GitCommandRunner,
     gitDir: Path,
-    rootCaseId: UUID,
+    environmentId: UUID,
     worktreePath: Path,
 ) {
     check(Files.notExists(worktreePath, NOFOLLOW_LINKS)) { "The worktree is not confirmed absent" }
@@ -22,7 +22,7 @@ internal fun removeMissingWorktreeRegistration(
     val registrations = common.resolve(GitLayout.WORKTREES_DIR)
     if (Files.notExists(registrations, NOFOLLOW_LINKS)) return
     check(Files.isDirectory(registrations, NOFOLLOW_LINKS)) { "The worktree registry is not a directory" }
-    val admin = common.worktreeRegistration(rootCaseId)
+    val admin = common.worktreeRegistration(environmentId)
     if (Files.notExists(admin, NOFOLLOW_LINKS)) return
     check(Files.isDirectory(admin, NOFOLLOW_LINKS)) { "The worktree registration is not a directory" }
     check(Files.notExists(admin.resolve(GitLayout.LOCKED_FILE), NOFOLLOW_LINKS)) { "The missing worktree is locked" }
@@ -50,9 +50,9 @@ internal fun removeMissingWorktreeRegistration(
         runner.runOrThrow(GitInvocation(listOf("diff-index", "--cached", "--quiet", head, "--"), gitDir = admin))
     }
     runner.runOrThrow(GitInvocation(
-        listOf("update-ref", "--no-deref", GitRefs.AGENTOS_RETAINED + rootCaseId, head), gitDir = common,
+        listOf("update-ref", "--no-deref", GitRefs.AGENTOS_RETAINED + environmentId, head), gitDir = common,
     ))
-    // This directory belongs to the deleted root. Do not follow links or touch sibling entries.
+    // This directory belongs to the deleted environment. Do not follow links or touch sibling entries.
     deleteTreeWithoutFollowingLinks(admin)
 }
 

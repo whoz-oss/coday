@@ -46,17 +46,17 @@ class GitWorkspaceLifecycleServiceSpec :
         timeout = 180_000
 
         fun failed(
-            bindings: InMemoryCaseResourceBindingService,
+            environments: InMemoryWorkEnvironmentService,
             setup: SetupState,
-        ): CaseResourceBinding =
-            bindings.create(CaseResourceBinding(
-                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+        ): WorkEnvironment =
+            environments.create(WorkEnvironment(
+                createdForCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
                 status = CaseResourceStatus.FAILED, failureReason = "Cannot fetch the case base.",
                 setup = setup,
             ))
 
-        fun lifecycleOf(bindings: CaseResourceBindingService) =
-            GitWorkspaceLifecycleService(bindings, mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
+        fun lifecycleOf(environments: WorkEnvironmentService) =
+            GitWorkspaceLifecycleService(environments, mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
 
         "acknowledging a setup replay is refused when no setup was interrupted" {
             table(
@@ -64,37 +64,37 @@ class GitWorkspaceLifecycleServiceSpec :
                 row(SetupState.NOT_STARTED),
                 row(SetupState.COMPLETED),
             ).forAll { setup ->
-                val bindings = InMemoryCaseResourceBindingService()
-                val binding = failed(bindings, setup)
+                val environments = InMemoryWorkEnvironmentService()
+                val environment = failed(environments, setup)
 
-                shouldThrow<ConflictException> { lifecycleOf(bindings).acknowledgeSetup(binding.rootCaseId) }.message shouldBe
+                shouldThrow<ConflictException> { lifecycleOf(environments).acknowledgeSetup(environment.id) }.message shouldBe
                     "No interrupted setup to acknowledge: retry the preparation instead"
-                bindings.findByRootCaseId(binding.rootCaseId) shouldBe binding
+                environments.findActiveById(environment.id) shouldBe environment
             }
         }
 
         "acknowledging an interrupted setup requests a new preparation that runs it again" {
-            val bindings = InMemoryCaseResourceBindingService()
-            val binding = failed(bindings, SetupState.STARTED)
+            val environments = InMemoryWorkEnvironmentService()
+            val environment = failed(environments, SetupState.STARTED)
 
-            val requested = lifecycleOf(bindings).acknowledgeSetup(binding.rootCaseId)
+            val requested = lifecycleOf(environments).acknowledgeSetup(environment.id)
 
             requested.status shouldBe CaseResourceStatus.REQUESTED
             requested.failureReason shouldBe null
             requested.setup shouldBe SetupState.NOT_STARTED
         }
 
-        fun rows(bindings: InMemoryCaseResourceBindingService, count: Long = 7): List<CaseResourceBinding> = (1L..count).map { id ->
-            bindings.create(CaseResourceBinding(
+        fun rows(environments: InMemoryWorkEnvironmentService, count: Long = 7): List<WorkEnvironment> = (1L..count).map { id ->
+            environments.create(WorkEnvironment(
                 metadata = EntityMetadata(id = UUID(0, id), created = Instant.parse("2026-01-01T00:00:00Z")),
-                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(),
+                createdForCaseId = UUID(1, id), namespaceId = UUID.randomUUID(),
                 integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY,
             ))
         }
 
-        "cleanup visits the next page after earlier bindings disappear and retries on the next sweep" {
-            val bindings = InMemoryCaseResourceBindingService()
-            val rows = rows(bindings)
+        "cleanup visits the next page after earlier environments disappear and retries on the next sweep" {
+            val environments = InMemoryWorkEnvironmentService()
+            val rows = rows(environments)
             val visited = mutableListOf<UUID>()
             val cases = mockk<CaseRepository> {
                 every { findByIds(any(), true) } answers {
@@ -102,19 +102,19 @@ class GitWorkspaceLifecycleServiceSpec :
                     emptyList<Case>()
                 }
             }
-            val lifecycle = GitWorkspaceLifecycleService(bindings, cases, mockk(), mockk(), mockk(), mockk(), mockk())
+            val lifecycle = GitWorkspaceLifecycleService(environments, cases, mockk(), mockk(), mockk(), mockk(), mockk())
             lifecycle.cleanupDeletedCases()
-            visited shouldBe rows.take(5).map { it.rootCaseId }
-            rows.take(5).forEach { bindings.delete(it.id) }
+            visited shouldBe rows.take(5).map { it.createdForCaseId }
+            rows.take(5).forEach { environments.delete(it.id) }
             lifecycle.cleanupDeletedCases()
-            visited shouldBe rows.map { it.rootCaseId }
+            visited shouldBe rows.map { it.createdForCaseId }
             lifecycle.cleanupDeletedCases() // The short final page reset the cursor; retry surviving rows.
-            visited shouldBe rows.map { it.rootCaseId } + rows.takeLast(2).map { it.rootCaseId }
+            visited shouldBe rows.map { it.createdForCaseId } + rows.takeLast(2).map { it.createdForCaseId }
         }
 
         "a full final page starts the next cleanup sweep without losing a worker tick" {
-            val bindings = InMemoryCaseResourceBindingService()
-            val rows = rows(bindings, 5)
+            val environments = InMemoryWorkEnvironmentService()
+            val rows = rows(environments, 5)
             val visited = mutableListOf<UUID>()
             val cases = mockk<CaseRepository> {
                 every { findByIds(any(), true) } answers {
@@ -122,9 +122,9 @@ class GitWorkspaceLifecycleServiceSpec :
                     emptyList<Case>()
                 }
             }
-            val lifecycle = GitWorkspaceLifecycleService(bindings, cases, mockk(), mockk(), mockk(), mockk(), mockk())
+            val lifecycle = GitWorkspaceLifecycleService(environments, cases, mockk(), mockk(), mockk(), mockk(), mockk())
             repeat(2) { lifecycle.cleanupDeletedCases() }
-            visited shouldBe rows.map { it.rootCaseId } + rows.map { it.rootCaseId }
+            visited shouldBe rows.map { it.createdForCaseId } + rows.map { it.createdForCaseId }
         }
 
         "only case deletion triggers cleanup, even once the branch PR is merged" {
@@ -139,24 +139,27 @@ class GitWorkspaceLifecycleServiceSpec :
                 outside.writeText("Keep external files")
                 Files.createSymbolicLink(support.resolve("link"), outside.parent)
                 rawGit(path, "switch", "-c", "workflow/keep-branch")
-                f.bindings.update(ready.copy(summary = GitWorkspaceSummary(prState = PrState.MERGED)))
+                f.environments.update(ready.copy(summary = GitWorkspaceSummary(prState = PrState.MERGED)))
                 val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                     every { findByIds(any(), any()) } answers { listOf(root) }
                     every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
+                    every { findByEnvironmentId(any(), any()) } answers {
+                        listOf(root).filter { secondArg<Boolean>() || !it.metadata.removed }
+                    }
                 }
-                val roots = CaseWorkspaceResolver(cases, f.bindings, f.storage)
+                val roots = CaseWorkspaceResolver(cases, f.environments, f.storage)
                 val runtime = mockk<io.whozoss.agentos.caseFlow.CaseService> { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() }
                 path.parent.resolve("attachment.txt").writeText("Keep this document")
-                val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+                val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                     mockk { every { getObject() } returns runtime }, roots, f.storage, runner)
                 // Neither a merged PR nor a killed/completed execution removes an existing case.
                 root = root.copy(status = io.whozoss.agentos.sdk.caseFlow.CaseStatus.KILLED)
                 lifecycle.cleanupDeletedCases()
-                f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.READY
+                f.environments.findActiveById(root.id)!!.status shouldBe CaseResourceStatus.READY
                 path.exists() shouldBe true
                 root = root.copy(metadata = root.metadata.copy(removed = true))
                 lifecycle.cleanupDeletedCases()
-                f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.REMOVED
+                f.environments.findByIds(listOf(root.id), withRemoved = true).single().status shouldBe CaseResourceStatus.REMOVED
                 path.exists() shouldBe false
                 support.exists() shouldBe false
                 outside.readText() shouldBe "Keep external files"
@@ -170,14 +173,17 @@ class GitWorkspaceLifecycleServiceSpec :
             val f = fixture()
             val configured = settings(f.namespaceId, originRepository())
             var root = rootCase(f.namespaceId, "Root")
-            var child = rootCase(f.namespaceId, "Child").copy(parentCaseId = root.id)
+            var child = rootCase(f.namespaceId, "Child").copy(parentCaseId = root.id, environmentId = root.id)
             f.provisioner.ensureReady(binding(f, root, configured), configured, root)
             val path = f.provisioner.worktreePath(root)
             val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                 every { findByIds(any(), any()) } answers { listOf(root, child).filter { it.id in firstArg<Collection<UUID>>() } }
                 every { findByParent(any()) } answers { listOf(root, child).filter { !it.metadata.removed } }
+                every { findByEnvironmentId(any(), any()) } answers {
+                    listOf(child).filter { secondArg<Boolean>() || !it.metadata.removed }
+                }
             }
-            val roots = CaseWorkspaceResolver(cases, f.bindings, f.storage)
+            val roots = CaseWorkspaceResolver(cases, f.environments, f.storage)
             var running = false
             val childRuntime = mockk<io.whozoss.agentos.caseFlow.CaseRuntime> {
                 every { id } returns child.id
@@ -187,7 +193,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 every { hasRunningExecutions(any()) } answers { running && child.id in firstArg<Collection<UUID>>() }
                 every { getAllActiveCases() } returns listOf(childRuntime)
             }
-            val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+            val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns runtime }, roots, f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             lifecycle.cleanupDeleted(root.id).status shouldBe CaseResourceStatus.READY
@@ -293,10 +299,11 @@ class GitWorkspaceLifecycleServiceSpec :
             val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                 every { findByIds(any(), any()) } answers { listOf(root) }
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
+                every { findByEnvironmentId(any(), any()) } returns emptyList()
             }
-            val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+            val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.environments, f.storage), f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             val retained = lifecycle.cleanupDeleted(root.id)
             retained.status shouldBe CaseResourceStatus.DELETING
@@ -316,13 +323,14 @@ class GitWorkspaceLifecycleServiceSpec :
             val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                 every { findByIds(any(), any()) } returns listOf(root)
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
+                every { findByEnvironmentId(any(), any()) } returns emptyList()
             }
-            val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+            val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk {
                     every { hasRunningExecutions(any()) } throws IllegalStateException("synthetic-secret")
                     every { getAllActiveCases() } returns emptyList()
                 } },
-                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.environments, f.storage), f.storage, runner)
             val retained = lifecycle.cleanupDeleted(root.id)
             retained.status shouldBe CaseResourceStatus.DELETING
             retained.cleanupReason shouldBe "Cannot confirm that the deleted case has stopped its execution."
@@ -344,10 +352,11 @@ class GitWorkspaceLifecycleServiceSpec :
             val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                 every { findByIds(any(), any()) } answers { listOf(root) }
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
+                every { findByEnvironmentId(any(), any()) } returns emptyList()
             }
-            val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+            val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.environments, f.storage), f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             lifecycle.cleanupDeleted(root.id).status shouldBe CaseResourceStatus.REMOVED
             path.exists() shouldBe false
@@ -400,14 +409,15 @@ class GitWorkspaceLifecycleServiceSpec :
                                 listOf(first, second).filter { it.id in firstArg<Collection<UUID>>() }
                             }
                             every { findByParent(any()) } answers { listOf(first, second).filter { !it.metadata.removed } }
+                            every { findByEnvironmentId(any(), any()) } returns emptyList()
                         }
-                        val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
+                        val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                            CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
+                            CaseWorkspaceResolver(cases, f.environments, f.storage), f.storage, runner)
                         lifecycle.cleanupDeleted(second.id).status shouldBe CaseResourceStatus.REMOVED
                         common.resolve("worktrees/${second.id}").exists() shouldBe false
                         rawGit(common, "rev-parse", "refs/agentos/retained/${second.id}").trim() shouldBe
-                            f.bindings.findByRootCaseId(second.id)!!.baseSha
+                            f.environments.findByIds(listOf(second.id), withRemoved = true).single().baseSha
                     }
                     registrationFiles() shouldBe metadata
                 } finally {

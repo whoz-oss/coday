@@ -23,6 +23,7 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | `entity` | `EntityController` — abstract CRUD base for all REST resources |
 | `generation` | `StructuredLlmClient` — one-shot, non-streaming LLM call returning a small JSON object, run on a bounded dispatcher (`agentos.generation.max-concurrent-calls`) with a timeout (`agentos.generation.timeout-seconds`); shared by the proposal-only generation features (loop-config search block, scheduled-prompt proposal) |
 | `namespace` | `Namespace` / `NamespaceController` — multi-tenancy grouping |
+| `git` | `WorkEnvironment` (a working directory on the code of the namespace, built by the namespace recipe; cases reference it through `Case.environmentId`, null = the namespace root) with its service, repository and `WorkEnvironmentMigration` of the former `CaseResourceBinding` nodes; `CaseWorkspaceResolver` (case → environment), the worktree provisioner, status monitor and cleanup. See [git-workspaces.md](git-workspaces.md) |
 | `plugin` | `PluginService` — PF4J plugin loading and management |
 | `tool` | `ToolRegistry` / `ToolExecutorService` / `ToolController` — tool registry and execution |
 

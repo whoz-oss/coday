@@ -35,12 +35,16 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
 
 /**
- * When a case creation results in a workspace being requested.
+ * When a case creation results in a work environment being requested.
  *
  * The rules are all about *not* acting: a sub-case never allocates, an unassociated namespace
  * never allocates, an association with automation off never allocates, a creator who declines
  * never gets one, and a broken association or a required worktree that cannot be created is
- * refused instead of silently creating an unequipped family.
+ * refused instead of silently creating a case without its environment.
+ *
+ * What it does when it acts: the environment takes the id of the case it is created for (which is what keeps the
+ * path, the Git registration and the refs of the worktree named after that case), and its id is what the case
+ * service stores as the case's `environmentId`.
  */
 class GitCaseWorkspaceProvisioningSpec :
     StringSpec({
@@ -78,7 +82,7 @@ class GitCaseWorkspaceProvisioningSpec :
             }
 
         fun hook(
-            bindings: CaseResourceBindingService,
+            environments: WorkEnvironmentService,
             available: Boolean = true,
             automation: Boolean = true,
             withGitRoot: Boolean = true,
@@ -92,16 +96,19 @@ class GitCaseWorkspaceProvisioningSpec :
             }
             return GitCaseWorkspaceProvisioning(
                 association,
-                bindings,
+                environments,
                 availability(available),
                 worker,
                 namespaces(configPath),
             )
         }
 
-        /** Creation as the case service runs it: allocation happens inside [GitCaseWorkspaceProvisioning.aroundCreation]. */
-        fun GitCaseWorkspaceProvisioning.create(case: Case, worktree: Boolean? = null) =
-            aroundCreation(case, worktree) { onCaseCreated(case, worktree) }
+        /**
+         * Creation as the case service runs it: allocation happens inside [GitCaseWorkspaceProvisioning.aroundCreation],
+         * before the case is written, and answers the id the case will carry as its `environmentId`.
+         */
+        fun GitCaseWorkspaceProvisioning.create(case: Case, worktree: Boolean? = null): UUID? =
+            aroundCreation(case, worktree) { allocateEnvironment(case, worktree) }
 
         fun rootCase(title: String = "Corriger les exports"): Case =
             Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = title)
@@ -113,35 +120,36 @@ class GitCaseWorkspaceProvisioningSpec :
             table(
                 headers("situation", "available", "automation", "associated", "inSubCase"),
                 row("GIT plugin not loaded", false, true, true, false),
-                row("sub-case sharing its root's workspace", true, true, true, true),
+                row("sub-case sharing its parent's environment", true, true, true, true),
                 row("namespace without an association", true, false, false, false),
                 row("association with automation off", true, false, true, false),
             ).forAll { _, available, automation, associated, inSubCase ->
-                val bindings = InMemoryCaseResourceBindingService()
+                val environments = InMemoryWorkEnvironmentService()
                 val case = if (inSubCase) subCase(rootCase()) else rootCase()
 
-                hook(bindings, available = available, automation = automation) {
+                val allocated = hook(environments, available = available, automation = automation) {
                     settings(autoWorktree = automation).takeIf { associated }
                 }.create(case)
 
-                bindings.findByRootCaseId(case.id).shouldBeNull()
+                allocated.shouldBeNull()
+                environments.findActiveById(case.id).shouldBeNull()
             }
         }
 
         "a root case in a namespace with automation on but no Git root path is never equipped, and the omission is logged" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
             val logger = LoggerFactory.getLogger(GitCaseWorkspaceProvisioning::class.java) as Logger
             val logs = ListAppender<ILoggingEvent>().also { it.start() }
             logger.addAppender(logs)
             try {
-                hook(bindings, withGitRoot = false) { settings(autoWorktree = true) }.create(case)
+                hook(environments, withGitRoot = false) { settings(autoWorktree = true) }.create(case)
             } finally {
                 logger.detachAppender(logs)
                 logs.stop()
             }
 
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
             val warnings = logs.list.filter { it.level == Level.WARN && it.formattedMessage.contains("gitRootPath") }
             warnings.size shouldBe 1
             warnings.single().formattedMessage.contains(namespaceId.toString()) shouldBe true
@@ -151,7 +159,7 @@ class GitCaseWorkspaceProvisioningSpec :
             var written = false
 
             shouldThrow<ConflictException> {
-                hook(InMemoryCaseResourceBindingService(), withGitRoot = false) { settings(autoWorktree = true) }
+                hook(InMemoryWorkEnvironmentService(), withGitRoot = false) { settings(autoWorktree = true) }
                     .aroundCreation(rootCase(), worktree = true) { written = true }
             }.message shouldBe "Cannot create a worktree for this case: the namespace has no Git root path"
 
@@ -159,109 +167,127 @@ class GitCaseWorkspaceProvisioningSpec :
         }
 
         "a case whose creator declines a worktree in a namespace without a Git root path is not even warned about" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
             val logger = LoggerFactory.getLogger(GitCaseWorkspaceProvisioning::class.java) as Logger
             val logs = ListAppender<ILoggingEvent>().also { it.start() }
             logger.addAppender(logs)
             try {
-                hook(bindings, withGitRoot = false) { settings(autoWorktree = true) }.create(case, worktree = false)
+                hook(environments, withGitRoot = false) { settings(autoWorktree = true) }.create(case, worktree = false)
             } finally {
                 logger.detachAppender(logs)
                 logs.stop()
             }
 
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
             logs.list.count { it.level == Level.WARN } shouldBe 0
         }
 
-        "a root case in a namespace with automation on is equipped" {
-            val bindings = InMemoryCaseResourceBindingService()
-            val case = rootCase()
+        "a root case in a namespace with automation on gets an environment that takes its id, and the allocation answers it" {
+            val environments = InMemoryWorkEnvironmentService()
+            val case = rootCase(title = "Corriger les exports")
 
             val configured = settings(autoWorktree = true)
-            hook(bindings) { configured }.create(case)
+            val allocated = hook(environments) { configured }.create(case)
 
-            val binding = bindings.findByRootCaseId(case.id)
-            binding.shouldNotBeNull()
-            binding.status shouldBe CaseResourceStatus.REQUESTED
-            binding.settings shouldBe configured
+            allocated shouldBe case.id
+            val environment = environments.findActiveById(case.id)
+            environment.shouldNotBeNull()
+            environment.id shouldBe case.id
+            environment.createdForCaseId shouldBe case.id
+            environment.method shouldBe BuildMethod.WORKTREE
+            environment.name shouldBe "Corriger les exports"
+            environment.status shouldBe CaseResourceStatus.REQUESTED
+            environment.settings shouldBe configured
         }
 
-        "allocation freezes the worktree at <worktrees root>/<root case id>, with the config path as the empty string when it is the Git root" {
-            val bindings = InMemoryCaseResourceBindingService()
+        "the name of an environment is the title of its case cut to 120 characters, or the start of its id when there is none" {
+            val long = rootCase(title = "x".repeat(300))
+            val blank = rootCase(title = "   ")
+            val environments = InMemoryWorkEnvironmentService()
+            val provisioning = hook(environments) { settings(autoWorktree = true) }
+
+            provisioning.create(long)
+            provisioning.create(blank)
+
+            environments.findActiveById(long.id)!!.name shouldBe "x".repeat(120)
+            environments.findActiveById(blank.id)!!.name shouldBe "Environment ${blank.id.toString().take(8)}"
+        }
+
+        "allocation freezes the worktree at <worktrees root>/<environment id>, with the config path as the empty string when it is the Git root" {
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
-            hook(bindings, configPath = "/srv/work/clone") { settings(autoWorktree = true) }.create(case)
+            hook(environments, configPath = "/srv/work/clone") { settings(autoWorktree = true) }.create(case)
 
-            val binding = bindings.findByRootCaseId(case.id).shouldNotBeNull()
-            binding.worktreePath shouldBe "/srv/work/clone-worktrees/${case.id}"
-            binding.configPathInRepository shouldBe ""
+            val environment = environments.findActiveById(case.id).shouldNotBeNull()
+            environment.worktreePath shouldBe "/srv/work/clone-worktrees/${case.id}"
+            environment.configPathInRepository shouldBe ""
         }
 
         "allocation freezes the config path relative to the Git root when the namespace config is deeper" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
-            hook(bindings, configPath = "/srv/work/clone/.agentos") {
+            hook(environments, configPath = "/srv/work/clone/.agentos") {
                 settings(autoWorktree = true, gitRootPath = "{{NAMESPACE_CONFIG_PATH}}/..", worktreesPath = "/srv/trees")
             }.create(case)
 
-            val binding = bindings.findByRootCaseId(case.id).shouldNotBeNull()
-            binding.worktreePath shouldBe "/srv/trees/${case.id}"
-            binding.configPathInRepository shouldBe ".agentos"
+            val environment = environments.findActiveById(case.id).shouldNotBeNull()
+            environment.worktreePath shouldBe "/srv/trees/${case.id}"
+            environment.configPathInRepository shouldBe ".agentos"
         }
 
         "a namespace without a config path freezes no config path in the repository" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
-            hook(bindings, configPath = null) { settings(autoWorktree = true) }.create(case)
+            hook(environments, configPath = null) { settings(autoWorktree = true) }.create(case)
 
-            bindings.findByRootCaseId(case.id).shouldNotBeNull().configPathInRepository.shouldBeNull()
+            environments.findActiveById(case.id).shouldNotBeNull().configPathInRepository.shouldBeNull()
         }
 
-        "two families of one namespace get distinct worktrees under the same worktrees root" {
-            val bindings = InMemoryCaseResourceBindingService()
+        "two environments of one namespace get distinct worktrees under the same worktrees root" {
+            val environments = InMemoryWorkEnvironmentService()
             val first = rootCase()
             val second = rootCase()
-            val provisioning = hook(bindings) { settings(autoWorktree = true) }
+            val provisioning = hook(environments) { settings(autoWorktree = true) }
 
             provisioning.create(first)
             provisioning.create(second)
 
-            val a = Path.of(bindings.findByRootCaseId(first.id).shouldNotBeNull().worktreePath!!)
-            val b = Path.of(bindings.findByRootCaseId(second.id).shouldNotBeNull().worktreePath!!)
+            val a = Path.of(environments.findActiveById(first.id).shouldNotBeNull().worktreePath!!)
+            val b = Path.of(environments.findActiveById(second.id).shouldNotBeNull().worktreePath!!)
             a.parent shouldBe b.parent
             (a == b) shouldBe false
         }
 
-        "a namespace config path that no longer fits the Git root refuses the creation as a conflict, before any binding" {
+        "a namespace config path that no longer fits the Git root refuses the creation as a conflict, before any environment" {
             listOf(null, true).forEach { worktree ->
-                val bindings = InMemoryCaseResourceBindingService()
+                val environments = InMemoryWorkEnvironmentService()
                 val case = rootCase()
 
                 val error =
                     shouldThrow<ConflictException> {
-                        hook(bindings, configPath = "/srv/elsewhere/.agentos") { settings(autoWorktree = true) }.create(case, worktree)
+                        hook(environments, configPath = "/srv/elsewhere/.agentos") { settings(autoWorktree = true) }.create(case, worktree)
                     }
 
                 error.message!!.startsWith("The namespace Git settings are invalid (") shouldBe true
                 error.message!!.endsWith("a namespace admin must fix them before new conversations can start") shouldBe true
-                bindings.findByRootCaseId(case.id).shouldBeNull()
+                environments.findActiveById(case.id).shouldBeNull()
             }
         }
 
         "a token left in the Git root path after the namespace lost its config path is the same conflict" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
             shouldThrow<ConflictException> {
-                hook(bindings, configPath = null) { settings(autoWorktree = true, gitRootPath = "{{NAMESPACE_CONFIG_PATH}}/..") }.create(case)
+                hook(environments, configPath = null) { settings(autoWorktree = true, gitRootPath = "{{NAMESPACE_CONFIG_PATH}}/..") }.create(case)
             }.message!! shouldBe
                 "The namespace Git settings are invalid ('gitRootPath' uses {{NAMESPACE_CONFIG_PATH}} but the namespace has no config path): " +
                 "a namespace admin must fix them before new conversations can start"
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
         }
 
         "root case creations wait for each other only when they get a worktree" {
@@ -272,7 +298,7 @@ class GitCaseWorkspaceProvisioningSpec :
                 row(true, false, false),
                 row(true, true, true),
             ).forAll { automation, worktree, secondWaits ->
-                val provisioning = hook(InMemoryCaseResourceBindingService(), automation = automation) { null }
+                val provisioning = hook(InMemoryWorkEnvironmentService(), automation = automation) { null }
                 val firstInside = CountDownLatch(1)
                 val releaseFirst = CountDownLatch(1)
                 val secondInside = CountDownLatch(1)
@@ -297,22 +323,23 @@ class GitCaseWorkspaceProvisioningSpec :
         }
 
         "a root case whose creator declines a worktree is never equipped, even with automation on" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
-            hook(bindings) { settings(autoWorktree = true) }.create(case, worktree = false)
+            val allocated = hook(environments) { settings(autoWorktree = true) }.create(case, worktree = false)
 
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            allocated.shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
         }
 
         "a root case whose creator requires a worktree is equipped by its namespace's automation" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
             val configured = settings(autoWorktree = true)
-            hook(bindings) { configured }.create(case, worktree = true)
+            hook(environments) { configured }.create(case, worktree = true)
 
-            bindings.findByRootCaseId(case.id)?.settings shouldBe configured
+            environments.findActiveById(case.id)?.settings shouldBe configured
         }
 
         "a required worktree that cannot be created is refused before the case is written" {
@@ -326,8 +353,8 @@ class GitCaseWorkspaceProvisioningSpec :
                 var written = false
 
                 shouldThrow<ConflictException> {
-                    val bindings = InMemoryCaseResourceBindingService()
-                    hook(bindings, available = available, automation = automation, worker = worker) {
+                    val environments = InMemoryWorkEnvironmentService()
+                    hook(environments, available = available, automation = automation, worker = worker) {
                         settings(autoWorktree = automation)
                     }.aroundCreation(rootCase(), worktree = true) { written = true }
                 }.message shouldBe "Cannot create a worktree for this case: $reason"
@@ -337,7 +364,7 @@ class GitCaseWorkspaceProvisioningSpec :
         }
 
         "a required worktree is refused when a settings save it waited for turned automation off" {
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
             val association = mockk<GitRepositoryAssociationService> {
                 every { worktreeAutomation(namespaceId) } returns WorktreeAutomation.ENABLED
@@ -345,33 +372,33 @@ class GitCaseWorkspaceProvisioningSpec :
             }
 
             shouldThrow<ConflictException> {
-                GitCaseWorkspaceProvisioning(association, bindings, availability(), workerOn(), namespaces())
+                GitCaseWorkspaceProvisioning(association, environments, availability(), workerOn(), namespaces())
                     .create(case, worktree = true)
             }.message shouldBe "Cannot create a worktree for this case: its namespace does not create worktrees"
 
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
         }
 
         "a required worktree is never skipped silently when the creation bypassed aroundCreation" {
-            val bindings = InMemoryCaseResourceBindingService()
-            val provisioning = hook(bindings) { settings(autoWorktree = true) }
+            val environments = InMemoryWorkEnvironmentService()
+            val provisioning = hook(environments) { settings(autoWorktree = true) }
 
-            shouldThrow<IllegalStateException> { provisioning.onCaseCreated(rootCase(), worktree = true) }
-            provisioning.onCaseCreated(rootCase(), worktree = null)
+            shouldThrow<IllegalStateException> { provisioning.allocateEnvironment(rootCase(), worktree = true) }
+            provisioning.allocateEnvironment(rootCase(), worktree = null).shouldBeNull()
         }
 
-        "a broken association is rejected as a conflict for the admin to fix, before creating an unequipped family" {
-            val bindings = InMemoryCaseResourceBindingService()
+        "a broken association is rejected as a conflict for the admin to fix, before creating a case without its environment" {
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
 
             listOf(null, true).forEach { worktree ->
                 shouldThrow<ConflictException> {
-                    hook(bindings) { throw BadRequestException("serviceAuthSettingId must be a UUID") }
+                    hook(environments) { throw BadRequestException("serviceAuthSettingId must be a UUID") }
                         .create(case, worktree)
                 }.message shouldBe "The namespace Git settings are invalid (serviceAuthSettingId must be a UUID): " +
                     "a namespace admin must fix them before new conversations can start"
 
-                bindings.findByRootCaseId(case.id).shouldBeNull()
+                environments.findActiveById(case.id).shouldBeNull()
             }
         }
 
@@ -386,11 +413,11 @@ class GitCaseWorkspaceProvisioningSpec :
             }
             val validator = mockk<GitRemoteUrlValidator>()
             val association = GitRepositoryAssociationService(configs, GitRepositorySettingsFactory(validator))
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
-            GitCaseWorkspaceProvisioning(association, bindings, availability(), workerOn(), namespaces())
+            GitCaseWorkspaceProvisioning(association, environments, availability(), workerOn(), namespaces())
                 .create(case)
-            bindings.findByRootCaseId(case.id).shouldBeNull()
+            environments.findActiveById(case.id).shouldBeNull()
             association.worktreeAutomation(namespaceId) shouldBe WorktreeAutomation.DISABLED
             verify(exactly = 0) { validator.validate(any()) }
         }
@@ -411,22 +438,21 @@ class GitCaseWorkspaceProvisioningSpec :
             }
             val validator = mockk<GitRemoteUrlValidator>()
             val association = GitRepositoryAssociationService(configs, GitRepositorySettingsFactory(validator))
-            val bindings = InMemoryCaseResourceBindingService()
+            val environments = InMemoryWorkEnvironmentService()
             val case = rootCase()
-            GitCaseWorkspaceProvisioning(association, bindings, availability(), workerOn(), namespaces()).create(case)
-            bindings.findByRootCaseId(case.id)?.status shouldBe CaseResourceStatus.REQUESTED
+            GitCaseWorkspaceProvisioning(association, environments, availability(), workerOn(), namespaces()).create(case)
+            environments.findActiveById(case.id)?.status shouldBe CaseResourceStatus.REQUESTED
             association.worktreeAutomation(namespaceId) shouldBe WorktreeAutomation.ENABLED
             verify(exactly = 0) { validator.validate(any()) }
         }
 
-    
-        "no family is equipped while the Git worker is disabled, and only a namespace with automation on is warned about" {
+        "no environment is allocated while the Git worker is disabled, and only a namespace with automation on is warned about" {
             table(
                 headers("automation", "warnings"),
                 row(true, 1),
                 row(false, 0),
             ).forAll { automation, warnings ->
-                val bindings = InMemoryCaseResourceBindingService()
+                val environments = InMemoryWorkEnvironmentService()
                 val case = rootCase()
                 val association = mockk<GitRepositoryAssociationService> {
                     every { worktreeAutomation(namespaceId) } returns automationOf(automation)
@@ -437,19 +463,19 @@ class GitCaseWorkspaceProvisioningSpec :
                 val logs = ListAppender<ILoggingEvent>().also { it.start() }
                 logger.addAppender(logs)
                 try {
-                    GitCaseWorkspaceProvisioning(association, bindings, availability(), workerOff, namespaces())
+                    GitCaseWorkspaceProvisioning(association, environments, availability(), workerOff, namespaces())
                         .create(case)
                 } finally {
                     logger.detachAppender(logs)
                     logs.stop()
                 }
 
-                bindings.findByRootCaseId(case.id).shouldBeNull()
+                environments.findActiveById(case.id).shouldBeNull()
                 logs.list.count { it.level == Level.WARN && it.formattedMessage.contains("Git worker is disabled") } shouldBe warnings
             }
         }
 })
 
-/** The Git worker is enabled, so a family can be equipped. */
+/** The Git worker is enabled, so an environment can be allocated. */
 internal fun workerOn(): ObjectProvider<CaseWorkspaceWorker> =
     mockk { every { getIfAvailable() } returns mockk() }

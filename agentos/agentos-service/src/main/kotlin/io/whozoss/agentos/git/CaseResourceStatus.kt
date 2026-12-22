@@ -1,11 +1,14 @@
 package io.whozoss.agentos.git
 
 /**
- * Lifecycle of the workspace allocated to a case family.
+ * Lifecycle of the work environment allocated to a case.
  *
  * Deliberately separate from [io.whozoss.agentos.sdk.caseFlow.CaseStatus], which describes an
  * agent turn. A case can be idle while its workspace is still preparing, and a workspace can be
  * removed long after the conversation went quiet.
+ *
+ * TODO(#2242): rename to `WorkEnvironmentStatus`. It is part of the `CaseWorkspaceView` that the API publishes, so the
+ * rename belongs to step 4 with the API.
  */
 enum class CaseResourceStatus {
     /** Persisted with the case, not yet picked up by a provisioner. */
@@ -17,13 +20,13 @@ enum class CaseResourceStatus {
     /** Usable: the worktree exists and tools may run in it. */
     READY,
 
-    /** Preparation failed; [CaseResourceBinding.failureReason] says why. Retryable. */
+    /** Preparation failed; [WorkEnvironment.failureReason] says why. Retryable. */
     FAILED,
 
     /** Cleanup in progress. No run may start. */
     DELETING,
 
-    /** The worktree is gone. Git metadata is kept on the binding for history. */
+    /** The worktree is gone. Git metadata is kept on the environment for history. */
     REMOVED,
     ;
 

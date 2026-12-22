@@ -188,7 +188,7 @@ class GitServiceAccountResolverSpec : StringSpec({
             context.beanFactory.registerSingleton("authSettingService", store)
             context.beanFactory.registerSingleton("integrationConfigRepository", repository)
             context.beanFactory.registerSingleton("checkoutService", mockk<RepositoryCheckoutService>())
-            context.beanFactory.registerSingleton("bindingService", mockk<CaseResourceBindingService>())
+            context.beanFactory.registerSingleton("environmentService", mockk<WorkEnvironmentService>())
             context.beanFactory.registerSingleton("storage", mockk<ExchangeStorageService>())
             context.beanFactory.registerSingleton("runner", mockk<GitCommandRunner>())
             context.beanFactory.registerSingleton("gitProperties", GitExecutionProperties())

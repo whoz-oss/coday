@@ -7,7 +7,7 @@ import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.exchange.ExchangePathRunIntegration
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
-import io.whozoss.agentos.git.CaseResourceBindingService
+import io.whozoss.agentos.git.WorkEnvironmentService
 import io.whozoss.agentos.git.CaseWorkspaceAccess
 import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.git.GitToolsRunIntegration
@@ -34,7 +34,7 @@ class RunIntegrationCustomizerOrderSpec :
         val contexts =
             ApplicationContextRunner()
                 .withBean(CaseRepository::class.java, { mockk<CaseRepository>() })
-                .withBean(CaseResourceBindingService::class.java, { mockk<CaseResourceBindingService>() })
+                .withBean(WorkEnvironmentService::class.java, { mockk<WorkEnvironmentService>() })
                 .withBean(ExchangeStorageService::class.java, { mockk<ExchangeStorageService>() })
                 .withBean(ExchangeCapabilityService::class.java, { mockk<ExchangeCapabilityService>() })
                 .withBean(ExchangeRootResolver::class.java, { mockk<ExchangeRootResolver>() })

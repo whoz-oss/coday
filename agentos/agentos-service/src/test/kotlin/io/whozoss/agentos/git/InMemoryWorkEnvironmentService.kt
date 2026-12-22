@@ -4,21 +4,21 @@ import org.springframework.dao.OptimisticLockingFailureException
 import java.util.UUID
 
 /**
- * Minimal in-memory [CaseResourceBindingService] for the provisioning tests.
+ * Minimal in-memory [WorkEnvironmentService] for the provisioning tests.
  *
  * Versions rows like the Neo4j repository does: writing a copy read before a newer write fails.
  */
-class InMemoryCaseResourceBindingService : CaseResourceBindingService {
-    private val rows = mutableMapOf<UUID, CaseResourceBinding>()
+class InMemoryWorkEnvironmentService : WorkEnvironmentService {
+    private val rows = mutableMapOf<UUID, WorkEnvironment>()
 
-    override fun create(entity: CaseResourceBinding): CaseResourceBinding = store(entity)
+    override fun create(entity: WorkEnvironment): WorkEnvironment = store(entity)
 
-    override fun update(entity: CaseResourceBinding): CaseResourceBinding = store(entity)
+    override fun update(entity: WorkEnvironment): WorkEnvironment = store(entity)
 
-    private fun store(entity: CaseResourceBinding): CaseResourceBinding {
+    private fun store(entity: WorkEnvironment): WorkEnvironment {
         val stored = rows[entity.id]
         if (stored != null && stored.metadata.version != entity.metadata.version) {
-            throw OptimisticLockingFailureException("Binding ${entity.id} was written since version ${entity.metadata.version}")
+            throw OptimisticLockingFailureException("Work environment ${entity.id} was written since version ${entity.metadata.version}")
         }
         val next = (stored?.metadata?.version ?: -1) + 1
         return entity.copy(metadata = entity.metadata.copy(version = next)).also { rows[it.id] = it }
@@ -27,18 +27,17 @@ class InMemoryCaseResourceBindingService : CaseResourceBindingService {
     override fun findByIds(
         ids: Collection<UUID>,
         withRemoved: Boolean,
-    ): List<CaseResourceBinding> = ids.mapNotNull { rows[it] }.filter { withRemoved || !it.metadata.removed }
+    ): List<WorkEnvironment> = ids.mapNotNull { rows[it] }.filter { withRemoved || !it.metadata.removed }
 
-    override fun findByParent(parentId: UUID): List<CaseResourceBinding> = rows.values.filter { it.namespaceId == parentId }
+    override fun findByParent(parentId: UUID): List<WorkEnvironment> = rows.values.filter { it.namespaceId == parentId }
 
-    override fun findByRootCaseId(rootCaseId: UUID): CaseResourceBinding? =
-        rows.values.firstOrNull { it.rootCaseId == rootCaseId && !it.metadata.removed }
+    override fun findActiveById(id: UUID): WorkEnvironment? = rows[id]?.takeIf { !it.metadata.removed }
 
     override fun findByStatusIn(
         statuses: Collection<CaseResourceStatus>,
         limit: Int,
-        after: CaseResourceBindingCursor?,
-    ): List<CaseResourceBinding> =
+        after: WorkEnvironmentCursor?,
+    ): List<WorkEnvironment> =
         rows.values
             .filter { !it.metadata.removed && it.status in statuses }
             .filter { after == null || it.metadata.created > after.created ||
@@ -55,8 +54,8 @@ class InMemoryCaseResourceBindingService : CaseResourceBindingService {
         id: UUID,
         status: CaseResourceStatus,
         failureReason: String?,
-    ): CaseResourceBinding {
-        val current = requireNotNull(rows[id]) { "binding $id not found" }
+    ): WorkEnvironment {
+        val current = requireNotNull(rows[id]) { "work environment $id not found" }
         return store(current.copy(status = status, failureReason = failureReason))
     }
 }

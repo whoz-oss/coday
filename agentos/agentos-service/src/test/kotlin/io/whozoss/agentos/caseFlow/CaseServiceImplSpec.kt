@@ -37,13 +37,13 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
-import io.whozoss.agentos.git.CaseResourceBinding
+import io.whozoss.agentos.git.WorkEnvironment
 import io.whozoss.agentos.git.CaseResourceStatus
 import io.whozoss.agentos.git.CaseWorkspace
 import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.git.GitCaseLaunchGate
 import io.whozoss.agentos.git.GitMetadataEntries
-import io.whozoss.agentos.git.InMemoryCaseResourceBindingService
+import io.whozoss.agentos.git.InMemoryWorkEnvironmentService
 import io.whozoss.agentos.git.WorkspaceLifecycleLocks
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
@@ -894,7 +894,7 @@ class CaseServiceImplSpec :
 
     fun gitGate(
       repository: CaseRepository,
-      bindings: InMemoryCaseResourceBindingService,
+      bindings: InMemoryWorkEnvironmentService,
     ): GitCaseLaunchGate =
       GitCaseLaunchGate(
         CaseWorkspaceResolver(
@@ -908,18 +908,27 @@ class CaseServiceImplSpec :
         repository,
       )
 
+    /**
+     * Equips [caseId] as allocation does: an environment that takes the id of the case, which the case then carries as
+     * its `environmentId`. The case service never lets a client choose it, so the tests set it where allocation would.
+     */
     fun equip(
-      bindings: InMemoryCaseResourceBindingService,
+      repository: CaseRepository,
+      bindings: InMemoryWorkEnvironmentService,
       caseId: UUID,
       status: CaseResourceStatus = CaseResourceStatus.READY,
-    ) = bindings.create(
-      CaseResourceBinding(
-        rootCaseId = caseId,
-        namespaceId = namespaceId,
-        integrationConfigId = UUID.randomUUID(),
-        status = status,
-      ),
-    )
+    ): WorkEnvironment {
+      repository.findByIds(listOf(caseId)).single().let { repository.save(it.copy(environmentId = caseId)) }
+      return bindings.create(
+        WorkEnvironment(
+          metadata = EntityMetadata(id = caseId),
+          createdForCaseId = caseId,
+          namespaceId = namespaceId,
+          integrationConfigId = UUID.randomUUID(),
+          status = status,
+        ),
+      )
+    }
 
     suspend fun resumeAfterDeferral(statusWhileWaiting: CaseStatus): Agent {
       val agent = finishingAgent()
@@ -946,8 +955,9 @@ class CaseServiceImplSpec :
           val roots = mockk<CaseWorkspaceResolver>()
           val binding =
             if (withWorkspace) {
-              CaseResourceBinding(
-                rootCaseId = case.id,
+              WorkEnvironment(
+                metadata = EntityMetadata(id = case.id),
+                createdForCaseId = case.id,
                 namespaceId = namespaceId,
                 integrationConfigId = UUID.randomUUID(),
                 status = CaseResourceStatus.READY,
@@ -1039,7 +1049,7 @@ class CaseServiceImplSpec :
       val release = CountDownLatch(1)
       val holder =
         Thread {
-          WorkspaceLifecycleLocks.withRoot(rootId) {
+          WorkspaceLifecycleLocks.withEnvironment(rootId) {
             entered.countDown()
             check(release.await(5, TimeUnit.SECONDS))
           }
@@ -1048,8 +1058,9 @@ class CaseServiceImplSpec :
       val roots = mockk<CaseWorkspaceResolver>()
       every { roots.resolve(any<UUID>()) } returns
         CaseWorkspace(
-          CaseResourceBinding(
-            rootCaseId = rootId,
+          WorkEnvironment(
+            metadata = EntityMetadata(id = rootId),
+            createdForCaseId = rootId,
             namespaceId = namespaceId,
             integrationConfigId = UUID.randomUUID(),
             status = CaseResourceStatus.READY,
@@ -1120,7 +1131,7 @@ class CaseServiceImplSpec :
 
     "shutdown retains the historical non-Git status and fresh-message behavior" {
       val repository = InMemoryCaseRepository()
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       val before = buildService(caseRepository = repository, caseLaunchGate = gitGate(repository, bindings))
       val case = before.create(Case(namespaceId = namespaceId))
       before.shutdown()
@@ -1139,7 +1150,7 @@ class CaseServiceImplSpec :
 
     "a user Kill during shutdown remains terminal" {
       val repository = InMemoryCaseRepository()
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       val realGate = gitGate(repository, bindings)
       val entered = CountDownLatch(1)
       val release = CountDownLatch(1)
@@ -1154,7 +1165,7 @@ class CaseServiceImplSpec :
         }
       val service = buildService(caseRepository = repository, caseLaunchGate = gate)
       val case = service.create(Case(namespaceId = namespaceId))
-      equip(bindings, case.id)
+      equip(repository, bindings, case.id)
       val stopping = async(Dispatchers.IO) { service.shutdown() }
       try {
         entered.await(5, TimeUnit.SECONDS) shouldBe true
@@ -1210,12 +1221,12 @@ class CaseServiceImplSpec :
 
     "Kill cancels an admitted Git launch before it can reset the runtime flags" {
       val repository = InMemoryCaseRepository()
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       val agent = finishingAgent()
       val service =
         buildService(agent = agent, caseRepository = repository, caseLaunchGate = gitGate(repository, bindings))
       val case = service.create(Case(namespaceId = namespaceId))
-      equip(bindings, case.id)
+      equip(repository, bindings, case.id)
       val runtime = service.getCaseRuntime(case.id)
       try {
         // Holding the admission lock keeps the admitted job from entering run() and resetting the flags.
@@ -1464,7 +1475,7 @@ class CaseServiceImplSpec :
 
     "shutdown stops a running equipped turn without closing the case" {
       val repository = InMemoryCaseRepository()
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       var caseId: UUID? = null
       val started = CountDownLatch(1)
       val agent =
@@ -1495,7 +1506,7 @@ class CaseServiceImplSpec :
         buildService(agent = agent, caseRepository = repository, caseLaunchGate = gitGate(repository, bindings))
       val case = service.create(Case(namespaceId = namespaceId))
       caseId = case.id
-      equip(bindings, case.id)
+      equip(repository, bindings, case.id)
       val runtime = service.getCaseRuntime(case.id)
       service.addMessage(case.id, userActor, listOf(MessageContent.Text("Long instruction")))
       started.await(5, TimeUnit.SECONDS) shouldBe true
@@ -1523,10 +1534,10 @@ class CaseServiceImplSpec :
             return inner.save(entity)
           }
         }
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       val service = buildService(caseRepository = repository, caseLaunchGate = gitGate(repository, bindings))
       val case = service.create(Case(namespaceId = namespaceId))
-      equip(bindings, case.id)
+      equip(repository, bindings, case.id)
       runtime = service.getCaseRuntime(case.id)
       service.shutdown()
       inner.findByIds(listOf(case.id)).single().status shouldBe CaseStatus.IDLE
@@ -1548,10 +1559,10 @@ class CaseServiceImplSpec :
             return inner.save(entity)
           }
         }
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       service = buildService(caseRepository = repository, caseLaunchGate = gitGate(repository, bindings))
       val case = service.create(Case(namespaceId = namespaceId))
-      equip(bindings, case.id)
+      equip(repository, bindings, case.id)
       pauseRelease.set(true)
       service.shutdown()
       inner.findByIds(listOf(case.id)).single().status shouldBe CaseStatus.KILLED
@@ -1651,7 +1662,7 @@ class CaseServiceImplSpec :
 
     "a turn held while its workspace prepares is refused once the preparation fails and the worker hands it back" {
       val repository = InMemoryCaseRepository()
-      val bindings = InMemoryCaseResourceBindingService()
+      val bindings = InMemoryWorkEnvironmentService()
       val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
       val agent = finishingAgent()
       val service =
@@ -1663,7 +1674,7 @@ class CaseServiceImplSpec :
         )
       try {
         val case = service.create(Case(namespaceId = namespaceId))
-        val binding = equip(bindings, case.id, CaseResourceStatus.REQUESTED)
+        val binding = equip(repository, bindings, case.id, CaseResourceStatus.REQUESTED)
         service.addMessage(case.id, userActor, listOf(MessageContent.Text("Analyse the billing module")))
         withTimeout(3_000) { while (service.getById(case.id).status != CaseStatus.PENDING) delay(10) }
         bindings.update(binding.copy(status = CaseResourceStatus.FAILED, failureReason = "clone refused"))
@@ -3590,7 +3601,7 @@ class CaseServiceImplSpec :
         val provisioning =
           mockk<CaseWorkspaceProvisioning> {
             every { aroundCreation<Case>(any(), any(), any()) } answers { thirdArg<() -> Case>()() }
-            every { onCaseCreated(any(), any()) } just Runs
+            every { allocateEnvironment(any(), any()) } returns null
           }
         val service = buildService(caseWorkspaceProvisioning = provisioning)
         val case = Case(namespaceId = namespaceId)
@@ -3598,7 +3609,7 @@ class CaseServiceImplSpec :
         service.create(case, worktree)
 
         verify(exactly = 1) { provisioning.aroundCreation<Case>(case, worktree, any()) }
-        verify(exactly = 1) { provisioning.onCaseCreated(match { it.id == case.id }, worktree) }
+        verify(exactly = 1) { provisioning.allocateEnvironment(match { it.id == case.id }, worktree) }
       }
     }
 

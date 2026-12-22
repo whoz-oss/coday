@@ -25,8 +25,9 @@ class GitToolsRunIntegrationSpec :
         val mapper = jacksonObjectMapper()
         val namespaceId = UUID.randomUUID()
         val userId = UUID.randomUUID()
-        val root = Case(namespaceId = namespaceId, title = "Root")
-        val child = Case(namespaceId = namespaceId, title = "Child", parentCaseId = root.id)
+        val rootId = UUID.randomUUID()
+        val root = Case(metadata = io.whozoss.agentos.sdk.entity.EntityMetadata(id = rootId), namespaceId = namespaceId, title = "Root", environmentId = rootId)
+        val child = Case(namespaceId = namespaceId, title = "Child", parentCaseId = root.id, environmentId = rootId)
         val ordinary = Case(namespaceId = namespaceId, title = "Ordinary")
         val storage =
             ExchangeStorageService(
@@ -37,7 +38,7 @@ class GitToolsRunIntegrationSpec :
             mockk<CaseRepository> {
                 every { findByIds(any(), any()) } answers { firstArg<Collection<UUID>>().mapNotNull { listOf(root, child, ordinary).find { case -> case.id == it } } }
             }
-        val bindings = InMemoryCaseResourceBindingService()
+        val bindings = InMemoryWorkEnvironmentService()
         val permissions = mockk<PermissionService>()
         val integration =
             GitToolsRunIntegration(
@@ -57,8 +58,9 @@ class GitToolsRunIntegrationSpec :
             )
         val binding =
             bindings.create(
-                CaseResourceBinding(
-                    rootCaseId = root.id,
+                WorkEnvironment(
+                    metadata = io.whozoss.agentos.sdk.entity.EntityMetadata(id = root.id),
+                    createdForCaseId = root.id,
                     namespaceId = namespaceId,
                     integrationConfigId = settings.configId,
                     status = CaseResourceStatus.READY,
@@ -80,7 +82,7 @@ class GitToolsRunIntegrationSpec :
 
         fun context(caseId: UUID?) = AgentExecutionContext(namespaceId = namespaceId, caseId = caseId, userId = userId)
 
-        /** Case WRITE is asked on the ROOT case that owns the workspace, never on the sub-case the run belongs to. */
+        /** Case WRITE is asked on the case the environment was created for, never on the sub-case the run belongs to. */
         fun mayWriteRoot(allowed: Boolean) {
             every { permissions.hasPermission(userId.toString(), EntityType.CASE, root.id.toString(), Action.WRITE) } returns allowed
         }

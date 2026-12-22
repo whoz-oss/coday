@@ -19,7 +19,7 @@ import java.util.UUID
  * The namespace's `configPath` lives inside the main clone of its repository. A case with a worktree
  * works on its own copy of that repository, so an integration that must run in the code (the build, the
  * scripts, a ktlint) has to run in the worktree, at the same place inside it: the location of the
- * configuration in the repository is frozen on the binding ([CaseResourceBinding.configPathInRepository]).
+ * configuration in the repository is frozen on the environment ([WorkEnvironment.configPathInRepository]).
  *
  * | The run | The token stands for |
  * |---|---|
@@ -34,7 +34,7 @@ import java.util.UUID
  * nothing would tell the person that their case worked elsewhere.
  *
  * Lazy: nothing is read at construction. The customizer only calls it when a config of the run carries
- * the token, and it reads the case and its binding only then.
+ * the token, and it reads the case and its environment only then.
  *
  * Only the **value** of the token follows the worktree. The configurations that carry it (agents,
  * integrations, skills, prompts) are still read from the namespace's `configPath`, in the main clone,
@@ -56,11 +56,11 @@ class CaseWorkspaceConfigPathResolver(
     override fun resolve(context: AgentExecutionContext): NamespaceConfigPathResolution {
         val caseId = context.caseId ?: return default.resolve(context)
         val workspace = workspaces.resolve(caseId) ?: return default.resolve(context)
-        val binding = workspace.binding
-        val legacy = binding.worktreePath == null
+        val environment = workspace.environment
+        val legacy = environment.worktreePath == null
         return when {
-            // A legacy family that never recorded where its configuration sits keeps the historic meaning.
-            legacy && binding.configPathInRepository == null -> {
+            // A legacy environment that never recorded where its configuration sits keeps the historic meaning.
+            legacy && environment.configPathInRepository == null -> {
                 default.resolve(context)
             }
 
@@ -68,12 +68,12 @@ class CaseWorkspaceConfigPathResolver(
                 unavailable(caseId, "the user of this run may not write the workspace of case ${workspace.ownerCaseId}")
             }
 
-            !legacy && binding.configPathInRepository == null -> {
+            !legacy && environment.configPathInRepository == null -> {
                 unavailable(caseId, "the namespace had no config path when this workspace was created")
             }
 
             else -> {
-                inWorktree(caseId, workspace, requireNotNull(binding.configPathInRepository) { "checked above" })
+                inWorktree(caseId, workspace, requireNotNull(environment.configPathInRepository) { "checked above" })
             }
         }
     }

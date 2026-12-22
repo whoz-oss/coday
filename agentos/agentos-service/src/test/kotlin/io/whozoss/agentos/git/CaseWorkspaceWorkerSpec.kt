@@ -41,7 +41,7 @@ class CaseWorkspaceWorkerSpec :
         fun rootCase(): Case = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Root")
 
         class Harness(
-            val bindings: InMemoryCaseResourceBindingService,
+            val bindings: InMemoryWorkEnvironmentService,
             val association: GitRepositoryAssociationService,
             val provisioner: CaseWorktreeProvisioner,
             val caseService: CaseService,
@@ -56,12 +56,13 @@ class CaseWorkspaceWorkerSpec :
             executor: GitWorkRunner = GitWorkRunner { it.run() },
             control: GitWorkspacesControl = GitWorkspacesControl(),
         ): Harness {
-            val bindings = InMemoryCaseResourceBindingService()
+            val bindings = InMemoryWorkEnvironmentService()
             val byId = cases.associateBy { it.id }
             val caseRepository =
                 mockk<CaseRepository> {
                     every { findByIds(any(), any()) } answers { firstArg<Collection<UUID>>().mapNotNull { byId[it] } }
-                    every { findActiveDescendants(any()) } returns descendants
+                    // The cases that use an environment: the owner is released on its own, the others are `descendants`.
+                    every { findByEnvironmentId(any(), any()) } answers { cases.filter { it.environmentId == firstArg<UUID>() } + descendants }
                 }
             val association = mockk<GitRepositoryAssociationService>()
             val provisioner = mockk<CaseWorktreeProvisioner>()
@@ -73,7 +74,7 @@ class CaseWorkspaceWorkerSpec :
             val meters = SimpleMeterRegistry()
             // Without a lifecycle under test, nothing is deleted: cleanup leaves every binding as it is.
             val cleanup = lifecycle ?: mockk(relaxed = true) {
-                every { cleanupDeleted(any()) } answers { requireNotNull(bindings.findByRootCaseId(firstArg())) }
+                every { cleanupDeleted(any()) } answers { requireNotNull(bindings.findActiveById(firstArg())) }
             }
             val sweep = CaseWorkspaceSweep(bindings, provisioner, cleanup, caseRepository, caseService, meters)
             return Harness(
@@ -86,15 +87,17 @@ class CaseWorkspaceWorkerSpec :
             )
         }
 
+        /** The environment allocated for [case]: it takes the id of the case, as allocation does. */
         fun request(
             h: Harness,
             case: Case,
             status: CaseResourceStatus = CaseResourceStatus.REQUESTED,
             settings: GitRepositorySettings? = settings(),
-        ): CaseResourceBinding =
+        ): WorkEnvironment =
             h.bindings.create(
-                CaseResourceBinding(
-                    rootCaseId = case.id,
+                WorkEnvironment(
+                    metadata = EntityMetadata(id = case.id),
+                    createdForCaseId = case.id,
                     namespaceId = namespaceId,
                     integrationConfigId = UUID.randomUUID(),
                     status = status,
@@ -112,8 +115,8 @@ class CaseWorkspaceWorkerSpec :
 
             h.worker.reclaimInterruptedPreparations()
 
-            h.bindings.findByRootCaseId(case.id)?.status shouldBe CaseResourceStatus.REQUESTED
-            binding.rootCaseId shouldBe case.id
+            h.bindings.findActiveById(case.id)?.status shouldBe CaseResourceStatus.REQUESTED
+            binding.createdForCaseId shouldBe case.id
         }
 
         "startup reclamation leaves a failed workspace failed" {
@@ -124,7 +127,7 @@ class CaseWorkspaceWorkerSpec :
 
             h.worker.reclaimInterruptedPreparations()
 
-            h.bindings.findByRootCaseId(case.id)?.status shouldBe CaseResourceStatus.FAILED
+            h.bindings.findActiveById(case.id)?.status shouldBe CaseResourceStatus.FAILED
         }
 
         "a requested workspace is provisioned" {
@@ -153,7 +156,7 @@ class CaseWorkspaceWorkerSpec :
             verify(exactly = 0) { h.provisioner.ensureReady(any(), any(), any()) }
             // Held turns go back to the gate, which refuses them on a removed workspace.
             verify(exactly = 1) { h.caseService.resumeIfPending(case.id) }
-            h.bindings.findByRootCaseId(case.id)!!.status shouldBe CaseResourceStatus.REMOVED
+            h.bindings.findByIds(listOf(case.id), withRemoved = true).single().status shouldBe CaseResourceStatus.REMOVED
         }
 
         "a failed preparation hands the family's held turns back to the gate" {
@@ -190,14 +193,14 @@ class CaseWorkspaceWorkerSpec :
             val h = harness(listOf(first, second))
             request(h, first)
             val moved = request(h, second)
-            every { h.provisioner.ensureReady(match { it.rootCaseId == first.id }, any(), any()) } answers {
+            every { h.provisioner.ensureReady(match { it.id == first.id }, any(), any()) } answers {
                 h.bindings.update(moved.copy(status = CaseResourceStatus.PREPARING))
                 firstArg()
             }
 
             h.worker.provisionPending()
 
-            verify(exactly = 0) { h.provisioner.ensureReady(match { it.rootCaseId == second.id }, any(), any()) }
+            verify(exactly = 0) { h.provisioner.ensureReady(match { it.id == second.id }, any(), any()) }
             verify(exactly = 0) { h.caseService.resumeIfPending(second.id) }
         }
 
@@ -207,19 +210,19 @@ class CaseWorkspaceWorkerSpec :
             val binding = request(h, case)
             every { h.provisioner.ensureReady(any(), any(), any()) } answers
                 {
-                    firstArg<CaseResourceBinding>().copy(status = CaseResourceStatus.READY)
+                    firstArg<WorkEnvironment>().copy(status = CaseResourceStatus.READY)
                 }
 
             h.worker.provisionPending()
 
             // The user's message was persisted while the case waited; nothing else would start it.
             verify(exactly = 1) { h.caseService.resumeIfPending(case.id) }
-            binding.rootCaseId shouldBe case.id
+            binding.createdForCaseId shouldBe case.id
         }
 
-        "a workspace reaching ready releases the whole family, not only its root" {
-            // The family shares one workspace, so the gate deferred the family. A sub-case created
-            // by delegation during preparation kept its message; resuming only the root left the
+        "a workspace reaching ready releases every case that uses it, not only the first" {
+            // The cases share one environment, so the gate deferred them all. A sub-case created
+            // by delegation during preparation kept its message; resuming only the owner left the
             // delegating parent waiting on a child that would never run.
             val case = rootCase()
             val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Delegated")
@@ -227,7 +230,7 @@ class CaseWorkspaceWorkerSpec :
             request(h, case)
             every { h.provisioner.ensureReady(any(), any(), any()) } answers
                 {
-                    firstArg<CaseResourceBinding>().copy(status = CaseResourceStatus.READY)
+                    firstArg<WorkEnvironment>().copy(status = CaseResourceStatus.READY)
                 }
 
             h.worker.provisionPending()
@@ -275,7 +278,7 @@ class CaseWorkspaceWorkerSpec :
 
             h.worker.provisionPending()
 
-            val updated = h.bindings.findByRootCaseId(case.id)!!
+            val updated = h.bindings.findActiveById(case.id)!!
             updated.status shouldBe CaseResourceStatus.FAILED
             updated.failureReason!! shouldContain "no longer exists"
             verify(exactly = 0) { h.provisioner.ensureReady(any(), any(), any()) }
@@ -288,17 +291,17 @@ class CaseWorkspaceWorkerSpec :
             val h = harness(listOf(unreadable, next))
             request(h, unreadable, settings = null)
             request(h, next)
-            every { h.provisioner.ensureReady(match { it.rootCaseId == next.id }, any(), any()) } answers {
-                h.bindings.markStatus(firstArg<CaseResourceBinding>().id, CaseResourceStatus.READY)
+            every { h.provisioner.ensureReady(match { it.id == next.id }, any(), any()) } answers {
+                h.bindings.markStatus(firstArg<WorkEnvironment>().id, CaseResourceStatus.READY)
             }
 
             h.worker.provisionPending()
 
-            val failed = h.bindings.findByRootCaseId(unreadable.id)!!
+            val failed = h.bindings.findActiveById(unreadable.id)!!
             failed.status shouldBe CaseResourceStatus.FAILED
             failed.failureReason shouldBe "No readable settings were recorded for this workspace. Retrying cannot help."
-            h.bindings.findByRootCaseId(next.id)!!.status shouldBe CaseResourceStatus.READY
-            verify(exactly = 0) { h.provisioner.ensureReady(match { it.rootCaseId == unreadable.id }, any(), any()) }
+            h.bindings.findActiveById(next.id)!!.status shouldBe CaseResourceStatus.READY
+            verify(exactly = 0) { h.provisioner.ensureReady(match { it.id == unreadable.id }, any(), any()) }
             verify(exactly = 0) { h.association.findSettings(any()) }
         }
 
@@ -320,13 +323,13 @@ class CaseWorkspaceWorkerSpec :
             val h = harness(listOf(broken, healthy))
             request(h, broken)
             request(h, healthy)
-            every { h.provisioner.ensureReady(match { it.rootCaseId == broken.id }, any(), any()) } throws
+            every { h.provisioner.ensureReady(match { it.id == broken.id }, any(), any()) } throws
                 GitCommandException("clone refused")
-            every { h.provisioner.ensureReady(match { it.rootCaseId == healthy.id }, any(), any()) } answers { firstArg() }
+            every { h.provisioner.ensureReady(match { it.id == healthy.id }, any(), any()) } answers { firstArg() }
 
             h.worker.provisionPending()
 
-            verify(exactly = 1) { h.provisioner.ensureReady(match { it.rootCaseId == healthy.id }, any(), any()) }
+            verify(exactly = 1) { h.provisioner.ensureReady(match { it.id == healthy.id }, any(), any()) }
         }
 
         "a long preparation leaves the scheduler free and does not overlap its next sweep" {
@@ -349,7 +352,7 @@ class CaseWorkspaceWorkerSpec :
                 // The scheduler call returned while preparation remains blocked on another thread.
                 h.worker.provisionPending()
                 verify(exactly = 1) { h.provisioner.ensureReady(any(), any(), any()) }
-                WorkspaceLifecycleLocks.tryWithRoot(case.id, onBusy = { "busy" }) { "acquired" } shouldBe "busy"
+                WorkspaceLifecycleLocks.tryWithEnvironment(case.id, onBusy = { "busy" }) { "acquired" } shouldBe "busy"
                 release.countDown()
                 finished.await(5, TimeUnit.SECONDS) shouldBe true
             } finally {
