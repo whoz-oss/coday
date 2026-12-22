@@ -29,13 +29,13 @@ describe('createIdentityProvider (read at request time)', () => {
     expect(identity()).toBe('other@acme.com')
   })
 
-  it('feeds the proxy header decision: set once known, untouched before', () => {
+  it('feeds the proxy header decision: set once known, no identity before', () => {
     setProfile('unmanaged')
     const identity = createIdentityProvider(configDir, {})
     const decide = () =>
       decideProxyIdentity({ authEnabled: false, envUserId: identity(), resolveUser: () => 'os-user' })
 
-    expect(decide()).toEqual({ action: 'keep' })
+    expect(decide()).toEqual({ action: 'remove' })
     saveIdentity(configDir, 'me@acme.com')
     expect(decide()).toEqual({ action: 'set', value: 'me@acme.com' })
 

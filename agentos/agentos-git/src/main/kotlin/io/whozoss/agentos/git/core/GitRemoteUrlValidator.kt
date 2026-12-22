@@ -93,7 +93,8 @@ class GitRemoteUrlValidator(
             } catch (e: UnknownHostException) {
                 // Do not make saving a configuration depend on DNS being answerable right now:
                 // an unresolvable host simply fails later, with a clearer message, at clone time.
-                logger.info(e) { "Could not resolve '$host' while validating a repository URL" }
+                // DEBUG and no stack trace: offline, this runs on every workspace poll.
+                logger.debug { "Could not resolve '$host' while validating a repository URL: ${e.message}" }
                 return
             }
 

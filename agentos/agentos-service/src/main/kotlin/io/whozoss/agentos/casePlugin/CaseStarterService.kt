@@ -274,7 +274,7 @@ class CaseStarterService(
     }
 
     /**
-     * Creates the case, tracing the calling one as its origin and inheriting its scheduled prompt and its project.
+     * Creates the case, tracing the calling one as its origin, inheriting its scheduled prompt and keeping its project.
      *
      * The [Case.scheduledPromptId] is copied unconditionally from the calling case. There is no risk of
      * unintended propagation across multiple levels: the start depth rule ([isInStartedCase]) already

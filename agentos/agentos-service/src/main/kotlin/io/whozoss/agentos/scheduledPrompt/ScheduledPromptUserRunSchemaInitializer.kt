@@ -39,7 +39,7 @@ class ScheduledPromptUserRunSchemaInitializer(
                 "CREATE CONSTRAINT scheduled_prompt_user_run_id_unique IF NOT EXISTS " +
                     "FOR (ur:ScheduledPromptUserRun) REQUIRE ur.id IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptUserRunSchema] constraint 'scheduled_prompt_user_run_id_unique' ensured" }
+        logger.debug { "[ScheduledPromptUserRunSchema] constraint 'scheduled_prompt_user_run_id_unique' ensured" }
     }
 
     private fun ensureUserRunUniqueConstraint() {
@@ -48,7 +48,7 @@ class ScheduledPromptUserRunSchemaInitializer(
                 "CREATE CONSTRAINT sp_user_run_unique IF NOT EXISTS " +
                     "FOR (ur:ScheduledPromptUserRun) REQUIRE (ur.runId, ur.userId) IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptUserRunSchema] constraint 'sp_user_run_unique' ensured" }
+        logger.debug { "[ScheduledPromptUserRunSchema] constraint 'sp_user_run_unique' ensured" }
     }
 
     private fun ensureStatusIndex() {
@@ -56,7 +56,7 @@ class ScheduledPromptUserRunSchemaInitializer(
             .query(
                 "CREATE INDEX sp_user_run_status IF NOT EXISTS FOR (ur:ScheduledPromptUserRun) ON (ur.status)",
             ).run()
-        logger.info { "[ScheduledPromptUserRunSchema] index 'sp_user_run_status' ensured" }
+        logger.debug { "[ScheduledPromptUserRunSchema] index 'sp_user_run_status' ensured" }
     }
 
     private fun ensureRunIdIndex() {
@@ -64,7 +64,7 @@ class ScheduledPromptUserRunSchemaInitializer(
             .query(
                 "CREATE INDEX sp_user_run_run_id IF NOT EXISTS FOR (ur:ScheduledPromptUserRun) ON (ur.runId)",
             ).run()
-        logger.info { "[ScheduledPromptUserRunSchema] index 'sp_user_run_run_id' ensured" }
+        logger.debug { "[ScheduledPromptUserRunSchema] index 'sp_user_run_run_id' ensured" }
     }
 
     private fun ensureUserIdIndex() {
@@ -72,7 +72,7 @@ class ScheduledPromptUserRunSchemaInitializer(
             .query(
                 "CREATE INDEX sp_user_run_user_id IF NOT EXISTS FOR (ur:ScheduledPromptUserRun) ON (ur.userId)",
             ).run()
-        logger.info { "[ScheduledPromptUserRunSchema] index 'sp_user_run_user_id' ensured" }
+        logger.debug { "[ScheduledPromptUserRunSchema] index 'sp_user_run_user_id' ensured" }
     }
 
     companion object : KLogging()

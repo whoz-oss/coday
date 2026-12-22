@@ -5,6 +5,9 @@
 
   <springProperty name="SERVICE_NAME" source="spring.application.name"/>
 
+  <!-- Drops a few repeated library messages, one by one, in every profile (see the class). -->
+  <turboFilter class="io.whozoss.agentos.logging.KnownNoiseTurboFilter"/>
+
   <!--
     Profile: docker
     Logs JSON to stdout; collected by Filebeat on the host.
@@ -67,11 +70,12 @@
 
   <!--
     Profile: development or default
-    Used for local development without ELK or when no profile is active.
-    Debug level, plain console output.
+    Used for local development without ELK or when no profile is active (also the profile of the local Coday
+    install, whose output lands in <configDir>/logs/agentos.log). INFO, plain console output: the levels of
+    application.yml apply on top, and the 'debug' profile raises io.whozoss.agentos for a debugging session.
   -->
   <springProfile name="development | default">
-    <root level="debug">
+    <root level="info">
       <appender-ref ref="CONSOLE"/>
     </root>
   </springProfile>

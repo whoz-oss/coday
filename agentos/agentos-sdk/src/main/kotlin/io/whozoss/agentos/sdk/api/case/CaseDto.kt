@@ -53,6 +53,9 @@ import java.util.UUID
  *   namespace creates for every case: null leaves it to the namespace's settings, false creates an ordinary
  *   case, true requires it and refuses the creation when the namespace does not create one or cannot. Must be
  *   null for a sub-case, which shares its root case's worktree.
+ * @property delegation Whether the agents of the case may delegate to sub-agents. Accepted on create only; null on
+ *   create means true. With false, no agent of the case gets the delegation tool, whatever its `subAgents`; true
+ *   grants nothing beyond each agent's own `subAgents`. Always present in responses. Sub-cases do not inherit it.
  */
 @Schema(name = "Case")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -146,6 +149,13 @@ data class CaseDto(
                 "Must be null for a sub-case.",
     )
     val worktree: Boolean? = null,
+    @field:Schema(
+        description =
+            "Whether the agents of the case may delegate to sub-agents. Accepted on create only (null means true); " +
+                "ignored on update. With false, no agent of the case gets the delegation tool, whatever its " +
+                "subAgents; true grants nothing beyond each agent's own subAgents. Sub-cases do not inherit it.",
+    )
+    val delegation: Boolean? = null,
     @field:Schema(
         description =
             "Names of the agents invited into the case as silent observers, who raise their hand when they spot " +

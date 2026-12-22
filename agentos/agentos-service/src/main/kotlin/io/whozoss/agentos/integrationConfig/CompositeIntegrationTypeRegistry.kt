@@ -47,19 +47,18 @@ class CompositeIntegrationTypeRegistry(
             autoGrantable = integrationsProperties.isAutoGrantable(plugin.integrationType),
         )
         val previous = pluginDescriptors.put(plugin.integrationType, descriptor)
+        // A PF4J plugin overriding the Spring bean of the same type is the designed order (see ToolRegistryService):
+        // not a warning, and one line per type and per startup is detail.
         if (previous != null) {
-            logger.warn {
-                "Duplicate integrationType '${plugin.integrationType}': " +
-                    "previous plugin descriptor replaced by new one"
-            }
+            logger.debug { "Integration type '${plugin.integrationType}': descriptor replaced by a later plugin" }
         } else {
-            logger.info { "Registered integration type descriptor from plugin: '${plugin.integrationType}'" }
+            logger.debug { "Registered integration type descriptor from plugin: '${plugin.integrationType}'" }
         }
     }
 
     override fun registerBuiltIn(descriptor: IntegrationTypeDescriptor) {
         pluginDescriptors[descriptor.type] = descriptor
-        logger.info { "Registered built-in integration type descriptor: '${descriptor.type}'" }
+        logger.debug { "Registered built-in integration type descriptor: '${descriptor.type}'" }
     }
 
     companion object : KLogging()

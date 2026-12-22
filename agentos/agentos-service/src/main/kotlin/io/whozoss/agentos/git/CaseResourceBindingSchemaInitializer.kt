@@ -63,7 +63,7 @@ class CaseResourceBindingSchemaInitializer(
                 FOR (b:CaseResourceBinding) REQUIRE b.id IS UNIQUE
                 """.trimIndent(),
             ).run()
-        logger.info { "[CaseResourceBindingSchema] constraint 'case_resource_binding_id_unique' ensured" }
+        logger.debug { "[CaseResourceBindingSchema] constraint 'case_resource_binding_id_unique' ensured" }
     }
 
     private fun ensureRootCaseUniqueConstraint() {
@@ -74,7 +74,7 @@ class CaseResourceBindingSchemaInitializer(
                 FOR (b:ActiveCaseResourceBinding) REQUIRE b.rootCaseId IS UNIQUE
                 """.trimIndent(),
             ).run()
-        logger.info { "[CaseResourceBindingSchema] constraint 'case_resource_binding_active_root_case_unique' ensured" }
+        logger.debug { "[CaseResourceBindingSchema] constraint 'case_resource_binding_active_root_case_unique' ensured" }
     }
 
     /** Serves [CaseResourceBindingNodeNeo4jRepository.findActiveByNamespaceId], which filters by namespace. */
@@ -86,7 +86,7 @@ class CaseResourceBindingSchemaInitializer(
                 FOR (b:CaseResourceBinding) ON (b.namespaceId)
                 """.trimIndent(),
             ).run()
-        logger.info { "[CaseResourceBindingSchema] index 'case_resource_binding_namespace_lookup' ensured" }
+        logger.debug { "[CaseResourceBindingSchema] index 'case_resource_binding_namespace_lookup' ensured" }
     }
 
     /** Serves [CaseResourceBindingNodeNeo4jRepository.findActiveByStatusIn], the first page of the worker's sweeps. */
@@ -98,7 +98,7 @@ class CaseResourceBindingSchemaInitializer(
                 FOR (b:ActiveCaseResourceBinding) ON (b.status, b.created)
                 """.trimIndent(),
             ).run()
-        logger.info { "[CaseResourceBindingSchema] index 'case_resource_binding_active_status' ensured" }
+        logger.debug { "[CaseResourceBindingSchema] index 'case_resource_binding_active_status' ensured" }
     }
 
     /**
@@ -113,7 +113,7 @@ class CaseResourceBindingSchemaInitializer(
                 FOR (b:ActiveCaseResourceBinding) ON (b.created, b.id)
                 """.trimIndent(),
             ).run()
-        logger.info { "[CaseResourceBindingSchema] index 'case_resource_binding_active_created_id' ensured" }
+        logger.debug { "[CaseResourceBindingSchema] index 'case_resource_binding_active_created_id' ensured" }
     }
 
     /** Rows saved before [CaseResourceBindingNode.version] existed need one for optimistic locking. */

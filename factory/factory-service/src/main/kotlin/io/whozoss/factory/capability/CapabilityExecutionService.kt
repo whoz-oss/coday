@@ -266,7 +266,8 @@ class CapabilityExecutionService(
             ?: instance?.instance?.get("title") as? String ?: workflowId
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
             rootTitle, resolveExternalUserId(scope, instance),
-            modelName = step.responsibility.model.takeIf { step.id == entry })
+            modelName = step.responsibility.model.takeIf { step.id == entry },
+            delegation = step.responsibility.delegation && step.id == entry)
     }
 
     fun resolveAndRecord(
@@ -2375,6 +2376,7 @@ class CapabilityExecutionService(
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
             scope = scope,
             modelName = step.responsibility.model,
+            delegation = step.responsibility.delegation,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an

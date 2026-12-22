@@ -7,6 +7,8 @@ import org.springframework.security.access.expression.method.DefaultMethodSecuri
 import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.provisioning.InMemoryUserDetailsManager
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
 
@@ -23,8 +25,9 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * Default Spring Security filters that we explicitly disable to preserve the existing
  * AgentOS API behavior:
  * - CSRF: disabled — REST API, no browser sessions
- * - form login: disabled — auth is handled upstream (Cloudflare JWT / OS username)
+ * - form login: disabled — auth is handled upstream (gateway identity headers / OS username)
  * - HTTP Basic: disabled — same reason
+ * - the default in-memory user: replaced by an empty [UserDetailsService] (see [noLocalUsers])
  */
 @Configuration
 @EnableMethodSecurity(prePostEnabled = true)
@@ -49,6 +52,16 @@ class MethodSecurityConfig {
         filter: AgentOsAuthenticationFilter,
     ): FilterRegistrationBean<AgentOsAuthenticationFilter> =
         FilterRegistrationBean(filter).apply { isEnabled = false }
+
+    /**
+     * AgentOS has no local users: identity comes from upstream headers ([AgentOsAuthenticationFilter]).
+     * Without a [UserDetailsService] bean, Spring Boot creates an in-memory user with a random password and
+     * prints that password at WARN on every startup, so a credential ends up in the logs (and in the log
+     * pipeline in docker). An empty manager makes that auto-configuration back off; nothing can log in with it,
+     * form login and HTTP Basic being disabled anyway.
+     */
+    @Bean
+    fun noLocalUsers(): UserDetailsService = InMemoryUserDetailsManager()
 
     @Bean
     fun securityFilterChain(

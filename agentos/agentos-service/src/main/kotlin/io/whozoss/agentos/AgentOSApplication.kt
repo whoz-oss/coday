@@ -18,6 +18,7 @@ import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
 import io.whozoss.agentos.memory.MemoryConfigProperties
+import io.whozoss.agentos.memory.MemoryConfigProperties
 import io.whozoss.agentos.prompt.PromptBatchTranslationProperties
 import io.whozoss.agentos.prompt.PromptTranslationCacheProperties
 import io.whozoss.agentos.queryUser.QueryUserConfigProperties

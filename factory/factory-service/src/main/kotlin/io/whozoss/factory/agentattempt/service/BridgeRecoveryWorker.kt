@@ -552,6 +552,7 @@ class BridgeRecoveryWorker(
             }?.id == attempt.stepId
             )
         val stepLabel = (projectionStep?.get("name") as? String)?.takeIf { it.isNotBlank() } ?: attempt.stepId
+        val stepResponsibility = WorkflowStepResponsibility.fromJson(projectionStep?.get("responsibility") as? Map<*, *>)
         val binding = TrustedCaseBinding(
             caseId = attempt.caseId,
             attemptId = attempt.attemptId,
@@ -569,8 +570,10 @@ class BridgeRecoveryWorker(
             environmentRevision = attempt.expectedEnvironmentRevision,
             externalUserId = instance.runOwner() ?: externalUserId,
             scope = candidate.scope,
-            // The model is read from the projection step so a redriven creation keeps the declared override.
-            modelName = WorkflowStepResponsibility.fromJson(projectionStep?.get("responsibility") as? Map<*, *>)?.model,
+            // The model and the delegation opt-in are read from the projection step so a redriven creation keeps the
+            // declared settings.
+            modelName = stepResponsibility?.model,
+            delegation = stepResponsibility?.delegation ?: false,
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,

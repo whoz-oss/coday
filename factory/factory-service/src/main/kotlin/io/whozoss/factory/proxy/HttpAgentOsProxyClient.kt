@@ -101,7 +101,14 @@ class HttpAgentOsProxyClient(
         return CumulativeUsageRead.Failed(reason)
     }
 
-    override fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String, modelName: String?) {
+    override fun ensureRunRootCase(
+        caseId: String,
+        namespaceId: String,
+        title: String,
+        externalUserId: String,
+        modelName: String?,
+        delegation: Boolean,
+    ) {
         require(externalUserId.isNotBlank()) { "Authenticated provisioning identity is required" }
         fun read(): Map<String, Any?>? = try {
             relay("/api/cases/$caseId", externalUserId, object : ParameterizedTypeReference<Map<String, Any?>>() {})
@@ -121,6 +128,9 @@ class HttpAgentOsProxyClient(
             body["worktree"] = true
             // Optional model override: only when declared, so a root case without one keeps the historical body.
             if (!modelName.isNullOrBlank()) body["modelName"] = modelName
+            // Always explicit (AgentOS defaults to true). False unless the entry step opted in: Factory follows the
+            // events of its own cases only.
+            body["delegation"] = delegation
             val remote = client.post().uri("/api/cases")
                 .header("X-External-User-Id", externalUserId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -379,6 +389,9 @@ class HttpAgentOsProxyClient(
         body["namespaceId"] = namespaceId
         body["title"] = title
         if (!caseId.isNullOrBlank()) body["id"] = caseId
+        // Legacy agent-turn path: no step settings here (no model either), and Factory follows the events of this
+        // case only, so no delegation.
+        body["delegation"] = false
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)

@@ -161,7 +161,7 @@ class Neo4jPersistenceConfiguration {
         namespaceRepository: NamespaceRepository,
         @Qualifier("yamlMapper") yamlMapper: ObjectMapper,
     ): AgentConfigRepository {
-        logger.info { "[Persistence] Neo4jAgentConfigRepository active (filesystem augmentation enabled)" }
+        logger.debug { "[Persistence] Neo4jAgentConfigRepository active (filesystem augmentation enabled)" }
         return FilesystemAgentConfigRepository(
             delegate = Neo4jAgentConfigRepository(agentConfigNodeNeo4jRepository, childLinkService),
             namespaceRepository = namespaceRepository,
@@ -171,7 +171,7 @@ class Neo4jPersistenceConfiguration {
 
     @Bean
     fun neo4jNamespaceRepository(namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository): NamespaceRepository {
-        logger.info { "[Persistence] Neo4jNamespaceRepository active" }
+        logger.debug { "[Persistence] Neo4jNamespaceRepository active" }
         return Neo4jNamespaceRepository(namespaceNodeNeo4jRepository)
     }
 
@@ -180,7 +180,7 @@ class Neo4jPersistenceConfiguration {
         repositoryCheckoutNodeNeo4jRepository: RepositoryCheckoutNodeNeo4jRepository,
         childLinkService: Neo4jChildLinkService,
     ): RepositoryCheckoutRepository {
-        logger.info { "[Persistence] Neo4jRepositoryCheckoutRepository active" }
+        logger.debug { "[Persistence] Neo4jRepositoryCheckoutRepository active" }
         return Neo4jRepositoryCheckoutRepository(repositoryCheckoutNodeNeo4jRepository, childLinkService)
     }
 
@@ -190,7 +190,7 @@ class Neo4jPersistenceConfiguration {
     fun neo4jCaseResourceBindingRepository(
         caseResourceBindingNodeNeo4jRepository: CaseResourceBindingNodeNeo4jRepository,
     ): CaseResourceBindingRepository {
-        logger.info { "[Persistence] Neo4jCaseResourceBindingRepository active" }
+        logger.debug { "[Persistence] Neo4jCaseResourceBindingRepository active" }
         return Neo4jCaseResourceBindingRepository(caseResourceBindingNodeNeo4jRepository)
     }
 
@@ -200,7 +200,7 @@ class Neo4jPersistenceConfiguration {
         childLinkService: Neo4jChildLinkService,
         clock: Clock,
     ): CaseRepository {
-        logger.info { "[Persistence] Neo4jCaseRepository active" }
+        logger.debug { "[Persistence] Neo4jCaseRepository active" }
         return Neo4jCaseRepository(
             caseNodeNeo4jRepository = caseNodeNeo4jRepository,
             childLinkService = childLinkService,
@@ -224,7 +224,7 @@ class Neo4jPersistenceConfiguration {
         objectMapper: ObjectMapper,
         childLinkService: Neo4jChildLinkService,
     ): CaseEventRepository {
-        logger.info { "[Persistence] Neo4jCaseEventRepository active" }
+        logger.debug { "[Persistence] Neo4jCaseEventRepository active" }
         val mapper = CaseEventNodeMapper(MessageContentSerializer(objectMapper))
         return Neo4jCaseEventRepository(caseEventNodeNeo4jRepository, mapper, childLinkService)
     }
@@ -234,13 +234,13 @@ class Neo4jPersistenceConfiguration {
         userNodeNeo4jRepository: UserNodeNeo4jRepository,
         neo4jTemplate: Neo4jTemplate,
     ): UserRepository {
-        logger.info { "[Persistence] Neo4jUserRepository active" }
+        logger.debug { "[Persistence] Neo4jUserRepository active" }
         return Neo4jUserRepository(userNodeNeo4jRepository, neo4jTemplate)
     }
 
     @Bean
     fun neo4jPermissionRepository(permissionNodeNeo4jRepository: PermissionNodeNeo4jRepository): PermissionRepository {
-        logger.info { "[Persistence] Neo4jPermissionRepository active" }
+        logger.debug { "[Persistence] Neo4jPermissionRepository active" }
         return Neo4jPermissionRepository(permissionNodeNeo4jRepository)
     }
 
@@ -250,7 +250,7 @@ class Neo4jPersistenceConfiguration {
         namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
         projectNodeNeo4jRepository: ProjectNodeNeo4jRepository,
     ): FavoriteRepository {
-        logger.info { "[Persistence] Neo4jFavoriteRepository active" }
+        logger.debug { "[Persistence] Neo4jFavoriteRepository active" }
         return Neo4jFavoriteRepository(caseNodeNeo4jRepository, namespaceNodeNeo4jRepository, projectNodeNeo4jRepository)
     }
 
@@ -278,7 +278,7 @@ class Neo4jPersistenceConfiguration {
         namespaceRepository: NamespaceRepository,
         @Qualifier("yamlMapper") yamlMapper: ObjectMapper,
     ): IntegrationConfigRepository {
-        logger.info { "[Persistence] Neo4jIntegrationConfigRepository active (filesystem augmentation enabled)" }
+        logger.debug { "[Persistence] Neo4jIntegrationConfigRepository active (filesystem augmentation enabled)" }
         return FilesystemIntegrationConfigRepository(
             delegate = neo4jIntegrationConfigRepositoryDelegate,
             namespaceRepository = namespaceRepository,
@@ -292,7 +292,7 @@ class Neo4jPersistenceConfiguration {
         fieldEncryptor: FieldEncryptor,
         objectMapper: ObjectMapper,
     ): CredentialRepository {
-        logger.info { "[Persistence] Neo4jCredentialRepository active" }
+        logger.debug { "[Persistence] Neo4jCredentialRepository active" }
         return Neo4jCredentialRepository(credentialNodeNeo4jRepository, fieldEncryptor, objectMapper)
     }
 
@@ -302,7 +302,7 @@ class Neo4jPersistenceConfiguration {
         childLinkService: Neo4jChildLinkService,
         fieldEncryptor: FieldEncryptor,
     ): AuthSettingRepository {
-        logger.info { "[Persistence] Neo4jAuthSettingRepository active" }
+        logger.debug { "[Persistence] Neo4jAuthSettingRepository active" }
         return Neo4jAuthSettingRepository(authSettingNodeNeo4jRepository, childLinkService, fieldEncryptor)
     }
 
@@ -311,7 +311,7 @@ class Neo4jPersistenceConfiguration {
         aiProviderNodeNeo4JRepository: AiProviderNodeNeo4jRepository,
         childLinkService: Neo4jChildLinkService,
     ): AiProviderRepository {
-        logger.info { "[Persistence] Neo4jAiProviderRepository active" }
+        logger.debug { "[Persistence] Neo4jAiProviderRepository active" }
         return Neo4jAiProviderRepository(aiProviderNodeNeo4JRepository, childLinkService)
     }
 
@@ -321,7 +321,7 @@ class Neo4jPersistenceConfiguration {
         childLinkService: Neo4jChildLinkService,
         neo4jClient: Neo4jClient,
     ): UserGroupRepository {
-        logger.info { "[Persistence] Neo4jUserGroupRepository active" }
+        logger.debug { "[Persistence] Neo4jUserGroupRepository active" }
         return Neo4jUserGroupRepository(userGroupNodeNeo4jRepository, childLinkService, neo4jClient)
     }
 
@@ -330,7 +330,7 @@ class Neo4jPersistenceConfiguration {
         feedbackNodeNeo4jRepository: FeedbackNodeNeo4jRepository,
         childLinkService: Neo4jChildLinkService,
     ): FeedbackRepository {
-        logger.info { "[Persistence] Neo4jFeedbackRepository active" }
+        logger.debug { "[Persistence] Neo4jFeedbackRepository active" }
         return Neo4jFeedbackRepository(feedbackNodeNeo4jRepository, childLinkService)
     }
 
@@ -360,7 +360,7 @@ class Neo4jPersistenceConfiguration {
         namespaceRepository: NamespaceRepository,
         @Qualifier("yamlMapper") yamlMapper: ObjectMapper,
     ): PromptRepository {
-        logger.info { "[Persistence] Neo4jPromptRepository active (filesystem augmentation enabled)" }
+        logger.debug { "[Persistence] Neo4jPromptRepository active (filesystem augmentation enabled)" }
         return FilesystemPromptRepository(
             delegate = neo4jPromptRepositoryDelegate,
             namespaceRepository = namespaceRepository,
@@ -393,7 +393,7 @@ class Neo4jPersistenceConfiguration {
         namespaceRepository: NamespaceRepository,
         @Qualifier("yamlMapper") yamlMapper: ObjectMapper,
     ): SkillRepository {
-        logger.info { "[Persistence] Neo4jSkillRepository active (filesystem augmentation enabled)" }
+        logger.debug { "[Persistence] Neo4jSkillRepository active (filesystem augmentation enabled)" }
         return FilesystemSkillRepository(
             delegate = neo4jSkillRepositoryDelegate,
             namespaceRepository = namespaceRepository,
@@ -406,7 +406,7 @@ class Neo4jPersistenceConfiguration {
         scheduledPromptNodeNeo4jRepository: ScheduledPromptNodeNeo4jRepository,
         childLinkService: Neo4jChildLinkService,
     ): ScheduledPromptRepository {
-        logger.info { "[Persistence] Neo4jScheduledPromptRepository active" }
+        logger.debug { "[Persistence] Neo4jScheduledPromptRepository active" }
         return Neo4jScheduledPromptRepository(scheduledPromptNodeNeo4jRepository, childLinkService)
     }
 
@@ -418,7 +418,7 @@ class Neo4jPersistenceConfiguration {
         aiProviderRepository: AiProviderRepository,
         @Qualifier("yamlMapper") yamlMapper: ObjectMapper,
     ): AiModelRepository {
-        logger.info { "[Persistence] Neo4jAiModelRepository active (filesystem augmentation enabled)" }
+        logger.debug { "[Persistence] Neo4jAiModelRepository active (filesystem augmentation enabled)" }
         return FilesystemAiModelRepository(
             delegate = Neo4JAiModelRepository(aiModelNodeNeo4JRepository, childLinkService),
             namespaceRepository = namespaceRepository,
@@ -431,7 +431,7 @@ class Neo4jPersistenceConfiguration {
     fun neo4jScheduledPromptRunRepository(
         scheduledPromptRunNodeNeo4jRepository: ScheduledPromptRunNodeNeo4jRepository,
     ): ScheduledPromptRunRepository {
-        logger.info { "[Persistence] Neo4jScheduledPromptRunRepository active" }
+        logger.debug { "[Persistence] Neo4jScheduledPromptRunRepository active" }
         return Neo4jScheduledPromptRunRepository(scheduledPromptRunNodeNeo4jRepository)
     }
 
@@ -440,7 +440,7 @@ class Neo4jPersistenceConfiguration {
         usageRecordNodeNeo4jRepository: UsageRecordNodeNeo4jRepository,
         childLinkService: Neo4jChildLinkService,
     ): UsageRecordRepository {
-        logger.info { "[Persistence] Neo4jUsageRecordRepository active" }
+        logger.debug { "[Persistence] Neo4jUsageRecordRepository active" }
         return Neo4jUsageRecordRepository(usageRecordNodeNeo4jRepository, childLinkService)
     }
 
@@ -451,7 +451,7 @@ class Neo4jPersistenceConfiguration {
         childLinkService: Neo4jChildLinkService,
         objectMapper: ObjectMapper,
     ): NotificationRepository {
-        logger.info { "[Persistence] Neo4jNotificationRepository active" }
+        logger.debug { "[Persistence] Neo4jNotificationRepository active" }
         return Neo4jNotificationRepository(
             notificationNodeNeo4jRepository,
             notificationDeliveryNodeNeo4jRepository,
@@ -464,7 +464,7 @@ class Neo4jPersistenceConfiguration {
     fun neo4jNotificationPreferenceRepository(
         notificationPreferenceNodeNeo4jRepository: NotificationPreferenceNodeNeo4jRepository,
     ): NotificationPreferenceRepository {
-        logger.info { "[Persistence] Neo4jNotificationPreferenceRepository active" }
+        logger.debug { "[Persistence] Neo4jNotificationPreferenceRepository active" }
         return Neo4jNotificationPreferenceRepository(notificationPreferenceNodeNeo4jRepository)
     }
 
@@ -475,7 +475,7 @@ class Neo4jPersistenceConfiguration {
         fieldEncryptor: FieldEncryptor,
         objectMapper: ObjectMapper,
     ): NotificationSettingRepository {
-        logger.info { "[Persistence] Neo4jNotificationSettingRepository active" }
+        logger.debug { "[Persistence] Neo4jNotificationSettingRepository active" }
         return Neo4jNotificationSettingRepository(
             channelSettingNodeNeo4jRepository,
             typeSettingNodeNeo4jRepository,
@@ -488,7 +488,7 @@ class Neo4jPersistenceConfiguration {
     fun neo4jScheduledPromptUserRunRepository(
         scheduledPromptUserRunNodeNeo4jRepository: ScheduledPromptUserRunNodeNeo4jRepository,
     ): ScheduledPromptUserRunRepository {
-        logger.info { "[Persistence] Neo4jScheduledPromptUserRunRepository active" }
+        logger.debug { "[Persistence] Neo4jScheduledPromptUserRunRepository active" }
         return Neo4jScheduledPromptUserRunRepository(scheduledPromptUserRunNodeNeo4jRepository)
     }
 

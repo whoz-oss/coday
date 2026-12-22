@@ -10,6 +10,22 @@ describe('naming validators', () => {
     it.each(['my agent', 'agent!', 'agént', 'agent.x', 'agent/x'])('refuses %s', (name) => {
       expect(agentNameValidator()(new FormControl(name))).toEqual({ agentName: true })
     })
+
+    it.each(['all', 'All', 'ALL', ' all '])('refuses the reserved name %s with its own error', (name) => {
+      expect(agentNameValidator()(new FormControl(name))).toEqual({ agentNameReserved: true })
+    })
+
+    it('accepts names that only look like the reserved one', () => {
+      for (const name of ['allies', 'all-hands', 'al']) {
+        expect(agentNameValidator()(new FormControl(name))).toBeNull()
+      }
+    })
+
+    it('accepts an unchanged legacy name all, and refuses another spelling of it', () => {
+      const validator = agentNameValidator(() => 'all')
+      expect(validator(new FormControl('all'))).toBeNull()
+      expect(validator(new FormControl('ALL'))).toEqual({ agentNameReserved: true })
+    })
   })
 
   describe('isScreamingCaseName', () => {

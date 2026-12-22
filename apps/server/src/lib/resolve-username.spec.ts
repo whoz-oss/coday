@@ -1,90 +1,90 @@
-import { extractEmailFromCfJwt, resolveUsername } from './resolve-username'
+import { resolveUsername } from './resolve-username'
 
-// Helper: build a minimal JWT-shaped token with the given payload
-function buildJwt(payload: object): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url')
+// An unsigned token, as anyone can forge it.
+function forgedJwt(payload: object): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  return `${header}.${body}.fakesignature`
+  return `${header}.${body}.anything`
 }
 
-describe('extractEmailFromCfJwt', () => {
-  it('returns the email claim from a valid JWT', () => {
-    const token = buildJwt({ sub: 'user-id', email: 'alice@example.com' })
-    expect(extractEmailFromCfJwt(token)).toBe('alice@example.com')
-  })
-
-  it('returns null when token is undefined', () => {
-    expect(extractEmailFromCfJwt(undefined)).toBeNull()
-  })
-
-  it('returns null when token is not a valid JWT (wrong segment count)', () => {
-    expect(extractEmailFromCfJwt('not.a.valid.jwt.here')).toBeNull()
-  })
-
-  it('returns null when payload is not valid JSON', () => {
-    const token = `header.!!!invalid_base64!!!.sig`
-    expect(extractEmailFromCfJwt(token)).toBeNull()
-  })
-
-  it('returns null when JWT payload has no email claim', () => {
-    const token = buildJwt({ sub: 'user-id', name: 'Alice' })
-    expect(extractEmailFromCfJwt(token)).toBeNull()
-  })
-
-  it('returns null when email claim is an empty string', () => {
-    const token = buildJwt({ email: '' })
-    expect(extractEmailFromCfJwt(token)).toBeNull()
-  })
-})
+const NO_VERIFIER = { trustForwardedEmail: true }
+const WITH_VERIFIER = { trustForwardedEmail: false }
+const NOT_AUTHENTICATED = 'Authentication required but no valid identity header found.'
 
 describe('resolveUsername', () => {
   describe('when auth is disabled', () => {
     it('returns the OS username regardless of headers', () => {
-      const result = resolveUsername({}, false)
+      const result = resolveUsername({}, false, NO_VERIFIER)
       // Just verify it returns a non-empty string (the actual OS user)
       expect(typeof result).toBe('string')
       expect(result.length).toBeGreaterThan(0)
     })
   })
 
-  describe('when auth is enabled', () => {
-    it('uses Cf-Access-Jwt-Assertion JWT email (path 1)', () => {
-      const token = buildJwt({ email: 'cf-user@example.com' })
-      const headers = { 'cf-access-jwt-assertion': token }
-      expect(resolveUsername(headers, true)).toBe('cf-user@example.com')
-    })
-
-    it('falls back to x-forwarded-email when CF header is absent (path 2)', () => {
+  describe('when auth is enabled and a verifier is configured', () => {
+    it('uses the verified email', () => {
       const headers = { 'x-forwarded-email': 'proxy-user@example.com' }
-      expect(resolveUsername(headers, true)).toBe('proxy-user@example.com')
+      expect(
+        resolveUsername(headers, true, { verifiedEmail: 'verified@example.com', trustForwardedEmail: false })
+      ).toBe('verified@example.com')
     })
 
-    it('falls back to x-forwarded-email when CF JWT is malformed (path 2)', () => {
-      const headers = {
-        'cf-access-jwt-assertion': 'not-a-jwt',
-        'x-forwarded-email': 'proxy-user@example.com',
-      }
-      expect(resolveUsername(headers, true)).toBe('proxy-user@example.com')
-    })
-
-    it('falls back to x-forwarded-email when CF JWT has no email claim (path 2)', () => {
-      const token = buildJwt({ sub: 'user-id' })
-      const headers = {
-        'cf-access-jwt-assertion': token,
-        'x-forwarded-email': 'proxy-user@example.com',
-      }
-      expect(resolveUsername(headers, true)).toBe('proxy-user@example.com')
-    })
-
-    it('throws when neither header provides a valid identity (path 3)', () => {
-      expect(() => resolveUsername({}, true)).toThrow('Authentication required but no valid identity header found.')
-    })
-
-    it('throws when CF JWT is malformed and x-forwarded-email is absent (path 3)', () => {
-      const headers = { 'cf-access-jwt-assertion': 'bad.token' }
-      expect(() => resolveUsername(headers, true)).toThrow(
-        'Authentication required but no valid identity header found.'
+    it('never reads x-forwarded-email, which any client can write', () => {
+      const headers = { 'x-forwarded-email': 'victim@example.com' }
+      expect(() => resolveUsername(headers, true, WITH_VERIFIER)).toThrow(NOT_AUTHENTICATED)
+      expect(() => resolveUsername(headers, true, { verifiedEmail: null, trustForwardedEmail: false })).toThrow(
+        NOT_AUTHENTICATED
       )
+    })
+
+    it('never reads the email of a raw Cf-Access-Jwt-Assertion header', () => {
+      const headers = { 'cf-access-jwt-assertion': forgedJwt({ email: 'victim@example.com' }) }
+      expect(() => resolveUsername(headers, true, WITH_VERIFIER)).toThrow(NOT_AUTHENTICATED)
+    })
+
+    it('never reads the email of a raw Authorization bearer', () => {
+      const headers = { authorization: `Bearer ${forgedJwt({ email: 'victim@example.com' })}` }
+      expect(() => resolveUsername(headers, true, WITH_VERIFIER)).toThrow(NOT_AUTHENTICATED)
+    })
+  })
+
+  describe('when auth is enabled and no verifier is configured', () => {
+    it('uses x-forwarded-email', () => {
+      const headers = { 'x-forwarded-email': 'proxy-user@example.com' }
+      expect(resolveUsername(headers, true, NO_VERIFIER)).toBe('proxy-user@example.com')
+      expect(resolveUsername(headers, true, { verifiedEmail: null, trustForwardedEmail: true })).toBe(
+        'proxy-user@example.com'
+      )
+    })
+
+    it('prefers a verified email over x-forwarded-email', () => {
+      const headers = { 'x-forwarded-email': 'proxy-user@example.com' }
+      expect(resolveUsername(headers, true, { verifiedEmail: 'verified@example.com', trustForwardedEmail: true })).toBe(
+        'verified@example.com'
+      )
+    })
+
+    it('never reads the email of a raw Cf-Access-Jwt-Assertion header', () => {
+      const headers = {
+        'cf-access-jwt-assertion': forgedJwt({ email: 'victim@example.com' }),
+        'x-forwarded-email': 'proxy-user@example.com',
+      }
+      expect(resolveUsername(headers, true, NO_VERIFIER)).toBe('proxy-user@example.com')
+    })
+
+    it('throws when a raw Cf-Access-Jwt-Assertion header is the only identity', () => {
+      const headers = { 'cf-access-jwt-assertion': forgedJwt({ email: 'victim@example.com' }) }
+      expect(() => resolveUsername(headers, true, NO_VERIFIER)).toThrow(NOT_AUTHENTICATED)
+    })
+
+    it('throws when no header provides a valid identity', () => {
+      expect(() => resolveUsername({}, true, NO_VERIFIER)).toThrow(NOT_AUTHENTICATED)
+    })
+
+    it('ignores an x-forwarded-email given several times', () => {
+      expect(() =>
+        resolveUsername({ 'x-forwarded-email': ['a@example.com', 'b@example.com'] }, true, NO_VERIFIER)
+      ).toThrow(NOT_AUTHENTICATED)
     })
   })
 })
