@@ -124,44 +124,15 @@ describe('port scheme consistency (files that cannot compute their ports)', () =
 })
 
 /**
- * The IntelliJ compound `web` keeps ALL its state in the clone (`<repo>/.coday-dev`, gitignored), laid out like a
- * configDir: never the Spring defaults under ~/.coday, which belong to the packaged instance (Neo4j store lock, shared
- * exchange, a state.json its proxy reads at every request).
+ * The Node server of the IntelliJ compound `web` keeps its runtime in the clone (`<repo>/.coday-dev`, gitignored): never
+ * ~/.coday, whose runtime/state.json the packaged instance's proxy reads at every request.
  */
-describe('IntelliJ compound `web`: its data stays in the clone', () => {
+describe('IntelliJ compound `web`: the server runtime stays in the clone', () => {
   const devRoot = '$PROJECT_DIR$/.coday-dev'
   const expectValue = (file: string, what: string, actual: unknown, expected: string): void => {
     if (actual !== expected)
       throw new Error(`${file}: ${what} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}.`)
   }
-
-  it('AgentOSApplication.xml: database and exchange under .coday-dev', () => {
-    const file = '.idea/runConfigurations/AgentOSApplication.xml'
-    const env = ideEnv(file)
-    expectValue(
-      file,
-      'AGENTOS_PERSISTENCE_DATA_DIR',
-      env['AGENTOS_PERSISTENCE_DATA_DIR'],
-      `${devRoot}/agentos/data/database`
-    )
-    expectValue(
-      file,
-      'AGENTOS_EXCHANGE_MOUNT_ROOT',
-      env['AGENTOS_EXCHANGE_MOUNT_ROOT'],
-      `${devRoot}/agentos/data/exchange`
-    )
-  })
-
-  it('FactoryServiceApplication.xml: database under .coday-dev', () => {
-    const file = '.idea/runConfigurations/FactoryServiceApplication.xml'
-    const env = ideEnv(file)
-    expectValue(
-      file,
-      'FACTORY_PERSISTENCE_DATA_DIR',
-      env['FACTORY_PERSISTENCE_DATA_DIR'],
-      `${devRoot}/factory/data/database`
-    )
-  })
 
   it('server.xml: --configDir is .coday-dev', () => {
     const file = '.idea/runConfigurations/server.xml'

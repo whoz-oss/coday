@@ -45,7 +45,7 @@ Thumbs.db
 **/dist
 /static/
 
-# Dev stack of this clone (IntelliJ compound `web`): configDir, AgentOS and Factory data
+# Dev stack of this clone (IntelliJ compound `web`): configDir of the Node server
 .coday-dev/
 
 # Ignore Nx
