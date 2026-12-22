@@ -16,6 +16,9 @@ one name, one meaning everywhere.
 | **Tool** | One action an agent can call, with a clear input and output. |  |
 | **Integration** | A set of tools and settings for one external system (GitHub, Jira, an MCP server). | a plugin (code that provides integrations or agents) |
 | **Memory** | Knowledge kept across cases, at user or namespace level. | the history of a case |
+| **Work environment** | A working directory where the tools of a case run (files, shell, Git, build). It is hosted by a runner; a case works in one at a time. | the Exchange (a case's documents), a project or sub-namespace (it has no members, memory or configuration of its own) |
+| **Runner** | What hosts and builds work environments for one namespace, following its own recipe, and runs their tools. Its availability is its own. The central instance is the default runner. | the Git background worker, an AgentOS instance |
+| **Recipe** | How a runner gets its work environments: one fixed directory, or built on demand (worktree, clone), with a maximum number. | the namespace configuration |
 | **Workstream** | A multi-issue initiative delivered and reviewed together before reaching `master`. | a case |
 
 Before adding a concept, check that none of these covers it. A new concept is added here first, with its name and
