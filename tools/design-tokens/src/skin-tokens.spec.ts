@@ -138,7 +138,9 @@ function resolve(token: string, own: Declarations, base: Declarations, depth = 0
   const reference = /^var\((--[\w-]+)\)$/.exec(value.trim())
   if (!reference) return value.trim()
   if (depth > 10) throw new Error(`${token}: var() chain too long`)
-  return resolve(reference[1], own, base, depth + 1)
+  const name = reference[1]
+  if (!name) throw new Error(`${token}: unreadable var() reference in "${value}"`)
+  return resolve(name, own, base, depth + 1)
 }
 
 /** WCAG 2 relative luminance of an sRGB hex colour (#rgb or #rrggbb). */
@@ -146,16 +148,17 @@ function luminance(hex: string): number {
   let digits = hex.replace('#', '')
   if (digits.length === 3) digits = digits.replace(/./g, (c) => c + c)
   if (!/^[0-9a-fA-F]{6}$/.test(digits)) throw new Error(`not a hex colour: ${hex}`)
-  const [r, g, b] = [0, 2, 4].map((i) => {
-    const channel = parseInt(digits.slice(i, i + 2), 16) / 255
-    return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
-  })
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const channel = (start: number): number => {
+    const component = parseInt(digits.slice(start, start + 2), 16) / 255
+    return component <= 0.03928 ? component / 12.92 : Math.pow((component + 0.055) / 1.055, 2.4)
+  }
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
 }
 
 /** WCAG 2 contrast ratio, (L1 + 0.05) / (L2 + 0.05) with L1 the lighter. */
 function contrast(foreground: string, background: string): number {
-  const [a, b] = [luminance(foreground), luminance(background)]
+  const a = luminance(foreground)
+  const b = luminance(background)
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
@@ -211,7 +214,8 @@ describe('skin token resolution (colors.scss)', () => {
 
     describe('contrast (WCAG 2)', () => {
       const ratio = (text: string, fill: string): number => {
-        const [base, ownRule] = [declarationsOf(rules, BASE_SELECTOR), own()]
+        const base = declarationsOf(rules, BASE_SELECTOR)
+        const ownRule = own()
         return contrast(resolve(text, ownRule, base), resolve(fill, ownRule, base))
       }
 
