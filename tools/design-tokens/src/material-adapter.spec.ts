@@ -121,9 +121,12 @@ describe('Angular Material adapter (libs/design-system)', () => {
             if (node.type === 'decl' && node.prop === 'background') glass.push(node)
           })
         })
+        // The rule holds the plain `var(--glass-bg)` and the `!important` one of the animated-gradient-border mixin: the
+        // important one is what wins, so at least one must exist, and every important background must be the glass.
         expect(glass.length).toBeGreaterThan(0)
-        expect(glass.every((declaration) => declaration.value.startsWith('var(--glass-bg'))).toBe(true)
-        expect(glass.every((declaration) => declaration.important)).toBe(true)
+        const important = glass.filter((declaration) => declaration.important)
+        expect(important.length).toBeGreaterThan(0)
+        expect(important.every((declaration) => declaration.value.startsWith('var(--glass-bg'))).toBe(true)
       })
     }
 
