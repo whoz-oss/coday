@@ -1,6 +1,7 @@
 package io.whozoss.agentos.git
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Path
@@ -105,11 +106,39 @@ data class WorkEnvironment(
      * for, read from the audited `createdBy`. Null when it was created outside a user request (a scheduled
      * prompt, an agent-started case), in which case only the shared auth setting layers apply.
      */
-    val familyUserId: UUID?
+    val creatorUserId: UUID?
         get() = metadata.createdBy?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
     companion object {
         const val MAX_NAME_LENGTH = 120
+
+        /**
+         * The environment allocated for [case], the only way this version creates one: it takes the id of the case and
+         * records it as [createdForCaseId]. Everything on disk (worktree path, Git registration, refs, support
+         * directory, lock) is derived from [id], so the pair is an invariant of an allocation, held here and not by
+         * each caller. Migrated environments hold it too, by construction of the migration.
+         */
+        fun allocatedFor(
+            case: Case,
+            integrationConfigId: UUID,
+            settings: GitRepositorySettings,
+            locations: GitWorkspaceLocations,
+        ): WorkEnvironment {
+            val id = case.id
+            return WorkEnvironment(
+                metadata = EntityMetadata(id = id),
+                namespaceId = case.namespaceId,
+                name = defaultName(id, case.title),
+                method = BuildMethod.WORKTREE,
+                createdForCaseId = id,
+                integrationConfigId = integrationConfigId,
+                status = CaseResourceStatus.REQUESTED,
+                settings = settings,
+                // One source: the path is derived from the very id the environment gets.
+                worktreePath = locations.worktreeOf(id).toString(),
+                configPathInRepository = locations.configPathInRepository,
+            )
+        }
 
         /** The title of the case the environment is created for, cut; without a usable title, `Environment <8 first chars of id>`. */
         fun defaultName(

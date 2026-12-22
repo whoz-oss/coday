@@ -105,6 +105,26 @@ class CaseWorkspaceResolverSpec :
             f.resolver.resolve(removed.copy(environmentId = removed.id)).shouldBeNull()
         }
 
+        "a case whose environment belongs to another namespace has no workspace, and the damage is logged" {
+            val owner = case("Owner")
+            val foreign = Case(metadata = EntityMetadata(), namespaceId = UUID.randomUUID(), title = "Elsewhere", environmentId = owner.id)
+            val f = fixture(owner, foreign)
+            equip(f, owner)
+            val logger = org.slf4j.LoggerFactory.getLogger(CaseWorkspaceResolver::class.java) as ch.qos.logback.classic.Logger
+            val logs = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+            logger.addAppender(logs)
+            try {
+                f.resolver.resolve(foreign).shouldBeNull()
+            } finally {
+                logger.detachAppender(logs)
+                logs.stop()
+            }
+
+            logs.list.count { it.level == ch.qos.logback.classic.Level.WARN && it.formattedMessage.contains(foreign.id.toString()) } shouldBe 1
+            // The same environment still serves a case of its own namespace.
+            f.resolver.resolve(owner.copy(environmentId = owner.id)).shouldNotBeNull()
+        }
+
         "a case resolves the environment its environmentId names, owned by the case it was created for" {
             val owner = case("Corriger les exports")
             val user = case("Developpement", environmentId = owner.id)

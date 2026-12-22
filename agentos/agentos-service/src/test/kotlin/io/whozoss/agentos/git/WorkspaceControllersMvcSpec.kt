@@ -341,6 +341,54 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             verify { cases.findByIds(listOf(root.id), true) }
         }
 
+        "retrying from a case other than the one the environment was created for is a 409 that says where to retry from" {
+            val owner = Case(namespaceId = UUID.randomUUID())
+            val other = Case(namespaceId = owner.namespaceId, parentCaseId = owner.id)
+            val binding = environmentOf(owner.id, owner.namespaceId, CaseResourceStatus.FAILED)
+            stubCase(owner, binding)
+            stubCase(other, binding)
+            // Holding the owner too: the right is not what refuses it.
+            allow(EntityType.CASE, other.id, Action.WRITE)
+            allow(EntityType.CASE, other.id, Action.READ)
+            allow(EntityType.CASE, owner.id, Action.WRITE)
+            allow(EntityType.CASE, owner.id, Action.READ)
+
+            mockMvc.perform(post("/api/cases/${other.id}/workspace/retry"))
+                .andExpect(status().isConflict)
+                .andExpect { result ->
+                    result.resolvedException!!.message shouldBe "Retry the preparation from the case the environment was created for"
+                }
+            mockMvc.perform(
+                post("/api/cases/${other.id}/workspace/retry").contentType(MediaType.APPLICATION_JSON).content("""{"acknowledgeSetupReplay":true}"""),
+            ).andExpect(status().isConflict)
+            verify(exactly = 0) { lifecycle.retry(any()) }
+            verify(exactly = 0) { lifecycle.acknowledgeSetup(any()) }
+
+            // From the case it was created for, the environment is the one retried.
+            mockMvc.perform(post("/api/cases/${owner.id}/workspace/retry")).andExpect(status().isOk)
+            verify(exactly = 1) { lifecycle.retry(owner.id) }
+        }
+
+        "the namespace inventory builds its views from the environments, even when the owner case no longer carries one" {
+            val namespaceId = UUID.randomUUID()
+            val owner = Case(namespaceId = namespaceId)
+            val binding = environmentOf(owner.id, namespaceId, CaseResourceStatus.READY).copy(
+                worktreePath = "/srv/trees/${owner.id}",
+            )
+            // The owner exists but points elsewhere (the namespace root): going through its environmentId would lose it.
+            stubCase(owner)
+            every { environments.findByParent(namespaceId) } returns listOf(binding)
+            allow(EntityType.NAMESPACE, namespaceId, Action.READ)
+            allow(EntityType.CASE, owner.id, Action.READ)
+
+            mockMvc.perform(get("/api/namespaces/$namespaceId/workspaces"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].equipped").value(true))
+                .andExpect(jsonPath("$[0].rootCaseId").value(owner.id.toString()))
+                .andExpect(jsonPath("$[0].status").value("READY"))
+        }
+
         "a writer can explicitly acknowledge setup replay and receives a JSON workspace" {
             val case = Case(namespaceId = UUID.randomUUID())
             stubCase(case)

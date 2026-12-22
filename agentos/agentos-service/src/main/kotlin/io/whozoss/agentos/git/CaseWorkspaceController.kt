@@ -1,15 +1,22 @@
 package io.whozoss.agentos.git
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.MediaType
 import org.springframework.security.access.prepost.PreAuthorize
-import org.springframework.web.bind.annotation.*
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
 /**
@@ -37,54 +44,85 @@ class CaseWorkspaceController(
     @GetMapping("/api/cases/{caseId}/workspace")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     @HideOnAccessDenied
-    fun get(@PathVariable caseId: UUID): CaseWorkspaceView = status.view(authorizedWorkspace(caseId, Action.READ))
+    fun get(
+        @PathVariable caseId: UUID,
+    ): CaseWorkspaceView = status.view(authorizedWorkspace(caseId, Action.READ))
 
     @GetMapping("/api/namespaces/{namespaceId}/workspaces")
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
-    fun list(@PathVariable namespaceId: UUID): List<CaseWorkspaceView> = environments.findByParent(namespaceId)
-        .filter { canRead(it.createdForCaseId) }.mapNotNull { viewUnlessVanished(it.createdForCaseId) }
+    fun list(
+        @PathVariable namespaceId: UUID,
+    ): List<CaseWorkspaceView> =
+        environments
+            .findByParent(namespaceId)
+            .filter { canRead(it.createdForCaseId) }
+            .mapNotNull { viewUnlessVanished(it) }
 
     @GetMapping("/api/cases/{caseId}/workspace/changes")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
-    fun changes(@PathVariable caseId: UUID): ExchangeEnvironment = workspaceChanges.environment(authorizedWorkspace(caseId, Action.READ))
+    fun changes(
+        @PathVariable caseId: UUID,
+    ): ExchangeEnvironment = workspaceChanges.environment(authorizedWorkspace(caseId, Action.READ))
 
     @GetMapping("/api/cases/{caseId}/workspace/diff")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
-    fun diff(@PathVariable caseId: UUID, @RequestParam path: String): ExchangeFileDiff =
-        workspaceChanges.diff(authorizedWorkspace(caseId, Action.READ), path)
+    fun diff(
+        @PathVariable caseId: UUID,
+        @RequestParam path: String,
+    ): ExchangeFileDiff = workspaceChanges.diff(authorizedWorkspace(caseId, Action.READ), path)
 
     @PostMapping("/api/cases/{caseId}/workspace/refresh")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
-    fun refresh(@PathVariable caseId: UUID): CaseWorkspaceView {
+    fun refresh(
+        @PathVariable caseId: UUID,
+    ): CaseWorkspaceView {
         authorizedWorkspace(caseId, Action.WRITE)?.let { status.refresh(it.environment, it.worktreePath) }
         return get(caseId)
     }
 
     @PostMapping("/api/cases/{caseId}/workspace/retry")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
-    fun retry(@PathVariable caseId: UUID, @RequestBody(required = false) request: WorkspaceRetryRequest?): CaseWorkspaceView {
+    fun retry(
+        @PathVariable caseId: UUID,
+        @RequestBody(required = false) request: WorkspaceRetryRequest?,
+    ): CaseWorkspaceView {
         val workspace = authorizedWorkspace(caseId, Action.WRITE)
-        // Only the case the environment was created for may drive its preparation, as only a root case could before
-        // environments: from any other case the id names no environment and the lifecycle refuses. Transitional.
-        val environmentId = workspace?.takeIf { it.ownerCaseId == caseId }?.environment?.id ?: caseId
+        // Transitional (see WorkEnvironment.createdForCaseId): only the case the environment was created for drives its
+        // preparation, as only a root case could before environments existed.
+        if (workspace != null && workspace.ownerCaseId != caseId) {
+            throw ConflictException("Retry the preparation from the case the environment was created for")
+        }
+        val environmentId = workspace?.environment?.id ?: caseId
         if (request?.acknowledgeSetupReplay == true) lifecycle.acknowledgeSetup(environmentId) else lifecycle.retry(environmentId)
         return get(caseId)
     }
 
     /** The case's workspace, null for a case on the namespace root, once [action] is established on the case that owns it. */
-    private fun authorizedWorkspace(caseId: UUID, action: Action): CaseWorkspace? = workspaces.resolve(caseId)?.also {
-        access.require(users.getCurrentUser().id.toString(), it, action)
-    }
+    private fun authorizedWorkspace(
+        caseId: UUID,
+        action: Action,
+    ): CaseWorkspace? =
+        workspaces.resolve(caseId)?.also {
+            access.require(users.getCurrentUser().id.toString(), it, action)
+        }
 
-    /** A root case removed from the store must not hide every other workspace of the namespace. */
-    private fun viewUnlessVanished(rootCaseId: UUID): CaseWorkspaceView? =
+    /**
+     * The view of an environment already in hand, built without going through the `environmentId` of the case it was
+     * created for (which may not carry it any more). A case that vanished from the store is only a problem for the
+     * legacy layout, which needs its exchange: it must not hide every other workspace of the namespace.
+     */
+    private fun viewUnlessVanished(environment: WorkEnvironment): CaseWorkspaceView? =
         try {
-            get(rootCaseId)
+            status.view(workspaces.of(environment))
         } catch (e: ResourceNotFoundException) {
             null
         }
 
-    private fun canRead(caseId: UUID): Boolean = permissions.hasPermission(
-        users.getCurrentUser().id.toString(), EntityType.CASE, caseId.toString(), Action.READ,
-    )
+    private fun canRead(caseId: UUID): Boolean =
+        permissions.hasPermission(
+            users.getCurrentUser().id.toString(),
+            EntityType.CASE,
+            caseId.toString(),
+            Action.READ,
+        )
 }

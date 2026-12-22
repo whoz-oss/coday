@@ -5,10 +5,11 @@ import io.whozoss.agentos.caseFlow.CaseWorkspaceProvisioning
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.namespace.NamespaceService
-import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.stereotype.Component
 import java.util.UUID
 
@@ -118,26 +119,35 @@ class GitCaseWorkspaceProvisioning(
         if (settings == null && required) throw ConflictException("$WORKTREE_REFUSED: $NAMESPACE_WITHOUT_WORKTREES")
         return settings?.let {
             val locations = locationsOf(case, it)
-            val environment =
-                environmentService.create(
-                    WorkEnvironment(
-                        // The environment takes the id of the case it is created for, see the class documentation.
-                        metadata = EntityMetadata(id = case.id),
-                        namespaceId = case.namespaceId,
-                        name = WorkEnvironment.defaultName(case.id, case.title),
-                        method = BuildMethod.WORKTREE,
-                        createdForCaseId = case.id,
-                        integrationConfigId = it.configId,
-                        status = CaseResourceStatus.REQUESTED,
-                        settings = it,
-                        worktreePath = locations.worktreeOf(case.id).toString(),
-                        configPathInRepository = locations.configPathInRepository,
-                    ),
-                )
-            logger.info { "Case ${case.id} equipped with work environment ${environment.id} at ${environment.worktreePath} (title '${case.title}')" }
+            val environment = createEnvironment(WorkEnvironment.allocatedFor(case, it.configId, it, locations))
+            logger.info {
+                "Case ${case.id} equipped with work environment ${environment.id} at ${environment.worktreePath} (title '${case.title}')"
+            }
             environment.id
         }
     }
+
+    /**
+     * Writes [environment], whose id is the id of the case being created. A taken id is a conflict, as it is for the
+     * case itself: the read is done here, only when an environment is really allocated, and a violation of the unique
+     * id (a concurrent creation, or the read racing a write) is mapped to the same answer. The write is part of the
+     * transaction that creates the case, so a failure of the case write rolls it back.
+     */
+    private fun createEnvironment(environment: WorkEnvironment): WorkEnvironment {
+        if (environmentService.findByIds(listOf(environment.id), withRemoved = true).isNotEmpty()) throw duplicate(environment.id, null)
+        return try {
+            environmentService.create(environment)
+        } catch (e: DataIntegrityViolationException) {
+            throw duplicate(environment.id, e)
+        } catch (e: OptimisticLockingFailureException) {
+            throw duplicate(environment.id, e)
+        }
+    }
+
+    private fun duplicate(
+        id: UUID,
+        cause: Throwable?,
+    ) = ConflictException("Duplicate entity id: $id", cause)
 
     /**
      * Where [case]'s worktree goes, from the frozen [settings] and the namespace's config path as it is now.

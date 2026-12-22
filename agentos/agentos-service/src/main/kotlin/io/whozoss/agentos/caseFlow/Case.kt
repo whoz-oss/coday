@@ -136,6 +136,10 @@ data class Case(
      * A top-level case takes the environment allocated for it, if any ([CaseWorkspaceProvisioning.allocateEnvironment]);
      * a sub-case copies its parent's. Like [projectId] a property only, no edge, and the environment is looked up by
      * id: nothing walks the case hierarchy to find it.
+     *
+     * **Named debt:** `null` stands for the namespace root, which is **not modelled as an environment** (it has no
+     * row and no id). Step 4b of #2242 (`WorkEnvironmentChangedEvent`) will need an explicit target "root" for a
+     * change to or from it; until then, `null` is the only way to say it.
      */
     val environmentId: UUID? = null,
 ) : Entity

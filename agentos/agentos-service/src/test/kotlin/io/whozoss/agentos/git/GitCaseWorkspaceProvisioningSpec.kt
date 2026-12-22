@@ -201,6 +201,51 @@ class GitCaseWorkspaceProvisioningSpec :
             environment.settings shouldBe configured
         }
 
+        "a violation of the unique id of the environments is the conflict of a taken id, however it surfaces" {
+            listOf<Throwable>(
+                org.springframework.dao.DataIntegrityViolationException("work_environment_id_unique"),
+                org.springframework.dao.OptimisticLockingFailureException("stale"),
+            ).forEach { failure ->
+                val case = rootCase()
+                val racing = mockk<WorkEnvironmentService> {
+                    every { findByIds(any(), any()) } returns emptyList()
+                    every { create(any()) } throws failure
+                }
+
+                shouldThrow<ConflictException> { hook(racing) { settings(autoWorktree = true) }.create(case) }
+                    .message shouldBe "Duplicate entity id: ${case.id}"
+            }
+        }
+
+        "an environment already holding the id of the case is a conflict, answered before anything is written" {
+            val environments = InMemoryWorkEnvironmentService()
+            val case = rootCase()
+            environments.create(
+                WorkEnvironment(
+                    metadata = EntityMetadata(id = case.id), createdForCaseId = UUID.randomUUID(), namespaceId = namespaceId,
+                    integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.REMOVED,
+                ),
+            )
+
+            shouldThrow<ConflictException> { hook(environments) { settings(autoWorktree = true) }.create(case) }
+                .message shouldBe "Duplicate entity id: ${case.id}"
+        }
+
+        "nothing is read from the environments when no environment is going to be allocated" {
+            // A strict mock: any call fails the test.
+            val untouched = mockk<WorkEnvironmentService>()
+            table(
+                headers("situation", "automation", "worktree", "subCase"),
+                row("automation off", false, null, false),
+                row("creator declines", true, false, false),
+                row("sub-case", true, null, true),
+            ).forAll { _, automation, worktree, subCase ->
+                val case = if (subCase) subCase(rootCase()) else rootCase()
+
+                hook(untouched, automation = automation) { settings(autoWorktree = automation) }.create(case, worktree).shouldBeNull()
+            }
+        }
+
         "the name of an environment is the title of its case cut to 120 characters, or the start of its id when there is none" {
             val long = rootCase(title = "x".repeat(300))
             val blank = rootCase(title = "   ")

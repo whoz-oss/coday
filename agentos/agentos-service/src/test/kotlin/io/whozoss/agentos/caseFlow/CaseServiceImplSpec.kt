@@ -3596,6 +3596,26 @@ class CaseServiceImplSpec :
       verify(exactly = 0) { repository.save(any()) }
     }
 
+    "update keeps the environment of the case, whatever the entity carries, like status and namespace" {
+      val repository = InMemoryCaseRepository()
+      val service = buildService(caseRepository = repository)
+      try {
+        val environmentId = UUID.randomUUID()
+        val case = repository.save(Case(namespaceId = namespaceId, environmentId = environmentId))
+
+        service.update(case.copy(title = "Renamed", environmentId = UUID.randomUUID()))
+        repository.findByIds(listOf(case.id)).single().let {
+          it.title shouldBe "Renamed"
+          it.environmentId shouldBe environmentId
+        }
+
+        service.update(case.copy(title = "Renamed again", environmentId = null))
+        repository.findByIds(listOf(case.id)).single().environmentId shouldBe environmentId
+      } finally {
+        service.shutdown()
+      }
+    }
+
     "create hands the creator's worktree choice to the workspace provisioning" {
       listOf(null, true, false).forEach { worktree ->
         val provisioning =

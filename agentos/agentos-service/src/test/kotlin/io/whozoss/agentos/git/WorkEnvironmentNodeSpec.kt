@@ -77,10 +77,10 @@ class WorkEnvironmentNodeSpec : StringSpec({
     "the user the environment acts for is its creator, and null when absent or not a UUID" {
         val creator = UUID.randomUUID()
         fun created(createdBy: String?) = environment(metadata = EntityMetadata(createdBy = createdBy))
-        created(creator.toString()).familyUserId shouldBe creator
-        created(null).familyUserId shouldBe null
-        created("").familyUserId shouldBe null
-        created("not-a-uuid").familyUserId shouldBe null
+        created(creator.toString()).creatorUserId shouldBe creator
+        created(null).creatorUserId shouldBe null
+        created("").creatorUserId shouldBe null
+        created("not-a-uuid").creatorUserId shouldBe null
     }
 
     "a field this version does not know is ignored" {
@@ -116,12 +116,12 @@ class WorkEnvironmentNodeSpec : StringSpec({
     }
 
     "the name, the build method and the case it was created for round-trip" {
-        val created = environment().copy(name = "Corriger les exports", method = BuildMethod.CLONE)
+        val created = environment().copy(name = "Corriger les exports", method = BuildMethod.WORKTREE)
 
         val read = WorkEnvironmentNode.fromDomain(created).toDomain()
 
         read.name shouldBe "Corriger les exports"
-        read.method shouldBe BuildMethod.CLONE
+        read.method shouldBe BuildMethod.WORKTREE
         read.createdForCaseId shouldBe created.createdForCaseId
     }
 
@@ -146,6 +146,23 @@ class WorkEnvironmentNodeSpec : StringSpec({
 
         environment.worktreeDirectory { error("the case Exchange must not be read") } shouldBe
             java.nio.file.Path.of("/srv/clone-worktrees/abc")
+    }
+
+    "an environment allocated for a case takes its id and derives its worktree from that very id" {
+        val case = io.whozoss.agentos.caseFlow.Case(namespaceId = namespaceId, title = "Corriger les exports")
+        val locations = GitWorkspaceLocations.resolve("/srv/work/clone", "/srv/trees", null)
+
+        val allocated = WorkEnvironment.allocatedFor(case, configId, expected, locations)
+
+        allocated.id shouldBe case.id
+        allocated.createdForCaseId shouldBe case.id
+        allocated.namespaceId shouldBe namespaceId
+        allocated.worktreePath shouldBe "/srv/trees/${case.id}"
+        allocated.configPathInRepository shouldBe locations.configPathInRepository
+        allocated.method shouldBe BuildMethod.WORKTREE
+        allocated.status shouldBe CaseResourceStatus.REQUESTED
+        allocated.name shouldBe "Corriger les exports"
+        allocated.settings shouldBe expected
     }
 
     "the default name is the title of the case cut to 120 characters, else the start of the id" {

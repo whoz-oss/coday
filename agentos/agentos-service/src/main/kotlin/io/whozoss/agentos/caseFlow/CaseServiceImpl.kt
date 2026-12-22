@@ -285,8 +285,8 @@ class CaseServiceImpl(
      * yet. A sub-case starts in its parent's, whatever the parent's is at that moment; a top-level case gets the one
      * the workspace provisioning allocates for it, null (the namespace root) when it allocates none.
      *
-     * The environment takes the id of the case, so a taken id is refused here, before anything is allocated, with the
-     * same conflict [saveNewCase] answers: it would otherwise reach the unique id of the environments first.
+     * The environment takes the id of the case, so a taken id is a conflict: the provisioning answers it, and only
+     * when it really allocates an environment (a sub-case, or a case on the namespace root, never reads for it).
      */
     private fun environmentOf(
         entity: Case,
@@ -294,20 +294,8 @@ class CaseServiceImpl(
         worktree: Boolean?,
     ): UUID? =
         when {
-            parent != null -> {
-                parent.environmentId
-            }
-
-            caseWorkspaceProvisioning == null -> {
-                null
-            }
-
-            else -> {
-                if (caseRepository.findByIds(listOf(entity.id), withRemoved = true).isNotEmpty()) {
-                    throw ConflictException("Duplicate entity id: ${entity.id}")
-                }
-                caseWorkspaceProvisioning.allocateEnvironment(entity, worktree)
-            }
+            parent != null -> parent.environmentId
+            else -> caseWorkspaceProvisioning?.allocateEnvironment(entity, worktree)
         }
 
     /**
@@ -364,7 +352,8 @@ class CaseServiceImpl(
             // handleStatusChange already persisted the new status; return fresh view.
             findById(entity.id) ?: entity
         } else {
-            saveEdit(entity)
+            // The environment is set at creation only, like status and namespace: an update never carries it.
+            saveEdit(entity.copy(environmentId = current.environmentId))
         }
     }
 

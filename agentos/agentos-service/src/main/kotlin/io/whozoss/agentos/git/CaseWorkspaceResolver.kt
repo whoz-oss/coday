@@ -35,8 +35,24 @@ class CaseWorkspaceResolver(
     private val environmentService: WorkEnvironmentService,
     private val exchangeStorageService: ExchangeStorageService,
 ) {
-    /** The workspace of [case]'s environment, or null when the case uses the namespace root. */
-    fun resolve(case: Case): CaseWorkspace? = case.environmentId?.let(environmentService::findActiveById)?.let(::of)
+    /**
+     * The workspace of [case]'s environment, or null when the case uses the namespace root.
+     *
+     * An environment of another namespace is ignored (null, with a warning): `environmentId` is written by this
+     * service only, so it can only be damaged data, and a case must never run in the worktree of another namespace.
+     */
+    fun resolve(case: Case): CaseWorkspace? =
+        case.environmentId
+            ?.let(environmentService::findActiveById)
+            ?.takeIf { environment ->
+                (environment.namespaceId == case.namespaceId).also { sameNamespace ->
+                    if (!sameNamespace) {
+                        logger.warn {
+                            "Case ${case.id} points to work environment ${environment.id} of another namespace: it is ignored"
+                        }
+                    }
+                }
+            }?.let(::of)
 
     /** Convenience for callers holding only an id. */
     fun resolve(caseId: UUID): CaseWorkspace? = resolve(requireCase(caseId))
