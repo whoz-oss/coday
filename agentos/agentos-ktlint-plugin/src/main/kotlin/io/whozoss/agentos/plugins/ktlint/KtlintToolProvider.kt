@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.ktlint
 
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -64,13 +65,11 @@ class KtlintToolProvider : ToolPlugin {
                 try {
                     realProjectRoot(config = config)
                 } catch (e: IllegalArgumentException) {
-                    // The messages quote config values (the project directory): class name above DEBUG.
-                    logger.error { "KTLINT integration '$configName': invalid config (${e::class.simpleName})" }
-                    logger.debug { "KTLINT integration '$configName': invalid config — ${e.message}" }
+                    // The messages quote config values (the project directory).
+                    logger.errorSafe(e) { "KTLINT integration '$configName': invalid config" }
                     null
                 } catch (e: IOException) {
-                    logger.error { "KTLINT integration '$configName': projectDirectory cannot be resolved (${e::class.simpleName})" }
-                    logger.debug { "KTLINT integration '$configName': projectDirectory cannot be resolved — ${e.message}" }
+                    logger.errorSafe(e) { "KTLINT integration '$configName': projectDirectory cannot be resolved" }
                     null
                 }
             }

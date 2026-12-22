@@ -13,6 +13,8 @@ import io.whozoss.agentos.plugins.http.net.SpecSource
 import io.whozoss.agentos.plugins.http.openapi.CurationResult
 import io.whozoss.agentos.plugins.http.openapi.OpenApiReader
 import io.whozoss.agentos.plugins.http.openapi.OperationCurator
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.time.Clock
 import java.time.Duration
@@ -116,10 +118,10 @@ class OperationCatalogueCache(
             is Loaded.Failure -> {
                 if (existing == null) return CatalogueOutcome.Failed(loaded.reason, kind = loaded.kind)
                 // The reason can carry the words of the document server (a fetch failure echoes its URL) or of the
-                // document itself: above DEBUG the operation and the kind of failure, the reason at DEBUG. It is kept
-                // for the namespace description below.
-                logger.warn { "HTTP_API '$configName': document refresh failed (${loaded.kind}), serving the cached catalogue" }
-                logger.debug { "HTTP_API '$configName': document refresh failed: ${loaded.reason}" }
+                // document itself. It is kept for the namespace description below.
+                logger.warnSafe(detail = { loaded.reason }) {
+                    "HTTP_API '$configName': document refresh failed (${loaded.kind}), serving the cached catalogue"
+                }
                 put(key, Entry(existing.catalogue, clock.instant(), etag = existing.etag))
                 CatalogueOutcome.Ready(existing.catalogue, staleReason = loaded.reason)
             }
@@ -143,9 +145,8 @@ class OperationCatalogueCache(
             is FileReadOutcome.Failed -> Loaded.Failure(outcome.reason, kind = KIND_FILE_UNREADABLE)
         }
         if (loaded !is Loaded.Failure) return loaded
-        // The reason names the host path of the file (OS user name) and what the parser said of the document: DEBUG only.
-        logger.error { "HTTP_API '$configName': spec load failed (document file cannot be loaded)" }
-        logger.debug { "HTTP_API '$configName': document file cannot be loaded: ${loaded.reason}" }
+        // The reason names the host path of the file (OS user name) and what the parser said of the document.
+        logger.errorSafe(detail = { loaded.reason }) { "HTTP_API '$configName': spec load failed (document file cannot be loaded)" }
         return Loaded.Failure(FILE_LOAD_FAILED, kind = loaded.kind)
     }
 
@@ -200,14 +201,13 @@ class OperationCatalogueCache(
 
     private fun logWarnings(configName: String, curated: CurationResult.Selected) {
         if (curated.warnings.isEmpty()) return
-        val shown = curated.warnings.take(WARNINGS_SHOWN).joinToString("; ") { "${it.operationKey}: ${it.reason}" }
-        // The operation keys and the reasons come from the external OpenAPI document: counts above DEBUG, the text at
-        // DEBUG. The warnings stay in the catalogue, for the namespace description.
-        logger.warn {
+        val shown = curated.warnings.take(WARNINGS_SHOWN).map { "${it.operationKey}: ${it.reason}" }
+        // The operation keys and the reasons come from the external OpenAPI document: counts above DEBUG, the first ones
+        // at DEBUG. The warnings stay in the catalogue, for the namespace description.
+        logger.warnSafe(detail = { "document warnings: ${shown.joinToString("; ")}" }) {
             "HTTP_API '$configName': ${curated.operations.size} operation(s) exposed, " +
                 "${curated.warnings.size} warning(s) in the document (enable DEBUG for the operations)"
         }
-        logger.debug { "HTTP_API '$configName': document warnings: $shown" }
     }
 
     private fun get(key: String): Entry? = synchronized(entries) { entries[key] }

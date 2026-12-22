@@ -10,10 +10,12 @@ import java.io.File
 /**
  * Guard of the log rule of `AGENTOS.md` ("Log volume", rule 8): above DEBUG, a throwable is not passed to the logger,
  * because logback prints its message and the messages of its whole cause chain, and those can carry content (a prompt,
- * a path with the OS user name, a URL, a config value). Use `warnSafe` / `errorSafe` ([ThrowableLogging.kt]).
+ * a path with the OS user name, a URL, a config value). Use `warnSafe` / `errorSafe` (`io.whozoss.agentos.sdk.logging`; the
+ * service imports them from `io.whozoss.agentos.logging`).
  *
- * The guard reads the sources of `agentos-service` and fails on `logger.info`, `logger.warn` and `logger.error` called
- * with a throwable, in both forms and on one line or on several:
+ * The guard reads the sources of `agentos-service` and of the modules in [COVERED_MODULES] (`agentos-git` and the bash,
+ * gradle, ktlint, http and mcp plugins) and fails on `logger.info`, `logger.warn` and `logger.error` called with a
+ * throwable, in both forms and on one line or on several:
  * - throwable first: `logger.error(e) { ... }`, `logger.warn(e, ...)`;
  * - string first: `logger.error("message", e)`, the message being a literal or a template.
  *
@@ -40,8 +42,9 @@ class LogRuleGuardSpec :
                 .map { source.substring(0, it.range.first).count { c -> c == '\n' } } // 0-based line of the call
                 .distinct()
                 .filterNot { line -> lines[line].trimStart().let { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") } }
-                .filterNot { line -> lines[line].contains(SAFE_MARKER) || (line > 0 && lines[line - 1].trimStart().startsWith(SAFE_MARKER)) }
-                .sorted()
+                .filterNot { line ->
+                    lines[line].contains(SAFE_MARKER) || (line > 0 && lines[line - 1].trimStart().startsWith(SAFE_MARKER))
+                }.sorted()
                 .map { it + 1 }
                 .toList()
         }
@@ -139,9 +142,55 @@ class LogRuleGuardSpec :
             }
             offences.size shouldBe 0
         }
+
+        "no throwable is passed to the logger above DEBUG in the covered plugins and agentos-git without a safe justification" {
+            // The service module directory is agentos/agentos-service: its siblings are the plugins and agentos-git.
+            val agentos = File(System.getProperty("user.dir")).parentFile
+            val modules = COVERED_MODULES.map { File(agentos, it) }
+            // a guard that found no module would pass for the wrong reason
+            modules.forEach { check(File(it, "src/main/kotlin").isDirectory) { "sources of ${it.name} not found at ${it.absolutePath}" } }
+
+            val offences =
+                modules
+                    .flatMap { module ->
+                        val root = File(module, "src/main/kotlin")
+                        root
+                            .walkTopDown()
+                            .filter { it.isFile && it.extension == "kt" }
+                            .flatMap { file ->
+                                violationsIn(file.readText()).map { line -> "${module.name}/${file.relativeTo(root).path}:$line" }
+                            }.toList()
+                    }.sorted()
+
+            if (offences.isNotEmpty()) {
+                error(
+                    "A throwable is passed to logger.info/warn/error in ${offences.size} place(s). Use warnSafe/errorSafe " +
+                        "(io.whozoss.agentos.sdk.logging), or add `// safe: <reason>` on the same line or alone on the line above " +
+                        "when the exception cannot carry content (AGENTOS.md, Log volume, rule 8):\n" +
+                        offences.joinToString("\n") { "  $it" },
+                )
+            }
+            offences.size shouldBe 0
+        }
     }) {
     private companion object {
         const val SAFE_MARKER = "// safe:"
+
+        /**
+         * The modules whose log lines were brought under rule 8, next to `agentos-service`. An explicit list, not every
+         * `agentos-*` directory: `agentos-file-plugin` still passes a throwable above DEBUG in 10 places (EditFilesTool,
+         * EmbedImagesTool, ReadAsImageTool, ReadDocumentTool, ReadSpreadsheetTool) and is left out until it is converted.
+         * Add a module here once it is (and any new plugin, from the start).
+         */
+        val COVERED_MODULES =
+            listOf(
+                "agentos-git",
+                "agentos-bash-plugin",
+                "agentos-gradle-plugin",
+                "agentos-ktlint-plugin",
+                "agentos-http-plugin",
+                "agentos-mcp-plugin",
+            )
 
         /** `logger.<info|warn|error>(` whose first argument is an identifier or a property chain (group 2), not a string nor a lambda. */
         val THROWABLE_FIRST = Regex("""\blogger\.(info|warn|error)\(\s*([a-zA-Z_][\w.]*)\s*[,)]""")

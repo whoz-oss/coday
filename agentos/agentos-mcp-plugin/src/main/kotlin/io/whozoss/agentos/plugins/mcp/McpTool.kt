@@ -3,6 +3,8 @@ package io.whozoss.agentos.plugins.mcp
 import io.modelcontextprotocol.spec.McpError
 import io.modelcontextprotocol.spec.McpSchema
 import io.modelcontextprotocol.spec.McpSchema.Tool
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -61,9 +63,8 @@ class McpTool(
                 } else {
                     runCatching { objectMapper.readValue<Map<String, Any?>>(rawArgs) }
                         .getOrElse { e ->
-                            // The Jackson message quotes the arguments the LLM built: class name only.
-                            logger.warn { "[MCP] Could not parse args for tool '${mcpTool.name()}' (${e::class.simpleName})" }
-                            logger.debug(e) { "[MCP] Could not parse args for tool '${mcpTool.name()}'" }
+                            // The Jackson message quotes the arguments the LLM built.
+                            logger.warnSafe(e) { "[MCP] Could not parse args for tool '${mcpTool.name()}'" }
                             emptyMap()
                         }
                 }
@@ -85,12 +86,9 @@ class McpTool(
                         }
 
                         else -> {
-                            // A failed call carries the server's own words (URL, headers, tokens), and the throwable
-                            // renders them through its message and its causes: above DEBUG only the tool name and the
-                            // exception class are logged, the throwable and its message are at DEBUG. The model gets a
-                            // fixed text naming only the kind of failure (see callFailureOutput).
-                            logger.error { "[MCP] Tool call '${mcpTool.name()}' failed (${e::class.simpleName})" }
-                            logger.debug(e) { "[MCP] Tool call '${mcpTool.name()}' failed: ${e.message}" }
+                            // A failed call carries the server's own words (URL, headers, tokens): they stay at DEBUG, the
+                            // model gets a fixed text naming only the kind of failure (see callFailureOutput).
+                            logger.errorSafe(e) { "[MCP] Tool call '${mcpTool.name()}' failed" }
                             val output = callFailureOutput(e)
                             ToolExecutionResult.error(
                                 output = output,

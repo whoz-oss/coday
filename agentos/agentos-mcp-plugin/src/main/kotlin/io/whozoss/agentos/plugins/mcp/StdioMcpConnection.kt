@@ -7,6 +7,9 @@ import io.modelcontextprotocol.client.transport.StdioClientTransport
 import io.modelcontextprotocol.spec.McpSchema
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest
 import io.modelcontextprotocol.spec.McpSchema.Tool
+import io.whozoss.agentos.sdk.logging.classWithRoot
+import io.whozoss.agentos.sdk.logging.forLog
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.time.Duration
 import java.time.Instant
@@ -105,8 +108,8 @@ class StdioMcpConnection(
             runCatching { client.closeGracefully() }
             // Above DEBUG: the label, the arg count, the classes and how many stderr lines the server wrote. The lines
             // themselves are the server's own words: they go to the exception shown to the user and to DEBUG.
-            logger.warn {
-                "[MCP] Handshake failed for '${config.label}' (${config.args.size} args, ${e.classWithRoot()}, " +
+            logger.warnSafe(e) {
+                "[MCP] Handshake failed for '${config.label}' (${config.args.size} args, " +
                     "${stderrTail.lines().size} stderr line(s)); " +
                     "enable DEBUG on io.whozoss.agentos.plugins.mcp to see the server output"
             }
@@ -126,12 +129,11 @@ class StdioMcpConnection(
             try {
                 client.listTools()?.tools ?: emptyList()
             } catch (e: Exception) {
-                logger.warn { "[MCP] Could not list tools for '${config.label}': ${e::class.simpleName}" }
-                logger.debug(e) { "[MCP] Could not list tools for '${config.label}'" }
+                logger.warnSafe(e) { "[MCP] Could not list tools for '${config.label}'" }
                 emptyList()
             }
         logger.debug { "[MCP] Discovered ${tools.size} tool(s)" }
-        logger.debug { "[MCP] Tool list: ${tools.map { it.name() }.joinToString()}" }
+        logger.debug { "[MCP] Tool list: ${tools.map { it.name() }.forLog()}" }
     }
 
     /**

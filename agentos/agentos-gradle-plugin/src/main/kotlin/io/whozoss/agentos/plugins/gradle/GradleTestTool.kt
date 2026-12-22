@@ -6,6 +6,7 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolSchema
 import io.whozoss.agentos.sdk.tool.ToolTimeout
 import io.whozoss.agentos.sdk.tool.prefixedToolName
+import io.whozoss.agentos.sdk.logging.errorSafe
 import mu.KLogging
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
@@ -196,9 +197,7 @@ To check again, re-run this tool.""" + runner.worktreeDescription()
             logger.warn { "[GradleTestTool] interrupted" }
             GradleToolResult.Error("Test execution interrupted.")
         } catch (e: Exception) {
-            // The exception message goes to the model (below), not to the logs above DEBUG: class name, throwable at DEBUG.
-            logger.error { "Failed to run tests (${e::class.simpleName})" }
-            logger.debug(e) { "Failed to run tests" }
+            logger.errorSafe(e) { "Failed to run tests" }
             GradleToolResult.Error("${e.message}")
         } finally {
             initScript.delete()

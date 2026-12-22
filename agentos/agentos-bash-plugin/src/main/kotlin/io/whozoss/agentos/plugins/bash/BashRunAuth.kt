@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.bash
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
+import io.whozoss.agentos.sdk.logging.errorSafe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -205,13 +206,9 @@ class BashRunAuth(
             failed(name, e)
         }
 
-    /**
-     * The exception is logged, never put in the reason: it can carry ids or other data. Its message neither goes to
-     * the log above DEBUG: the class name does, the full throwable is at DEBUG.
-     */
+    /** The exception is logged, never put in the reason: it can carry ids or other data. */
     private fun failed(name: String, e: Exception): BashAuthEnvironment {
-        logger.error { "BASH integration '$configName': credential resolution failed (${e::class.simpleName})" }
-        logger.debug(e) { "BASH integration '$configName': credential resolution failed" }
+        logger.errorSafe(e) { "BASH integration '$configName': credential resolution failed" }
         return BashAuthEnvironment.Missing(resolutionFailed(name))
     }
 

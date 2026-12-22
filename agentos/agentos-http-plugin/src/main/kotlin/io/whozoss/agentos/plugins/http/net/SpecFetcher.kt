@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.http.net
 
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,10 +54,9 @@ class SpecFetcher(
         return try {
             fetchClient.newCall(request).execute().use { response -> outcome(response, maxBytes) }
         } catch (e: IOException) {
-            // An IOException message can echo the request URL with its query string, which can carry a key: the
-            // class name above DEBUG, the message at DEBUG. The reason below is shown to administrators and keeps it.
-            logger.warn { "OpenAPI document fetch failed: ${e::class.simpleName}" }
-            logger.debug { "OpenAPI document fetch failed: ${e::class.simpleName}: ${e.message}" }
+            // An IOException message can echo the request URL with its query string, which can carry a key. The reason
+            // below is shown to administrators and keeps it.
+            logger.warnSafe(e) { "OpenAPI document fetch failed" }
             FetchOutcome.Failed("${e::class.simpleName}: ${e.message}", kind = e::class.simpleName ?: "IOException")
         }
     }

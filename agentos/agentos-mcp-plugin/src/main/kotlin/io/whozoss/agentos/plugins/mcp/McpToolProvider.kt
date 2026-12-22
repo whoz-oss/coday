@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.mcp
 
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -39,9 +40,8 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConfigParser.parse(config)
             } catch (e: IllegalArgumentException) {
-                // The parser messages quote config values: class name above DEBUG.
-                logger.error { "MCP_STDIO integration '$configName': invalid config (${e::class.simpleName})" }
-                logger.debug { "MCP_STDIO integration '$configName': invalid config — ${e.message}" }
+                // The parser messages quote config values.
+                logger.errorSafe(e) { "MCP_STDIO integration '$configName': invalid config" }
                 return emptyList()
             }
 
@@ -49,13 +49,12 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConnectionPoolHolder.pool.acquire(serverConfig)
             } catch (e: Exception) {
-                // The message of a connection failure carries the stderr tail of the server (see StderrTail), which is
-                // the server's own words: class names (top and root cause) above DEBUG, full throwable at DEBUG.
-                logger.error {
-                    "MCP_STDIO integration '$configName': could not connect (${e.classWithRoot()}); " +
+                // The message of a connection failure carries the stderr tail of the server (see StderrTail), the server's
+                // own words: DEBUG only.
+                logger.errorSafe(e) {
+                    "MCP_STDIO integration '$configName': could not connect; " +
                         "enable DEBUG on io.whozoss.agentos.plugins.mcp to see the server output"
                 }
-                logger.debug(e) { "MCP_STDIO integration '$configName': could not connect" }
                 return emptyList()
             }
 

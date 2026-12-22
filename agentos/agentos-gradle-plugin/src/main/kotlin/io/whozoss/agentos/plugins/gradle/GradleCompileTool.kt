@@ -6,6 +6,7 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolSchema
 import io.whozoss.agentos.sdk.tool.ToolTimeout
 import io.whozoss.agentos.sdk.tool.prefixedToolName
+import io.whozoss.agentos.sdk.logging.errorSafe
 import mu.KLogging
 import java.io.File
 import java.io.IOException
@@ -158,9 +159,7 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
             logger.warn { "[GradleCompileTool] interrupted" }
             GradleToolResult.Error("Compilation interrupted.")
         } catch (e: Exception) {
-            // The exception message goes to the model (below), not to the logs above DEBUG: class name, throwable at DEBUG.
-            logger.error { "Failed to compile (${e::class.simpleName})" }
-            logger.debug(e) { "Failed to compile" }
+            logger.errorSafe(e) { "Failed to compile" }
             GradleToolResult.Error("${e.message}")
         }
     }

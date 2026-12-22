@@ -134,14 +134,12 @@ class HttpApiTool(
         } catch (e: IOException) {
             val kind = e::class.simpleName ?: "IOException"
             val message = e.message?.substringBefore('?').orEmpty()
-            // The transport message can echo the URL (real path parameters, LLM values): DEBUG only, the model gets it.
+            // The text the model gets to correct its call; the transport message can echo the URL (real path parameters,
+            // LLM values), so it is logged at DEBUG only, above DEBUG logCall says the metadata.
+            val output = "transport error calling ${request.method} $path: $kind: $message"
             logCall(request, outcome = kind, detail = "transport error", startedNanos = started, success = false)
-            logger.debug { "HTTP_API '${runtime.configName}': transport error ${request.method} $path: $kind: $message" }
-            failure(
-                output = "transport error calling ${request.method} $path: $kind: $message",
-                errorType = HttpApiErrors.TRANSPORT_ERROR,
-                path = path,
-            )
+            logger.debug { "HTTP_API '${runtime.configName}': $output" }
+            failure(output = output, errorType = HttpApiErrors.TRANSPORT_ERROR, path = path)
         }
     }
 

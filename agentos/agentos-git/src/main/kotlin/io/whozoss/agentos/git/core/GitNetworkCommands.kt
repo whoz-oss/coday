@@ -1,5 +1,6 @@
 package io.whozoss.agentos.git.core
 
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,10 +31,8 @@ internal class GitNetworkCommands(
                 ManagedNetworkCommand.PUSH -> push(invocation, temporary)
             }
         } catch (e: Exception) {
-            // The message can quote the remote URL or a path, and the stack trace prints it with the causes: class name
-            // above DEBUG, the throwable at DEBUG.
-            logger.warn { "Managed Git $command failed (${e::class.simpleName})" }
-            logger.debug(e) { "Managed Git $command failed" }
+            // The message can quote the remote URL or a path: it stays out of the WARN line.
+            logger.warnSafe(e) { "Managed Git $command failed" }
             GitCommandResult.Failed(e.message ?: "Cannot prepare the managed Git network context")
         } finally {
             temporary.toFile().deleteRecursively()

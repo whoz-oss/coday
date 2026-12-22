@@ -275,12 +275,17 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    the user in the case. In practice:
    - the message of an exception can carry content (Jackson quotes values, an MCP or HTTP client echoes a URL):
      above DEBUG never pass the throwable, because `logger.error(e) { ... }` prints it with the messages of its whole
-     cause chain. In `agentos-service` use `logger.warnSafe(e, detail) { message }` / `errorSafe`
-     (`io.whozoss.agentos.logging`): at WARN / ERROR they log the message plus the exception class, the HTTP status and
-     the first frame of our code, and at DEBUG the full throwable. Elsewhere log the class name (`e::class.simpleName`)
-     above DEBUG and the full throwable at DEBUG;
+     cause chain. In the service **and in the plugins** use `logger.warnSafe(e, detail) { message }` / `errorSafe`
+     (`io.whozoss.agentos.sdk.logging`, one implementation in the SDK; the service import `io.whozoss.agentos.logging`
+     adds the HTTP status of a provider error): at WARN / ERROR they log the message plus the exception class, its root
+     cause class and the first frame of our code, and at DEBUG the message, the `detail`, the exception message and the
+     full throwable. Without an exception (`warnSafe(detail = { reason }) { ... }`) the `detail` still reaches DEBUG
+     only. `Throwable.classWithRoot()` gives the class part alone, for a message built for the user. A list or a long
+     text put in a DEBUG line is bounded: `forLog()` (count and the first 10 items), `cutForLog()` (500 characters);
    - **a guard test enforces it**: `LogRuleGuardSpec` fails on a throwable passed to `logger.info(`, `logger.warn(` or
-     `logger.error(` in `agentos-service/src/main`. A call whose exception cannot carry content (a store failing on
+     `logger.error(` in `agentos-service/src/main` and in the modules it lists (`COVERED_MODULES`: `agentos-git` and the
+     bash, gradle, ktlint, http and mcp plugins; add a module there when it is converted, and any new plugin from the
+     start). A call whose exception cannot carry content (a store failing on
      our own ids, a fixed text of ours) says so with a `// safe: <reason>` comment on the same line or the line above;
    - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
      content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an

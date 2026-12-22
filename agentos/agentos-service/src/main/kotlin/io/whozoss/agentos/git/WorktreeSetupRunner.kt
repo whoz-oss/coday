@@ -4,6 +4,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import io.whozoss.agentos.git.core.BoundedProcessOutput
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.cutForLog
 import mu.KLogging
 import org.springframework.stereotype.Component
 import java.io.IOException
@@ -65,7 +66,7 @@ class WorktreeSetupRunner(
         // Ours above DEBUG: the namespace id and the command length. The worktree path holds the OS user name and the
         // command is a shell command (redacted, best effort): both are DEBUG only (AGENTOS.md, Log volume, rule 8).
         val shortContext = "namespace ${settings.namespaceId}, command ${command.length} chars"
-        val loggedCommand = redactSecrets(command)
+        val loggedCommand = redactSecrets(command).cutForLog()
 
         val process =
             try {

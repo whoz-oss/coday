@@ -137,7 +137,7 @@ class LoopWorkflowRunnerService(
 
     /**
      * The abort for a missing or ambiguous `FreeCaseStarterForUser`. Tool names and the agent name are our own
-     * configuration, so the text is the same for the user and for the logs.
+     * configuration; the user gets the list of tool names, the logs only its size.
      */
     private fun starterToolAborted(
         starterMatches: List<StandardTool<*>>,
@@ -153,7 +153,16 @@ class LoopWorkflowRunnerService(
                 "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '${context.agentName}': " +
                     "${starterMatches.map { it.name }}. Grant it through a single CASE integration."
             }
-        return LoopRunOutcome.Aborted(reason, logReason = reason)
+        // The list of tool names is for the user; the log gets the count, so that the line does not grow with the tools.
+        val logReason =
+            if (starterMatches.isEmpty()) {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '${context.agentName}' " +
+                    "(${context.tools.size} tool(s) available)"
+            } else {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '${context.agentName}' " +
+                    "(${starterMatches.size} matches)"
+            }
+        return LoopRunOutcome.Aborted(reason, logReason = logReason)
     }
 
     /**

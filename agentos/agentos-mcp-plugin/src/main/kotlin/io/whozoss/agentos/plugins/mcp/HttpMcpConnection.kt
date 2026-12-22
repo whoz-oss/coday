@@ -5,6 +5,7 @@ import io.modelcontextprotocol.client.McpSyncClient
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest
 import io.modelcontextprotocol.spec.McpSchema.Tool
+import io.whozoss.agentos.sdk.logging.classWithRoot
 import mu.KLogging
 import java.net.http.HttpRequest
 import java.time.Duration

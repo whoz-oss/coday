@@ -7,6 +7,8 @@ import io.whozoss.agentos.plugins.http.cache.Catalogue
 import io.whozoss.agentos.plugins.http.cache.CatalogueOutcome
 import io.whozoss.agentos.plugins.http.config.HttpApiConfigParser
 import io.whozoss.agentos.plugins.http.openapi.ToolNaming
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -56,7 +58,7 @@ class HttpApiToolProvider @JvmOverloads constructor(
                 namespaceId,
                 configName = configName,
                 reason = UNEXPECTED_ERROR,
-                logReason = "$UNEXPECTED_ERROR (${e::class.simpleName})",
+                logReason = UNEXPECTED_ERROR,
                 cause = e,
             )
         }
@@ -76,21 +78,20 @@ class HttpApiToolProvider @JvmOverloads constructor(
         val parsed = try {
             HttpApiConfigParser.parse(config, services.urlPolicy)
         } catch (e: IllegalArgumentException) {
-            // The parser messages quote config values (header names, operation ids, hosts): the reason is recorded for
-            // the namespace description, the log gets the class name and the message goes to DEBUG.
-            logger.debug { "$INTEGRATION_TYPE integration '$configName': invalid config — ${e.message}" }
+            // The parser messages quote config values (header names, operation ids, hosts): they are the reason recorded
+            // for the namespace description, and reach the log at DEBUG only, through the cause.
             return failed(
                 services,
                 namespaceId,
                 configName = configName,
                 reason = e.message ?: "invalid config",
-                logReason = "invalid config (${e::class.simpleName})",
+                logReason = "invalid config",
+                cause = e,
             )
         }
         val catalogue = when (val outcome = services.catalogueCache.getOrLoad(configName, parsed)) {
-            is CatalogueOutcome.Failed -> {
+            is CatalogueOutcome.Failed ->
                 // The reason can carry the words of the document server or of the document itself: DEBUG only.
-                logger.debug { "$INTEGRATION_TYPE integration '$configName': document not available — ${outcome.reason}" }
                 return failed(
                     services,
                     namespaceId,
@@ -98,16 +99,15 @@ class HttpApiToolProvider @JvmOverloads constructor(
                     reason = outcome.reason,
                     logReason = "the OpenAPI document is not available (${outcome.kind})",
                 )
-            }
             is CatalogueOutcome.Ready -> {
                 val reason = outcome.staleReason
                 if (reason == null) {
                     services.failures.clear(namespaceId, configName)
                 } else {
-                    // The reason can quote the document server or the document: above DEBUG the integration only. It is
-                    // recorded below for the namespace description.
-                    logger.warn { "$INTEGRATION_TYPE integration '$configName': document refresh failed, serving the previous catalogue" }
-                    logger.debug { "$INTEGRATION_TYPE integration '$configName': $reason, serving the previous catalogue" }
+                    // The reason (recorded below for the namespace description) can quote the document server or the document.
+                    logger.warnSafe(detail = { reason }) {
+                        "$INTEGRATION_TYPE integration '$configName': document refresh failed, serving the previous catalogue"
+                    }
                     services.failures.record(namespaceId, configName = configName, message = reason)
                 }
                 outcome.catalogue
@@ -144,11 +144,13 @@ class HttpApiToolProvider @JvmOverloads constructor(
     }
 
     /**
-     * Logs the failure, records [reason] for the namespace and exposes nothing.
+     * The single place that logs a failure of this provider: records [reason] for the namespace and exposes nothing.
      *
-     * [reason] is recorded for the namespace description, which the agent and the user read: it may quote the config.
-     * [logReason] is what the log says above DEBUG: metadata only, never a config value, a document word or an
-     * exception message, and stated at every call site. The throwable of [cause], if any, goes to DEBUG.
+     * [reason] is recorded for the namespace description, which the agent and the user read: it may quote the config, so
+     * it reaches the log at DEBUG only (as the detail, with the throwable of [cause] when there is one).
+     * [logReason] is what the log says above DEBUG: metadata only, never a config value, a document word or an exception
+     * message. It has no default on purpose: a default equal to [reason] would let a future call site ship a reason that
+     * quotes the config above DEBUG. Every call site states it, even when it is the same fixed text as [reason].
      */
     private fun failed(
         services: HttpApiPluginServices,
@@ -158,8 +160,9 @@ class HttpApiToolProvider @JvmOverloads constructor(
         logReason: String,
         cause: Exception? = null,
     ): List<StandardTool<*>> {
-        logger.error { "$INTEGRATION_TYPE integration '$configName': $logReason: no tools exposed" }
-        if (cause != null) logger.debug(cause) { "$INTEGRATION_TYPE integration '$configName': $reason: ${cause.message}" }
+        logger.errorSafe(cause, detail = { reason.takeIf { it != logReason && it != cause?.message } }) {
+            "$INTEGRATION_TYPE integration '$configName': $logReason: no tools exposed"
+        }
         services.failures.record(namespaceId, configName = configName, message = reason)
         return emptyList()
     }
@@ -186,8 +189,7 @@ class HttpApiToolProvider @JvmOverloads constructor(
         try {
             services()
         } catch (e: IllegalStateException) {
-            logger.error { "$INTEGRATION_TYPE plugin is not started: no tools exposed (${e::class.simpleName})" }
-            logger.debug(e) { "$INTEGRATION_TYPE plugin is not started" }
+            logger.errorSafe(e) { "$INTEGRATION_TYPE plugin is not started: no tools exposed" }
             null
         }
 

@@ -1,5 +1,8 @@
 package io.whozoss.agentos.git.core
 
+import io.whozoss.agentos.sdk.logging.cutForLog
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.io.IOException
 import java.nio.file.Files
@@ -98,10 +101,8 @@ class GitCommandRunner(
             try {
                 builder.start()
             } catch (e: IOException) {
-                // The command line carries commit messages, remote URLs and paths: above DEBUG only the subcommand and the
-                // number of arguments (see commandSummary), the whole line and the throwable at DEBUG.
-                logger.error { "Failed to start git (${e::class.simpleName}): ${commandSummary(invocation)}" }
-                logger.debug(e) { "Failed to start git: ${commandLine(command)}" }
+                // The command line carries commit messages, remote URLs and paths: it is the detail, never the message.
+                logger.errorSafe(e, detail = { commandLine(command) }) { "Failed to start git: ${commandSummary(invocation)}" }
                 return GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
             }
 
@@ -114,16 +115,14 @@ class GitCommandRunner(
                 truncated = output.truncated,
             )
         } catch (e: TimeoutException) {
-            logger.warn { "git timed out after $timeout: ${commandSummary(invocation)}" }
-            logger.debug(e) { "git timed out after $timeout: ${commandLine(command)}" }
+            logger.warnSafe(e, detail = { commandLine(command) }) { "git timed out after $timeout: ${commandSummary(invocation)}" }
             GitCommandResult.TimedOut(timeout)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             logger.debug(e) { "git was interrupted: ${commandLine(command)}" }
             GitCommandResult.Failed("Git execution was interrupted")
         } catch (e: Exception) {
-            logger.error { "Failed to read git output (${e::class.simpleName}): ${commandSummary(invocation)}" }
-            logger.debug(e) { "Failed to read git output: ${commandLine(command)}" }
+            logger.errorSafe(e, detail = { commandLine(command) }) { "Failed to read git output: ${commandSummary(invocation)}" }
             GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
@@ -358,17 +357,19 @@ class GitCommandRunner(
         }.onFailure {
             // Without the executable bit git cannot invoke the helper, so a credentialed call
             // would hang on a prompt. GIT_TERMINAL_PROMPT=0 turns that into a clean failure.
-            // The path holds the OS user name: DEBUG only.
-            logger.warn { "Could not mark the askpass helper executable (${it::class.simpleName}); credentialed git calls will fail fast" }
-            logger.debug(it) { "Could not mark $path executable" }
+            // The path holds the OS user name: it is the detail, DEBUG only.
+            logger.warnSafe(it, detail = { path }) { "Could not mark the askpass helper executable; credentialed git calls will fail fast" }
         }
     }
 
     /**
-     * The whole command line, hardening options included. It is NOT redacted: it carries commit messages, remote URLs and
-     * paths, so it belongs to DEBUG only. Above DEBUG use [commandSummary].
+     * The whole command line, hardening options included, bounded for a log line: each argument is cut (a commit message
+     * is the long one) and so is the line, which starts with about 400 characters of hardening options. It is NOT
+     * redacted: it carries commit messages, remote URLs and paths, so it belongs to DEBUG only. Above DEBUG use
+     * [commandSummary].
      */
-    private fun commandLine(command: List<String>): String = command.joinToString(" ")
+    private fun commandLine(command: List<String>): String =
+        command.joinToString(" ") { it.cutForLog(LOGGED_ARGUMENT_CHARS) }.cutForLog(LOGGED_COMMAND_CHARS)
 
     /**
      * What can be said of [invocation] above DEBUG: the git subcommand and the number of its arguments. The subcommand is
@@ -387,6 +388,10 @@ class GitCommandRunner(
 
     companion object : KLogging() {
         private const val DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+        /** Bounds of a logged command line: one argument, and the whole line (hardening options included). */
+        private const val LOGGED_ARGUMENT_CHARS = 200
+        private const val LOGGED_COMMAND_CHARS = 2000
 
         /** Options taking a separate value, to skip when looking for the subcommand. */
         private val OPTIONS_WITH_VALUE = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace")
