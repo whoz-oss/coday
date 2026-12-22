@@ -56,8 +56,8 @@ state that the product already complies with them.
 - **Nature of these thresholds.** They are product conventions, not WCAG typographic minima. They are reference
   values in CSS pixels that must keep working with zoom and text-size preferences; they do not require rigid `px`
   units in code.
-- **Exceptions.** A denser size is an explicit, written exception, submitted to the design system owner and validator
-  for validation. A run never decides an exception on its own.
+- **Exceptions.** A denser size is an explicit, written exception, submitted to the developers and a designer for
+  validation. A run never decides an exception on its own.
 
 ## Design system
 
@@ -71,15 +71,15 @@ state that the product already complies with them.
   dark and system modes work.
 - **Angular Material.** It is kept, behind one shared adapter to the design system tokens. The adapter is reversible.
 
-### Ownership and contribution
+### Validation and contribution
 
-The design system is owned by Benjamin Valdès and validated by Thomas San Andres (Designer).
+Changes to the shared contract of the design system are validated by the developers and a designer.
 
 1. **Reuse first.** Reusing an existing token or primitive needs no design system arbitration.
 2. **Justify an addition.** A request to create or change a shared token or primitive explains the need, why the
    existing ones do not fit, and the impact on the three skins.
-3. **Validate the shared contract.** The owner and the validator validate the change, and this validation is traced
-   before the change is merged.
+3. **Validate the shared contract.** The developers and a designer validate the change, and this validation is
+   traced before the change is merged.
 4. **Check.** The change is checked in the six combinations of skin and mode, and against the rules of
    [Accessibility and sizing](#accessibility-and-sizing).
 
@@ -97,5 +97,5 @@ Two states are kept apart:
 
 ### Source
 
-Decided in WZ-36890 and WZ-36916, validated by Benjamin Valdès on 2026-12-22. The owner and the validator validate
-later changes to the shared contract.
+Decided in WZ-36890 and WZ-36916 (2026-12-22). Later changes to the shared contract are validated by the developers
+and a designer.
