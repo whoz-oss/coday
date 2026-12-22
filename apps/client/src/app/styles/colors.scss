@@ -201,19 +201,19 @@
   --status-running-text: var(--color-accent-700);
   --status-running-bg: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --status-waiting-color: var(--color-warning); /* waiting for a human */
-  --status-waiting-text: var(--status-pending-text);
+  --status-waiting-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
   --status-waiting-bg: var(--color-warning-bg);
   --status-blocked-color: var(--color-warning);
-  --status-blocked-text: var(--status-pending-text);
+  --status-blocked-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
   --status-blocked-bg: var(--color-warning-bg);
   --status-failed-color: var(--color-error);
   --status-failed-text: var(--color-error-strong);
   --status-failed-bg: var(--color-error-bg);
   --status-success-color: var(--color-success);
-  --status-success-text: color-mix(in srgb, var(--color-success) 70%, var(--color-text));
+  --status-success-text: color-mix(in srgb, var(--color-success) 50%, var(--color-text));
   --status-success-bg: var(--color-success-bg);
   --status-paused-color: var(--status-pending-color);
-  --status-paused-text: var(--status-pending-text);
+  --status-paused-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
   --status-paused-bg: var(--status-pending-bg);
   --color-warning-bg: color-mix(in srgb, var(--color-warning) 12%, transparent);
 
@@ -225,10 +225,8 @@
   --color-text-disabled: var(--color-text-tertiary);
   --opacity-disabled: 0.4;
 
-  /* Text on a coloured fill (--color-text-on-accent already exists per skin) */
-  --color-text-on-success: var(--color-text-inverse);
-  --color-text-on-warning: var(--color-text-inverse);
-  --color-text-on-error: var(--color-text-inverse);
+  /* Text on a coloured fill: NOT here, it depends on the mode (--color-text-on-success/-warning/-error are declared
+   * in each skin block, ratios in _contract.scss). --color-text-on-accent is per skin too. */
 }
 
 /* Deprecated aliases: kept one version (removed in the lot after the next release), see _contract.scss.
@@ -294,6 +292,10 @@ agentos-shell {
   --color-text-tertiary: #98989b;
   --color-text-inverse: #ffffff;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  /* Below AA on the error fill (see _contract.scss): large text or icon only; normal text uses --color-error-strong as fill. */
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Light mode — Interactive ── */
   --color-accent-hover: #416180;
@@ -396,6 +398,9 @@ agentos-shell[data-theme='industry-dark'],
   --color-text-tertiary: #98989b;
   --color-text-inverse: #1d1f20;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Dark mode — Interactive ── */
   --color-accent-hover: #94bce3;
@@ -494,6 +499,10 @@ agentos-shell[data-theme='terminal-light'],
   --color-text-tertiary: #8f8567;
   --color-text-inverse: #f4f1e8;
   --color-text-on-accent: #f4f1e8;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  /* Below AA on the error fill (see _contract.scss): large text or icon only; normal text uses --color-error-strong as fill. */
+  --color-text-on-error: var(--color-text-inverse);
 
   --color-accent-hover: #7a4400;
   --color-link: #7a4400;
@@ -583,6 +592,9 @@ agentos-shell[data-theme='terminal-dark'],
   --color-text-tertiary: #7a8272;
   --color-text-inverse: #0b0d0a;
   --color-text-on-accent: #0b0d0a;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
   --color-accent-hover: #ffc84d;
   --color-link: #ffc84d;
@@ -698,6 +710,9 @@ agentos-shell[data-theme='terminal-dark'],
   --color-text-tertiary: #8b91a0;
   --color-text-inverse: #ffffff;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Interactive ── */
   --color-accent-hover: var(--color-accent-700);
@@ -809,6 +824,9 @@ agentos-shell[data-theme='whoz-oss-light'],
   --color-text-tertiary: #7c8394;
   --color-text-inverse: #12141a;
   --color-text-on-accent: #0b1020;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Interactive ── */
   --color-accent-hover: var(--color-accent-600);

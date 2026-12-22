@@ -156,7 +156,7 @@
   },
   "libs/agentos-ui/src/lib/components/exchange-content-viewer/exchange-content-viewer.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 48
+      "count": 47
     },
     "design-tokens/no-literal-color": {
       "count": 2
@@ -429,7 +429,7 @@
   },
   "libs/design-system/src/lib/components/tag/tag.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 8
+      "count": 7
     }
   },
   "libs/design-system/src/lib/components/theme-picker/theme-picker.component.scss": {

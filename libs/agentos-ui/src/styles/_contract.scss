@@ -99,8 +99,35 @@
  *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
  *     -color  glyph / border     -text  readable text     -bg  tinted background
  *
- *   Text on a coloured fill:
+ *   Text on a coloured fill (declared per skin, the value depends on the mode):
  *   --color-text-on-accent, --color-text-on-success, --color-text-on-warning, --color-text-on-error
+ *
+ * ── Contrast (WCAG 2, ratios proven by tools/design-tokens/src/skin-tokens.spec.ts) ────────────────────────
+ *   Text on its fill (success: --color-text-on-success on --color-success, etc.):
+ *     skin · mode       on success   on warning   on error
+ *     Industry light     8.0          8.1          4.2  (below AA)
+ *     Industry dark      8.6          8.1          5.2
+ *     Terminal light     7.8          4.75         3.7  (below AA)
+ *     Terminal dark      10.2         10.6         6.2
+ *     Whoz OSS light     5.1          7.6          4.8
+ *     Whoz OSS dark      9.6          10.0         6.6
+ *   (hand computation, +-0.3; the spec asserts >= 4.5, and >= 3 for the two documented exceptions.)
+ *   The two combinations below 4.5:1 (--color-text-on-error on --color-error in Industry light and Terminal light) are
+ *   allowed only for large text (24px, or 18.66px bold) and icons. Normal-size text on an error fill uses
+ *   --color-error-strong as the fill (7.2:1 / 6.4:1).
+ *
+ *   Status text on the page background, light modes (dark modes are all above 5:1):
+ *     skin       running-text   waiting/blocked/paused-text   failed-text   success-text
+ *     Industry   5.8            5.2                           6.4           5.2
+ *     Terminal   7.0            > 7                           6.4           5.3
+ *     Whoz OSS   7.9            > 5                           7.0           6.9
+ *   waiting/blocked/paused-text = 75% --status-pending-text + 25% --color-text; success-text = 50% --color-success +
+ *   50% --color-text.
+ *
+ *   Known debt, existing skin values left unchanged (designer decision): the glyph fills --color-success and
+ *   --color-warning on the light page are under 3:1 for non-text (Industry light success 2.0 and warning 2.0, Terminal
+ *   light success 2.0, Whoz OSS light warning 2.2), and --status-pending-text of Industry light is 3.65:1. The status
+ *   tokens never rely on colour alone.
  *
  * ── Code ───────────────────────────────────────────────────────────────────
  *   --color-code-bg           Inline code background
