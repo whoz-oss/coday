@@ -5,13 +5,16 @@
  * consume from the host application. It does NOT define them — that is the
  * host's responsibility (apps/client/src/app/styles/colors.scss).
  *
- * All variables include a fallback value so the lib works even without a host
- * theme, but a proper host stylesheet will produce the best result.
+ * Colours are consumed as `var(--token)` with no fallback (rule
+ * `design-tokens/no-color-fallback`); a non-colour fallback (radius, font stack)
+ * is allowed.
  *
  * ── Typography ─────────────────────────────────────────────────────────────
- *   --font-body       Body font stack (Inter, system fallbacks)
- *   --font-heading    Heading / mono font stack (Geist Mono, SF Mono fallbacks)
+ *   --font-body       Body font stack
+ *   --font-heading    Heading font stack
  *   --font-code       Monospace for code, paths and identifiers (never a bare `monospace`)
+ *   Per skin (body / heading / code): Industry Barlow / IBM Plex Mono / IBM Plex Mono; Terminal JetBrains Mono for
+ *   the three; Whoz OSS Roboto / Roboto / ui-monospace stack. `--font-mono` does not exist: use `--font-code`.
  *
  * ── Shape / Radius ───────────────────────────────────────────────────────
  *   --radius-sm               Small corners: icon buttons, menu items, marks, focus ring
@@ -42,10 +45,17 @@
  *   --color-surface-muted     Muted surface tint
  *
  * ── Interactive ─────────────────────────────────────────────────────────
- *   --color-primary           Primary brand / action color
- *   --color-primary-hover     Primary hover state
- *   --color-accent            Accent color (blue #2563eb in light)
+ *   --color-accent            Canonical action / accent color (per skin)
+ *   --color-accent-hover      Accent hover state
  *   --color-link              Link color
+ *   --color-primary           Deprecated alias of --color-accent
+ *   --color-primary-hover     Deprecated alias of --color-accent-hover
+ *   --color-focus-ring        Focus ring color
+ *   --color-state-hover       Hover overlay
+ *   --color-state-pressed     Pressed overlay
+ *   --color-state-selected    Selected overlay
+ *   --color-text-disabled     Disabled text
+ *   --opacity-disabled        Opacity of a disabled control
  *
  * ── Accent palette ───────────────────────────────────────────────────────
  *   --color-accent-100        Lightest tint (message bubbles, active backgrounds)
@@ -65,23 +75,32 @@
  *
  * ── Borders / Dividers ─────────────────────────────────────────────────
  *   --color-divider           Standard divider / border (canonical name)
- *   --color-border            Alias for --color-divider (migration: prefer --color-divider)
+ *   --color-border            Deprecated alias of --color-divider
  *   --color-border-light      Subtle border
  *
  * ── Shadows ──────────────────────────────────────────────────────────────
  *   --shadow-sm               Subtle shadow (cards, inputs)
- *   --shadow-lg               Strong shadow (dropdowns, modals)
+ *   --shadow-lg               Strong shadow (dropdowns, floating bars, modals)
+ *   Only --shadow-sm and --shadow-lg exist (no --shadow-md).
  *   --color-shadow            Legacy shadow color (use --shadow-sm/lg instead)
  *
  * ── Status ────────────────────────────────────────────────────────────────
  *   --color-success
  *   --color-success-bg        Success badge / panel background
- *   --color-error
+ *   --color-error             Danger / delete actions
+ *   --color-error-strong      Darker error (hover states, readable error text)
+ *   --color-error-bg          Error background tint (confirmation states)
  *   --color-warning
+ *   --color-warning-bg        Warning background tint
  *   --color-info
- *   --red                     Danger / delete actions
- *   --red-deep                Darker red (hover states)
- *   --red-bg                  Red background tint (confirmation states)
+ *   --red, --red-deep, --red-bg   Deprecated aliases (see Deprecated aliases)
+ *
+ *   Case and run statuses, one family per status, three tokens each:
+ *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
+ *     -color  glyph / border     -text  readable text     -bg  tinted background
+ *
+ *   Text on a coloured fill:
+ *   --color-text-on-accent, --color-text-on-success, --color-text-on-warning, --color-text-on-error
  *
  * ── Code ───────────────────────────────────────────────────────────────────
  *   --color-code-bg           Inline code background
@@ -113,16 +132,29 @@
  *   snackbars and legacy components take the dark palette.
  *   CDK overlay panels are outside agentos-shell and do not inherit its tokens (see GUIDELINES.md).
  *
+ * ── Deprecated aliases ───────────────────────────────────────────────────
+ *   old                      canonical
+ *   --red                    --color-error
+ *   --red-deep               --color-error-strong
+ *   --red-bg                 --color-error-bg
+ *   --color-primary          --color-accent
+ *   --color-primary-hover    --color-accent-hover
+ *   --color-border           --color-divider
+ *
+ *   Policy: an alias is defined only in the `deprecated-aliases` mixin of colors.scss; new code uses the canonical
+ *   name; an alias is removed one version after this release, and only when `no-undefined-token` proves nothing
+ *   reads it any more (remove the alias, run the report: 0 undefined). Not applicable to the legacy `:root`
+ *   palette of apps/client, which keeps its own --color-primary / --color-border.
+ *
  * ── Example host setup (minimal) ─────────────────────────────────────────
  *
- *   :root {
- *     --font-body:    'Inter', sans-serif;
- *     --font-heading: 'Geist Mono', monospace;
- *     --color-text:   #1d1d1f;
- *     --color-primary: #016b71;
- *     --color-accent:  #2563eb;
- *     --color-divider: rgba(0, 0, 0, 0.08);
- *     --color-border:  var(--color-divider);
+ *   agentos-shell {
+ *     --font-body:     'Barlow', system-ui, sans-serif;
+ *     --font-heading:  'IBM Plex Mono', monospace;
+ *     --font-code:     'IBM Plex Mono', ui-monospace, monospace;
+ *     --color-text:    #1d1f20;
+ *     --color-accent:  #5980a6;
+ *     --color-divider: rgba(29, 31, 32, 0.16);
  *     // ... etc.
  *   }
  *

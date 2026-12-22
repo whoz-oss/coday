@@ -3,6 +3,7 @@
 :host {
   display: flex;
   flex-direction: column;
+  /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
   height: var(--ac-height, auto);
 }
 

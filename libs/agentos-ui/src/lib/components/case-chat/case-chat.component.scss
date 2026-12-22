@@ -1094,7 +1094,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-code, monospace);
     font-size: 0.65rem;
     color: var(--color-text-tertiary);
   }

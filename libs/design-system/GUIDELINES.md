@@ -23,7 +23,7 @@
 
 ## CSS Token Contract
 
-Components **consume** CSS custom properties via `var(--token, fallback)`. They **never define** tokens — that is the host application's responsibility.
+Components **consume** CSS custom properties via `var(--token)` for colours (never a colour fallback, rule `design-tokens/no-color-fallback`); a non-colour fallback such as `var(--radius-md, 0)` is allowed. They **never define** tokens — that is the host application's responsibility.
 
 Rule: if a value appears in two or more places, use a `var()` reference. Never hardcode a colour or shadow that has a token equivalent.
 
@@ -33,5 +33,5 @@ Token definitions for the Coday app live in `apps/client/src/app/styles/colors.s
 
 1. Create `src/lib/components/<name>/<name>.component.ts|scss` (a template file only when the markup is long)
 2. Export from `src/index.ts`; add it to `DS_PAGE_KIT` if every page uses it
-3. Use only tokens from the contract with fallback values, and sizes from the scale
+3. Use only tokens from the contract (`var(--token)` for colours, no colour fallback; a non-colour fallback is allowed), and sizes from the scale
 4. Keep the component focused — no business logic, no state management

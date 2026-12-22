@@ -70,8 +70,8 @@ Without `-- reason`, the directive itself is an error.
 | Prune the baseline after fixing debt | same, plus `--prune-suppressions --suppressions-location tools/design-tokens/baseline.json` |
 | Unit tests | `pnpm nx test design-tokens` |
 
-The report never fails on a violation (exit 0). Exit 1 only with `--fail-on-new`; exit 2 means the tool crashed or an
-SCSS file could not be parsed.
+The report never fails on a violation by default (exit 0); CI passes `--fail-on-new`. Exit 1 only with `--fail-on-new`;
+exit 2 means the tool crashed or an SCSS file could not be parsed.
 
 ## Baseline and diff mode
 
@@ -80,23 +80,23 @@ The baseline is an ESLint *suppressions* file, `tools/design-tokens/baseline.jso
 count, all of its violations count as **new** (this is ESLint's own rule). The Node API of ESLint does not apply the
 file, so `report.cjs` applies the same rule itself (`src/diff.cjs`).
 
-**No baseline is committed in DS 01**: report mode counts everything as debt.
+**The baseline is committed since DS 02 (WZ-36918)**: it lists the existing debt (colour fallbacks and literal colours)
+per file. There is no `no-undefined-token` entry: an undefined token fails at once.
 
 In CI (`validate.yml`, job `validate-ts`):
 
-1. `Design token report`: runs the report on the whole scope, writes the table to the step summary and the JSON
-   `design-tokens-report` artifact. Never fails on violations.
+1. `Design token report (blocking on new violations)`: runs the report on the whole scope with `--fail-on-new`, writes
+   the table to the step summary and the JSON `design-tokens-report` artifact. A violation not covered by the baseline
+   fails the step; the existing debt stays listed.
 2. `Design token baseline must not grow`: `src/check-baseline.cjs --base origin/<base>` fails when the committed
    baseline gained a file, a rule or a higher count compared with the base branch. The debt only goes down.
 
-## DS 02: turn the guardrail on
+## Guardrail on (WZ-36918, DS 02)
 
-1. Seed the baseline with the "Seed" command above, in a pull request of its own (the guard accepts the first
-   appearance of the file, it is visible in review).
-2. Add `--fail-on-new` to the CI step `Design token report`: a new violation now fails the build, the existing debt is
-   only reported.
-3. From then on the guard makes any growth of the baseline fail. Fix debt, then run the "Prune" command: the counts
-   only decrease.
+The baseline was seeded in the same pull request as the token fixes (the guard accepts the first appearance of the
+file, it is visible in review), and `--fail-on-new` is on in CI: a new violation fails the build, the existing debt is
+only reported. From then on the guard makes any growth of the baseline fail. Fix debt, then run the "Prune" command:
+the counts only decrease.
 
 ## Known limits
 

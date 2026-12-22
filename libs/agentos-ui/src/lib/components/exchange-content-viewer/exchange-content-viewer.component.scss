@@ -136,7 +136,7 @@
   margin: 0;
   padding: 0;
   border: none;
-  font-family: var(--font-mono, ui-monospace, 'SF Mono', 'Menlo', monospace);
+  font-family: var(--font-code, ui-monospace, monospace);
   font-size: 0.75rem;
   line-height: 1.5;
   tab-size: 2;
@@ -237,7 +237,7 @@
   background: var(--color-bg, #ffffff);
   border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
   border-radius: var(--radius-lg, 0);
-  box-shadow: var(--shadow-md, 0 4px 14px rgba(0, 0, 0, 0.14));
+  box-shadow: var(--shadow-lg);
 }
 
 .exchange-content-viewer__waiting-text {
@@ -405,7 +405,7 @@
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: var(--font-mono, ui-monospace, 'SF Mono', 'Menlo', monospace);
+  font-family: var(--font-code, ui-monospace, monospace);
   font-size: 0.75rem;
   line-height: 1.5;
   color: var(--color-text, #1d1d1f);
