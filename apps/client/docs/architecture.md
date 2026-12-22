@@ -4,7 +4,7 @@
 
 `apps/client` is a thin Angular host for the **AgentOS frontend**, served at `/`. The UI itself lives in `libs/agentos-ui`, lazy-loaded through `AGENTOS_ROUTES`, and talks exclusively to the AgentOS Kotlin backend via the generated `agentos-api-client`.
 
-The host app only provides the shell: bootstrap, router, global styles / token layer (Angular Material + design system), and `provideApi`.
+The host app only provides the shell: bootstrap, router, global styles / token layer (Angular Material through the shared adapter of `libs/design-system`, design system), and `provideApi`.
 
 > The former Coday (thread-centric) frontend that used to be served at `/` has been removed. A temporary route in `app.routes.ts` redirects old `/agentos/...` URLs to `/...`; it can be dropped once `libs/agentos-ui` no longer navigates to absolute `/agentos/...` paths.
 

@@ -45,7 +45,8 @@ describe('token index', () => {
 
     it('loads the documented third-party prefixes', () => {
       const index = buildTokenIndex(root)
-      expect(index.prefixes).toEqual(expect.arrayContaining(['--mat-', '--mdc-']))
+      expect(index.prefixes).toEqual(['--mat-'])
+      expect(index.prefixes).not.toContain('--mdc-')
     })
 
     it('answers isDefined from tokens, extra tokens and prefixes', () => {

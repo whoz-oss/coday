@@ -2,9 +2,5 @@
   {
     "prefix": "--mat-",
     "reason": "Angular Material 22 system tokens: defined by @angular/material, read by our component styles"
-  },
-  {
-    "prefix": "--mdc-",
-    "reason": "Legacy Material MDC tokens, still read by apps/client"
   }
 ]

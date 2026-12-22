@@ -1,17 +1,18 @@
-@use '@angular/material' as mat;
 // The AgentOS design tokens (Industry, Terminal, Whoz OSS, light + dark), declared on the root (`:root` /
 // `:root[data-theme]`, scope contract in colors.scss). Single source of truth with the Coday client: nothing is copied here.
 @use 'apps/client/src/app/styles/colors';
 @use 'libs/design-system/src/styles' as ds;
-@use './styles/material' as sfmat;
+// The Angular Material theme and its overrides, mapped on the DS tokens (shared with the Coday client).
+@use 'libs/design-system/src/styles/material-adapter' as ds-material;
 
 /*
  * Software Factory cockpit — global styles.
  *
  * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.btn, .input...:
- * ds.agentos-primitives, carried by <agentos-shell>), `ds-*` components. What remains here is what the cockpit alone needs: the Material theme and its
- * overrides, the `sf-*` utilities and the four button variants. Always var(--token) of the DS contract, never a color
- * of its own.
+ * ds.agentos-primitives, carried by <agentos-shell>), `ds-*` components. The Angular Material theme and its overrides
+ * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
+ * What remains here is what the cockpit alone needs: the `sf-*` utilities, banners, the four button variants and the
+ * user menu. Always var(--token) of the DS contract, never a color of its own.
  */
 
 html {
@@ -21,6 +22,9 @@ html {
   &[data-theme$='-dark'] {
     color-scheme: dark;
   }
+
+  /* Angular Material, like apps/client: on the root, where the skin tokens are declared. Cockpit density: -1. */
+  @include ds-material.adapter($density: -1);
 }
 
 * {
@@ -53,32 +57,8 @@ agentos-shell {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 
-  /* ─────────── Angular Material (M3), like apps/client ───────────
-   * Emitted here and not on <html>: the font families are var(--font-*), defined by the skin on this element. The color
-   * scheme (light-dark()) is the one of <html>, see above. */
-  @include mat.theme(
-    (
-      color: mat.$azure-palette,
-      typography: (
-        plain-family: 'var(--font-body), system-ui, sans-serif',
-        brand-family: 'var(--font-heading), system-ui, sans-serif',
-      ),
-      density: -1,
-    )
-  );
-  @include sfmat.overrides;
-
   /* .btn, .btn-primary, .btn-icon, .input, .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
   @include ds.agentos-primitives;
-
-  /* Remove inline baseline spacing without changing Material labels or arrow positioning. */
-  .mat-mdc-form-field.mat-form-field-appearance-outline .mat-mdc-select {
-    display: block;
-
-    .mat-mdc-select-trigger {
-      display: flex;
-    }
-  }
 
   /* ─────────── Utilitaires ─────────── */
   .sf-mono {
@@ -160,8 +140,8 @@ agentos-shell {
   }
 
   /* ─────────── Boutons ───────────
-   * The box and the default tones come from the Material overrides (_material.scss), which mirror `.btn-primary` of
-   * agentos-ui. Primary: accent, accent-700 on hover. Secondary: transparent with a divider border. Danger: the
+   * The box and the default tones come from the shared Material adapter (libs/design-system/src/styles/_material-adapter.scss),
+   * which mirrors `.btn-primary` of agentos-ui. Primary: accent, accent-700 on hover. Secondary: transparent with a divider border. Danger: the
    * `--red` tokens. Ghost: secondary text. */
   .mat-mdc-unelevated-button.sf-primary:not(:disabled):hover {
     --mat-button-filled-container-color: var(--color-accent-700);
@@ -255,18 +235,6 @@ agentos-shell {
     margin-left: auto;
     margin-right: 0;
     color: var(--color-accent);
-  }
-
-  /* ─────────── Overlays (they live in this element, see core/shell-overlay-container.ts) ─────────── */
-  .mat-mdc-dialog-surface {
-    border: 1px solid var(--color-modal-border);
-  }
-  .mat-mdc-menu-panel,
-  .mat-mdc-select-panel {
-    border: 1px solid var(--color-divider);
-  }
-  .cdk-overlay-backdrop.cdk-overlay-backdrop-showing {
-    background: var(--color-overlay);
   }
 }
 
