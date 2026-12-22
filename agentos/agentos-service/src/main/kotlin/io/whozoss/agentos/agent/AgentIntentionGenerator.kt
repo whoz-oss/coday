@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
@@ -218,10 +219,8 @@ Do not wrap in code blocks. Do not add any text before or after the JSON.
                     ),
                 )
             } catch (e: AgentIntentionGenerationException) {
-                // The message of UnknownTool names the tool the LLM wrote, and the exception holds the whole response:
-                // the class above DEBUG, the message at DEBUG.
-                logger.warn { "Intention generation attempt failed (${e::class.simpleName})" }
-                logger.debug { "Intention generation attempt failed: ${e.message}" }
+                // The message of UnknownTool names the tool the LLM wrote: warnSafe keeps it at DEBUG, with the throwable.
+                logger.warnSafe(e) { "Intention generation attempt failed" }
                 AttemptFailure(e.response to e)
             }
         }
