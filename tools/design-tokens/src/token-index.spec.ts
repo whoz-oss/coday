@@ -31,7 +31,7 @@ describe('token index', () => {
       write('apps/client/src/colors.scss', ':root { --color-text: #111; }')
       write('libs/ui/src/card.scss', '.card { --card-gap: 4px; }')
       write('libs/ui/src/card.html', '<div [style.--card-hue]="hue"></div>')
-      write('libs/ui/src/card.ts', 'template: \'<i [style.--ts-bound]="x"></i>\'')
+      write('libs/ui/src/card.ts', "template: '<i [style.--ts-bound]=\"x\"></i>'")
       write('libs/ui/node_modules/dep/ignored.scss', ':root { --ignored: 1; }')
       write('libs/ui/dist/ignored.scss', ':root { --also-ignored: 1; }')
     })

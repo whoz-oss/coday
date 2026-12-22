@@ -26,6 +26,9 @@ const ADAPTED_TOKENS: Record<string, string> = {
   '--mat-focus-indicator-border-color': 'var(--color-focus-ring)',
 }
 
+/** Container of a snackbar: the client declares its glass guard here (DS 06 debt). */
+const GLASS_GUARD_SELECTOR = '.mat-mdc-snack-bar-container'
+
 interface DeclaredAt {
   selector: string
   prop: string
@@ -60,9 +63,10 @@ function scssFiles(directory: string): string[] {
 describe('Angular Material adapter (libs/design-system)', () => {
   jest.setTimeout(60_000)
 
-  describe.each(Object.entries(APPS))('compiled global stylesheet of %s', (_app, file) => {
+  describe.each(Object.entries(APPS))('compiled global stylesheet of %s', (app, file) => {
     let css: string
     let declared: DeclaredAt[]
+    const isClient = app === 'client'
 
     beforeAll(() => {
       const result = compile(path.join(REPO_ROOT, file), {
@@ -85,12 +89,43 @@ describe('Angular Material adapter (libs/design-system)', () => {
       expect(primary[0]?.value).toBe('var(--color-accent)')
     })
 
-    it.each(Object.entries(ADAPTED_TOKENS))('declares %s on html only, as %s', (prop, value) => {
-      const rules = declared.filter((declaration) => declaration.prop === prop)
+    it.each(Object.entries(ADAPTED_TOKENS))('declares %s on html, as %s', (prop, value) => {
+      // The client alone has a glass guard on the snackbar container (see below): it is not an adapter declaration.
+      const rules = declared
+        .filter((declaration) => declaration.prop === prop)
+        .filter((declaration) => !(isClient && declaration.selector === GLASS_GUARD_SELECTOR))
       expect(rules.length).toBeGreaterThan(0)
       expect(rules.map((declaration) => declaration.selector)).toEqual(rules.map(() => 'html'))
       expect(rules.map((declaration) => declaration.value)).toEqual(rules.map(() => value))
     })
+
+    it('declares the snackbar glass guard on the client only, never in the cockpit', () => {
+      const guards = declared.filter(
+        (declaration) =>
+          declaration.prop === '--mat-snack-bar-container-color' && declaration.selector === GLASS_GUARD_SELECTOR
+      )
+      if (isClient) {
+        expect(guards).toHaveLength(1)
+        expect(guards[0]?.value).toBe('transparent')
+      } else {
+        expect(guards).toHaveLength(0)
+      }
+    })
+
+    if (isClient) {
+      it('keeps the glass background, important, on the snackbar surface', () => {
+        const glass: Declaration[] = []
+        parse(css).walkRules((rule: Rule) => {
+          if (rule.selector.trim() !== '.mat-mdc-snackbar-surface') return
+          rule.each((node: ChildNode) => {
+            if (node.type === 'decl' && node.prop === 'background') glass.push(node)
+          })
+        })
+        expect(glass.length).toBeGreaterThan(0)
+        expect(glass.every((declaration) => declaration.value.startsWith('var(--glass-bg'))).toBe(true)
+        expect(glass.every((declaration) => declaration.important)).toBe(true)
+      })
+    }
 
     it('has no --mdc-* declaration or reference', () => {
       expect(css).not.toContain('--mdc-')

@@ -143,6 +143,28 @@ for (const combination of COMBINATIONS) {
         expect(pair.tokenValue, `${pair.token} is defined`).not.toBe('')
         expect(pair.materialValue, `${pair.material} follows ${pair.token}`).toBe(pair.tokenValue)
       }
+
+      // Glass snackbar (client decoration until DS 06): the container makes the Material surface transparent and the glass
+      // background paints the surface, as the reference element below does.
+      const snackbar = await page.evaluate(() => {
+        const overlay = document.querySelector('.cdk-overlay-container')
+        const container = document.createElement('div')
+        container.className = 'mat-mdc-snack-bar-container'
+        const surface = document.createElement('div')
+        surface.className = 'mat-mdc-snackbar-surface'
+        container.appendChild(surface)
+        const reference = document.createElement('div')
+        reference.style.background = 'var(--glass-bg)'
+        overlay?.append(container, reference)
+        return {
+          containerColor: getComputedStyle(container).getPropertyValue('--mat-snack-bar-container-color').trim(),
+          surfaceBackground: getComputedStyle(surface).backgroundColor,
+          referenceBackground: getComputedStyle(reference).backgroundColor,
+        }
+      })
+      expect(snackbar.containerColor).toBe('transparent')
+      expect(snackbar.surfaceBackground).not.toBe('rgba(0, 0, 0, 0)')
+      expect(snackbar.surfaceBackground).toBe(snackbar.referenceBackground)
     })
 
     test('the AgentOS shell reads the skin', async ({ page }) => {

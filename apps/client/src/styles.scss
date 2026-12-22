@@ -252,6 +252,12 @@ agentos-shell {
   @include animated-gradient-border.animated-gradient-border;
 }
 
+/* Glass snackbar (client decoration, debt removed by DS 06, WZ-36923): the Material surface is made transparent on its
+ * own container so the glass background above shows, whatever the adapter default and the injection order. */
+.mat-mdc-snack-bar-container {
+  --mat-snack-bar-container-color: transparent;
+}
+
 /* Backdrop of modals: the colour comes from the Material adapter, the blur is client decoration (DS 06). */
 .cdk-overlay-backdrop.cdk-overlay-backdrop-showing {
   backdrop-filter: blur(4px);
@@ -355,11 +361,11 @@ agentos-shell {
     font-family: var(--font-body) !important;
 
     &[data-variant='danger'] {
-      --mat-menu-item-label-text-color: var(--red);
-      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--red) 10%, transparent);
+      --mat-menu-item-label-text-color: var(--color-error);
+      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--color-error) 10%, transparent);
 
       .mat-icon {
-        color: var(--red);
+        color: var(--color-error);
       }
     }
   }
