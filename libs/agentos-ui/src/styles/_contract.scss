@@ -139,13 +139,6 @@
  * ── Utility ───────────────────────────────────────────────────────────────
  *   --color-overlay           Modal / overlay background
  *
- * ── Glass morphism (legacy — apps/client only) ───────────────────────────
- *   @deprecated Not consumed by agentos-ui. Kept for apps/client legacy components.
- *   --glass-bg
- *   --glass-border
- *   --glass-shadow
- *   --glass-backdrop-blur
- *
  * ── Theme variants ───────────────────────────────────────────────────────
  *   The variants are listed in ONE table, THEME_VARIANT_DEFINITIONS in
  *   libs/design-system/src/lib/theme/theme.service.ts (id, label, description, supported modes), owned by
@@ -178,8 +171,7 @@
  *
  *   Policy: an alias is defined only in the `deprecated-aliases` mixin of colors.scss; new code uses the canonical
  *   name; an alias is removed one version after this release, and only when `no-undefined-token` proves nothing
- *   reads it any more (remove the alias, run the report: 0 undefined). Not applicable to the legacy `:root`
- *   palette of apps/client, which keeps its own --color-primary / --color-border.
+ *   reads it any more (remove the alias, run the report: 0 undefined).
  *
  * ── Example host setup (minimal) ─────────────────────────────────────────
  *

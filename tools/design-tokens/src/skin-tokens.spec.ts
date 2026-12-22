@@ -118,8 +118,7 @@ const SCOPES: Record<string, Scope> = {
 }
 
 /**
- * The base block is `:root`. The glass `:root` rule shares the selector and comes first, so `declarationsOf` keeps the
- * skin values (later wins), which is what the browser does.
+ * The base block is `:root` (Industry light); every skin block is on the same element.
  */
 const BASE_SELECTOR = ':root'
 
@@ -290,6 +289,15 @@ describe('skin token resolution (colors.scss)', () => {
       for (const scope of Object.values(SCOPES)) {
         expect(selectors()).toContain(normalise(scope.selector))
       }
+    })
+
+    it('declares no --glass-* token', () => {
+      const glass = rules.flatMap((rule) => [...rule.decls.keys()]).filter((prop) => prop.startsWith('--glass-'))
+      expect(glass).toEqual([])
+    })
+
+    it('declares every rule on the root', () => {
+      expect(selectors().filter((selector) => !selector.startsWith(':root'))).toEqual([])
     })
   })
 })

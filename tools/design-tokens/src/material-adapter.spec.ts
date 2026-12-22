@@ -26,9 +26,6 @@ const ADAPTED_TOKENS: Record<string, string> = {
   '--mat-focus-indicator-border-color': 'var(--color-focus-ring)',
 }
 
-/** Container of a snackbar: the client declares its glass guard here (DS 06 debt). */
-const GLASS_GUARD_SELECTOR = '.mat-mdc-snack-bar-container'
-
 interface DeclaredAt {
   selector: string
   prop: string
@@ -63,10 +60,9 @@ function scssFiles(directory: string): string[] {
 describe('Angular Material adapter (libs/design-system)', () => {
   jest.setTimeout(60_000)
 
-  describe.each(Object.entries(APPS))('compiled global stylesheet of %s', (app, file) => {
+  describe.each(Object.entries(APPS))('compiled global stylesheet of %s', (_app, file) => {
     let css: string
     let declared: DeclaredAt[]
-    const isClient = app === 'client'
 
     beforeAll(() => {
       const result = compile(path.join(REPO_ROOT, file), {
@@ -90,45 +86,23 @@ describe('Angular Material adapter (libs/design-system)', () => {
     })
 
     it.each(Object.entries(ADAPTED_TOKENS))('declares %s on html, as %s', (prop, value) => {
-      // The client alone has a glass guard on the snackbar container (see below): it is not an adapter declaration.
-      const rules = declared
-        .filter((declaration) => declaration.prop === prop)
-        .filter((declaration) => !(isClient && declaration.selector === GLASS_GUARD_SELECTOR))
+      const rules = declared.filter((declaration) => declaration.prop === prop)
       expect(rules.length).toBeGreaterThan(0)
       expect(rules.map((declaration) => declaration.selector)).toEqual(rules.map(() => 'html'))
       expect(rules.map((declaration) => declaration.value)).toEqual(rules.map(() => value))
     })
 
-    it('declares the snackbar glass guard on the client only, never in the cockpit', () => {
-      const guards = declared.filter(
-        (declaration) =>
-          declaration.prop === '--mat-snack-bar-container-color' && declaration.selector === GLASS_GUARD_SELECTOR
-      )
-      if (isClient) {
-        expect(guards).toHaveLength(1)
-        expect(guards[0]?.value).toBe('transparent')
-      } else {
-        expect(guards).toHaveLength(0)
-      }
+    it('has no glass token, declaration or reference', () => {
+      expect(css).not.toContain('--glass-')
     })
 
-    if (isClient) {
-      it('keeps the glass background, important, on the snackbar surface', () => {
-        const glass: Declaration[] = []
-        parse(css).walkRules((rule: Rule) => {
-          if (rule.selector.trim() !== '.mat-mdc-snackbar-surface') return
-          rule.each((node: ChildNode) => {
-            if (node.type === 'decl' && node.prop === 'background') glass.push(node)
-          })
-        })
-        // The rule holds the plain `var(--glass-bg)` and the `!important` one of the animated-gradient-border mixin: the
-        // important one is what wins, so at least one must exist, and every important background must be the glass.
-        expect(glass.length).toBeGreaterThan(0)
-        const important = glass.filter((declaration) => declaration.important)
-        expect(important.length).toBeGreaterThan(0)
-        expect(important.every((declaration) => declaration.value.startsWith('var(--glass-bg'))).toBe(true)
+    it('has no local snackbar surface rule', () => {
+      const local: string[] = []
+      parse(css).walkRules((rule: Rule) => {
+        if (/\.mat-mdc-snackbar-surface|\.mat-mdc-snack-bar-container/.test(rule.selector)) local.push(rule.selector)
       })
-    }
+      expect(local).toEqual([])
+    })
 
     it('has no --mdc-* declaration or reference', () => {
       expect(css).not.toContain('--mdc-')

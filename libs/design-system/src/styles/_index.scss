@@ -29,7 +29,7 @@
 // NOTE: `material-adapter` is deliberately NOT forwarded either: it loads `@angular/material`, and the host app includes
 // it once, inside `html` (`@use 'libs/design-system/src/styles/material-adapter' as ds-material;`).
 
-// ── Surfaces — card, clickable-card, dropdown, glass, mark ───────────────────
+// ── Surfaces — card, clickable-card, dropdown, mark ──────────────────────────
 @forward 'surfaces';
 
 // ── Interactive — chip, icon-button, menu-item, focus-ring, button-reset ─────
