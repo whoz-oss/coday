@@ -6,6 +6,9 @@ description: "Factory workflow definition authoring: validate_definition, regist
 autoGrant: false
 parameters:
   baseUrl: "{{FACTORY_URL}}"
+  defaultHeaders:
+    X-Gateway-Token: "{{FACTORY_SECURITY_GATEWAY_TOKEN}}"
+    X-External-User-Id: "agentos"
   spec:
     url: "{{FACTORY_URL}}/api/factory/openapi/factory-authoring.yaml"
     refreshMinutes: 60

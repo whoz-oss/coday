@@ -6,6 +6,9 @@ description: "Submit a result for a Factory step attempt."
 autoGrant: false
 parameters:
   baseUrl: "{{FACTORY_URL}}"
+  defaultHeaders:
+    X-Gateway-Token: "{{FACTORY_SECURITY_GATEWAY_TOKEN}}"
+    X-External-User-Id: "agentos"
   spec:
     url: "{{FACTORY_URL}}/api/factory/openapi/factory-worker.yaml"
     refreshMinutes: 60
