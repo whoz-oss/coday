@@ -1204,6 +1204,8 @@ describe('CaseChatComponent — submit with attachments', () => {
         url === HISTORY_C1 ? throwError(() => new HttpErrorResponse({ status: 500 })) : of({})
       )
       const ref = makeComponent()
+      // A sendable composer: there is a message to send and nothing runs, so only a failed history could close it.
+      ref.instance['inputValue'].set('hello')
       ref.instance['connectSse']()
       live(sources[0]!, message('m2', '2026-01-01T11:00:00Z'))
 
@@ -2687,7 +2689,9 @@ describe('CaseChatComponent — submit with attachments', () => {
         params.next({ ns: 'ns-1', case: 'c-2' })
 
         expect(ref.instance['caseId']).toBe('c-2')
-        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith(
+          '/api/cases/c-2/events?includePreviousEvents=false&collaborative=true'
+        )
         expect(memberState.listMembers).toHaveBeenCalledWith('c-2')
       } finally {
         ref.destroy()
