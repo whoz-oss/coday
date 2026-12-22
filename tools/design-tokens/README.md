@@ -31,8 +31,8 @@ The token index (`src/token-index.cjs`) is read from the repository, nothing is 
 
 1. every `--x:` declaration in any `*.scss` of `apps/` and `libs/` (token sources, local variables of a component);
 2. every `[style.--x]` binding in `*.html` and `*.ts` of the same roots (for instance `--presence-hue`);
-3. the third-party contracts of `third-party-tokens.json`: today `--mat-` (Angular Material 22) and `--mdc-`
-   (legacy Material MDC, still read by `apps/client`).
+3. the third-party contracts of `third-party-tokens.json`: today only `--mat-` (Angular Material 22). `--mdc-*` names
+   are inoperative since Material 22 (nothing reads them), so they are reported as undefined (WZ-36922).
 
 To add a third-party contract, add `{ "prefix": "--x-", "reason": "..." }` to `third-party-tokens.json`. The reason is
 mandatory and the change is reviewed: an entry silences the third rule for a whole prefix.

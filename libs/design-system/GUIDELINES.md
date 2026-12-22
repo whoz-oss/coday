@@ -33,6 +33,15 @@ Token definitions for the Coday app live in `apps/client/src/app/styles/colors.s
 
 One service, one table: `DsThemeService` (`src/lib/theme/theme.service.ts`) owns the skin (`THEME_VARIANT_DEFINITIONS`: order, labels, modes, default `DEFAULT_THEME_VARIANT`) and the mode (light / dark / system) for the Coday client, the AgentOS UI and the Factory cockpit. It is the only writer of `<html data-theme>` and stores the choice under `agentos.theme.variant` / `agentos.theme.mode`. It has no dependency on the AgentOS barrel or API client, which is why it lives here; agentos-ui reads it through its `THEME_PORT`. The skin tokens are declared on the root element (`:root` / `:root[data-theme]`) and inherited by every element: the scope contract is in `libs/agentos-ui/src/styles/_contract.scss` ("Theme variants"). To add a skin, see "Adding a theme" in `libs/agentos-ui/GUIDELINES.md`.
 
+## Angular Material adapter
+
+One partial, `src/styles/_material-adapter.scss`, is the only place where Angular Material meets the design system: it maps the Material M3 system roles (`mat.theme` second argument: primary, surfaces, text, outline, error, inverse) and the component tokens (`mat.<component>-overrides`, snack bar and strong focus indicators included) onto the contract tokens of `libs/agentos-ui/src/styles/_contract.scss`, with the skin fonts for typography and `--color-focus-ring` for the visible keyboard focus. The Coday client and the Factory cockpit each include it **once, inside `html`** of their global stylesheet (`@include ds-material.adapter($density: 0)`, cockpit `-1`): the skin tokens are declared on the root, so the Material tokens resolve with the active skin and mode everywhere, CDK overlays under `<body>` and pages outside `agentos-shell` included. It is not forwarded by the styles barrel (it loads `@angular/material`).
+
+- No `mat.theme` / `mat.*-overrides` anywhere else. A local deviation is a `--mat-*` token set on the host of the component that needs it (as `ds-icon-button` does) or a business variant of the app (the cockpit `sf-*` buttons).
+- Limit: the `ds-*` components own their look and win over the adapter with their own host-level `--mat-*`; the adapter only gives the defaults of raw Material components. No colour literal or colour fallback in the adapter.
+- Angular Material 22 reads only `--mat-*` names: a `--mdc-*` token has no reader and is reported by `design-tokens/no-undefined-token`.
+- Removal: delete the `@include` line of each app and the partial. No token source and no business rule lives in it.
+
 ## Adding a New Component
 
 1. Create `src/lib/components/<name>/<name>.component.ts|scss` (a template file only when the markup is long)

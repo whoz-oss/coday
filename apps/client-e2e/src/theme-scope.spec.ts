@@ -2,7 +2,9 @@ import { expect, Page, test } from '@playwright/test'
 
 // Scope contract of the skins (apps/client/src/app/styles/colors.scss): the tokens are declared on the root, so the AgentOS
 // shell, the pages outside it (/welcome) and the CDK overlay container (a child of <body>) all read the palette of the
-// active skin and mode. Checked on `--color-bg` for the six skin x mode combinations.
+// active skin and mode. Checked on `--color-bg` for the six skin x mode combinations. The Angular Material adapter
+// (libs/design-system/src/styles/_material-adapter.scss) is emitted on the root too: its `--mat-*` tokens must resolve to
+// the contract tokens of the skin in the overlay container and in the shell.
 
 interface Combination {
   variant: 'industry' | 'terminal' | 'whoz-oss'
@@ -80,6 +82,31 @@ async function backgroundToken(page: Page, selector: string): Promise<string> {
     })
 }
 
+/** Material tokens of the adapter and the contract token they must resolve to (compared as values, not as hex). */
+const MATERIAL_PAIRS: ReadonlyArray<readonly [material: string, token: string]> = [
+  ['--mat-sys-primary', '--color-accent'],
+  ['--mat-dialog-container-color', '--color-modal-bg'],
+  ['--mat-snack-bar-supporting-text-color', '--color-text'],
+  ['--mat-menu-container-color', '--color-surface'],
+  ['--mat-form-field-outlined-focus-outline-color', '--color-accent'],
+]
+
+/** Computed value of each Material token and of its contract token, on the first element matching the selector. */
+async function materialTokens(page: Page, selector: string, pairs: ReadonlyArray<readonly [string, string]>) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((element, names) => {
+      const style = getComputedStyle(element)
+      return names.map(([material, token]) => ({
+        material,
+        token,
+        materialValue: style.getPropertyValue(material).trim().toLowerCase(),
+        tokenValue: style.getPropertyValue(token).trim().toLowerCase(),
+      }))
+    }, pairs)
+}
+
 for (const combination of COMBINATIONS) {
   test.describe(`${combination.variant} ${combination.mode}`, () => {
     test.beforeEach(async ({ page }) => {
@@ -105,6 +132,17 @@ for (const combination of COMBINATIONS) {
         }
       })
       expect(await backgroundToken(page, '.cdk-overlay-container')).toBe(combination.background)
+
+      // The Material adapter is on the root: a node of the overlay container reads the Material tokens of the skin.
+      await page.evaluate(() => {
+        const probe = document.createElement('div')
+        probe.className = 'material-probe'
+        document.querySelector('.cdk-overlay-container')?.appendChild(probe)
+      })
+      for (const pair of await materialTokens(page, '.cdk-overlay-container .material-probe', MATERIAL_PAIRS)) {
+        expect(pair.tokenValue, `${pair.token} is defined`).not.toBe('')
+        expect(pair.materialValue, `${pair.material} follows ${pair.token}`).toBe(pair.tokenValue)
+      }
     })
 
     test('the AgentOS shell reads the skin', async ({ page }) => {
@@ -112,6 +150,12 @@ for (const combination of COMBINATIONS) {
       await expect(page.locator('agentos-shell')).toBeVisible()
 
       expect(await backgroundToken(page, 'agentos-shell')).toBe(combination.background)
+
+      const [dialog] = await materialTokens(page, 'agentos-shell', [
+        ['--mat-dialog-container-color', '--color-modal-bg'],
+      ])
+      expect(dialog?.tokenValue).not.toBe('')
+      expect(dialog?.materialValue).toBe(dialog?.tokenValue)
     })
   })
 }

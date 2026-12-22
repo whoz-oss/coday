@@ -20,7 +20,6 @@ describe('design-tokens/no-undefined-token', () => {
 
     it('accepts Angular Material tokens through the allow-list prefixes', () => {
       expect(errors('a { size: var(--mat-icon-button-icon-size); }')).toHaveLength(0)
-      expect(errors('a { color: var(--mdc-text-button-label-text-color); }')).toHaveLength(0)
     })
 
     it('accepts a token bound by a template (present in the index)', () => {
@@ -49,6 +48,10 @@ describe('design-tokens/no-undefined-token', () => {
 
     it('reports each missing token of a value', () => {
       expect(errors('a { margin: var(--a) var(--b) var(--color-text); }')).toHaveLength(2)
+    })
+
+    it('reports a legacy --mdc- token: Material 22 does not read it', () => {
+      expect(errors('a { color: var(--mdc-text-button-label-text-color); }')).toHaveLength(1)
     })
 
     it('does not accept a prefix that is not allow-listed', () => {
