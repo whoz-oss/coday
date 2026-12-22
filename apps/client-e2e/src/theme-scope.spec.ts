@@ -4,7 +4,8 @@ import { expect, Page, test } from '@playwright/test'
 // shell, the pages outside it (/welcome) and the CDK overlay container (a child of <body>) all read the palette of the
 // active skin and mode. Checked on `--color-bg` for the six skin x mode combinations. The Angular Material adapter
 // (libs/design-system/src/styles/_material-adapter.scss) is emitted on the root too: its `--mat-*` tokens must resolve to
-// the contract tokens of the skin in the overlay container and in the shell.
+// the contract tokens of the skin in the overlay container and in the shell. The glass layer is gone (WZ-36923): the
+// Welcome card and the snackbar use the skin tokens.
 
 interface Combination {
   variant: 'industry' | 'terminal' | 'whoz-oss'
@@ -87,6 +88,7 @@ const MATERIAL_PAIRS: ReadonlyArray<readonly [material: string, token: string]> 
   ['--mat-sys-primary', '--color-accent'],
   ['--mat-dialog-container-color', '--color-modal-bg'],
   ['--mat-snack-bar-supporting-text-color', '--color-text'],
+  ['--mat-snack-bar-container-color', '--color-surface'],
   ['--mat-menu-container-color', '--color-surface'],
   ['--mat-form-field-outlined-focus-outline-color', '--color-accent'],
 ]
@@ -107,7 +109,28 @@ async function materialTokens(page: Page, selector: string, pairs: ReadonlyArray
     }, pairs)
 }
 
-for (const combination of COMBINATIONS) {
+/**
+ * The Welcome card compared with a reference element painted by `--color-modal-bg` (the dialog surface of the skin):
+ * computed backgrounds, so the comparison is on values, not on hex. The reference is removed afterwards.
+ */
+async function welcomeCardSurface(page: Page): Promise<{ card: string; reference: string; backdropFilter: string }> {
+  return page.evaluate(() => {
+    const card = document.querySelector('.welcome__card')
+    if (!card) throw new Error('.welcome__card not found')
+    const reference = document.createElement('div')
+    reference.style.background = 'var(--color-modal-bg)'
+    document.querySelector('app-welcome')?.appendChild(reference)
+    const surface = {
+      card: getComputedStyle(card).backgroundColor,
+      reference: getComputedStyle(reference).backgroundColor,
+      backdropFilter: getComputedStyle(card).backdropFilter,
+    }
+    reference.remove()
+    return surface
+  })
+}
+
+for (const [index, combination] of COMBINATIONS.entries()) {
   test.describe(`${combination.variant} ${combination.mode}`, () => {
     test.beforeEach(async ({ page }) => {
       await prepare(page, combination)
@@ -144,27 +167,35 @@ for (const combination of COMBINATIONS) {
         expect(pair.materialValue, `${pair.material} follows ${pair.token}`).toBe(pair.tokenValue)
       }
 
-      // Glass snackbar (client decoration until DS 06): the container makes the Material surface transparent and the glass
-      // background paints the surface, as the reference element below does.
-      const snackbar = await page.evaluate(() => {
-        const overlay = document.querySelector('.cdk-overlay-container')
-        const container = document.createElement('div')
-        container.className = 'mat-mdc-snack-bar-container'
-        const surface = document.createElement('div')
-        surface.className = 'mat-mdc-snackbar-surface'
-        container.appendChild(surface)
-        const reference = document.createElement('div')
-        reference.style.background = 'var(--glass-bg)'
-        overlay?.append(container, reference)
-        return {
-          containerColor: getComputedStyle(container).getPropertyValue('--mat-snack-bar-container-color').trim(),
-          surfaceBackground: getComputedStyle(surface).backgroundColor,
-          referenceBackground: getComputedStyle(reference).backgroundColor,
-        }
+      // The glass layer is gone: no `--glass-bg` on the root, and the Welcome card is the dialog surface of the skin.
+      const glass = await page.locator('html').evaluate((element) => {
+        return getComputedStyle(element).getPropertyValue('--glass-bg').trim()
       })
-      expect(snackbar.containerColor).toBe('transparent')
-      expect(snackbar.surfaceBackground).not.toBe('rgba(0, 0, 0, 0)')
-      expect(snackbar.surfaceBackground).toBe(snackbar.referenceBackground)
+      expect(glass).toBe('')
+      const surface = await welcomeCardSurface(page)
+      expect(surface.card).not.toBe('rgba(0, 0, 0, 0)')
+      expect(surface.card).toBe(surface.reference)
+      expect(surface.backdropFilter).toBe('none')
+    })
+
+    test('the Welcome page follows a theme change without reload', async ({ page }) => {
+      await page.goto('/welcome?preview=fresh')
+      await expect(page.locator('.welcome__card')).toBeVisible()
+
+      // Same document, next skin x mode: DsThemeService is the only writer of `<html data-theme>`, the page only inherits.
+      for (let step = 1; step <= COMBINATIONS.length; step++) {
+        const next = COMBINATIONS[(index + step) % COMBINATIONS.length]
+        if (!next) throw new Error('unknown combination')
+        await page.evaluate((dataTheme) => {
+          if (dataTheme === null) document.documentElement.removeAttribute('data-theme')
+          else document.documentElement.setAttribute('data-theme', dataTheme)
+        }, next.dataTheme)
+
+        expect(await backgroundToken(page, 'app-welcome'), `${next.variant} ${next.mode}`).toBe(next.background)
+        const surface = await welcomeCardSurface(page)
+        expect(surface.card).not.toBe('rgba(0, 0, 0, 0)')
+        expect(surface.card).toBe(surface.reference)
+      }
     })
 
     test('the AgentOS shell reads the skin', async ({ page }) => {

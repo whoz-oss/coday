@@ -14,185 +14,8 @@
  * Revision (WZ-36921): until then the skins were scoped under `agentos-shell` and banned from `:root` /
  * `html[data-theme]`, because `data-theme` was shared with the legacy glass app. That app is gone
  * (apps/client/docs/architecture.md): the skins are now declared on the root. The selectors are `:root` and
- * `:root[data-theme='…']`, never `html` (specificity 0,0,1 would lose to the glass `:root` block below).
- *
- * The glass palette that follows is superseded by the skin blocks (same element, equal or higher specificity, later
- * order): it no longer applies in any of the six skin x mode combinations. It stays until WZ-36923 (DS 06) migrates
- * the last `--glass-*` consumers and deletes it.
+ * `:root[data-theme='…']`, never `html`. The legacy glass palette was deleted by WZ-36923 (DS 06).
  */
-
-/* ─── Glass morphism (Apple) — superseded by the skins below, kept until WZ-36923 (DS 06) ───────────── */
-
-:root {
-  /* Base Colors */
-  --color-bg: #f5f6f8;
-  --color-bg-solid: #f5f6f8;
-  --color-bg-secondary: rgba(255, 255, 255, 0.7);
-  --color-bg-secondary-rgb: 255 255 255;
-  --color-text: #1d1d1f;
-  --color-text-secondary: #6e6e73;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #a1a1a6;
-
-  /* Interactive Elements */
-  --color-primary: #007aff;
-  --color-primary-hover: #0051d5;
-  --color-accent: #8b5cf6;
-  --color-link: #007aff;
-  --color-border: rgba(0, 0, 0, 0.1);
-  --color-border-light: rgba(40, 40, 40, 0.08);
-  --color-input-bg: rgba(255, 255, 255, 0.8);
-  --color-bg-hover: rgba(0, 0, 0, 0.04);
-
-  /* Status Colors */
-  --color-success: #34c759;
-  --color-success-bg: #e3f5e1;
-  --color-error: #ff3b30;
-  --color-warning: #ff9500;
-  --color-info: #5ac8fa;
-
-  /* Application-Specific — Glass morphism */
-  --color-message-user: rgba(0, 122, 255, 0.1);
-  --color-message-ai: rgba(255, 255, 255, 0.8);
-  --color-code-bg: rgba(142, 142, 147, 0.12);
-  --color-code-text: #ff375f;
-
-  /* Glass Effect Variables */
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
-  --glass-backdrop-blur: blur(20px);
-
-  /* Modal / Dialog */
-  --color-modal-bg: #ffffff;
-  --color-surface: #ffffff;
-  --color-modal-border: rgba(0, 0, 0, 0.12);
-  --color-modal-shadow: 0 8px 40px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.1);
-
-  /* Utility Colors */
-  --color-shadow: rgba(0, 0, 0, 0.08);
-  --color-overlay: rgba(0, 0, 0, 0.4);
-
-  /* Surfaces — aliases for agentos-ui compatibility (read-only from legacy app) */
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(0, 0, 0, 0.03);
-  --color-surface-muted: rgba(0, 0, 0, 0.05);
-
-  /* Divider — alias for --color-border, for compatibility */
-  --color-divider: rgba(0, 0, 0, 0.1);
-}
-
-/* ─── Dark glass palette — superseded by the skin blocks, kept until WZ-36923 (DS 06) ───────────────── */
-/* data-theme='dark'          : legacy value, still accepted by the Industry dark block below            */
-/* data-theme='industry-dark' : set by DsThemeService (variant + mode concat)                            */
-[data-theme='dark'],
-[data-theme='industry-dark'] {
-  /* Base Colors */
-  --color-bg: #1c1c1e;
-  --color-bg-solid: #1c1c1e;
-  --color-bg-secondary: rgba(44, 44, 46, 0.72);
-  --color-bg-secondary-rgb: 44 44 46;
-  --color-text: #f5f5f7;
-  --color-text-secondary: #98989d;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #8e8e93;
-
-  /* Interactive Elements */
-  --color-primary: #0a84ff;
-  --color-primary-hover: #409cff;
-  --color-accent: #a78bfa;
-  --color-link: #0a84ff;
-  --color-border: rgba(255, 255, 255, 0.15);
-  --color-border-light: rgba(255, 255, 255, 0.05);
-  --color-input-bg: rgba(44, 44, 46, 0.8);
-  --color-bg-hover: rgba(255, 255, 255, 0.08);
-
-  /* Status Colors */
-  --color-success: #32d74b;
-  --color-success-bg: rgba(50, 215, 75, 0.15);
-  --color-error: #ff453a;
-  --color-warning: #ff9f0a;
-  --color-info: #64d2ff;
-
-  /* Application-Specific — Glass morphism */
-  --color-message-user: rgba(10, 132, 255, 0.15);
-  --color-message-ai: rgba(58, 58, 60, 0.72);
-  --color-code-bg: rgba(142, 142, 147, 0.24);
-  --color-code-text: #ff375f;
-
-  /* Glass Effect Variables */
-  --glass-bg: rgba(40, 42, 44, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
-
-  /* Modal / Dialog */
-  --color-modal-bg: #2c2c2e;
-  --color-modal-border: rgba(255, 255, 255, 0.12);
-  --color-modal-shadow: 0 8px 48px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35);
-
-  /* Utility Colors */
-  --color-shadow: rgba(0, 0, 0, 0.5);
-  --color-overlay: rgba(0, 0, 0, 0.8);
-
-  /* Surfaces */
-  --color-surface: #2c2c2e;
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(255, 255, 255, 0.04);
-  --color-surface-muted: rgba(255, 255, 255, 0.06);
-
-  /* Divider */
-  --color-divider: rgba(255, 255, 255, 0.15);
-}
-
-/* ─── Dark glass aliases — terminal and whoz-oss, superseded by the skin blocks ───────
- * Kept until WZ-36923 (DS 06) with the rest of the glass layer. They lose to `:root[data-theme='<variant>-dark']`
- * (higher specificity) and to the base `:root` block (same specificity, later), so they no longer apply: the skins
- * reach dialogs and snackbars through the root. A new skin does NOT need an entry here.
- */
-[data-theme='terminal-dark'],
-[data-theme='whoz-oss-dark'] {
-  /* Reuse the same dark glass morphism tokens as [data-theme='dark'] */
-  --color-bg: #1c1c1e;
-  --color-bg-solid: #1c1c1e;
-  --color-bg-secondary: rgba(44, 44, 46, 0.72);
-  --color-bg-secondary-rgb: 44 44 46;
-  --color-text: #f5f5f7;
-  --color-text-secondary: #98989d;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #8e8e93;
-  --color-primary: #0a84ff;
-  --color-primary-hover: #409cff;
-  --color-accent: #a78bfa;
-  --color-link: #0a84ff;
-  --color-border: rgba(255, 255, 255, 0.15);
-  --color-border-light: rgba(255, 255, 255, 0.05);
-  --color-input-bg: rgba(44, 44, 46, 0.8);
-  --color-bg-hover: rgba(255, 255, 255, 0.08);
-  --color-success: #32d74b;
-  --color-success-bg: rgba(50, 215, 75, 0.15);
-  --color-error: #ff453a;
-  --color-warning: #ff9f0a;
-  --color-info: #64d2ff;
-  --color-message-user: rgba(10, 132, 255, 0.15);
-  --color-message-ai: rgba(58, 58, 60, 0.72);
-  --color-code-bg: rgba(142, 142, 147, 0.24);
-  --color-code-text: #ff375f;
-  --glass-bg: rgba(40, 42, 44, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
-  --color-modal-bg: #2c2c2e;
-  --color-modal-border: rgba(255, 255, 255, 0.12);
-  --color-modal-shadow: 0 8px 48px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35);
-  --color-shadow: rgba(0, 0, 0, 0.5);
-  --color-overlay: rgba(0, 0, 0, 0.8);
-  --color-surface: #2c2c2e;
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(255, 255, 255, 0.04);
-  --color-surface-muted: rgba(255, 255, 255, 0.06);
-  --color-divider: rgba(255, 255, 255, 0.15);
-}
 
 /* ─── agentos-ui — derived and alias tokens, written once ─────────────────────
  * Same-element resolution: every skin block below targets the root element itself, so a token declared ONCE on the
@@ -250,8 +73,8 @@
 }
 
 /* ─── Industry palette (Barlow / steel blue) — the base block, Industry light ───────────────────────────
- * Declared on the root: no `data-theme` attribute means Industry light. Same specificity as the glass block above,
- * later in the file, so it overrides it. The other skins override this block with `:root[data-theme='…']`.
+ * Declared on the root: no `data-theme` attribute means Industry light. The other skins override this block with
+ * `:root[data-theme='…']`.
  */
 :root {
   /* ── Typography ── */
@@ -358,12 +181,6 @@
   --color-bubble-system-bg: #1d1f20;
   --color-bubble-system-text: #f2f2f3;
 
-  /* ── Glass morphism — legacy (apps/client only) ── */
-  --glass-bg: rgba(242, 242, 243, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
-  --glass-backdrop-blur: blur(20px);
-
   @include semantic-tokens;
   @include deprecated-aliases;
 }
@@ -461,12 +278,6 @@
   --color-bubble-user-bg: #2c455d;
   --color-bubble-system-bg: #191b1d;
   --color-bubble-system-text: #f2f2f3;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(35, 37, 39, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Terminal Light ────────────────────────────────────────────────────────── */
@@ -554,11 +365,6 @@
   --color-bubble-user-bg: #ece0c8;
   --color-bubble-system-bg: #1c1a12;
   --color-bubble-system-text: #f4f1e8;
-
-  --glass-bg: rgba(244, 241, 232, 0.72);
-  --glass-border: rgba(28, 26, 18, 0.15);
-  --glass-shadow: 0 8px 32px 0 rgba(28, 26, 18, 0.15);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Terminal Dark (CRT) ───────────────────────────────────────────────────── */
@@ -645,11 +451,6 @@
   --color-bubble-user-bg: #3d2d00;
   --color-bubble-system-bg: #0b0d0a;
   --color-bubble-system-text: #d8dcd0;
-
-  --glass-bg: rgba(20, 23, 15, 0.92);
-  --glass-border: rgba(216, 220, 208, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Whoz OSS Light ───────────────────────────────────────────────────────────── */
@@ -764,12 +565,6 @@
   --color-bubble-user-bg: #e4ecff;
   --color-bubble-system-bg: #1f2430;
   --color-bubble-system-text: #f6f7fa;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(246, 247, 250, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(16, 24, 40, 0.12);
-  --glass-backdrop-blur: blur(20px);
 }
 
 :root[data-theme='whoz-oss-light'] {
@@ -871,12 +666,6 @@
   --color-bubble-user-bg: #233463;
   --color-bubble-system-bg: #12141a;
   --color-bubble-system-text: #eceef4;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(27, 30, 39, 0.9);
-  --glass-border: rgba(236, 238, 244, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
-  --glass-backdrop-blur: blur(20px);
 }
 
 :root[data-theme='whoz-oss-dark'] {

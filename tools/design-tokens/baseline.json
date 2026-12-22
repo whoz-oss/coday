@@ -4,19 +4,6 @@
       "count": 3
     }
   },
-  "apps/client/src/app/styles/animated-gradient-border.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 6
-    },
-    "design-tokens/no-literal-color": {
-      "count": 2
-    }
-  },
-  "apps/client/src/app/styles/glass-effects.scss": {
-    "design-tokens/no-literal-color": {
-      "count": 3
-    }
-  },
   "apps/client/src/styles.scss": {
     "design-tokens/no-literal-color": {
       "count": 2
@@ -207,7 +194,7 @@
   },
   "libs/agentos-ui/src/lib/components/header/header.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 15
+      "count": 13
     },
     "design-tokens/no-literal-color": {
       "count": 1
@@ -215,7 +202,7 @@
   },
   "libs/agentos-ui/src/lib/components/hello-agentos/hello-agentos.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 22
+      "count": 19
     }
   },
   "libs/agentos-ui/src/lib/components/list-footer/list-footer.component.scss": {
@@ -263,12 +250,12 @@
   },
   "libs/agentos-ui/src/lib/components/prompt-item/prompt-item.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 7
+      "count": 6
     }
   },
   "libs/agentos-ui/src/lib/components/question-panel/question-panel.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 23
+      "count": 22
     }
   },
   "libs/agentos-ui/src/lib/components/row-delete-action/row-delete-action.component.scss": {
@@ -278,12 +265,12 @@
   },
   "libs/agentos-ui/src/lib/components/scheduled-prompt-item/scheduled-prompt-item.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 14
+      "count": 13
     }
   },
   "libs/agentos-ui/src/lib/components/user-group-item/user-group-item.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 7
+      "count": 6
     }
   },
   "libs/agentos-ui/src/lib/components/voice-recorder/voice-recorder.component.scss": {
@@ -316,7 +303,7 @@
   },
   "libs/design-system/src/lib/components/drawer/drawer.component.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 7
+      "count": 5
     },
     "design-tokens/no-literal-color": {
       "count": 1
@@ -451,7 +438,7 @@
   },
   "libs/design-system/src/styles/_surfaces.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 17
+      "count": 14
     },
     "design-tokens/no-literal-color": {
       "count": 2

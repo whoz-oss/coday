@@ -3,8 +3,6 @@
 @use './app/styles/colors.scss';
 /* Global primitives of the design system (dsButton, dsControl, dsTable…): plain CSS, included once, after the tokens. */
 @use 'libs/design-system/src/styles/primitives';
-@use './app/styles/glass-effects.scss';
-@use './app/styles/animated-gradient-border.scss' as animated-gradient-border;
 
 /* The Angular Material theme and its overrides, mapped on the DS tokens, included once in `html` below. */
 @use 'libs/design-system/src/styles/material-adapter' as ds-material;
@@ -239,29 +237,6 @@ agentos-shell {
 
 .cdk-overlay-container {
   z-index: 10000;
-}
-
-/* Snackbar: colours, text and shape come from the Material adapter. The glass look below is client decoration, removed by DS 06. */
-.mat-mdc-snackbar-surface {
-  z-index: 10000;
-  border-radius: 16px !important;
-
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-backdrop-blur);
-
-  @include animated-gradient-border.animated-gradient-border;
-}
-
-/* Glass snackbar (client decoration, debt removed by DS 06, WZ-36923): the Material surface is made transparent on its
- * own container so the glass background above shows, whatever the adapter default and the injection order. */
-.mat-mdc-snack-bar-container {
-  --mat-snack-bar-container-color: transparent;
-}
-
-/* Backdrop of modals: the colour comes from the Material adapter, the blur is client decoration (DS 06). */
-.cdk-overlay-backdrop.cdk-overlay-backdrop-showing {
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 /* Default dialog size */
