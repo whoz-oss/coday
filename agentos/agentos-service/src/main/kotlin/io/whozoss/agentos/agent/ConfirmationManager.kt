@@ -208,7 +208,7 @@ class ConfirmationManager(
      * @param pendingData Structured action data, serialised into the prompt for grounding.
      * @param guidelines Optional user-facing communication guidelines (language hint,
      *   non-discrimination rule, no-technical-IDs rule) assembled by the caller via
-     *   [AgentAdvanced.buildUserFacingGuidelines]. When non-null, injected into the prompt
+     *   [io.whozoss.agentos.agent.advanced.UserFacingGuidelines.buildUserFacingGuidelines]. When non-null, injected into the prompt
      *   so the generated question follows the same rules as the final agent response.
      */
     fun formulateQuestion(

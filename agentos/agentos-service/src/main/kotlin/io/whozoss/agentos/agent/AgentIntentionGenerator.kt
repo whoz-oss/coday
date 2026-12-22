@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
+import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.util.AttemptFailure
 import io.whozoss.agentos.util.AttemptSuccess
@@ -31,11 +32,13 @@ class AgentIntentionGenerator {
         namespaceId: UUID,
         caseId: UUID,
         repetitionWarning: String? = null,
+        /** The tools to offer; defaults to every tool of the agent. */
+        tools: List<StandardTool<*>> = context.tools,
     ): IntentionGeneratedEvent {
-        val toolNames = context.tools.map { it.name } + ANSWER_TOOL
-        val toolsDescription = context.tools.joinToString("\n") { "- ${it.name}: ${it.description}" }
+        val toolNames = tools.map { it.name } + ANSWER_TOOL
+        val toolsDescription = tools.joinToString("\n") { "- ${it.name}: ${it.description}" }
 
-        val redirectableAgentNames: List<String> = context.tools
+        val redirectableAgentNames: List<String> = tools
             .filterIsInstance<RedirectTool>()
             .flatMap { it.eligibleAgents }
             .map { it.name }
