@@ -1,19 +1,27 @@
 /**
  * Coday Color Variables
  *
- * Two-layer system:
- *   - :root / [data-theme='dark'] : glass morphism palette (Apple) — legacy apps/client app
- *   - agentos-shell               : Industry palette (Barlow / steel blue) — agentos-ui
+ * Scope contract of the skins (the same wording is in libs/agentos-ui/src/styles/_contract.scss):
+ *   1. The theme is a property of the document: DsThemeService (libs/design-system) writes `<html data-theme>`,
+ *      nobody else.
+ *   2. Every skin token is declared on the root element only: `:root` (Industry light, no attribute) and
+ *      `:root[data-theme='<variant>-<mode>']`. Never on a component, on `agentos-shell` or on an overlay class.
+ *   3. Every element inherits them: the AgentOS shell, the pages outside the shell (/welcome), the CDK overlay
+ *      container under <body> and the cockpit. No copy of a palette for any of them.
+ *   4. Rules that depend on the skin without being tokens (Terminal tags, blueprint corners, CRT scanlines) key on
+ *      `:is([data-theme^='…'])` from any descendant.
  *
- * Industry tokens are scoped under agentos-shell to avoid polluting the legacy app.
- * Terminal and Whoz OSS themes are also scoped under agentos-shell (never on :root / html[data-theme]:
- * `data-theme` is shared with the legacy glass app, which would be restyled).
+ * Revision (WZ-36921): until then the skins were scoped under `agentos-shell` and banned from `:root` /
+ * `html[data-theme]`, because `data-theme` was shared with the legacy glass app. That app is gone
+ * (apps/client/docs/architecture.md): the skins are now declared on the root. The selectors are `:root` and
+ * `:root[data-theme='…']`, never `html` (specificity 0,0,1 would lose to the glass `:root` block below).
  *
- * Shared tokens (--glass-*, --color-overlay, etc.) remain in :root because
- * the legacy app consumes them directly.
+ * The glass palette that follows is superseded by the skin blocks (same element, equal or higher specificity, later
+ * order): it no longer applies in any of the six skin x mode combinations. It stays until WZ-36923 (DS 06) migrates
+ * the last `--glass-*` consumers and deletes it.
  */
 
-/* ─── Legacy app apps/client — Glass morphism (Apple) ──────────────────────── */
+/* ─── Glass morphism (Apple) — superseded by the skins below, kept until WZ-36923 (DS 06) ───────────── */
 
 :root {
   /* Base Colors */
@@ -74,9 +82,9 @@
   --color-divider: rgba(0, 0, 0, 0.1);
 }
 
-/* ─── Dark theme — legacy apps/client ──────────────────────────────────────── */
-/* data-theme='dark'          : set by legacy ThemeService                       */
-/* data-theme='industry-dark' : set by new ThemeService (variant + mode concat)  */
+/* ─── Dark glass palette — superseded by the skin blocks, kept until WZ-36923 (DS 06) ───────────────── */
+/* data-theme='dark'          : legacy value, still accepted by the Industry dark block below            */
+/* data-theme='industry-dark' : set by DsThemeService (variant + mode concat)                            */
 [data-theme='dark'],
 [data-theme='industry-dark'] {
   /* Base Colors */
@@ -137,11 +145,10 @@
   --color-divider: rgba(255, 255, 255, 0.15);
 }
 
-/* ─── Dark theme aliases — terminal and whoz-oss variants for legacy components ───────
- * When agentos-ui switches to a terminal or whoz-oss dark theme, data-theme='terminal-dark' / 'whoz-oss-dark' is set
- * on <html>.
- * Legacy components, dialogs and snackbars don't understand those themes — they take the dark glass palette below.
- * A new `<variant>-dark` must be listed here, or its dialogs/snackbars stay on the light :root palette.
+/* ─── Dark glass aliases — terminal and whoz-oss, superseded by the skin blocks ───────
+ * Kept until WZ-36923 (DS 06) with the rest of the glass layer. They lose to `:root[data-theme='<variant>-dark']`
+ * (higher specificity) and to the base `:root` block (same specificity, later), so they no longer apply: the skins
+ * reach dialogs and snackbars through the root. A new skin does NOT need an entry here.
  */
 [data-theme='terminal-dark'],
 [data-theme='whoz-oss-dark'] {
@@ -188,10 +195,10 @@
 }
 
 /* ─── agentos-ui — derived and alias tokens, written once ─────────────────────
- * Same-element resolution: every skin block below targets the agentos-shell element itself, so a token declared
- * ONCE on the base `agentos-shell {}` block with a var() value is computed on that element with the palette of the
- * active skin. The two mixins are therefore included only in the base block and in `whoz-oss-base` (the CDK
- * `.ds-kebab-panel` of Whoz OSS sits outside agentos-shell and needs its own copy).
+ * Same-element resolution: every skin block below targets the root element itself, so a token declared ONCE on the
+ * base `:root {}` block with a var() value is computed on that element with the palette of the active skin. The two
+ * mixins are therefore included only in the base block; descendants (shell, /welcome, CDK overlay container)
+ * inherit the computed values, no copy needed.
  */
 
 /* Canonical tokens derived from the palette of the skin. */
@@ -242,12 +249,11 @@
   --color-border: var(--color-divider);
 }
 
-/* ─── agentos-ui — Industry palette (Barlow / steel blue) ──────────────────────
- * Scoped under agentos-shell to avoid polluting the legacy app.
- * agentos-shell is the root element of libs/agentos-ui.
- * These tokens locally override the glass morphism palette defined in :root.
+/* ─── Industry palette (Barlow / steel blue) — the base block, Industry light ───────────────────────────
+ * Declared on the root: no `data-theme` attribute means Industry light. Same specificity as the glass block above,
+ * later in the file, so it overrides it. The other skins override this block with `:root[data-theme='…']`.
  */
-agentos-shell {
+:root {
   /* ── Typography ── */
   --font-body: 'Barlow', system-ui, sans-serif;
   --font-heading: 'IBM Plex Mono', 'Fira Code', monospace;
@@ -363,9 +369,8 @@ agentos-shell {
 }
 
 /* ─── Industry Dark ─────────────────────────────────────────────────────────── */
-agentos-shell[data-theme='dark'],
-agentos-shell[data-theme='industry-dark'],
-:is([data-theme='dark'], [data-theme='industry-dark']) agentos-shell {
+:root[data-theme='dark'],
+:root[data-theme='industry-dark'] {
   /* ── Accent steel — dark ── */
   --color-accent: #749dc4;
   --color-accent-100: #1d2d3d;
@@ -465,8 +470,7 @@ agentos-shell[data-theme='industry-dark'],
 }
 
 /* ─── Terminal Light ────────────────────────────────────────────────────────── */
-agentos-shell[data-theme='terminal-light'],
-:is([data-theme='terminal-light']) agentos-shell {
+:root[data-theme='terminal-light'] {
   --font-body: 'JetBrains Mono', ui-monospace, monospace;
   --font-heading: 'JetBrains Mono', ui-monospace, monospace;
   --font-code: 'JetBrains Mono', ui-monospace, monospace;
@@ -558,8 +562,7 @@ agentos-shell[data-theme='terminal-light'],
 }
 
 /* ─── Terminal Dark (CRT) ───────────────────────────────────────────────────── */
-agentos-shell[data-theme='terminal-dark'],
-:is([data-theme='terminal-dark']) agentos-shell {
+:root[data-theme='terminal-dark'] {
   --font-body: 'JetBrains Mono', ui-monospace, monospace;
   --font-heading: 'JetBrains Mono', ui-monospace, monospace;
   --font-code: 'JetBrains Mono', ui-monospace, monospace;
@@ -651,12 +654,8 @@ agentos-shell[data-theme='terminal-dark'],
 
 /* ─── Whoz OSS Light ───────────────────────────────────────────────────────────── */
 /* Light and dark (see THEME_VARIANT_DEFINITIONS). Colors are eyeballed from mockups, not Figma-exact.
- * The whole token set is written ONCE, in a mixin, because it is applied to two scopes:
- *   1. agentos-shell      — the app itself
- *   2. .ds-kebab-panel    — the CDK overlay panels, which live under body, OUTSIDE agentos-shell, and so
- *                           cannot inherit tokens defined on it (see styles.scss).
- * Legacy: whoz-oss-light needs no alias (it matches none of the legacy dark selectors, so the light :root palette
- * applies to the legacy app); whoz-oss-dark is listed in the legacy dark alias block above. */
+ * The token set is written once, in a mixin per mode, applied on `:root[data-theme='whoz-oss-<mode>']`. The CDK
+ * overlay panels live under <body>, outside agentos-shell: they inherit the tokens from the root, no copy. */
 
 /* Shared by whoz-oss-light and whoz-oss-dark: font and shape do not change with the mode. */
 @mixin whoz-oss-base {
@@ -670,9 +669,6 @@ agentos-shell[data-theme='terminal-dark'],
   --radius-md: 10px;
   --radius-lg: 16px;
   --radius-pill: 999px;
-
-  @include semantic-tokens;
-  @include deprecated-aliases;
 }
 
 @mixin whoz-oss-light {
@@ -776,14 +772,7 @@ agentos-shell[data-theme='terminal-dark'],
   --glass-backdrop-blur: blur(20px);
 }
 
-agentos-shell[data-theme='whoz-oss-light'],
-:is([data-theme='whoz-oss-light']) agentos-shell {
-  @include whoz-oss-light;
-}
-
-/* CDK overlay panels of agentos-ui (kebab menus): rendered under body, so they get the tokens directly. The class
- * is exclusive to agentos-ui, which keeps the legacy app untouched. Industry and Terminal panels are unchanged. */
-[data-theme='whoz-oss-light'] .ds-kebab-panel {
+:root[data-theme='whoz-oss-light'] {
   @include whoz-oss-light;
 }
 
@@ -890,12 +879,6 @@ agentos-shell[data-theme='whoz-oss-light'],
   --glass-backdrop-blur: blur(20px);
 }
 
-agentos-shell[data-theme='whoz-oss-dark'],
-:is([data-theme='whoz-oss-dark']) agentos-shell {
-  @include whoz-oss-dark;
-}
-
-/* Same overlay-scope reason as whoz-oss-light (kebab menu panels live under body, outside agentos-shell). */
-[data-theme='whoz-oss-dark'] .ds-kebab-panel {
+:root[data-theme='whoz-oss-dark'] {
   @include whoz-oss-dark;
 }

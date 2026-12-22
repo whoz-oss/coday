@@ -389,12 +389,10 @@ agentos-shell {
 }
 
 /* ds-kebab-menu — panel styles for CDK overlay (mat-menu rendered outside component scope).
- * CDK overlay panels are rendered inside .cdk-overlay-container, a child of body, OUTSIDE agentos-shell. Custom
- * properties only flow down to descendants, so tokens defined on `agentos-shell` (radii, shadows, fonts, --red,
- * and the whole Industry/Terminal/Whoz OSS palettes) do NOT reach these panels: they fall back to the Industry values
- * written below, and to the legacy :root palette for the color tokens that exist there.
- * A theme that must restyle these panels therefore re-applies its tokens on `[data-theme=…] .ds-kebab-panel`
- * (see the Whoz OSS block in colors.scss). The class is exclusive to agentos-ui.
+ * CDK overlay panels are rendered inside .cdk-overlay-container, a child of body, OUTSIDE agentos-shell. The skin
+ * tokens are declared on the root (colors.scss, scope contract), so the panels inherit the active skin and mode with
+ * no copy of a palette. The fallbacks below (Industry values) are existing debt of the design-token baseline, not a
+ * need. The class is exclusive to agentos-ui.
  */
 .ds-kebab-panel {
   --mat-menu-container-color: var(--color-surface, #dcdcde);

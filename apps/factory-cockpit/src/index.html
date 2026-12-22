@@ -33,10 +33,10 @@
   <body>
     <!--
       Not an Angular component: a plain custom element. The AgentOS design tokens (Industry, Terminal, Whoz OSS, light and
-      dark: apps/client/src/app/styles/colors.scss) are scoped under the `agentos-shell` element, as are the shared
-      primitives (.btn, .input, .tag...). Living inside it is how the cockpit gets them as they are, with a single source
-      of truth, instead of copying their values. The CDK overlays (dialogs, select panels, menus, tooltips) are moved
-      inside it too: see core/shell-overlay-container.ts.
+      dark: apps/client/src/app/styles/colors.scss) are declared on the root and inherited from there. `agentos-shell`
+      stays the element that carries the Material theme, its overrides and the shared primitives (.btn, .input, .tag...).
+      The CDK overlays (dialogs, select panels, menus, tooltips) are moved inside it too, to get those overrides: see
+      core/shell-overlay-container.ts.
     -->
     <agentos-shell>
       <sf-root></sf-root>

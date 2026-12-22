@@ -1,7 +1,9 @@
 import {
   APP_INITIALIZER,
   ApplicationConfig,
+  inject,
   Injector,
+  provideAppInitializer,
   provideBrowserGlobalErrorListeners,
   provideZoneChangeDetection,
   runInInjectionContext,
@@ -12,6 +14,7 @@ import { provideAnimations } from '@angular/platform-browser/animations'
 import { MAT_DIALOG_DEFAULT_OPTIONS } from '@angular/material/dialog'
 import { MAT_SNACK_BAR_DEFAULT_OPTIONS } from '@angular/material/snack-bar'
 import { provideApi } from '@whoz-oss/agentos-api-client'
+import { DsThemeService } from '@whoz-oss/design-system'
 import { appRoutes } from './app.routes'
 import { loadCurrentUser } from './load-current-user'
 
@@ -73,6 +76,11 @@ export const appConfig: ApplicationConfig = {
     provideRouter(appRoutes),
     provideHttpClient(),
     provideAnimations(),
+    // The theme is applied at bootstrap, before any route, so the app loader, /welcome and the shell render in the
+    // stored skin from the first frame.
+    provideAppInitializer(() => {
+      inject(DsThemeService)
+    }),
     // MAT_SNACK_BAR_DEFAULT_OPTIONS registers the snackbar token without pulling
     // the full MatSnackBarModule into the root bundle — components that use
     // MatSnackBar will still get it via their own imports.

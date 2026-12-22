@@ -34,7 +34,7 @@ Functional guards synchronise URL parameters into state services before componen
 
 ## Theme
 
-Theming is owned by `AgentosThemeService` (`libs/agentos-ui`), exposed through `THEME_PORT`.
+Theming is owned by `DsThemeService` (`libs/design-system`), applied at bootstrap by an app initializer (`app.config.ts`); agentos-ui reads it through `THEME_PORT`. The skins are declared on `:root` / `:root[data-theme]` (scope contract in `app/styles/colors.scss`).
 
 ## Proxy
 

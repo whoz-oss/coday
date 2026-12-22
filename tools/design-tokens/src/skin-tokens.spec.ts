@@ -68,11 +68,11 @@ const NEUTRAL = 'var(--color-neutral-900)'
 const INVERSE = 'var(--color-text-inverse)'
 
 interface Scope {
-  /** Exact selector of the rule that carries the palette of the skin. */
+  /** The skin is declared on the root element (colors.scss scope contract, WZ-36921). */
   selector: string
   /** Value of the three text-on-colour tokens declared by that very rule (plan 5.1 table). */
   textOn: { success: string; warning: string; error: string }
-  /** Whoz OSS: the rule is its own element scope, so the mixins must be included in it (whoz-oss-base). */
+  /** Only the base block (:root, Industry light) declares the two mixins; every skin block shares its element. */
   ownMixins: boolean
   /** Documented exception: the text on the error fill is below 4.5:1 (large text and icons only), minimum 3:1. */
   errorBelowAA: boolean
@@ -80,48 +80,48 @@ interface Scope {
 
 const SCOPES: Record<string, Scope> = {
   'industry light': {
-    selector: 'agentos-shell',
+    selector: ':root',
     textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
     ownMixins: true,
     errorBelowAA: true,
   },
   'industry dark': {
-    selector: "agentos-shell[data-theme='industry-dark']",
+    selector: ":root[data-theme='industry-dark']",
     textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
     ownMixins: false,
     errorBelowAA: false,
   },
   'terminal light': {
-    selector: "agentos-shell[data-theme='terminal-light']",
+    selector: ":root[data-theme='terminal-light']",
     textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
     ownMixins: false,
     errorBelowAA: true,
   },
   'terminal dark': {
-    selector: "agentos-shell[data-theme='terminal-dark']",
+    selector: ":root[data-theme='terminal-dark']",
     textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
     ownMixins: false,
     errorBelowAA: false,
   },
   'whoz-oss light': {
-    selector: "agentos-shell[data-theme='whoz-oss-light']",
+    selector: ":root[data-theme='whoz-oss-light']",
     textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
-    ownMixins: true,
+    ownMixins: false,
     errorBelowAA: false,
   },
   'whoz-oss dark': {
-    selector: "agentos-shell[data-theme='whoz-oss-dark']",
+    selector: ":root[data-theme='whoz-oss-dark']",
     textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
-    ownMixins: true,
+    ownMixins: false,
     errorBelowAA: false,
   },
 }
 
-const BASE_SELECTOR = 'agentos-shell'
-const OVERLAY_SELECTORS = [
-  "[data-theme='whoz-oss-light'] .ds-kebab-panel",
-  "[data-theme='whoz-oss-dark'] .ds-kebab-panel",
-]
+/**
+ * The base block is `:root`. The glass `:root` rule shares the selector and comes first, so `declarationsOf` keeps the
+ * skin values (later wins), which is what the browser does.
+ */
+const BASE_SELECTOR = ':root'
 
 type Declarations = Map<string, string>
 interface CompiledRule {
@@ -142,7 +142,8 @@ function declarationsOf(rules: CompiledRule[], selector: string): Declarations {
 }
 
 /** `color-mix(in srgb, var(--a) N%, var(--b))`, the second percentage being optional. `transparent` is out of scope. */
-const COLOR_MIX = /^color-mix\(\s*in srgb\s*,\s*var\((--[\w-]+)\)\s+([\d.]+)%\s*,\s*var\((--[\w-]+)\)(?:\s+([\d.]+)%)?\s*\)$/
+const COLOR_MIX =
+  /^color-mix\(\s*in srgb\s*,\s*var\((--[\w-]+)\)\s+([\d.]+)%\s*,\s*var\((--[\w-]+)\)(?:\s+([\d.]+)%)?\s*\)$/
 
 /** The three 8-bit channels of an sRGB hex colour (#rgb or #rrggbb). */
 function channels(hex: string): [number, number, number] {
@@ -214,7 +215,7 @@ describe('skin token resolution (colors.scss)', () => {
   })
 
   describe.each(Object.entries(SCOPES))('%s', (_name, scope) => {
-    // Same-element resolution: a scope is its own rule plus the base agentos-shell rule (same element).
+    // Same-element resolution: a scope is its own rule plus the base :root rule (same element).
     const own = (): Declarations => declarationsOf(rules, scope.selector)
     const scopeTokens = (): Declarations => new Map([...declarationsOf(rules, BASE_SELECTOR), ...own()])
 
@@ -234,8 +235,7 @@ describe('skin token resolution (colors.scss)', () => {
       expect(scopeTokens().get('--red')).toBe('var(--color-error)')
     })
 
-    // Whoz OSS scopes are checked on their OWN rule only (no union with the base rule): this proves the
-    // `whoz-oss-base` include, which is what also feeds the kebab-panel overlay.
+    // Only the base block carries the mixins: every skin block is on the same element (the root).
     if (scope.ownMixins) {
       it.each(MIXIN_TOKENS)('declares %s in its own rule', (token) => {
         expect(own().has(token)).toBe(true)
@@ -278,11 +278,18 @@ describe('skin token resolution (colors.scss)', () => {
     })
   })
 
-  describe.each(OVERLAY_SELECTORS)('overlay scope %s', (selector) => {
-    it('declares --red and --status-running-color for the CDK panels outside agentos-shell', () => {
-      const own = declarationsOf(rules, selector)
-      expect(own.has('--red')).toBe(true)
-      expect(own.has('--status-running-color')).toBe(true)
+  describe('scope contract', () => {
+    const selectors = (): string[] => rules.flatMap((rule) => rule.selectors)
+
+    it('has no rule scoped on agentos-shell or on .ds-kebab-panel', () => {
+      expect(selectors().filter((selector) => /agentos-shell|ds-kebab-panel/.test(selector))).toEqual([])
+    })
+
+    it('declares every skin on the root, never on html', () => {
+      expect(selectors().filter((selector) => /^html\b/.test(selector))).toEqual([])
+      for (const scope of Object.values(SCOPES)) {
+        expect(selectors()).toContain(normalise(scope.selector))
+      }
     })
   })
 })
