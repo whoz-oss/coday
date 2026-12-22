@@ -865,10 +865,10 @@
                     : 'Off (every finding goes straight to Factory)'
                 }}
               </dd>
-              <dt title="Baseline">Already there at start</dt>
-              <dd>
-                {{ s.watch.rules.baseline ? 'Ignored (recorded at the first check)' : 'Treated at the first check' }}
-              </dd>
+            }
+            @if (baselineOf(); as scope) {
+              <dt title="Baseline">{{ scope === 'failures' ? 'Failures already there' : 'Already there at start' }}</dt>
+              <dd>{{ baselineDescription(scope, s.watch.rules.baseline) }}</dd>
             }
             @if (!isRuns()) {
               <dt>Statuses</dt>

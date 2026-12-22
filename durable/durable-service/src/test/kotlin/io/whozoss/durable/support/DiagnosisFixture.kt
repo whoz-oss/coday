@@ -5,7 +5,10 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.FailureAnalysis
 import io.whozoss.durable.domain.FailureResponse
+import io.whozoss.durable.domain.PhaseStatus
 import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SweepPhase
 import io.whozoss.durable.domain.SweepTrigger
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchActions
@@ -27,6 +30,7 @@ import io.whozoss.durable.pipeline.SourceAdapters
 import io.whozoss.durable.pipeline.SweepRun
 import io.whozoss.durable.pipeline.SweepService
 import io.whozoss.durable.pipeline.TriagePolicies
+import io.whozoss.durable.store.SweepRepository
 import java.time.Duration
 import java.time.Instant
 
@@ -48,6 +52,27 @@ class JournalNotifier(private val journal: MutableList<String>) : Notifier {
 }
 
 /**
+ * A sweep store that can fail on demand, to prove what a crash leaves behind: when [failOnGatherDone] is armed, the save that marks GATHER as DONE throws once. That
+ * is the real window of the engine: GATHER has already saved its checkpoint AND moved the cursors of the sources, the phase is not marked done yet.
+ */
+class FaultySweepRepository(private val inner: SweepRepository) : SweepRepository by inner {
+    var failOnGatherDone = false
+    var failOnTriageDone = false
+
+    override fun save(sweep: Sweep): Sweep {
+        if (failOnTriageDone && sweep.phase(SweepPhase.TRIAGE).status == PhaseStatus.DONE) {
+            failOnTriageDone = false
+            throw IllegalStateException("injected: history saved before TRIAGE was marked done")
+        }
+        if (failOnGatherDone && sweep.phase(SweepPhase.GATHER).status == PhaseStatus.DONE) {
+            failOnGatherDone = false
+            throw IllegalStateException("injected: the service died after the cursor was saved, before GATHER was marked done")
+        }
+        return inner.save(sweep)
+    }
+}
+
+/**
  * The real sweep engine, the Factory executions adapter, the REAL failure diagnosis service and its evidence collector, on in-memory stores, with a
  * fake Factory (read only), a fake AgentOS and a fake Jira: every side effect is recorded in [journal] in the order it happened. A watch sweeps every
  * minute so a test moves the clock by minutes.
@@ -60,6 +85,9 @@ class DiagnosisFixture(
     val clock = MutableClock(start)
     val watches = InMemoryWatchRepository()
     val sweeps = InMemorySweepRepository()
+
+    /** What the services write their sweeps to: [sweeps] behind a fault that a test can arm. */
+    val faulty = FaultySweepRepository(sweeps)
     val incidents = InMemoryIncidentRepository()
     val checkpoints = InMemoryCheckpointRepository()
     val ledger = InMemoryJudgeLedger()
@@ -78,7 +106,7 @@ class DiagnosisFixture(
     fun serviceFor(p: DurableProperties): SweepService {
         val diagnosis = FailureDiagnosisService(p, agentOs, FailureEvidenceCollector(p, factory, scopesFor(p)), jira, notifier, incidents, clock)
         return SweepService(
-            watches, sweeps, incidents, checkpoints, ledger,
+            watches, faulty, incidents, checkpoints, ledger,
             SourceAdapters(listOf(FactoryRunsAdapter(p, factory, incidents, scopesFor(p)))),
             TriagePolicies(listOf(RunTriagePolicy(incidents))),
             notifier, workflows, tickets, mapper, clock, p, diagnosis,
@@ -96,12 +124,13 @@ class DiagnosisFixture(
         response: FailureResponse = FailureResponse.DIAGNOSE_AND_TICKET,
         agent: String? = "Architect",
         project: String? = "OPS",
+        baseline: Boolean = false,
     ) = Watch(
         id = WATCH_ID, name = "Factory", namespaceId = "ns", owner = "alice@example.com",
         origin = WatchOrigin(SourceKind.FACTORY_RUNS, "factory", "Factory executions"),
         sources = listOf(WatchSource(id = FactoryRunsAdapter.SOURCE_ID, kind = SourceKind.FACTORY_RUNS, title = "Factory executions", query = "factory")),
         schedule = WatchSchedule(everyMinutes = 1),
-        rules = WatchRules(baseline = false),
+        rules = WatchRules(baseline = baseline),
         actions = WatchActions(
             mode = WatchMode.ALERT, slackChannel = "#factory", notifyUser = "U123",
             failureAnalysis = FailureAnalysis(response, agent, project),

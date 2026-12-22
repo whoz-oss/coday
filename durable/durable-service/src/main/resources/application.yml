@@ -82,8 +82,6 @@ durable:
     # Scope ALL (every workstream the owner may read): namespaces read per sweep (rotated by cursor), workstreams examined for authorization.
     max-namespaces: ${DURABLE_FACTORY_MAX_NAMESPACES:20}
     max-workstreams: ${DURABLE_FACTORY_MAX_WORKSTREAMS:100}
-    # Failed executions recorded as baseline history by an earlier version, released (alerted / analysed) per sweep; the rest follows at the next sweeps.
-    max-baseline-releases: ${DURABLE_FACTORY_MAX_BASELINE_RELEASES:10}
   security:
     api-token: ${DURABLE_API_TOKEN:}
     # Read-only viewers (management): identities set by the proxy (X-External-User-Id / x-forwarded-email), comma separated.

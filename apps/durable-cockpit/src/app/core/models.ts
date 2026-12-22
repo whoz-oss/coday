@@ -66,7 +66,11 @@ export interface WatchRules {
   criticalScore: number
   /** Jira tickets: readiness analysis (absent on documents written before it existed = defaults on the service). */
   readiness?: ReadinessRules
-  /** Jira tickets present at the first sweep are recorded as BASELINE (absent = never set = off). */
+  /**
+   * Opt-in baseline (absent = never set = off). Jira tickets and GitHub issues present at the first sweep are recorded as BASELINE; for a
+   * Factory executions watch, the failed executions present at the first successful read (bounded list: only the failures it returned)
+   * are recorded as BASELINE for good, never told, diagnosed nor ticketed, while running and waiting executions stay monitored.
+   */
   baseline?: boolean
 }
 

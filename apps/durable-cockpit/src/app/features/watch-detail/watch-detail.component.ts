@@ -54,6 +54,7 @@ import {
 } from '../../core/labels'
 import { runFilterTags } from '../../core/github'
 import { factoryScopeText } from '../../core/factory-scope'
+import { baselineScope, baselineText } from '../../core/watch-fields'
 import {
   KIND_DATADOG,
   KIND_FACTORY_RUNS,
@@ -369,6 +370,9 @@ export class WatchDetailComponent implements OnInit {
   protected readonly isGithubIssues = computed(() => this.watchKindOf() === KIND_GITHUB_ISSUES)
   /** GitHub Actions runs and Factory executions only report on Slack; GitHub issues can start a Factory workflow. */
   protected readonly isRuns = computed(() => isAlertOnlyKind(this.watchKindOf()))
+  /** What the baseline setting of this watch leaves alone at the first check; null for a kind without that setting. */
+  protected readonly baselineOf = computed(() => baselineScope(this.watchKindOf()))
+  protected readonly baselineDescription = baselineText
   /** Factory executions: the only kind that can have a failure analysis. */
   protected readonly isFactory = computed(() => this.watchKindOf() === KIND_FACTORY_RUNS)
   /** What a Factory executions watch reads: its scope in words (the namespace that hosts the watch is not what is read). */

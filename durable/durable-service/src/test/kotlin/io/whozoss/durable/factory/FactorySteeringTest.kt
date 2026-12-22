@@ -71,14 +71,22 @@ class FactorySteeringTest {
     }
 
     @Test
-    fun `a proposal says a Factory executions watch has no baseline, whatever baseline is asked, and nothing is stored with it`() {
+    fun `the baseline of a Factory executions watch is an explicit opt-in - off by default, honoured when true, said in the preview, and nothing is stored by a proposal`() {
         val asked = f.service.proposeWatch("alice", request().copy(baseline = true))
         val default = f.service.proposeWatch("alice", request())
+        val off = f.service.proposeWatch("alice", request().copy(baseline = false))
 
-        assertFalse(asked.resolved.baseline)
+        assertTrue(asked.resolved.baseline)
         assertFalse(default.resolved.baseline)
-        assertTrue(default.warnings.any { "have no baseline" in it && "every FAILED execution" in it }, default.warnings.toString())
-        assertEquals(false, f.watches.findById(f.service.createWatch("alice", request().copy(baseline = true)).id)!!.rules.baseline)
+        assertFalse(off.resolved.baseline)
+        assertTrue(asked.warnings.any { "Baseline is ON" in it && "never alerted, analysed nor ticketed" in it && "not a date guarantee" in it }, asked.warnings.toString())
+        assertTrue(default.warnings.any { "Baseline is off" in it && "every FAILED execution" in it }, default.warnings.toString())
+        assertTrue(default.warnings.none { "baseline is off:" in it }, "the generic warning of other kinds is not repeated")
+        assertTrue(f.watches.items.isEmpty())
+
+        assertEquals(true, f.watches.findById(f.service.createWatch("alice", request().copy(baseline = true)).id)!!.rules.baseline)
+        assertEquals(false, f.watches.findById(f.service.createWatch("alice", request()).id)!!.rules.baseline)
+        assertEquals(false, f.watches.findById(f.service.createWatch("alice", request().copy(baseline = false)).id)!!.rules.baseline)
     }
 
     @Test

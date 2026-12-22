@@ -213,9 +213,11 @@ class WatchService(
             // A new watch starts with a baseline (the items already there are not treated: only read by the item
             // profiles) unless the input says otherwise. Not a Jira or GitHub issues one: whoever points a watch at a filter
             // expects the tickets already in it (the Ready ones, the unassigned issues) to be picked up, the baseline is then asked for explicitly.
-            // Factory executions never have a baseline (the source and the policy ignore it): stored as false, whatever is asked.
+            // Factory executions: the baseline is an explicit opt-in (false unless the input says true), like Jira and GitHub issues.
             rules = input.rules.copy(
-                baseline = if (input.kind == SourceKind.FACTORY_RUNS) false else input.rules.baseline ?: (input.kind != SourceKind.JIRA && input.kind != SourceKind.GITHUB_ISSUES),
+                baseline = input.rules.baseline ?: (
+                    input.kind != SourceKind.JIRA && input.kind != SourceKind.GITHUB_ISSUES && input.kind != SourceKind.FACTORY_RUNS
+                    ),
             ),
             actions = cleanActions(input.actions),
             status = WatchStatus.PAUSED,
@@ -252,9 +254,9 @@ class WatchService(
             origin = fresh?.origin ?: current.origin,
             sources = sources,
             schedule = input.schedule,
-            // An edit that does not mention the baseline (the cockpit form) keeps the one the watch has.
-            // A Factory executions watch stored with the old hidden default (true) is cleaned by any edit.
-            rules = input.rules.copy(baseline = if (input.kind == SourceKind.FACTORY_RUNS) false else input.rules.baseline ?: current.rules.baseline),
+            // An edit that does not mention the baseline keeps the one the watch has; an explicit value is honoured for every kind. For Factory
+            // executions it never takes a baseline again of a namespace the watch already read (that is remembered by the source, see FactoryRunsAdapter).
+            rules = input.rules.copy(baseline = input.rules.baseline ?: current.rules.baseline),
             actions = cleanActions(input.actions).let { it.copy(feedbackRouting = withLiveSince(current.actions.feedbackRouting, it.feedbackRouting)) },
             agentConfigId = input.agentConfigId,
             updatedAt = clock.instant(),

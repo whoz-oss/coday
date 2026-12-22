@@ -123,8 +123,12 @@ data class WatchRules(
     /**
      * Jira tickets: the tickets already in the source at the first sweep are recorded as BASELINE and never treated.
      * Null = never set (a watch stored before baselines existed): behaves as false. WatchService.create sets it to true
-     * (false for Jira) unless the input says otherwise; read it through [baselineEnabled]. Ignored when [statuses] names
+     * (false for Jira, GitHub issues and Factory executions) unless the input says otherwise; read it through [baselineEnabled]. Ignored when [statuses] names
      * the ticket statuses to take.
+     *
+     * Factory executions (explicit opt-in, never the default): the FAILED executions a namespace lists at its FIRST successful read are recorded as BASELINE
+     * history, permanently silent (see `FactoryRunsAdapter`). Which namespaces were read is remembered in the cursor of the source, not here, so
+     * turning this on later never takes a baseline again of what the watch already read.
      */
     val baseline: Boolean? = null,
 ) {

@@ -517,7 +517,7 @@ class FailureDiagnosisSweepTest {
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun `a failure an earlier version hid as baseline is released and analysed once, a watch in ALERT_ONLY only gets its plain alert, and nothing is repeated`() {
+    fun `a failure recorded as baseline history is never released, analysed nor alerted, whatever the failure response, and nothing is repeated`() {
         fun history(g: DiagnosisFixture, id: String) = g.incidents.save(
             io.whozoss.durable.domain.WorkItem(
                 id = "i-$id", watchId = DiagnosisFixture.WATCH_ID, fingerprint = "factory-workflow:ns:$id", sourceKind = SourceKind.FACTORY_RUNS,
@@ -527,32 +527,27 @@ class FailureDiagnosisSweepTest {
             ),
         )
 
-        // The analysis was asked for: the released failure is analysed, ticketed and told once, in that order.
+        // The analysis was asked for: the history is still history. No architect case, no Jira ticket, no Slack, no read of the execution.
         history(f, "wf-1")
         f.fail("wf-1")
         f.watches.save(f.watch())
-        f.sweep(0)
-        assertEquals(IncidentStatus.FAILED, f.item("wf-1").status)
-        assertEquals(DiagnosisPhase.ANALYSING, f.state("wf-1").phase)
-        f.agentOs.respond(f.caseOf("wf-1"), f.answer("TECHNICAL"))
-        f.sweep(1)
-        f.sweep(2)
-        f.sweep(3, f.serviceFor(f.properties))
-        assertEquals(1, f.agentOs.postAttempts.size)
-        assertEquals(1, f.jira.creates.size)
-        assertEquals(1, summaries())
-        assertEquals("failed", f.item("wf-1").attributes[RunState.NOTIFIED])
+        (0L..3L).forEach { f.sweep(it) }
+        f.sweep(4, f.serviceFor(f.properties))
+        assertEquals(IncidentStatus.BASELINE, f.item("wf-1").status)
+        assertTrue(f.agentOs.cases.isEmpty() && f.agentOs.postAttempts.isEmpty() && f.jira.creates.isEmpty() && f.jira.finds.isEmpty())
+        assertEquals(0, summaries())
+        assertTrue(f.notifier.sent.isEmpty() && f.journal.isEmpty())
+        assertTrue(f.factory.called("attempts").isEmpty() && f.factory.called("getWorkflow").isEmpty())
 
-        // The analysis was NOT asked for: nothing changes of that, the released failure gets the plain alert and no architect, no Jira.
+        // The analysis was NOT asked for: the same, no plain alert either.
         val plain = DiagnosisFixture()
         history(plain, "wf-2")
         plain.fail("wf-2")
         plain.watches.save(plain.watch(response = FailureResponse.ALERT_ONLY, agent = null, project = null))
         plain.sweep(0)
         plain.sweep(1)
-        assertEquals(IncidentStatus.FAILED, plain.item("wf-2").status)
-        assertEquals(1, plain.notifier.sent.size)
-        assertTrue(plain.agentOs.cases.isEmpty() && plain.jira.creates.isEmpty())
+        assertEquals(IncidentStatus.BASELINE, plain.item("wf-2").status)
+        assertTrue(plain.notifier.sent.isEmpty() && plain.agentOs.cases.isEmpty() && plain.jira.creates.isEmpty())
     }
 
     @Test

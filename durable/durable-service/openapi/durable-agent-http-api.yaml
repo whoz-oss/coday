@@ -621,7 +621,7 @@ components:
         onPullRequestTransition: { type: string, description: Jira transition or status to move a ticket to when its pull request is open. }
         maxWorkflowsPerSweep: { type: integer, minimum: 1, maximum: 10, description: Default 2. }
         maxWorkflowsPerDay: { type: integer, minimum: 1, maximum: 50, description: Default 5. }
-        baseline: { type: boolean, description: 'Default false for Jira (processes existing tickets immediately), true for Datadog and GitHub (ignores items already present at the first sweep).' }
+        baseline: { type: boolean, description: 'Default false for Jira, GitHub issues and Factory executions (they treat the items already there), true for Datadog and GitHub Actions (ignores items already present at the first sweep). Factory executions: true is an explicit opt-in taken at creation, the FAILED executions each Factory namespace lists at its first successful read are recorded as silent history (never alerted, analysed or ticketed; running and waiting ones are still followed); not a date guarantee when Factory cuts a list; not changeable later through steering.' }
         statuses: { type: array, items: { type: string }, description: 'Ticket / issue statuses to watch (e.g. ["Ready"]). Empty = all non-Done tickets (JEV triages them when readinessEnabled is true).' }
         failureResponse:
           type: string

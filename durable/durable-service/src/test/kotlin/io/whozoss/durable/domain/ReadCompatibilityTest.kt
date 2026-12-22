@@ -126,10 +126,23 @@ class ReadCompatibilityTest {
     fun `a GATHER checkpoint written before the generalisation reads its groups as candidates`() {
         val gathered = mapper.readValue<GatherResult>(LegacyDocuments.GATHER_CHECKPOINT)
 
+        assertTrue(gathered.sourceCursors.isEmpty())
+        assertTrue(gathered.warnings.isEmpty())
         val candidate = gathered.candidates.single()
         assertEquals("fp", candidate.fingerprint)
         assertEquals(5, candidate.count)
         assertEquals("Order failed", candidate.evidence.single().message)
         assertEquals(SourceKind.DATADOG_LOGS, candidate.sourceKind)
+    }
+
+    @Test
+    fun `a Factory baseline checkpoint preserves its exact snapshot cursors and warnings`() {
+        val gathered = mapper.readValue<GatherResult>(LegacyDocuments.GATHER_CHECKPOINT)
+        val snapshot = gathered.copy(
+            candidates = gathered.candidates.map { it.copy(sourceKind = SourceKind.FACTORY_RUNS, baseline = true) },
+            sourceCursors = mapOf("factory-executions" to "|ns"),
+            warnings = listOf("baseline covers only returned failures"),
+        )
+        assertEquals(snapshot, mapper.readValue<GatherResult>(mapper.writeValueAsString(snapshot)))
     }
 }

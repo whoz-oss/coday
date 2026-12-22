@@ -40,9 +40,23 @@ import java.time.Instant
  * blocked. Nothing here claims that every open question of every workflow is reported.
  *
  * What is tracked, and alerted on Slack only (nothing is ever started, retried, answered, repaired or cancelled):
- * - a failed execution, once (NEVER baselined: whatever `rules.baseline` a stored watch carries, a failure the watch finds is treated; a failure an earlier
- *   version recorded as BASELINE history is released, within `durable.factory.max-baseline-releases` per sweep, see [FactoryRunState.triage]);
+ * - a failed execution, once (see the baseline below);
  * - a human wait that lasted `waitDelayMinutes` (5, 10 or 15, default 10): see [FactoryRunState] for the date used and the dedupe.
+ *
+ * Baseline (`rules.baseline`, an explicit opt-in, false by default). With it on, the FAILED executions a Factory namespace lists at its FIRST SUCCESSFUL read are
+ * recorded as `BASELINE` history in that same sweep: a snapshot of what the list returned, never spread over several sweeps (that would hide failures that
+ * appear meanwhile). They are silent for good: no Slack message, no analysis, no Jira write, no detail read, and they bypass the operational bounds
+ * (`max-runs`, `max-detail-reads`, `max-follow-ups`) because they require only local persistence; the list bounds (`max-runs-read`, `max-workflows`) still apply. An item
+ * recorded as BASELINE is never read again and never leaves that status, whatever Factory says of the execution later. Every namespace has its own first
+ * read (a workstream that joins a watch of several, or is read in turn after the others, is baselined when it is first read), remembered in the cursor of the
+ * source ([RingCursor.seen]) for single and multiple namespaces alike, whether or not the baseline is on: turning it on later never baselines what the watch already
+ * read. A read that fails initialises nothing, the next sweep is the first read. After that, a failed execution that no item knows is treated like any new failure.
+ * Running and waiting executions are never baselined: they are followed and treated normally, so one that fails later is alerted or analysed.
+ * Crash recovery belongs to the sweep engine: it checkpoints the exact candidates before advancing the cursor and resumes an interrupted baseline before
+ * collecting a later window. Recovery never takes a new snapshot, so failures appearing after the original read are not added to history.
+ * Limits, said by the sweep: when Factory or the bound cuts a list, the baseline covers only the failures it returned, an older one it did not list may be treated
+ * when it shows up later (nothing here is a date guarantee).
+ * An item recorded as BASELINE stays history even if Factory later retries the workflow and it fails again: the history is suppressed by the execution id on purpose.
  *
  * One execution is one item: a parent Run (`factory-run:<ns>:<runId>`) or a standalone workflow (`factory-workflow:<ns>:<id>`). A fragment
  * of a parent Run (a workflow whose id is listed in a Run, or has the `<runId>__f<n>` shape of Factory) is NEVER an item of its own: the
@@ -132,6 +146,8 @@ class FactoryRunsAdapter(
         val candidates = ArrayList<Candidate>()
         val allKnown = incidents.findByWatch(watch.id).filter { it.sourceId == source.id }.associateBy { it.fingerprint }
         val seen = ring.seen.toMutableSet()
+        // A watch stored before the cursor was kept for a single namespace has already swept (and read) its namespace: it is never baselined by turning the option on.
+        val readBefore = source.cursor.isNullOrBlank() && watch.lastSweepAt != null
         // The per-sweep bounds are SHARED between the namespaces read (see [allocate]: the shares add up to the bound at most, never more). A bound lower than the
         // number of workstreams cannot give each of them a share, and a share rounded up to 1 each would exceed it: only as many workstreams as the smallest bound
         // are read this sweep, and the ring (cursor) moves on to the others at the next sweeps, so that none starves. With the defaults (bounds of 30 and more,
@@ -150,21 +166,20 @@ class FactoryRunsAdapter(
         val detailShares = allocate(props.maxDetailReads, n)
         val followUpShares = allocate(props.maxFollowUps, n)
         val shares = List(n) { Share(runShares[it], detailShares[it], followUpShares[it]) }
-        // The failures an earlier version hid as BASELINE that are released this sweep: ONE budget for the whole sweep, taken from by every namespace in turn.
-        // Never a share per namespace: rounding each share up (at least 1) would exceed the global cap as soon as there are more namespaces than the cap.
-        val releases = Budget(props.maxBaselineReleases.coerceAtLeast(0))
         var failed = 0
         for ((index, target) in targets.withIndex()) {
             val ns = target.namespaceId
+            val key = ns.lowercase()
             val share = shares[index]
-            // No baseline for Factory executions (see FactoryRunState): a failure the watch finds, in a namespace read for the first time or not, is a
-            // failure to treat, whatever `rules.baseline` a stored watch carries (it used to be true by default and hidden in the cockpit).
+            // Enabling the option later never baselines a namespace already read or an execution already tracked.
+            val baselineNow = watch.rules.baselineEnabled && !readBefore && key !in seen &&
+                allKnown.keys.none { belongsTo(it, ns) }
             val local = ArrayList<String>()
             try {
-                val read = gatherNamespace(watch, source, target, delay, until, share, releases, allKnown, plan.failFast, local)
+                val read = gatherNamespace(watch, source, target, delay, until, share, allKnown, plan.failFast, baselineNow, local)
                 candidates += read.candidates
                 if (read.truncated) truncated = true
-                seen += ns.lowercase()
+                seen += key
             } catch (e: FactoryReadException) {
                 // One namespace or workstream: its list failing fails the sweep, nothing advances. Several: the others are still read, this one is said.
                 if (plan.failFast) throw e
@@ -188,7 +203,8 @@ class FactoryRunsAdapter(
         }
         // The ring resumes after the last workstream actually READ: when some were deferred above, they are the next ones.
         val resumeAfter = if (deferredTargets > 0) targets.last().namespaceId.lowercase() else plan.nextCursor ?: ring.last
-        val next = if (plan.failFast) null else RingCursor(resumeAfter, seen).encode()
+        // Kept for a single namespace too: it is what remembers that a namespace was read (see the baseline above).
+        val next = RingCursor(resumeAfter, seen).encode()
         return GatherPage(candidates, truncated, nextCursor = next, warnings = warnings)
     }
 
@@ -202,6 +218,7 @@ class FactoryRunsAdapter(
     /**
      * The read of ONE Factory namespace of the sweep: its two lists (a failure throws [FactoryReadException]), the executions worth a candidate, the details
      * within the share of the bounds, and the follow-ups by id of its known active executions. Everything it must say goes to [warnings].
+     * [baselineNow]: this is the first successful read of the namespace of a baseline watch, its FAILED executions that nothing knows become silent history.
      */
     private fun gatherNamespace(
         watch: Watch,
@@ -210,9 +227,9 @@ class FactoryRunsAdapter(
         delay: Int,
         until: Instant,
         share: Share,
-        releases: Budget,
         allKnown: Map<String, WorkItem>,
         single: Boolean,
+        baselineNow: Boolean,
         warnings: MutableList<String>,
     ): NamespaceRead {
         val ns = target.namespaceId
@@ -242,37 +259,38 @@ class FactoryRunsAdapter(
             .forEach { executions += workflowOf(it) }
         val listed = executions.map { fingerprintOf(ns, it) }.toSet() + fragmentIds.map { fingerprintOf(ns, "workflow", it) }
 
+        // The baseline snapshot: every FAILED execution of the list that no item knows, recorded silently below, outside the operational bounds.
+        val history = if (baselineNow) {
+            executions.filter { FactoryRunState.stateOf(it.status) == RunState.Kind.FAILURE && known[fingerprintOf(ns, it)] == null }
+        } else {
+            emptyList()
+        }
+        val historyPrints = history.map { fingerprintOf(ns, it) }.toSet()
+        if (baselineNow && (runsRead.truncated || workflowsRead.truncated)) {
+            warnings += "baseline: Factory or the read bound cut the list(s) of this namespace, so it covers only the ${history.size} failed execution(s) returned: an older " +
+                "failure that was not listed may be treated when it shows up later (the baseline is not a date guarantee)"
+        }
+        if (history.isNotEmpty()) warnings += "baseline: ${history.size} failed execution(s) of this namespace recorded as history, never alerted nor analysed"
+
         // What is worth a candidate: a human wait, a running execution already tracked (to clear it or close it), a failure not recorded yet,
         // a finished one an open item still waits for. A running execution nobody waits on is not tracked (nothing to tell), and the finished
-        // and already recorded are left alone (a sealed execution never changes): neither is a truncation.
-        val relevant = executions.filter { e ->
-            val item = known[fingerprintOf(ns, e)]
-            when (FactoryRunState.stateOf(e.status)) {
-                RunState.Kind.RUNNING -> isWaiting(e) || item != null
-                RunState.Kind.FAILURE -> item == null || item.status.open || item.status == IncidentStatus.BASELINE
-                else -> item != null && item.status.open
+        // and already recorded are left alone: neither is a truncation. An item recorded as BASELINE is history for good, by its execution id: it is never read again,
+        // whatever Factory says of the execution later (even a workflow that Factory retries and that fails again stays suppressed, on purpose).
+        val tracked = executions.filter { e ->
+            val print = fingerprintOf(ns, e)
+            val item = known[print]
+            when {
+                print in historyPrints || item?.status == IncidentStatus.BASELINE -> false
+                else -> when (FactoryRunState.stateOf(e.status)) {
+                    RunState.Kind.RUNNING -> isWaiting(e) || item != null
+                    RunState.Kind.FAILURE -> item == null || item.status.open
+                    else -> item != null && item.status.open
+                }
             }
         }.sortedBy { e ->
             // Fair under the caps: what was never read first, then the least recently read (a read saves the item, which moves it to the back),
             // so that the executions already known cannot starve the others of the detail budget, sweep after sweep.
             known[fingerprintOf(ns, e)]?.updatedAt ?: Instant.MIN
-        }
-        // A failure an earlier version recorded as BASELINE history is released (see FactoryRunState.triage) within the sweep's global release budget: the
-        // others wait, none is lost (a released one is no longer BASELINE, so the next sweep releases the following ones). Slack and the architect are never flooded.
-        var deferred = 0
-        val tracked = relevant.filter { e ->
-            if (known[fingerprintOf(ns, e)]?.status != IncidentStatus.BASELINE) {
-                true
-            } else if (releases.take()) {
-                true
-            } else {
-                deferred++
-                false
-            }
-        }
-        if (deferred > 0) {
-            truncated = true
-            warnings += "$deferred failed execution(s) recorded as history by an earlier version wait to be treated at the next sweeps (at most ${props.maxBaselineReleases} per sweep, all namespaces together)"
         }
         val cap = share.runs
         if (tracked.size > cap) {
@@ -289,6 +307,8 @@ class FactoryRunsAdapter(
             if (candidate == null) truncated = true else candidates += candidate
         }
         tracked.take(cap).forEach(::emit)
+        // Persist the complete bounded snapshot without spending the operational budget; spreading it over sweeps would hide failures appearing meanwhile.
+        history.forEach { e -> candidateOf(ns, target, source, e, null, delay, until, budget, warnings, baseline = true)?.let { candidates += it } }
 
         // Known active executions that no list returned (past a bound, or just not listed): read by id, never closed on absence.
         val missing = known.values.filter { it.status.open && it.fingerprint !in listed && (single || belongsTo(it.fingerprint, ns)) }
@@ -371,7 +391,7 @@ class FactoryRunsAdapter(
     /**
      * The candidate of one execution, or null when what it needs could not be read (the item then keeps its state and the sweep says so).
      * A settled execution needs no detail; a failure only reads the attempts (best effort, for its note);
-     * a human wait reads the attempts, the open interactions and, when an attempt waits, its questions.
+     * a human wait reads the attempts, the open interactions and, when an attempt waits, its questions. A [baseline] one (history) reads nothing at all.
      */
     private fun candidateOf(
         ns: String,
@@ -383,6 +403,7 @@ class FactoryRunsAdapter(
         until: Instant,
         budget: Budget,
         warnings: MutableList<String>,
+        baseline: Boolean = false,
     ): Candidate? {
         val state = FactoryRunState.stateOf(e.status)
         var waits: List<FactoryWait> = emptyList()
@@ -393,15 +414,17 @@ class FactoryRunsAdapter(
             state == RunState.Kind.RUNNING && (isWaiting(e) || item?.status == IncidentStatus.BLOCKED) -> {
                 waits = waitsOf(ns, e, budget, warnings, statusSaysWaiting = isWaiting(e)) ?: return null
             }
-            state == RunState.Kind.FAILURE -> failure = failureNote(ns, e, item, budget)
+            state == RunState.Kind.FAILURE && !baseline -> failure = failureNote(ns, e, item, budget)
         }
         val waitsText = waits.joinToString("; ") { w -> "${w.kind} ${w.id}${w.stepId?.let { " (step $it)" }.orEmpty()}" }
         val message = "${if (e.kind == "run") "Run" else "Workflow"} ${e.id} (${e.type ?: "?"}): status ${e.status}" +
-            (if (waitsText.isEmpty()) "" else ". Waiting: $waitsText") + (failure?.let { ". $it" }.orEmpty())
+            (if (waitsText.isEmpty()) "" else ". Waiting: $waitsText") + (failure?.let { ". $it" }.orEmpty()) +
+            (if (baseline) ". History: it had already failed when the watch first read this namespace" else "")
         return Candidate(
             fingerprint = fingerprintOf(ns, e),
             sourceId = source.id,
             sourceKind = kind,
+            baseline = baseline,
             title = Scrubber.scrub(e.title.ifBlank { e.type ?: e.id }).take(200),
             count = 1,
             firstSeen = until,
@@ -557,19 +580,17 @@ class FactoryRunsAdapter(
     }
 
     /**
-     * The cursor of a watch of several workstreams, opaque for the engine: the last namespace examined (the ring resumes after it) and the namespaces
-     * already read (informational only: nothing is decided from it). `last|ns1,ns2`; anything unreadable is a fresh start, never an error.
+     * `last|ns1,ns2`: the ring position and namespaces already read. Kept for single-namespace watches too, even with baseline off,
+     * so enabling the option later does not reset history. The engine checkpoints candidates before persisting this cursor.
      */
     private data class RingCursor(val last: String?, val seen: Set<String>) {
-        fun encode(): String = (last.orEmpty()) + "|" + seen.sorted().take(MAX_SEEN).joinToString(",")
+        fun encode(): String = last.orEmpty() + "|" + seen.sorted().joinToString(",")
 
         companion object {
-            private const val MAX_SEEN = 2000
-
             fun decode(raw: String?): RingCursor {
                 if (raw.isNullOrBlank() || '|' !in raw) return RingCursor(null, emptySet())
-                val last = raw.substringBefore('|').takeIf { it.isNotBlank() }
-                return RingCursor(last, raw.substringAfter('|').split(',').filter { it.isNotBlank() }.toSet())
+                val parts = raw.split('|', limit = 2)
+                return RingCursor(parts[0].takeIf { it.isNotBlank() }, parts[1].split(',').filter { it.isNotBlank() }.toSet())
             }
         }
     }

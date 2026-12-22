@@ -233,7 +233,7 @@ class FactoryRunsFixture(val properties: DurableProperties = DurableProperties()
     fun assertOnlyReadsAndSlack() {
         check(tickets.created.isEmpty() && tickets.transitions.isEmpty() && tickets.comments.isEmpty()) { "a Jira ticket was written" }
         check(workflows.starts.isEmpty()) { "a Factory run was started" }
-        val allowed = setOf("listRuns", "getRun", "listWorkflows", "getWorkflow", "attempts", "openInteractions", "agentQuestions", "blockers", "evidence")
+        val allowed = setOf("listWorkstreams", "listRuns", "getRun", "listWorkflows", "getWorkflow", "attempts", "openInteractions", "agentQuestions", "blockers", "evidence")
         check(factory.calls.all { it.first in allowed }) { "unexpected Factory operation: ${factory.calls.map { it.first }.toSet() - allowed}" }
     }
 

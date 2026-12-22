@@ -114,6 +114,17 @@ class SweepService(
         val existing = sweeps.findBySlot(watch.id, slot)
         if (existing != null) return replay(watch, existing, now)
 
+        // A Factory baseline is a one-time snapshot. Finish persisting its history before a later slot can treat the same executions as new failures.
+        // Replay uses the original checkpoint, never a fresh Factory read. This does not resume unrelated failed sweeps or repeat their actions.
+        val interruptedBaseline = if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) sweeps.findByWatch(watch.id).firstOrNull { previous ->
+            previous.status in setOf(SweepStatus.FAILED, SweepStatus.STALLED) &&
+                previous.phase(SweepPhase.TRIAGE).status != PhaseStatus.DONE &&
+                checkpoints.find(previous.id, SweepPhase.GATHER.name)?.let { saved ->
+                    mapper.readValue<GatherResult>(saved).candidates.any { it.sourceKind == SourceKind.FACTORY_RUNS && it.baseline }
+                } == true
+        } else null
+        if (interruptedBaseline != null) return replay(watch, interruptedBaseline, now)
+
         val sweep = try {
             sweeps.save(
                 Sweep(
@@ -313,13 +324,18 @@ class SweepService(
     }
 
     private fun gather(watch: Watch, sweep: Sweep): Triple<Watch, Sweep, String> {
+        val sources = watch.sources.filter { it.enabled }
+        // A GATHER checkpoint of THIS sweep is the read it already made, whatever stopped it afterwards (the cursors moved or not, the phase marked done or not): it is
+        // replayed as it is, the sources are not read again. What a resumed sweep treats is exactly what the first attempt gathered, never a wider or a newer read.
+        checkpoints.find(sweep.id, SweepPhase.GATHER.name)?.let { saved ->
+            return applyGathered(watch, sweep, mapper.readValue<GatherResult>(saved), sources.size, replayed = true)
+        }
         val to = sweep.windowTo ?: clock.instant()
         var from = to
         var events = 0
         var truncated = 0
         val candidates = linkedMapOf<String, Candidate>()
         val cursors = mutableMapOf<String, String?>()
-        val sources = watch.sources.filter { it.enabled }
         require(sources.isNotEmpty()) { "Watch ${watch.name} has no enabled source" }
         // Known open items, read only when a source hands over its whole content (a snapshot).
         val openItems by lazy { incidents.findByWatch(watch.id, IncidentStatus.entries.filter { it.open }.toSet()) }
@@ -357,21 +373,34 @@ class SweepService(
         }
 
         // Listed by another source of the watch: not gone.
-        val result = GatherResult(events, truncated, from, to, candidates.values.toList(), (goneFingerprints - candidates.keys).toList())
+        // The checkpoint holds the cursors too, and is saved BEFORE they move: a sweep that stops anywhere after this line replays it (see above).
+        val result = GatherResult(
+            events, truncated, from, to, candidates.values.toList(), (goneFingerprints - candidates.keys).toList(),
+            sourceCursors = cursors.filterValues { it != null }, warnings = warnings.toList(),
+        )
         checkpoints.save(sweep.id, SweepPhase.GATHER.name, mapper.writeValueAsString(result))
+        return applyGathered(watch, sweep, result, sources.size, replayed = false)
+    }
+
+    /**
+     * What follows a gathered [result], fresh or replayed from its checkpoint: the cursors it carries move (idempotent: the same value again changes nothing), the
+     * sweep takes its window and counts, and the note says what was read, with the warnings of the sources. A checkpoint saved before it carried cursors moves none.
+     */
+    private fun applyGathered(watch: Watch, sweep: Sweep, result: GatherResult, sourceCount: Int, replayed: Boolean): Triple<Watch, Sweep, String> {
         // The candidates are checkpointed: the cursors can move now, a resumed sweep never re-reads the window.
         val updatedWatch = updateOwnedFields(watch.id) { fresh ->
-            fresh.copy(sources = fresh.sources.map { if (it.id in cursors) it.copy(cursor = cursors[it.id] ?: it.cursor) else it })
+            fresh.copy(sources = fresh.sources.map { source -> result.sourceCursors[source.id]?.let { source.copy(cursor = it) } ?: source })
         } ?: watch
         val updatedSweep = sweep.copy(
-            windowFrom = from,
-            windowTo = to,
-            counts = sweep.counts.copy(events = events, groups = candidates.size, truncatedSources = truncated),
+            windowFrom = result.windowFrom,
+            windowTo = result.windowTo,
+            counts = sweep.counts.copy(events = result.events, groups = result.candidates.size, truncatedSources = result.truncatedSources),
         )
-        val note = "$events events → ${candidates.size} groups from ${sources.size} source(s)" +
-            (if (truncated > 0) " ($truncated truncated at ${sweepProps.maxEventsPerSource})" else "") +
-            (if (warnings.isEmpty()) "" else " — warning: ${warnings.joinToString("; ")}")
-        if (warnings.isNotEmpty()) logger.warn { "[Sweep] ${sweep.id}: ${warnings.joinToString("; ")}" }
+        val note = "${result.events} events → ${result.candidates.size} groups from $sourceCount source(s)" +
+            (if (replayed) " (replayed from the read this sweep already made)" else "") +
+            (if (result.truncatedSources > 0) " (${result.truncatedSources} truncated at ${sweepProps.maxEventsPerSource})" else "") +
+            (if (result.warnings.isEmpty()) "" else " — warning: ${result.warnings.joinToString("; ")}")
+        if (result.warnings.isNotEmpty()) logger.warn { "[Sweep] ${sweep.id}: ${result.warnings.joinToString("; ")}" }
         return Triple(updatedWatch, updatedSweep, note)
     }
 
@@ -420,7 +449,11 @@ class SweepService(
         val touched = mutableListOf<String>()
         var created = 0
         for (candidate in ranked) {
+            // A baseline may have been partially persisted before TRIAGE was interrupted; DEDUPE's checkpoint predates those writes.
             val existing = candidate.incidentId?.let { incidents.findById(it) }
+                ?: if (candidate.baseline && candidate.sourceKind == SourceKind.FACTORY_RUNS) {
+                    incidents.findByFingerprint(watch.id, candidate.fingerprint)
+                } else null
             val outcome = policy.triage(candidate, existing, scope, now)
             val item = upsertIncident(watch, candidate, existing, outcome, now)
             incidents.linkToSweep(item.id, sweep.id)

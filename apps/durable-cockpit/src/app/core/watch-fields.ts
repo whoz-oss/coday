@@ -1,6 +1,7 @@
 import {
   isAlertOnlyKind,
   KIND_DATADOG,
+  KIND_FACTORY_RUNS,
   KIND_GITHUB_ACTIONS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
@@ -14,8 +15,8 @@ import {
 /**
  * Which settings of the watch form apply to a kind of source and a mode, in one place: the form shows these and nothing else
  * (a hidden field keeps its value, so an edit never loses what a watch stored). Mirrors what the service reads:
- * the deterministic rules only gate logs, readiness and baseline only tickets and issues, the Factory settings only mode FIX,
- * the storm threshold only a mode that acts.
+ * the deterministic rules only gate logs, readiness only tickets and issues, the baseline tickets, issues and Factory executions,
+ * the Factory settings only mode FIX, the storm threshold only a mode that acts.
  */
 export interface WatchFields {
   /** More than one mode: the form asks what durable does with what it finds. */
@@ -24,8 +25,10 @@ export interface WatchFields {
   logRules: boolean
   /** Jira: the statuses watched. */
   ticketStatuses: boolean
-  /** Jira and GitHub issues: the JEV readiness analysis and the baseline of the first sweep. */
+  /** Jira and GitHub issues: the JEV readiness analysis. */
   readiness: boolean
+  /** What the baseline of the first check ignores, null when the kind has no baseline setting (the other kinds keep their own, hidden). */
+  baseline: BaselineScope | null
   /** Datadog in TICKET / FIX: the Jira project of the tickets durable creates. */
   jiraProject: boolean
   /** Mode FIX: workflow type, destination namespace, caps. */
@@ -38,6 +41,14 @@ export interface WatchFields {
   stormThreshold: boolean
 }
 
+/** What the opt-in baseline leaves alone at the first check: the tickets and issues already there, or the Factory executions already failed. */
+export type BaselineScope = 'items' | 'failures'
+
+export function baselineScope(kind: SourceKind): BaselineScope | null {
+  if (kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES) return 'items'
+  return kind === KIND_FACTORY_RUNS ? 'failures' : null
+}
+
 export function watchFields(kind: SourceKind, mode: WatchMode, modes: WatchMode[]): WatchFields {
   const acting = !isAlertOnlyKind(kind) && mode !== 'ALERT'
   const ticketLike = kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES
@@ -47,12 +58,36 @@ export function watchFields(kind: SourceKind, mode: WatchMode, modes: WatchMode[
     logRules: kind === KIND_DATADOG,
     ticketStatuses: kind === KIND_JIRA,
     readiness: ticketLike,
+    baseline: baselineScope(kind),
     jiraProject: kind === KIND_DATADOG && acting,
     factoryRun: fix,
     transitions: kind === KIND_JIRA && fix,
     holdMultiReady: ticketLike && fix,
     stormThreshold: acting,
   }
+}
+
+/** The label of the baseline checkbox. */
+export function baselineLabel(scope: BaselineScope, itemWord: string): string {
+  return scope === 'failures'
+    ? 'Ignore failures already present at the first check'
+    : `Ignore the ${itemWord}s already there at start`
+}
+
+/** Under the baseline checkbox: what off and on mean, in plain words. */
+export function baselineHint(scope: BaselineScope): string {
+  return scope === 'failures'
+    ? 'Off (default): failures are treated like any other. On: for each Factory namespace, the failures its first successful read returns are kept as history, never told on Slack, diagnosed nor ticketed. With all workstreams, a namespace or workstream read for the first time later gets its own baseline. Executions in progress or waiting for a human stay monitored. Only the failures that read returns are covered (the list is bounded), not a date. Changing this later does not redo a namespace already read: its history stays ignored, even if you turn this off.'
+    : 'Off (default): they are treated at the first check, within the caps.'
+}
+
+/** The baseline setting of a watch, for its detail page. */
+export function baselineText(scope: BaselineScope, baseline: boolean | undefined): string {
+  if (scope === 'failures')
+    return baseline
+      ? 'On: per Factory namespace, the failures its first successful read returns are kept as history. Running and waiting executions are still monitored. Turning it off later does not bring that history back.'
+      : 'Off: failures are treated like any other (history already recorded for a namespace stays ignored)'
+  return baseline ? 'Ignored (recorded at the first check)' : 'Treated at the first check'
 }
 
 /** The answer of "What does durable do with what it finds?", in plain words for the kind. */
@@ -116,7 +151,10 @@ export function advancedSummary(
     const n = v.ignorePatterns.split('\n').filter((l) => l.trim()).length
     parts.push(n ? `${n} ignored pattern${n > 1 ? 's' : ''}` : 'no ignored pattern')
   }
-  if (fields.readiness) parts.push(v.baseline ? 'already there at start: ignored' : 'already there at start: treated')
+  if (fields.baseline) {
+    const what = fields.baseline === 'failures' ? 'failures already there at first read' : 'already there at start'
+    parts.push(`${what}: ${v.baseline ? 'ignored' : 'treated'}`)
+  }
   if (slack) parts.push('feedback limits and integrations')
   return parts.join(' · ')
 }

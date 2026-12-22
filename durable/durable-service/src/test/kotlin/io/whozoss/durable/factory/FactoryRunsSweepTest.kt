@@ -634,13 +634,13 @@ class FactoryRunsSweepTest {
     }
 
     @Test
-    fun `a Factory execution is never baselined - a failure the watch finds is treated whatever baseline a stored watch carries, a wait on a running one too`() {
+    fun `without the baseline option a failure the watch finds is treated, the ones already there included, and a wait on a running one too`() {
         f.factory.workflows += f.factory.workflow("wf-old", "failed")
         f.factory.workflows += f.factory.workflow("wf-1", "waiting_human")
         f.factory.attempts["wf-1"] = listOf(f.factory.attempt("a1", "review", since = at(-30)))
         f.factory.questions["wf-1"] = listOf(f.factory.question("q-1", "review", "a1"))
-        // `true` is what every Factory watch used to be created with (the cockpit sent it from a hidden field, the service defaulted to it).
-        f.watches.save(f.watch(baseline = true))
+        // The default of a Factory executions watch: no baseline, everything it finds is treated.
+        f.watches.save(f.watch(baseline = false))
 
         f.sweep(0)
         f.sweep(1)
@@ -666,75 +666,54 @@ class FactoryRunsSweepTest {
     )
 
     @Test
-    fun `failures an earlier version hid as baseline are released within a bound per sweep, each treated once and never again`() {
-        (1..5).forEach { n ->
-            f.factory.workflows += f.factory.workflow("wf-$n", "failed")
-            f.incidents.save(historyItem("wf-$n", at(-60L + n)))
-        }
-        // A finished execution of the same history that did not fail stays what it was, and so does an unrelated tracked one.
-        f.factory.workflows += f.factory.workflow("wf-done", "completed")
-        f.incidents.save(historyItem("wf-done"))
+    fun `an item recorded as BASELINE is history for good - never read again, never alerted, whatever Factory says of the execution later`() {
+        // Two executions an earlier sweep recorded as history: one still failed in Factory, one that Factory now says runs and later fails again.
+        f.factory.workflows += f.factory.workflow("wf-1", "failed")
+        f.factory.workflows += f.factory.workflow("wf-2", "running")
+        f.incidents.save(historyItem("wf-1", at(-60L)))
+        f.incidents.save(historyItem("wf-2", at(-60L)))
         f.watches.save(f.watch(baseline = true).let { it.copy(lastSweepAt = at(-30)) })
-        val bounded = f.serviceFor(DurableProperties(factory = DurableProperties.Factory(maxBaselineReleases = 2)))
 
-        val first = f.sweep(0, bounded)
-        assertEquals(2, f.incidents.items.values.count { it.status == IncidentStatus.FAILED }, "at most 2 released per sweep")
-        assertEquals(2, f.notifier.sent.size)
-        assertEquals(1, first.sweep.counts.truncatedSources)
-        assertTrue("wait to be treated at the next sweeps" in first.sweep.phase(io.whozoss.durable.domain.SweepPhase.GATHER).note!!)
-        val released = f.incidents.items.values.filter { it.status == IncidentStatus.FAILED }
-        assertTrue(released.all { it.history.last().note == io.whozoss.durable.pipeline.FactoryRunState.RELEASED_NOTE })
-        assertTrue(released.all { it.attributes[RunState.NOTIFIED] == "failed" })
+        f.sweep(0)
+        f.factory.workflows[1] = f.factory.workflow("wf-2", "completed")
+        f.sweep(1)
+        f.factory.workflows[1] = f.factory.workflow("wf-2", "failed")
+        f.sweep(2)
+        f.sweep(3, f.serviceFor(f.properties))
 
-        // The next sweeps release the following ones, and nothing is ever sent twice.
-        f.sweep(1, bounded)
-        f.sweep(2, bounded)
-        f.sweep(3, bounded)
-        f.sweep(4, bounded)
-        assertEquals(5, f.incidents.items.values.count { it.status == IncidentStatus.FAILED })
-        assertEquals(5, f.notifier.sent.size)
-        assertEquals(IncidentStatus.BASELINE, f.item("factory-workflow:ns:wf-done").status, "only a FAILED execution is released")
+        assertEquals(IncidentStatus.BASELINE, f.item("factory-workflow:ns:wf-1").status)
+        assertEquals(IncidentStatus.BASELINE, f.item("factory-workflow:ns:wf-2").status)
+        assertTrue(f.notifier.sent.isEmpty(), "history is never told")
+        assertTrue(f.factory.called("attempts").isEmpty() && f.factory.called("getWorkflow").isEmpty(), "history is never read again")
         f.assertOnlyReadsAndSlack()
-
-        // And after a restart: nothing more.
-        f.sweep(5, f.serviceFor(f.properties))
-        assertEquals(5, f.notifier.sent.size)
     }
 
     @Test
-    fun `the release bound is one budget for the whole sweep, never a share rounded up per namespace`() {
+    fun `the baseline snapshot of a namespace bypasses the operational caps, in every namespace, and is taken whole at its first read`() {
         val a = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         val b = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
         val c = "cccccccc-cccc-cccc-cccc-cccccccccccc"
-        val owner = "alice@example.com"
-        f.access.allowed = mapOf(owner to setOf(a, b, c))
+        f.access.allowed = mapOf("alice@example.com" to setOf(a, b, c))
         listOf(a to "w-a", b to "w-b", c to "w-c").forEach { (ns, id) -> f.factory.workstreams += FactoryWorkstream(id, id.uppercase(), "active", ns) }
-        // Two hidden failures in each of THREE namespaces: more namespaces (3) than the cap (2), which a per-namespace share rounded up to 1 would exceed (3 released).
+        // Five failures in each of THREE namespaces, far more than the caps below (2 executions and 2 detail reads per sweep).
         listOf(a, b, c).forEach { ns ->
-            (1..2).forEach { n ->
-                val id = "wf-${ns.take(1)}$n"
-                f.factory.workflowsByNamespace.getOrPut(ns) { mutableListOf() } += f.factory.workflow(id, "failed")
-                f.incidents.save(historyItem(id, at(-60L + n), ns))
-            }
+            (1..5).forEach { n -> f.factory.workflowsByNamespace.getOrPut(ns) { mutableListOf() } += f.factory.workflow("wf-${ns.take(1)}$n", "failed") }
         }
-        f.watches.save(f.watch().let { it.copy(actions = it.actions.copy(factoryScope = io.whozoss.durable.domain.FactoryScope.ALL)) })
-        val bounded = f.serviceFor(DurableProperties(factory = DurableProperties.Factory(maxBaselineReleases = 2)))
+        f.watches.save(f.watch(baseline = true).let { it.copy(actions = it.actions.copy(factoryScope = io.whozoss.durable.domain.FactoryScope.ALL)) })
+        val tight = f.serviceFor(DurableProperties(factory = DurableProperties.Factory(maxRuns = 2, maxDetailReads = 2, maxFollowUps = 2)))
 
-        val first = f.sweep(0, bounded)
+        // The smallest bound (2) reads 2 of the 3 namespaces per sweep: each is snapshotted whole when it is first read.
+        f.sweep(0, tight)
+        assertEquals(10, f.incidents.items.values.count { it.status == IncidentStatus.BASELINE }, "2 namespaces x 5, none of it cut by the cap of 2")
+        f.sweep(1, tight)
+        assertEquals(15, f.incidents.items.values.count { it.status == IncidentStatus.BASELINE }, "the third namespace is baselined at ITS first read")
+        (2..6).forEach { f.sweep(it.toLong(), tight) }
 
-        assertEquals(2, f.incidents.items.values.count { it.status == IncidentStatus.FAILED }, "two in all, whatever the number of namespaces")
-        assertEquals(2, f.notifier.sent.size)
-        assertEquals(4, f.incidents.items.values.count { it.status == IncidentStatus.BASELINE })
-        assertTrue("at most 2 per sweep, all namespaces together" in first.sweep.phase(io.whozoss.durable.domain.SweepPhase.GATHER).note!!)
-
-        // Never more than 2 at a time, none lost, none told twice.
-        f.sweep(1, bounded)
-        assertEquals(4, f.incidents.items.values.count { it.status == IncidentStatus.FAILED })
-        f.sweep(2, bounded)
-        f.sweep(3, bounded)
-        assertEquals(6, f.incidents.items.values.count { it.status == IncidentStatus.FAILED })
-        assertEquals(6, f.notifier.sent.size)
-        assertTrue(f.incidents.items.values.none { it.status == IncidentStatus.BASELINE })
+        assertEquals(15, f.incidents.items.size)
+        assertTrue(f.incidents.items.values.all { it.status == IncidentStatus.BASELINE })
+        assertTrue(f.notifier.sent.isEmpty(), "history is silent")
+        assertTrue(f.factory.called("attempts").isEmpty(), "no detail read for history")
+        f.assertOnlyReadsAndSlack()
     }
 
     @Test
@@ -785,15 +764,14 @@ class FactoryRunsSweepTest {
     }
 
     @Test
-    fun `a released failure that Slack refuses is told again, and only once it went`() {
+    fun `a Slack that refuses the alert of a new failure is asked again, and the failure is told once it went`() {
         f.factory.workflows += f.factory.workflow("wf-1", "failed")
-        f.incidents.save(historyItem("wf-1"))
         f.watches.save(f.watch())
         f.notifier.accept = false
 
         val refused = f.sweep(0)
         assertEquals(SweepStatus.STALLED, refused.sweep.status)
-        assertEquals(IncidentStatus.FAILED, f.item(wf1).status, "released: it is the message that is pending, not the release")
+        assertEquals(IncidentStatus.FAILED, f.item(wf1).status)
         assertNull(f.item(wf1).attributes[RunState.NOTIFIED])
 
         f.notifier.accept = true
@@ -804,20 +782,31 @@ class FactoryRunsSweepTest {
     }
 
     @Test
-    fun `a Factory execution is never baselined by the policy, a GitHub Actions run still is`() {
+    fun `a policy honours the baseline mark of a Factory execution that no item knows, never one an item knows, and the GitHub Actions rule is unchanged`() {
         val policy = io.whozoss.durable.pipeline.RunTriagePolicy(f.incidents)
         val watch = f.watch(baseline = true)
-        fun candidate(kind: io.whozoss.durable.domain.SourceKind) = io.whozoss.durable.pipeline.Candidate(
-            fingerprint = "fp-$kind", sourceId = "s", sourceKind = kind, title = "t", count = 1, firstSeen = f.start, lastSeen = f.start,
-            attributes = mapOf(RunState.STATE to "FAILURE"),
+        fun candidate(kind: io.whozoss.durable.domain.SourceKind, marked: Boolean = false, print: String = "fp-$kind") = io.whozoss.durable.pipeline.Candidate(
+            fingerprint = print, sourceId = "s", sourceKind = kind, title = "t", count = 1, firstSeen = f.start, lastSeen = f.start,
+            attributes = mapOf(RunState.STATE to "FAILURE"), baseline = marked,
         )
-        val gated = policy.gate(
-            listOf(candidate(io.whozoss.durable.domain.SourceKind.FACTORY_RUNS), candidate(io.whozoss.durable.domain.SourceKind.GITHUB_ACTIONS)),
-            watch, io.whozoss.durable.judge.JudgeScope("s"),
-        )
+        val scope = io.whozoss.durable.judge.JudgeScope("s")
 
-        assertFalse(gated[0].baseline)
-        assertTrue(gated[1].baseline)
+        // Without the mark a Factory failure is never baselined, even on a first sweep of a baseline watch (the source decides, not the policy).
+        val unmarked = policy.gate(listOf(candidate(io.whozoss.durable.domain.SourceKind.FACTORY_RUNS)), watch, scope)
+        assertFalse(unmarked[0].baseline)
+        // With the mark, for an execution nobody knows, it is.
+        val marked = policy.gate(listOf(candidate(io.whozoss.durable.domain.SourceKind.FACTORY_RUNS, marked = true)), watch, scope)
+        assertTrue(marked[0].baseline)
+        // An execution an item already knows is never baselined by a mark.
+        f.incidents.save(historyItem("wf-known").copy(status = IncidentStatus.FAILED))
+        val known = policy.gate(
+            listOf(candidate(io.whozoss.durable.domain.SourceKind.FACTORY_RUNS, marked = true, print = "factory-workflow:ns:wf-known")), watch, scope,
+        )
+        assertFalse(known[0].baseline)
+        // GitHub Actions keeps its first-sweep rule.
+        val github = io.whozoss.durable.pipeline.RunTriagePolicy(io.whozoss.durable.support.InMemoryIncidentRepository())
+            .gate(listOf(candidate(io.whozoss.durable.domain.SourceKind.GITHUB_ACTIONS)), watch, scope)
+        assertTrue(github[0].baseline)
     }
 }
 

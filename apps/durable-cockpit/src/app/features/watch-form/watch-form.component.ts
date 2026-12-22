@@ -23,6 +23,9 @@ import { splitList, unlisted, workflowChoices } from '../../core/lists'
 import {
   advancedSummary,
   alertOnlyNote,
+  baselineHint,
+  baselineLabel,
+  BaselineScope,
   feedbackRoutingNote,
   modeLabel,
   sourceField,
@@ -843,12 +846,12 @@ const AGENTS_DEBOUNCE_MS = 300
             ></textarea>
           </label>
         }
-        @if (fields().readiness) {
+        @if (fields().baseline; as scope) {
           <label class="check">
             <input type="checkbox" formControlName="baseline" />
             <span>
-              <b title="Baseline">Ignore the {{ itemWord() }}s already there at start</b>
-              <small class="hint">Off (default): they are treated at the first check, within the caps.</small>
+              <b title="Baseline">{{ baselineLabelOf(scope) }}</b>
+              <small class="hint">{{ baselineHintOf(scope) }}</small>
             </span>
           </label>
         }
@@ -1254,7 +1257,8 @@ export class WatchFormComponent implements OnInit {
     supervisorInstructions: ['', Validators.maxLength(SUPERVISOR_INSTRUCTIONS_MAX)],
     onStart: [''],
     onPullRequest: [''],
-    // Jira: JEV readiness analysis, and whether the tickets already in the source at the first sweep are left alone.
+    // JEV readiness analysis (Jira, GitHub issues), and the opt-in baseline: whether what is already there at the first check (tickets, issues,
+    // failed Factory executions) is left alone. Off by default for every kind that shows it.
     readinessEnabled: [true],
     baseline: [false],
     // GitHub Actions run filters (kind GITHUB_ACTIONS): empty = no filter.
@@ -1525,6 +1529,9 @@ export class WatchFormComponent implements OnInit {
     })
   }
 
+  protected readonly baselineLabelOf = (scope: BaselineScope): string => baselineLabel(scope, this.itemWord())
+  protected readonly baselineHintOf = baselineHint
+
   protected modeText(mode: WatchMode): string {
     return modeLabel(this.kind(), mode)
   }
@@ -1735,7 +1742,8 @@ export class WatchFormComponent implements OnInit {
     // GitHub Actions only supports ALERT: the form never offers, nor keeps, another mode. A new Jira or GitHub issues watch starts in
     // FIX, so that a ticket put in the filter (or an unassigned issue) really launches a Factory workflow; the other kinds start in ALERT.
     // A Jira or GitHub issues watch treats the items already in its source (a human puts a ticket in Ready, the issues are the
-    // unassigned ones); the other kinds hide what was there. A Factory executions watch has NO baseline at all (nothing hidden, the form has no field for it).
+    // unassigned ones); the other kinds hide what was there. A Factory executions watch is explicit opt-in: unchecked until the user ticks it.
+    // (Datadog, GitHub Actions and Slack keep their hidden default.)
     const treatsExisting = kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES
     this.form.patchValue({
       mode: treatsExisting ? 'FIX' : 'ALERT',
@@ -1898,9 +1906,8 @@ export class WatchFormComponent implements OnInit {
         statuses: splitList(v.statuses).map((s) => (ticketLike ? s : s.toLowerCase())),
         criticalServices: splitList(v.criticalServices),
         ignorePatterns: splitList(v.ignorePatterns, /\n/),
-        // A Factory executions watch never has a baseline: false is sent whatever the (hidden) field holds, so an edit also cleans a watch stored with the
-        // old hidden default (true). The service ignores the value for that kind anyway.
-        baseline: factory ? false : v.baseline,
+        // Sent as the form holds it, for every kind (a Factory executions watch included: the explicit choice of the user, false unless ticked).
+        baseline: v.baseline,
         // The criteria stay as stored (the form only switches the analysis on or off); a Jira or GitHub issues watch has the switch.
         readiness: ticketLike ? { ...this.storedReadiness, enabled: v.readinessEnabled } : this.storedReadiness,
       },

@@ -14,7 +14,8 @@ data class FactoryWait(val id: String, val kind: String, val stepId: String?, va
  * derives its alerts from them. Pure: no I/O, the clock is a parameter. The planner and the executor of the RUN profile do the rest:
  * they send one Slack message per [RunState.EVENT] that [RunState.NOTIFIED] does not already hold.
  *
- * - failure: the event is `failed`, as soon as the source says the execution failed (a failed execution is sealed in Factory);
+ * - failure: the event is `failed`, as soon as the source says the execution failed (the source reads a failed execution once: Factory may retry a failed
+ *   workflow, but one the watch recorded as baseline history stays suppressed by its id, on purpose);
  * - waiting for a human: the source lists the questions that are open ([WAITS]). Each has an id that is stable for as long as the
  *   question is open (an AgentOS question id, an interaction id, an escalation id, or an attempt id + its waiting date). The wait that
  *   has lasted longest is the primary one; once it has lasted [DELAY] minutes the event is `wait:<id>`. The date is Factory's own
@@ -40,14 +41,6 @@ object FactoryRunState {
     /** Attribute of an item of a watch of several workstreams: the name of the workstream the execution belongs to (absent on a single-namespace watch). */
     const val WORKSTREAM = "workstream"
 
-    /**
-     * Legacy marker: an execution recorded as baseline history by an earlier version (a Factory executions watch used to hide the failures it found at its
-     * first sweep, `rules.baseline` being true by default and hidden). Nothing sets it any more; [triage] RELEASES such an item (see [RELEASED_NOTE]).
-     */
-    const val BASELINE = "baselineRun"
-
-    /** History note of a FAILED execution that an earlier version had recorded as BASELINE and that is now treated like any new failure. */
-    const val RELEASED_NOTE = "released from the baseline: failed"
     const val DEFAULT_DELAY_MINUTES = 10
     val ALLOWED_DELAYS = listOf(5, 10, 15)
 
@@ -88,12 +81,15 @@ object FactoryRunState {
     private fun toldOf(attributes: Map<String, Any?>?): Set<String> =
         (attributes?.get(TOLD) as? List<*>).orEmpty().map { it.toString() }.toSet()
 
-    /** The outcome of one triage of a Factory execution, [existing] being what the item already holds. */
+    /**
+     * The outcome of one triage of a Factory execution, [existing] being what the item already holds. An item recorded as BASELINE is history for good: it
+     * never leaves that status and never gets an event, whatever the execution does afterwards (the source does not even read it again).
+     */
     fun triage(candidate: Candidate, existing: WorkItem?, now: Instant): TriageOutcome {
+        if (existing?.status == IncidentStatus.BASELINE) {
+            return TriageOutcome(IncidentCategory.UNKNOWN, emptyList(), attributes = mapOf(RunState.EVENT to ""))
+        }
         val state = RunState.kindOf(candidate.attributes)
-        // No baseline for Factory executions: a failure recorded as BASELINE by an earlier version is released here, once (its status becomes FAILED, the
-        // planner then plans its alert or analysis from the empty `runNotified`, and the source never emits it again).
-        val released = existing?.status == IncidentStatus.BASELINE && state == RunState.Kind.FAILURE
         val waits = if (state == RunState.Kind.RUNNING) waitsOf(candidate.attributes) else emptyList()
         // First observation of every wait still open, persisted: a later sweep never moves it. What is no longer open is dropped.
         val before = observedOf(existing?.attributes)
@@ -144,7 +140,7 @@ object FactoryRunState {
         val note = when (target) {
             IncidentStatus.BLOCKED -> "waiting for a human"
             IncidentStatus.DETECTED -> if (existing?.status == IncidentStatus.BLOCKED) "answered: no longer waiting" else "running"
-            IncidentStatus.FAILED -> if (released) RELEASED_NOTE else "failed"
+            IncidentStatus.FAILED -> "failed"
             IncidentStatus.RESOLVED -> "completed"
             else -> candidate.attributes[RunState.STATUS]?.toString() ?: "finished"
         }

@@ -43,8 +43,8 @@ data class Candidate(
     val critical: Boolean = false,
     val gateReason: String? = null,
     /**
-     * Set by GATE on a ticket read during the first sweep of a watch that starts with a baseline: the ticket is
-     * recorded as BASELINE and nothing else happens to it.
+     * Historical item to record silently as BASELINE. Set by the policy for tickets and GitHub runs, or by the Factory adapter
+     * for failures in its first-read snapshot. Persisted in the GATHER checkpoint when the source supplies it.
      */
     val baseline: Boolean = false,
     /** Set by GATE when the readiness judge was asked about this ticket in this sweep (already sanity-checked). */
@@ -129,7 +129,11 @@ data class TicketText(
     val labels: List<String>,
 )
 
-/** The GATHER checkpoint (a checkpoint stored before the generalisation called the list `groups`). */
+/**
+ * The GATHER checkpoint (a checkpoint stored before the generalisation called the list `groups`). It is the EXACT result of the one read a sweep made: a resumed
+ * sweep replays it (candidates, windows, counts, warnings and the cursors to apply) and never reads the sources again, so what was gathered is neither widened nor
+ * lost by a crash between the checkpoint and the end of the phase.
+ */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class GatherResult(
     val events: Int,
@@ -139,4 +143,11 @@ data class GatherResult(
     @param:JsonAlias("groups") val candidates: List<Candidate>,
     /** Fingerprints of known open items that are no longer in a source read entirely (ticket left the filter). */
     val gone: List<String> = emptyList(),
+    /**
+     * The cursor each source returned, by source id, applied to the watch AFTER this checkpoint is saved. A source with no new cursor is absent (an absent value
+     * keeps the stored cursor, as a null always did). Optional with an empty default: a checkpoint saved before it existed replays with its candidates and moves no cursor.
+     */
+    val sourceCursors: Map<String, String?> = emptyMap(),
+    /** What the sources said about the read (truncations, bounds), kept so that a replay says it again. Empty for a checkpoint saved before it existed. */
+    val warnings: List<String> = emptyList(),
 )

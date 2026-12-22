@@ -76,8 +76,12 @@ validation or question stays in Factory, tell the user it waits, never answer it
   in turn at the next sweeps, and the sweep says so.
 - **Honest reads.** Factory lists have caps and no pagination: a truncated read is warned about in the sweep, executions are never
   considered gone or recovered from an incomplete read, and each sweep reads a bounded number of details.
-- **No baseline.** A Factory executions watch hides nothing as history: every FAILED execution it finds is treated (the plain alert, or the analysis the watch asked
-  for), whatever `baseline` is sent. In the cockpit a failure shows where its treatment is (Ready, Analysing, Analysed, Analysis unavailable, Ticketed...), computed from
+- **Baseline is an explicit choice, off by default.** A Factory executions watch treats every FAILED execution it finds (the plain alert, or the analysis the watch asked
+  for), the ones already there included, unless it is created with `baseline: true`. With it, the failures each Factory workstream lists at the first successful read of
+  that workstream are recorded as history for good: never alerted, analysed or ticketed. Running and waiting executions are still followed, and a failure that appears
+  afterwards is treated. Say it plainly: it is chosen at creation (`propose_watch` shows it), it cannot be changed later with the steering tools, and when Factory cuts a
+  list it only covers the failures returned (not a date guarantee). Ask before proposing it, never assume it. In the cockpit a failure shows where its treatment is
+  (Ready, Analysing, Analysed, Analysis unavailable, Ticketed...), computed from
   what is stored; a failure whose analysis is unavailable is never presented as analysed, and a Jira ticket that failed is said next to the diagnosis. Never claim that a failure
   is repaired or resolved: nothing here starts a repair.
 
@@ -143,7 +147,7 @@ answer "what are the open bugs of repo X", "did the last CI run of main pass", "
    completeness runs before a Factory run; default true, `false` skips it). Both are also changeable later with
    `update_watch_rules`.
    Use the defaults (every 15 minutes, `ALERT` mode, caps 2 per sweep and 5 per day; baseline off for Jira, GitHub issues and Factory executions, on for
-   GitHub Actions and Datadog) unless the user asks otherwise, and say which defaults you used. When the user wants the tickets of a Jira
+   GitHub Actions and Datadog; Factory executions only get a baseline when the user explicitly asks for one) unless the user asks otherwise, and say which defaults you used. When the user wants the tickets of a Jira
    board or filter sent to Factory, use `mode: FIX` (with the destination namespace they name) and leave `baseline`
    off: a ticket a human puts in a `Ready` status is then fixed at once, a baseline would only hide what is already there.
 4. **Preview.** `CODAY_DURABLE_STEERING__propose_watch`. Present, in plain words: the source and its query, the criteria a

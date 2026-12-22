@@ -43,7 +43,7 @@ export function watchStatusLabel(status: IncidentStatus, kind?: SourceKind, last
     if (lastNote?.startsWith('not a bug')) return 'Not a bug'
     return 'Ignored'
   }
-  // A CI run or a Factory execution has no readiness to wait for: BASELINE is history an earlier version recorded, not a "not ready" item.
+  // A CI run or a Factory execution has no readiness to wait for: BASELINE is history (a failure present at the first check of an opt-in baseline), not a "not ready" item.
   if (status === 'BASELINE' && (kind === 'FACTORY_RUNS' || kind === 'GITHUB_ACTIONS')) return 'History (not treated)'
   // A feedback message is only read and triaged for now: nothing is ready to be done with it.
   if (status === 'DETECTED' && kind === 'SLACK_CHANNEL') return 'New'

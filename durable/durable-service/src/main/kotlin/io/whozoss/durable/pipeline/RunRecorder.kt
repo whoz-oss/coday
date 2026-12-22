@@ -121,6 +121,8 @@ class RunRecorder(
 
     /** What a finished execution is, from the item alone (no I/O); null while it runs or when the item has none. */
     private fun finishedOf(watch: Watch, item: WorkItem): Finished? {
+        // History a baseline recorded is silent for good: no record, so no read of Factory for it.
+        if (item.status == IncidentStatus.BASELINE) return null
         if (item.sourceKind == SourceKind.FACTORY_RUNS) {
             val key = item.attributes[FactoryRunState.FACTORY_ID]?.toString()?.takeIf { it.isNotBlank() } ?: return null
             val outcome = when (item.attributes[RunState.STATE]?.toString()) {

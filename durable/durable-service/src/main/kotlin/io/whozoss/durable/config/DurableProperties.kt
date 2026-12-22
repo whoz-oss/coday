@@ -190,11 +190,6 @@ data class DurableProperties(
         val maxNamespaces: Int = 20,
         val maxWorkstreams: Int = 100,
         /**
-         * Failed executions an earlier version recorded as BASELINE (history it hid) that are released, and so alerted or analysed, per source and sweep
-         * (shared between the namespaces of a sweep, like the other bounds). The others wait for the next sweeps, none is lost. 0 releases nothing.
-         */
-        val maxBaselineReleases: Int = 10,
-        /**
          * How `start_workflow`, `get_workflow` and the registry of definitions are reached. `auto` (default): through the AgentOS integrations
          * ([integration], [authoringIntegration]) as the watch owner, and straight on [url] with [bearerToken] only when the integration is not
          * installed in the namespace. `agentos`: AgentOS only. `api`: [url] only. The read-only surveillance of Factory executions always uses [url].

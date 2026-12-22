@@ -70,7 +70,7 @@ class WatchServiceBaselineTest {
     }
 
     @Test
-    fun `a Factory executions watch never has a baseline - not by default, not when asked, not from a stored true, an edit cleans it`() {
+    fun `a Factory executions watch has no baseline unless asked - false by default, an explicit true is honoured at creation and by an edit, an edit that says nothing keeps it`() {
         val factoryService = WatchService(
             watches,
             SourceAdapters(listOf(io.whozoss.durable.support.FactoryRunsFixture().let { fixture ->
@@ -85,18 +85,19 @@ class WatchServiceBaselineTest {
             rules = rules,
         )
 
-        // Nothing said (the service default used to be true), explicitly true (what the cockpit used to send from its hidden field), explicitly false.
+        // Nothing said: off. Explicitly false: off. Explicitly true: on (the opt-in).
         assertEquals(false, factoryService.create(factoryInput(), "me").rules.baseline)
-        val created = factoryService.create(factoryInput(WatchRules(baseline = true)), "me")
-        assertEquals(false, created.rules.baseline)
         assertEquals(false, factoryService.create(factoryInput(WatchRules(baseline = false)), "me").rules.baseline)
+        val created = factoryService.create(factoryInput(WatchRules(baseline = true)), "me")
+        assertEquals(true, created.rules.baseline)
 
-        // A watch stored with the old hidden default is cleaned by any edit, even one that sends true or nothing.
-        val stored = created.copy(id = "legacy", rules = created.rules.copy(baseline = true))
+        // An edit that does not mention it keeps what is stored; an explicit value is honoured, true or false. No stored watch is migrated by the service.
+        assertEquals(true, factoryService.update(created.id, factoryInput()).rules.baseline)
+        assertEquals(false, factoryService.update(created.id, factoryInput(WatchRules(baseline = false))).rules.baseline)
+        assertEquals(true, factoryService.update(created.id, factoryInput(WatchRules(baseline = true))).rules.baseline)
+        val stored = created.copy(id = "legacy", rules = created.rules.copy(baseline = null))
         watches.save(stored)
-        assertEquals(false, factoryService.update("legacy", factoryInput(WatchRules(baseline = true))).rules.baseline)
-        watches.save(stored)
-        assertEquals(false, factoryService.update("legacy", factoryInput()).rules.baseline)
+        assertNull(factoryService.update("legacy", factoryInput()).rules.baseline)
 
         // Every other kind keeps its default and its explicit value.
         assertEquals(true, service.create(input(WatchRules(baseline = true)), "me").rules.baseline)

@@ -82,7 +82,11 @@ data class SteeringWatchRequest(
     val onPullRequestTransition: String? = null,
     val maxWorkflowsPerSweep: Int? = null,
     val maxWorkflowsPerDay: Int? = null,
-    /** Absent = true for GitHub Actions and Datadog, false for Jira, GitHub issues and Factory executions (they treat the items already in their source; Factory executions have no baseline at all). */
+    /**
+     * Absent = true for GitHub Actions and Datadog, false for Jira, GitHub issues and Factory executions (they treat the items already in their source).
+     * Factory executions: `true` is an explicit opt-in chosen at creation: the FAILED executions each Factory namespace lists at its first successful read
+     * are recorded as history and never alerted nor analysed (running and waiting ones are still followed). It is not changeable later through steering.
+     */
     val baseline: Boolean? = null,
     /** Jira only: replaces the default readiness criteria. */
     val readinessCriteria: List<ReadinessCriterion>? = null,
@@ -1175,7 +1179,18 @@ class SteeringService(
                     "execution of $scope, whoever launched it.",
             )
             add("The AgentOS namespace ${watch.namespaceId} only hosts the schedule of this watch and its Slack / Jira connections: it does not limit which Factory workstreams are watched.")
-            add("Factory executions have no baseline: every FAILED execution the watch finds is treated (alerted or analysed), bounded per sweep, nothing is hidden as history.")
+            add(
+                if (watch.rules.baselineEnabled) {
+                    "Baseline is ON for these Factory executions (explicit choice): the FAILED executions each Factory namespace lists at the first successful read of it are " +
+                        "recorded as history, in that same sweep, and are never alerted, analysed nor ticketed, nor read again. Running and waiting executions are still followed, " +
+                        "so one that fails later is treated. A namespace first read later (another workstream, or a read that failed) is baselined at its own first read. " +
+                        "When Factory or the read bound cuts a list, only the failures returned are covered: an older failure that was not listed may be treated when it shows up. " +
+                        "After that first read, every new FAILED execution is treated. This is not a date guarantee, and it cannot be switched on later for a namespace already read."
+                } else {
+                    "Baseline is off for these Factory executions (the default): every FAILED execution the watch finds, including the ones already there, is treated " +
+                        "(alerted or analysed), bounded per sweep. To ignore the failures already there, create the watch with baseline true."
+                },
+            )
         }
         if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) {
             val analysis = watch.actions.failureAnalysis
@@ -1205,7 +1220,7 @@ class SteeringService(
         if (settings.current().schedulerAgentConfigId.isBlank()) {
             add("No scheduler agent configured: configure schedulerAgentConfigId on the Durable Admin page, or deploy one unique Durablay agent for discovery.")
         }
-        if (watch.rules.baselineEnabled.not()) {
+        if (watch.rules.baselineEnabled.not() && watch.sources.none { it.kind == SourceKind.FACTORY_RUNS }) {
             add("baseline is off: the tickets or incidents already in the source will be treated, bounded by the caps.")
         }
         if (watch.actions.mode == WatchMode.FIX) {
