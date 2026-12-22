@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugin.filesystem
 
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import tools.jackson.core.JacksonException
 import java.nio.file.Files
@@ -143,14 +144,11 @@ class FilesystemYamlCache<T>(
         if (reportedFailures.put(file, report) == report) return
         // The line and column are numbers: they say where to look without quoting what is there.
         val location = (error as? JacksonException)?.location?.let { " at line ${it.lineNr}, column ${it.columnNr}" }.orEmpty()
-        logger.warn {
-            "[FilesystemYamlCache] Skipping ${file.fileName}, it does not parse (${error::class.simpleName}$location): " +
+        // The parser message quotes the file and the full path holds the OS user name: both reach DEBUG only, through
+        // warnSafe (the path as detail, the message and the stack trace with the throwable).
+        logger.warnSafe(error, detail = { "path: $file" }) {
+            "[FilesystemYamlCache] Skipping ${file.fileName}, it does not parse$location: " +
                 "enable DEBUG on this class for the reason"
-        }
-        // Built lazily, only for DEBUG: the folded parser message is the one that quotes the file.
-        logger.debug(error) {
-            val message = error.message?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
-            "[FilesystemYamlCache] Skipping $file, it does not parse: $message"
         }
     }
 
