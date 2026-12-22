@@ -28,6 +28,7 @@ const MIXIN_TOKENS = [
   '--status-paused-text',
   '--status-paused-bg',
   '--color-warning-bg',
+  '--color-info-text',
   '--color-focus-ring',
   '--color-state-hover',
   '--color-state-pressed',
@@ -52,6 +53,15 @@ const CANONICAL_TOKENS = [
   '--color-divider',
   '--color-text-on-accent',
   '--font-code',
+]
+
+/** Text tones that the Factory cockpit reads on the page background (WZ-36920): each must be readable (AA). */
+const COCKPIT_TEXT_TONES = [
+  '--status-success-text',
+  '--status-waiting-text',
+  '--color-error-strong',
+  '--color-accent-700',
+  '--color-info-text',
 ]
 
 const NEUTRAL = 'var(--color-neutral-900)'
@@ -131,16 +141,42 @@ function declarationsOf(rules: CompiledRule[], selector: string): Declarations {
   return found
 }
 
-/** Follows `var(--x)` in the scope (own rule first, then the base rule: same element) down to a value. */
+/** `color-mix(in srgb, var(--a) N%, var(--b))`, the second percentage being optional. `transparent` is out of scope. */
+const COLOR_MIX = /^color-mix\(\s*in srgb\s*,\s*var\((--[\w-]+)\)\s+([\d.]+)%\s*,\s*var\((--[\w-]+)\)(?:\s+([\d.]+)%)?\s*\)$/
+
+/** The three 8-bit channels of an sRGB hex colour (#rgb or #rrggbb). */
+function channels(hex: string): [number, number, number] {
+  let digits = hex.replace('#', '')
+  if (digits.length === 3) digits = digits.replace(/./g, (c) => c + c)
+  if (!/^[0-9a-fA-F]{6}$/.test(digits)) throw new Error(`not a hex colour: ${hex}`)
+  return [parseInt(digits.slice(0, 2), 16), parseInt(digits.slice(2, 4), 16), parseInt(digits.slice(4, 6), 16)]
+}
+
+/** Follows `var(--x)` and `color-mix(in srgb, ...)` in the scope (own rule first, then the base rule: same element). */
 function resolve(token: string, own: Declarations, base: Declarations, depth = 0): string {
   const value = own.get(token) ?? base.get(token)
   if (value === undefined) throw new Error(`${token} is not declared in the scope`)
-  const reference = /^var\((--[\w-]+)\)$/.exec(value.trim())
-  if (!reference) return value.trim()
   if (depth > 10) throw new Error(`${token}: var() chain too long`)
-  const name = reference[1]
-  if (!name) throw new Error(`${token}: unreadable var() reference in "${value}"`)
-  return resolve(name, own, base, depth + 1)
+  const reference = /^var\((--[\w-]+)\)$/.exec(value.trim())
+  if (reference) {
+    const name = reference[1]
+    if (!name) throw new Error(`${token}: unreadable var() reference in "${value}"`)
+    return resolve(name, own, base, depth + 1)
+  }
+  const mix = COLOR_MIX.exec(value.trim())
+  if (mix) {
+    const [, first, firstPercent, second, secondPercent] = mix
+    if (!first || !firstPercent || !second) throw new Error(`${token}: unreadable color-mix in "${value}"`)
+    const weight = parseFloat(firstPercent) / 100
+    if (secondPercent !== undefined && Math.abs(parseFloat(secondPercent) / 100 + weight - 1) > 1e-9) {
+      throw new Error(`${token}: the two percentages of "${value}" must add up to 100%`)
+    }
+    const a = channels(resolve(first, own, base, depth + 1))
+    const b = channels(resolve(second, own, base, depth + 1))
+    const mixed = a.map((channel, index) => Math.round(channel * weight + (b[index] ?? 0) * (1 - weight)))
+    return `#${mixed.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+  }
+  return value.trim()
 }
 
 /** WCAG 2 relative luminance of an sRGB hex colour (#rgb or #rrggbb). */
@@ -218,6 +254,10 @@ describe('skin token resolution (colors.scss)', () => {
         const ownRule = own()
         return contrast(resolve(text, ownRule, base), resolve(fill, ownRule, base))
       }
+
+      it.each(COCKPIT_TEXT_TONES)('%s is at least 4.5:1 on --color-bg (text tone read by the cockpit)', (tone) => {
+        expect(ratio(tone, '--color-bg')).toBeGreaterThanOrEqual(4.5)
+      })
 
       it('text on success is at least 4.5:1 on --color-success', () => {
         expect(ratio('--color-text-on-success', '--color-success')).toBeGreaterThanOrEqual(4.5)

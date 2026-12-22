@@ -38,7 +38,7 @@
 .filters {
   font-family: var(--font-heading);
   .f-tool_call {
-    color: var(--sf-success-text);
+    color: var(--status-success-text);
   }
   .f-agent_message {
     color: var(--color-accent-700);
@@ -118,14 +118,14 @@
   margin-right: 6px;
 }
 .text b.write {
-  color: var(--sf-success-text);
+  color: var(--status-success-text);
 }
 .dur {
   text-align: right;
   color: var(--color-text-tertiary);
 }
 .dur.slow {
-  color: var(--sf-warning-text);
+  color: var(--status-waiting-text);
 }
 
 .type {
@@ -135,13 +135,13 @@
   color: var(--color-text);
 }
 .t-agent_start {
-  color: var(--sf-secondary);
+  color: var(--color-info-text);
 }
 .t-thinking {
   color: var(--color-accent-700);
 }
 .t-tool_call {
-  color: var(--sf-success-text);
+  color: var(--status-success-text);
 }
 .t-agent_message {
   color: var(--color-accent-700);
@@ -203,7 +203,7 @@
   white-space: nowrap;
 
   &--partial {
-    color: var(--sf-warning-text);
+    color: var(--status-waiting-text);
     border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
     background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   }
@@ -227,7 +227,7 @@
 }
 
 .state-placeholder--error {
-  color: var(--sf-error-text);
+  color: var(--color-error-strong);
   mat-icon {
     color: var(--color-error);
     opacity: 0.7;

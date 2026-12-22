@@ -6,7 +6,7 @@ const path = require('node:path')
 /**
  * The token index answers one question: "is this custom property defined somewhere?".
  * Sources, all read from the repository (no hand-maintained list):
- *  - every `--x:` declaration in any *.scss under apps/ and libs/ (token sources, the `--sf-*` bridge, local variables);
+ *  - every `--x:` declaration in any *.scss under apps/ and libs/ (token sources, local variables);
  *  - every `[style.--x]` binding in *.html / *.ts under the same roots (values injected by Angular templates);
  *  - the prefixes of `tools/design-tokens/third-party-tokens.json` (Angular Material contracts).
  */

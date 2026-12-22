@@ -216,6 +216,8 @@
   --status-paused-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
   --status-paused-bg: var(--status-pending-bg);
   --color-warning-bg: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  /* Readable text in the info hue (info is a fill: as text on the page it is too light). */
+  --color-info-text: color-mix(in srgb, var(--color-info) 50%, var(--color-text));
 
   /* Interaction states */
   --color-focus-ring: var(--color-accent);
