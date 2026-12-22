@@ -101,7 +101,7 @@ class AgentCancellationSpec :
 
         fun toolCallingGenerator(toolName: String): AgentIntentionGenerator {
             val generator = mockk<AgentIntentionGenerator>()
-            coEvery { generator.generate(any(), any(), any(), any(), any(), any()) } returns
+            coEvery { generator.generate(any(), any(), any(), any(), any(), any(), any()) } returns
                 IntentionGeneratedEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,

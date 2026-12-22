@@ -22,7 +22,7 @@ object SessionContextKeys {
      *
      * Set from [io.whozoss.agentos.user.User.preferredLanguage] when starting a case on behalf of a user
      * ([io.whozoss.agentos.scheduledPrompt.ScheduledPromptExecutor], [io.whozoss.agentos.casePlugin.CaseStarterService]).
-     * Read by [io.whozoss.agentos.agent.AgentAdvanced.buildUserFacingGuidelines] as a
+     * Read by [io.whozoss.agentos.agent.advanced.UserFacingGuidelines.buildUserFacingGuidelines] as a
      * fallback when no language can be detected from the user's messages.
      */
     const val PREFERRED_LANGUAGE = "preferredLanguage"

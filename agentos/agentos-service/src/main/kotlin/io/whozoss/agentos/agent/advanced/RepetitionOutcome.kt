@@ -1,10 +1,10 @@
-package io.whozoss.agentos.agent
+package io.whozoss.agentos.agent.advanced
 
 /**
- * Decision produced by [AgentAdvanced.handleRepetition] after comparing a
+ * Decision produced by [RepetitionStep.evaluate] after comparing a
  * [ToolRepetition] count against the configured thresholds.
  *
- * - [Warned]: count just reached [AgentAdvanced.REPETITION_THRESHOLD] — a
+ * - [Warned]: count just reached [RepetitionStep.REPETITION_THRESHOLD] — a
  *   [io.whozoss.agentos.sdk.caseEvent.WarnEvent] has been emitted and [message]
  *   should be injected into the next intention prompt so the LLM can self-correct.
  * - [ForceStop]: count has strictly exceeded the threshold — the LLM ignored the
