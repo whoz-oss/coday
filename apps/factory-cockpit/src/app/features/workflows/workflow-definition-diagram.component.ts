@@ -254,7 +254,7 @@ export function layoutDefinition(
       position: absolute;
       inset: 0;
       pointer-events: none;
-      fill: var(--sf-text-secondary, currentColor);
+      fill: var(--color-text-secondary);
     }
     svg text {
       paint-order: stroke;
@@ -263,7 +263,7 @@ export function layoutDefinition(
     }
     .edge {
       fill: none;
-      stroke: var(--sf-text-secondary, currentColor);
+      stroke: var(--color-text-secondary);
       stroke-width: 2;
     }
     .edge--fail-return {

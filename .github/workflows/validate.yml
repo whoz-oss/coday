@@ -79,12 +79,13 @@ jobs:
             echo "No affected npm package"
           fi
 
-      # Design token guardrails (WZ-36917, DS 01): count the literal colours, the colour fallbacks and the undefined tokens
-      # of every component stylesheet, per Nx project (tools/design-tokens/README.md). Report mode: it never fails on a
-      # violation (exit 2 only if the tool itself crashes). `--fail-on-new` is turned on by DS 02.
-      - name: Design token report (report mode, never fails on violations)
+      # Design token guardrails (WZ-36917 DS 01, turned on by WZ-36918 DS 02): count the literal colours, the colour
+      # fallbacks and the undefined tokens of every component stylesheet, per Nx project (tools/design-tokens/README.md).
+      # A violation that is not in tools/design-tokens/baseline.json fails the step (--fail-on-new); the existing debt stays
+      # listed in the report. Exit 2 only if the tool itself crashes.
+      - name: Design token report (blocking on new violations)
         if: ${{ !cancelled() }}
-        run: node tools/design-tokens/src/report.cjs --json design-tokens-report.json
+        run: node tools/design-tokens/src/report.cjs --json design-tokens-report.json --fail-on-new
 
       # The baseline (tools/design-tokens/baseline.json) can only go down: any new entry or higher count fails here.
       - name: Design token baseline must not grow

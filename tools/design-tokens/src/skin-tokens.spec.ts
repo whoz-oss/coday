@@ -1,0 +1,248 @@
+import * as path from 'node:path'
+
+import type { ChildNode, Rule } from 'postcss'
+import { parse } from 'postcss'
+import { compile, Logger } from 'sass'
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
+const COLORS = path.join(REPO_ROOT, 'apps/client/src/app/styles/colors.scss')
+
+/** Tokens that the two mixins of colors.scss (semantic-tokens, deprecated-aliases) must give to every skin x mode. */
+const MIXIN_TOKENS = [
+  '--status-running-color',
+  '--status-running-text',
+  '--status-running-bg',
+  '--status-waiting-color',
+  '--status-waiting-text',
+  '--status-waiting-bg',
+  '--status-blocked-color',
+  '--status-blocked-text',
+  '--status-blocked-bg',
+  '--status-failed-color',
+  '--status-failed-text',
+  '--status-failed-bg',
+  '--status-success-color',
+  '--status-success-text',
+  '--status-success-bg',
+  '--status-paused-color',
+  '--status-paused-text',
+  '--status-paused-bg',
+  '--color-warning-bg',
+  '--color-focus-ring',
+  '--color-state-hover',
+  '--color-state-pressed',
+  '--color-state-selected',
+  '--color-text-disabled',
+  '--opacity-disabled',
+  '--red',
+  '--red-deep',
+  '--red-bg',
+  '--color-primary',
+  '--color-primary-hover',
+  '--color-border',
+]
+
+/** Canonical tokens that each skin block (or the base block, same element) must define. */
+const CANONICAL_TOKENS = [
+  '--color-error',
+  '--color-error-strong',
+  '--color-error-bg',
+  '--color-accent',
+  '--color-accent-hover',
+  '--color-divider',
+  '--color-text-on-accent',
+  '--font-code',
+]
+
+const NEUTRAL = 'var(--color-neutral-900)'
+const INVERSE = 'var(--color-text-inverse)'
+
+interface Scope {
+  /** Exact selector of the rule that carries the palette of the skin. */
+  selector: string
+  /** Value of the three text-on-colour tokens declared by that very rule (plan 5.1 table). */
+  textOn: { success: string; warning: string; error: string }
+  /** Whoz OSS: the rule is its own element scope, so the mixins must be included in it (whoz-oss-base). */
+  ownMixins: boolean
+  /** Documented exception: the text on the error fill is below 4.5:1 (large text and icons only), minimum 3:1. */
+  errorBelowAA: boolean
+}
+
+const SCOPES: Record<string, Scope> = {
+  'industry light': {
+    selector: 'agentos-shell',
+    textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
+    ownMixins: true,
+    errorBelowAA: true,
+  },
+  'industry dark': {
+    selector: "agentos-shell[data-theme='industry-dark']",
+    textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
+    ownMixins: false,
+    errorBelowAA: false,
+  },
+  'terminal light': {
+    selector: "agentos-shell[data-theme='terminal-light']",
+    textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
+    ownMixins: false,
+    errorBelowAA: true,
+  },
+  'terminal dark': {
+    selector: "agentos-shell[data-theme='terminal-dark']",
+    textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
+    ownMixins: false,
+    errorBelowAA: false,
+  },
+  'whoz-oss light': {
+    selector: "agentos-shell[data-theme='whoz-oss-light']",
+    textOn: { success: NEUTRAL, warning: NEUTRAL, error: INVERSE },
+    ownMixins: true,
+    errorBelowAA: false,
+  },
+  'whoz-oss dark': {
+    selector: "agentos-shell[data-theme='whoz-oss-dark']",
+    textOn: { success: INVERSE, warning: INVERSE, error: INVERSE },
+    ownMixins: true,
+    errorBelowAA: false,
+  },
+}
+
+const BASE_SELECTOR = 'agentos-shell'
+const OVERLAY_SELECTORS = [
+  "[data-theme='whoz-oss-light'] .ds-kebab-panel",
+  "[data-theme='whoz-oss-dark'] .ds-kebab-panel",
+]
+
+type Declarations = Map<string, string>
+interface CompiledRule {
+  selectors: string[]
+  decls: Declarations
+}
+
+/** Quotes of attribute selectors are not significant (Sass may print either form): compare without them. */
+const normalise = (selector: string): string => selector.replace(/["']/g, '').trim()
+
+/** Custom properties declared by every rule that has `selector` among its selectors. */
+function declarationsOf(rules: CompiledRule[], selector: string): Declarations {
+  const found: Declarations = new Map()
+  for (const rule of rules) {
+    if (rule.selectors.includes(normalise(selector))) rule.decls.forEach((value, prop) => found.set(prop, value))
+  }
+  return found
+}
+
+/** Follows `var(--x)` in the scope (own rule first, then the base rule: same element) down to a value. */
+function resolve(token: string, own: Declarations, base: Declarations, depth = 0): string {
+  const value = own.get(token) ?? base.get(token)
+  if (value === undefined) throw new Error(`${token} is not declared in the scope`)
+  const reference = /^var\((--[\w-]+)\)$/.exec(value.trim())
+  if (!reference) return value.trim()
+  if (depth > 10) throw new Error(`${token}: var() chain too long`)
+  const name = reference[1]
+  if (!name) throw new Error(`${token}: unreadable var() reference in "${value}"`)
+  return resolve(name, own, base, depth + 1)
+}
+
+/** WCAG 2 relative luminance of an sRGB hex colour (#rgb or #rrggbb). */
+function luminance(hex: string): number {
+  let digits = hex.replace('#', '')
+  if (digits.length === 3) digits = digits.replace(/./g, (c) => c + c)
+  if (!/^[0-9a-fA-F]{6}$/.test(digits)) throw new Error(`not a hex colour: ${hex}`)
+  const channel = (start: number): number => {
+    const component = parseInt(digits.slice(start, start + 2), 16) / 255
+    return component <= 0.03928 ? component / 12.92 : Math.pow((component + 0.055) / 1.055, 2.4)
+  }
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+}
+
+/** WCAG 2 contrast ratio, (L1 + 0.05) / (L2 + 0.05) with L1 the lighter. */
+function contrast(foreground: string, background: string): number {
+  const a = luminance(foreground)
+  const b = luminance(background)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+describe('skin token resolution (colors.scss)', () => {
+  let rules: CompiledRule[]
+
+  beforeAll(() => {
+    const { css } = compile(COLORS, { loadPaths: [REPO_ROOT], logger: Logger.silent })
+    rules = []
+    parse(css).walkRules((rule: Rule) => {
+      const decls: Declarations = new Map()
+      rule.each((node: ChildNode) => {
+        if (node.type === 'decl' && node.prop.startsWith('--')) decls.set(node.prop, node.value)
+      })
+      rules.push({ selectors: rule.selectors.map(normalise), decls })
+    })
+  })
+
+  describe.each(Object.entries(SCOPES))('%s', (_name, scope) => {
+    // Same-element resolution: a scope is its own rule plus the base agentos-shell rule (same element).
+    const own = (): Declarations => declarationsOf(rules, scope.selector)
+    const scopeTokens = (): Declarations => new Map([...declarationsOf(rules, BASE_SELECTOR), ...own()])
+
+    it('has a rule of its own', () => {
+      expect(own().size).toBeGreaterThan(0)
+    })
+
+    it.each(MIXIN_TOKENS)('defines %s', (token) => {
+      expect(scopeTokens().has(token)).toBe(true)
+    })
+
+    it.each(CANONICAL_TOKENS)('defines the canonical %s', (token) => {
+      expect(scopeTokens().has(token)).toBe(true)
+    })
+
+    it('declares the deprecated --red as an alias of --color-error, never a literal', () => {
+      expect(scopeTokens().get('--red')).toBe('var(--color-error)')
+    })
+
+    // Whoz OSS scopes are checked on their OWN rule only (no union with the base rule): this proves the
+    // `whoz-oss-base` include, which is what also feeds the kebab-panel overlay.
+    if (scope.ownMixins) {
+      it.each(MIXIN_TOKENS)('declares %s in its own rule', (token) => {
+        expect(own().has(token)).toBe(true)
+      })
+    }
+
+    it('declares the three text-on-colour tokens in its own rule, with the planned value', () => {
+      expect(own().get('--color-text-on-success')).toBe(scope.textOn.success)
+      expect(own().get('--color-text-on-warning')).toBe(scope.textOn.warning)
+      expect(own().get('--color-text-on-error')).toBe(scope.textOn.error)
+    })
+
+    describe('contrast (WCAG 2)', () => {
+      const ratio = (text: string, fill: string): number => {
+        const base = declarationsOf(rules, BASE_SELECTOR)
+        const ownRule = own()
+        return contrast(resolve(text, ownRule, base), resolve(fill, ownRule, base))
+      }
+
+      it('text on success is at least 4.5:1 on --color-success', () => {
+        expect(ratio('--color-text-on-success', '--color-success')).toBeGreaterThanOrEqual(4.5)
+      })
+
+      it('text on warning is at least 4.5:1 on --color-warning', () => {
+        expect(ratio('--color-text-on-warning', '--color-warning')).toBeGreaterThanOrEqual(4.5)
+      })
+
+      it(
+        scope.errorBelowAA
+          ? 'text on error is at least 3:1 on --color-error (documented exception: large text and icons only)'
+          : 'text on error is at least 4.5:1 on --color-error',
+        () => {
+          expect(ratio('--color-text-on-error', '--color-error')).toBeGreaterThanOrEqual(scope.errorBelowAA ? 3 : 4.5)
+        }
+      )
+    })
+  })
+
+  describe.each(OVERLAY_SELECTORS)('overlay scope %s', (selector) => {
+    it('declares --red and --status-running-color for the CDK panels outside agentos-shell', () => {
+      const own = declarationsOf(rules, selector)
+      expect(own.has('--red')).toBe(true)
+      expect(own.has('--status-running-color')).toBe(true)
+    })
+  })
+})

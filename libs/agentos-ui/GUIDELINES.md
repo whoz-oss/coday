@@ -21,7 +21,7 @@ It is the nascent v2 frontend, growing independently from the Coday frontend. Se
 
 ## CSS Token Contract
 
-Components use `var(--token, fallback)` only. They never define tokens. The full token list is documented in `src/styles/_contract.scss`. Tokens are provided by the host app (`apps/client/src/app/styles/colors.scss`).
+Components use `var(--token)` for colours (never a colour fallback, rule `design-tokens/no-color-fallback`); a non-colour fallback such as `var(--radius-md, 0)` is allowed. They never define tokens. The full token list is documented in `src/styles/_contract.scss`. Tokens are provided by the host app (`apps/client/src/app/styles/colors.scss`).
 
 ## Routing
 
