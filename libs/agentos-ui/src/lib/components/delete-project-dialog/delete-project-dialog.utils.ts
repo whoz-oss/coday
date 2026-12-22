@@ -30,8 +30,7 @@ export function deletionConsequences(preview: ProjectDeletionPreview): DeletionC
   const lines: DeletionConsequence[] = [
     {
       what: plural(preview.caseCount, 'case', 'cases'),
-      detail:
-        'sub-cases included. They disappear from every list, for every member, and cannot be restored from Coday.',
+      detail: 'sub-cases included. They disappear from every list, for every member, and cannot be restored from Coday.',
     },
   ]
   if (preview.memberCount > 0) {

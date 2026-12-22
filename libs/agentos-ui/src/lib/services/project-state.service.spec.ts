@@ -386,7 +386,7 @@ describe('ProjectStateService', () => {
       expect(svc.projects().find((p) => p.id === 'a')?.archived).toBe(false)
     })
 
-    it("keeps the project the server sent back as the one in view, so the rights stay the server's", () => {
+    it('keeps the project the server sent back as the one in view, so the rights stay the server\'s', () => {
       const svc = loaded()
       api.getById.mockReturnValue(of(project('a')))
       svc.select('a')
@@ -422,15 +422,7 @@ describe('ProjectStateService', () => {
   describe('delete', () => {
     it('asks what deleting would remove', () => {
       const svc = makeService()
-      const preview = {
-        caseCount: 2,
-        runningCaseCount: 0,
-        runningCases: [],
-        memberCount: 1,
-        guestCount: 0,
-        fileCount: 3,
-        folderCount: 1,
-      }
+      const preview = { caseCount: 2, runningCaseCount: 0, runningCases: [], memberCount: 1, guestCount: 0, fileCount: 3, folderCount: 1 }
       api.deletionPreview.mockReturnValue(of(preview))
       let seen: unknown
 

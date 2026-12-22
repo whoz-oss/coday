@@ -187,9 +187,10 @@ describe('DeleteProjectDialogComponent', () => {
       fixture.detectChanges()
 
       expect(host().textContent).toContain('cannot be deleted while cases are running')
-      expect(
-        Array.from(host().querySelectorAll('.delete-project-dialog__list li')).map((li) => li.textContent)
-      ).toEqual(['Running 0', 'Running 1'])
+      expect(Array.from(host().querySelectorAll('.delete-project-dialog__list li')).map((li) => li.textContent)).toEqual([
+        'Running 0',
+        'Running 1',
+      ])
       expect(deleteButton()).toBeNull()
       expect(host().querySelector('input')).toBeNull()
     })
@@ -222,6 +223,7 @@ describe('DeleteProjectDialogComponent', () => {
       state.deletionPreview.mockReturnValue(of(preview({ runningCaseCount: 1, runningCases: running(1) })))
       ;(fixture.componentInstance as unknown as { load(): void }).load()
       type('Alpha')
+
       ;(fixture.componentInstance as unknown as { onDelete(): void }).onDelete()
 
       expect(state.delete).not.toHaveBeenCalled()
@@ -286,6 +288,7 @@ describe('DeleteProjectDialogComponent', () => {
   describe('cancelling', () => {
     it('reports a click on Cancel, on the backdrop and on Escape', () => {
       render()
+
       ;(host().querySelector('.delete-project-dialog__button--cancel') as HTMLButtonElement).click()
       ;(host().querySelector('.delete-project-dialog__backdrop') as HTMLElement).click()
       ;(host().querySelector('.delete-project-dialog__backdrop') as HTMLElement).dispatchEvent(
@@ -298,6 +301,7 @@ describe('DeleteProjectDialogComponent', () => {
 
     it('does not cancel on a click inside the dialog', () => {
       render()
+
       ;(host().querySelector('.delete-project-dialog') as HTMLElement).click()
 
       expect(cancelled).toBe(0)

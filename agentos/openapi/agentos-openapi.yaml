@@ -4538,8 +4538,8 @@ paths:
       - project-membership-controller
   /api/projects/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersProjectMembership
       parameters:
       - in: path
@@ -4562,7 +4562,8 @@ paths:
       - project-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersProjectMembership
       parameters:
       - in: path

@@ -301,12 +301,8 @@ export class ProjectStateService {
 
   /** Sets a flag of a project everywhere the state holds it: the namespace list, the caller's own list, the one in view. */
   private patch(projectId: string, change: { favorite?: boolean; archived?: boolean }): void {
-    this.projects.update((list) =>
-      list.map((project) => (project.id === projectId ? { ...project, ...change } : project))
-    )
-    this.myProjects.update((list) =>
-      list.map((project) => (project.id === projectId ? { ...project, ...change } : project))
-    )
+    this.projects.update((list) => list.map((project) => (project.id === projectId ? { ...project, ...change } : project)))
+    this.myProjects.update((list) => list.map((project) => (project.id === projectId ? { ...project, ...change } : project)))
     const selected = this.selectedProject()
     if (selected?.id === projectId) this.selectedProject.set({ ...selected, ...change })
   }
