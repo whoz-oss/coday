@@ -14,7 +14,7 @@ import java.io.File
  * service imports them from `io.whozoss.agentos.logging`).
  *
  * The guard reads the sources of `agentos-service` and of the modules in [COVERED_MODULES] (`agentos-git` and the bash,
- * gradle, ktlint, http and mcp plugins) and fails on `logger.info`, `logger.warn` and `logger.error` called with a
+ * gradle, ktlint, http, mcp and file plugins) and fails on `logger.info`, `logger.warn` and `logger.error` called with a
  * throwable, in both forms and on one line or on several:
  * - throwable first: `logger.error(e) { ... }`, `logger.warn(e, ...)`;
  * - string first: `logger.error("message", e)`, the message being a literal or a template.
@@ -177,15 +177,14 @@ class LogRuleGuardSpec :
         const val SAFE_MARKER = "// safe:"
 
         /**
-         * The modules whose log lines were brought under rule 8, next to `agentos-service`. An explicit list, not every
-         * `agentos-*` directory: `agentos-file-plugin` still passes a throwable above DEBUG in 10 places (EditFilesTool,
-         * EmbedImagesTool, ReadAsImageTool, ReadDocumentTool, ReadSpreadsheetTool) and is left out until it is converted.
-         * Add a module here once it is (and any new plugin, from the start).
+         * The modules brought under rule 8, next to `agentos-service`. An explicit list, not every `agentos-*` directory:
+         * add a module here once it is converted, and any new plugin from the start.
          */
         val COVERED_MODULES =
             listOf(
                 "agentos-git",
                 "agentos-bash-plugin",
+                "agentos-file-plugin",
                 "agentos-gradle-plugin",
                 "agentos-ktlint-plugin",
                 "agentos-http-plugin",

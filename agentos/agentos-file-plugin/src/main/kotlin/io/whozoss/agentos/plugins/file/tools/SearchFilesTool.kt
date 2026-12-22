@@ -420,7 +420,10 @@ class SearchFilesTool(
                 }
             }
         } catch (e: Exception) {
-            logger.info { "Ripgrep not available (${e.message}), falling back to NIO" }
+            // A failure to start rg quotes the working directory (OS user name): the class above DEBUG, the throwable at
+            // DEBUG. No infoSafe in the SDK: this is its only use.
+            logger.info { "Ripgrep not available (${e::class.simpleName}), falling back to NIO" }
+            logger.debug(e) { "Ripgrep not available, falling back to NIO" }
             null
         } finally {
             process?.destroyForcibly()

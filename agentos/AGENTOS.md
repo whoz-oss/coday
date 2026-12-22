@@ -284,7 +284,7 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
      text put in a DEBUG line is bounded: `forLog()` (count and the first 10 items), `cutForLog()` (500 characters);
    - **a guard test enforces it**: `LogRuleGuardSpec` fails on a throwable passed to `logger.info(`, `logger.warn(` or
      `logger.error(` in `agentos-service/src/main` and in the modules it lists (`COVERED_MODULES`: `agentos-git` and the
-     bash, gradle, ktlint, http and mcp plugins; add a module there when it is converted, and any new plugin from the
+     bash, file, gradle, ktlint, http and mcp plugins; add a module there when it is converted, and any new plugin from the
      start). A call whose exception cannot carry content (a store failing on
      our own ids, a fixed text of ours) says so with a `// safe: <reason>` comment on the same line or the line above;
    - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
