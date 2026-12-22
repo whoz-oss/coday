@@ -144,6 +144,43 @@ class SafeLoggingSpec :
             top.classWithRoot() shouldBe "IllegalStateException <- RuntimeException"
         }
 
+        "infoSafe logs the message and the class at INFO, without the exception message nor the throwable" {
+            val events = capture { subject.infoSafe(failure()) { "Operation failed for case 42" } }
+
+            val info = events.single { it.level == Level.INFO }
+            info.rendered() shouldNotContain marker
+            info.throwableProxy shouldBe null
+            info.formattedMessage shouldContain "Operation failed for case 42 (IllegalStateException <- RuntimeException"
+        }
+
+        "infoSafe keeps the exception message and the throwable at DEBUG" {
+            val events = capture { subject.infoSafe(failure()) { "Operation failed for case 42" } }
+
+            val debug = events.single { it.level == Level.DEBUG }
+            debug.rendered() shouldContain "prompt echoed: $marker"
+            (debug.throwableProxy != null) shouldBe true
+        }
+
+        "urlForLog keeps scheme, host and port and masks the letters and digits of the path, query and fragment" {
+            "https://user:pw@auth.example.com:8443/tenant-42/.well-known/oauth?token=s3cret#frag".urlForLog() shouldBe
+                "https://auth.example.com:8443/xxxxxx-xx/.xxxx-xxxxx/xxxxx?xxxxx=xxxxxx#xxxx"
+            "https://mcp.example.com".urlForLog() shouldBe "https://mcp.example.com"
+            "https://h.io/".urlForLog() shouldBe "https://h.io/"
+        }
+
+        "urlForLog never shows the userinfo" {
+            val rendered = "https://admin:$marker@h.io/a".urlForLog()
+
+            rendered shouldBe "https://h.io/x"
+            rendered shouldNotContain marker
+        }
+
+        "urlForLog gives a constant for a text that is not an absolute URL with a host" {
+            "/just/a/path?token=secret".urlForLog() shouldBe INVALID_URL_FOR_LOG
+            "mailto:someone@example.com".urlForLog() shouldBe INVALID_URL_FOR_LOG
+            "https://exa mple.com/?token=secret".urlForLog() shouldBe INVALID_URL_FOR_LOG
+        }
+
         "forLog gives the count and the first items, and says how many more" {
             (1..25).toList().forLog() shouldBe "25 item(s): 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 (+15 more)"
             listOf("a", "b").forLog() shouldBe "2 item(s): a, b"

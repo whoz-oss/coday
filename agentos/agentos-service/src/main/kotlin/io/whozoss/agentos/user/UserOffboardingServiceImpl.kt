@@ -1,6 +1,7 @@
 package io.whozoss.agentos.user
 
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -29,15 +30,13 @@ class UserOffboardingServiceImpl(
         runCatching {
             permissionService.revokePermission(userIdStr, EntityType.NAMESPACE, namespaceIdStr, PermissionRelation.ADMIN)
         }.onFailure { e ->
-            // safe: permission graph failure on our own ids
-            logger.warn(e) { "Failed to revoke ADMIN on namespace $namespaceId for user $userIdStr" }
+            logger.warnSafe(e) { "Failed to revoke ADMIN on namespace $namespaceId for user $userIdStr" }
         }
 
         runCatching {
             permissionService.revokePermission(userIdStr, EntityType.NAMESPACE, namespaceIdStr, PermissionRelation.MEMBER)
         }.onFailure { e ->
-            // safe: permission graph failure on our own ids
-            logger.warn(e) { "Failed to revoke MEMBER on namespace $namespaceId for user $userIdStr" }
+            logger.warnSafe(e) { "Failed to revoke MEMBER on namespace $namespaceId for user $userIdStr" }
         }
 
         // removeUserFromGroupsInNamespace bypasses the permission cache (direct Cypher write on

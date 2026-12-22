@@ -302,8 +302,7 @@ class ConfirmationManager(
             objectMapper.writeValueAsString(data)
         } catch (e: Exception) {
             // The Jackson message quotes the value it could not serialize.
-            logger.warn { "[ConfirmationManager] data ${data.javaClass.name} not serializable (${e::class.simpleName})" }
-            logger.debug { "[ConfirmationManager] data ${data.javaClass.name} not serializable: ${e.message}" }
+            logger.warnSafe(e) { "[ConfirmationManager] data ${data.javaClass.name} not serializable" }
             "Data available but not serializable"
         }
 

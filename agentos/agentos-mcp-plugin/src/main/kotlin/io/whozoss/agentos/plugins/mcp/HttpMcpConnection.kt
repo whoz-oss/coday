@@ -59,7 +59,7 @@ class HttpMcpConnection(
             "HttpMcpConnection requires HTTP transport config"
         }
         val url = config.url!!
-        // Logs and exception messages use the label (scheme, host and port only), never the raw url.
+        // Logs and exception messages use the label (urlForLog: path, query and fragment masked), never the raw url.
         val label = config.label
         logger.info { "[MCP-HTTP] Connecting to server: $label" }
 
@@ -71,7 +71,7 @@ class HttpMcpConnection(
         // the SDK from producing a wrong URL like "https://host/v1/mcp" → "https://host/mcp".
         // URI.resolve("/mcp") replaces the entire path — it does NOT append.
         val (baseUrl, endpoint) = splitMcpUrl(url)
-        logger.info { "[MCP-HTTP] Resolved host=${java.net.URI.create(url).host}" }
+        logger.info { "[MCP-HTTP] Resolved server $label" }
         logger.debug { "[MCP-HTTP] Resolved endpoint=$endpoint" }
 
         val transportBuilder = HttpClientStreamableHttpTransport

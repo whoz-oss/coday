@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.caseFlow.SessionContextKeys
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
@@ -130,8 +131,7 @@ class AgentLoop(
                 } catch (e: InvalidLoopPayloadException) {
                     // e.message may quote payload values (prompt, search params) through a Jackson error: it goes to the
                     // user only. The logs get logMessage (metadata), and the full throwable at DEBUG.
-                    logger.error { "[AgentLoop] '$name' invalid payload (caseId=$caseId): ${e.logMessage}" }
-                    logger.debug(e) { "[AgentLoop] '$name' invalid payload (caseId=$caseId)" }
+                    logger.errorSafe(e) { "[AgentLoop] '$name' invalid payload (caseId=$caseId): ${e.logMessage}" }
                     LoopRunOutcome.Aborted(
                         reason = e.message ?: "Invalid AgentLoop payload",
                         logReason = e.logMessage,
@@ -201,21 +201,15 @@ class AgentLoop(
             when {
                 fromContext != null -> "flowConfiguration of the triggering message" to objectMapper.valueToTree<JsonNode>(fromContext)
                 loopConfig != null -> "loopConfig" to loopConfig
-                else ->
-                    throw InvalidLoopPayloadException(
-                        message = NO_PAYLOAD_MESSAGE,
-                        logMessage = NO_PAYLOAD_MESSAGE,
-                    )
+                else -> throw InvalidLoopPayloadException.ours(NO_PAYLOAD_MESSAGE)
             }
         return try {
             val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
             if (payload.search.tool.isBlank()) {
-                val message = "The $source has a blank 'search.tool' field."
-                throw InvalidLoopPayloadException(message, logMessage = message)
+                throw InvalidLoopPayloadException.ours("The $source has a blank 'search.tool' field.")
             }
             if (payload.act.agentName.isBlank()) {
-                val message = "The $source has a blank 'act.agentName' field."
-                throw InvalidLoopPayloadException(message, logMessage = message)
+                throw InvalidLoopPayloadException.ours("The $source has a blank 'act.agentName' field.")
             }
             logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${payload.search.tool})" }
             payload
@@ -239,7 +233,12 @@ class AgentLoop(
         message: String,
         val logMessage: String,
         cause: Exception? = null,
-    ) : IllegalArgumentException(message, cause)
+    ) : IllegalArgumentException(message, cause) {
+        companion object {
+            /** A fixed text of ours, safe for the user and the logs. */
+            fun ours(message: String) = InvalidLoopPayloadException(message, logMessage = message)
+        }
+    }
 
     companion object : KLogging() {
         private const val NO_PAYLOAD_MESSAGE =

@@ -3040,15 +3040,15 @@ class AgentAdvancedSpec :
 
             val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
             aboveDebug.forEach { it.formattedMessage shouldNotContain "LLM-RAW-MARKER" }
-            // metadata: attempt number and length on each WARN, length on the ERROR
+            // metadata: output length on each WARN (the attempt count is logged by retryWithFallback), length on the ERROR
             val warns = aboveDebug.filter { it.level == Level.WARN && it.formattedMessage.contains("invalid JSON") }
             warns shouldHaveSize AgentAdvanced.MAX_PARAMETER_ATTEMPTS
-            warns.first().formattedMessage shouldContain "attempt 1/${AgentAdvanced.MAX_PARAMETER_ATTEMPTS}"
             warns.first().formattedMessage shouldContain "chars"
             val errors = aboveDebug.filter { it.level == Level.ERROR && it.formattedMessage.contains("all ${AgentAdvanced.MAX_PARAMETER_ATTEMPTS} attempts") }
             errors shouldHaveSize 1
             errors.single().formattedMessage shouldContain "last output"
-            // the full output is at DEBUG: one line per failed attempt, and the last one on exhaustion
+            // the full output is at DEBUG, appended to the same message by the safe helper: one line per failed
+            // attempt, and the last one on exhaustion
             val debugRaw = appender.list.filter { it.level == Level.DEBUG && it.formattedMessage.contains("LLM-RAW-MARKER") }
             debugRaw shouldHaveSize AgentAdvanced.MAX_PARAMETER_ATTEMPTS + 1
             debugRaw.any { it.formattedMessage.contains("Last raw") || it.formattedMessage.contains("last raw") } shouldBe true

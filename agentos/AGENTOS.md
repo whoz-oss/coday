@@ -275,9 +275,10 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    the user in the case. In practice:
    - the message of an exception can carry content (Jackson quotes values, an MCP or HTTP client echoes a URL):
      above DEBUG never pass the throwable, because `logger.error(e) { ... }` prints it with the messages of its whole
-     cause chain. In the service **and in the plugins** use `logger.warnSafe(e, detail) { message }` / `errorSafe`
-     (`io.whozoss.agentos.sdk.logging`, one implementation in the SDK; the service import `io.whozoss.agentos.logging`
-     adds the HTTP status of a provider error): at WARN / ERROR they log the message plus the exception class, its root
+     cause chain. In the service **and in the plugins** use `logger.warnSafe(e, detail) { message }` / `errorSafe` /
+     `infoSafe` (`io.whozoss.agentos.sdk.logging`, one implementation in the SDK; the service import
+     `io.whozoss.agentos.logging` adds the HTTP status of a provider error and takes a nullable `e`): at WARN / ERROR /
+     INFO they log the message plus the exception class, its root
      cause class and the first frame of our code, and at DEBUG the message, the `detail`, the exception message and the
      full throwable. Without an exception (`warnSafe(detail = { reason }) { ... }`) the `detail` still reaches DEBUG
      only. `Throwable.classWithRoot()` gives the class part alone, for a message built for the user. A list or a long
@@ -285,13 +286,15 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    - **a guard test enforces it**: `LogRuleGuardSpec` fails on a throwable passed to `logger.info(`, `logger.warn(` or
      `logger.error(` in `agentos-service/src/main` and in the modules it lists (`COVERED_MODULES`: `agentos-git` and the
      bash, file, gradle, ktlint, http and mcp plugins; add a module there when it is converted, and any new plugin from the
-     start). A call whose exception cannot carry content (a store failing on
-     our own ids, a fixed text of ours) says so with a `// safe: <reason>` comment on the same line or the line above;
+     start). Every throwable above DEBUG goes through the *Safe helpers, with no exception and no escape comment (a
+     `// safe:` comment excuses nothing);
    - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
      content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an
      MCP server goes in the exception shown to the user, never in a log line, see `StderrTail`);
-   - a URL is logged as `scheme://host[:port]` only, never raw and never with its path: the path can name a tenant or an
-     account, and userinfo, query and fragment carry credentials (`McpServerConfig.label`, `OAuthFlowService.safeLabel`).
+   - a URL above DEBUG is logged through `urlForLog()` (`io.whozoss.agentos.sdk.logging`, the one rule of every module):
+     scheme, host and port, then the path, query and fragment with every letter and digit masked as `x` (the length and
+     the shape stay visible, the content does not), userinfo dropped, never raw. The path can name a tenant or an
+     account, and userinfo, query and fragment carry credentials (`McpServerConfig.label` uses it).
      A path template (`/tickets/{id}`) is the one thing allowed beyond that, as `HTTP_API` logs it;
    - a class that holds a secret or content overrides `toString()` (rule 4), because `"$config"` is the usual leak;
    - a shell command is LLM-built and may carry a token: its length, not its text (`BashCommandExecutor`).

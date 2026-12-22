@@ -101,6 +101,23 @@ class ThrowableLoggingUnitSpec :
             events.single { it.level == Level.WARN }.formattedMessage shouldContain "Lookup failed (NoSuchElementException"
         }
 
+        "infoSafe keeps the exception message out of the INFO event and a detail-only call reaches DEBUG" {
+            val failure = IllegalStateException("prompt echoed: SECRET-MARKER")
+
+            val events =
+                capture {
+                    subject.infoSafe(failure) { "Operation noted for case 42" }
+                    subject.warnSafe(detail = { "raw: SECRET-MARKER" }) { "No exception" }
+                }
+
+            val info = events.single { it.level == Level.INFO }
+            info.rendered() shouldNotContain "SECRET-MARKER"
+            info.throwableProxy shouldBe null
+            info.formattedMessage shouldContain "Operation noted for case 42 (IllegalStateException"
+            events.single { it.level == Level.WARN }.formattedMessage shouldBe "No exception"
+            events.last { it.level == Level.DEBUG }.rendered() shouldContain "raw: SECRET-MARKER"
+        }
+
         "the detail (a path, a URL) is evaluated at DEBUG only and never reaches WARN or ERROR" {
             var evaluations = 0
             val failure = java.io.IOException("cannot read /Users/jane.doe/work/file.txt")

@@ -9,25 +9,33 @@ import org.springframework.ai.retry.TransientAiException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.reactive.function.client.WebClientResponseException
 import io.whozoss.agentos.sdk.logging.errorSafe as sdkErrorSafe
+import io.whozoss.agentos.sdk.logging.infoSafe as sdkInfoSafe
 import io.whozoss.agentos.sdk.logging.warnSafe as sdkWarnSafe
 
 /*
  * The WARN/ERROR versus DEBUG split of a failure is implemented once, in the SDK (`io.whozoss.agentos.sdk.logging`, see its
- * KDoc for the contract of `message` and `detail`), so that the plugins use the very same one. These two functions keep the
+ * KDoc for the contract of `message` and `detail`), so that the plugins use the very same one. These three functions keep the
  * names and the import of the service call sites and add what only the service can read: the HTTP status of a provider
  * response.
  */
 
 /** [io.whozoss.agentos.sdk.logging.warnSafe], with the HTTP status of a provider error added to the description. */
 fun KLogger.warnSafe(
-    e: Throwable,
+    e: Throwable? = null,
     detail: () -> Any? = { null },
     message: () -> Any?,
 ) = sdkWarnSafe(e, detail, describe = { it.serviceDescription() }, message = message)
 
+/** [warnSafe] at INFO. */
+fun KLogger.infoSafe(
+    e: Throwable? = null,
+    detail: () -> Any? = { null },
+    message: () -> Any?,
+) = sdkInfoSafe(e, detail, describe = { it.serviceDescription() }, message = message)
+
 /** [warnSafe] at ERROR. */
 fun KLogger.errorSafe(
-    e: Throwable,
+    e: Throwable? = null,
     detail: () -> Any? = { null },
     message: () -> Any?,
 ) = sdkErrorSafe(e, detail, describe = { it.serviceDescription() }, message = message)

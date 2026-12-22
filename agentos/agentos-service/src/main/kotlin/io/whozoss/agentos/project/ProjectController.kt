@@ -2,6 +2,7 @@ package io.whozoss.agentos.project
 
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.membership.findGuests
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.NamespaceService
@@ -249,8 +250,7 @@ class ProjectController(
         try {
             permissionService.grantPermission(caller.id.toString(), EntityType.PROJECT, project.id.toString(), PermissionRelation.ADMIN)
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Could not make user ${caller.id} admin of the new project ${project.id}: removing the project" }
+            logger.errorSafe(e) { "Could not make user ${caller.id} admin of the new project ${project.id}: removing the project" }
             projectService.delete(project.id)
             throw e
         }

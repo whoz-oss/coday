@@ -6,6 +6,7 @@ import io.whozoss.agentos.git.core.GitCommandResult
 import io.whozoss.agentos.git.core.GitCommandRunner
 import io.whozoss.agentos.git.core.GitInvocation
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Service
@@ -97,14 +98,14 @@ class GitWorkspaceStatusService(
             step(progress)
         } catch (e: Exception) {
             // Fixed public wording: the persisted error is returned by the API. The message of a Git failure can quote
-            // a remote URL or a path (OS user name): above DEBUG the class only, the message and the stack trace at
-            // DEBUG. This runs on every poll of every workspace: WARN only when the status becomes unavailable (the
-            // previous poll had no error), DEBUG while it stays so. The end of the failure is reported by
-            // [reportRecovery].
+            // a remote URL or a path (OS user name): warnSafe logs the class only above DEBUG. This runs on every poll
+            // of every workspace: WARN only when the status becomes unavailable (the previous poll had no error), DEBUG
+            // (message and stack trace) while it stays so. The end of the failure is reported by [reportRecovery].
             if (current.summary?.error == null) {
-                logger.warn { "Git status unavailable for case ${current.rootCaseId} (${e::class.simpleName})" }
+                logger.warnSafe(e) { "Git status unavailable for case ${current.rootCaseId}" }
+            } else {
+                logger.debug(e) { "Git status still unavailable for case ${current.rootCaseId}: ${e.message}" }
             }
-            logger.debug(e) { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }
 

@@ -1389,10 +1389,9 @@ Output requirements:
                 maxAttempts = MAX_PARAMETER_ATTEMPTS,
                 fallback = { lastRaw ->
                     // Metadata only above DEBUG: the raw output is LLM content (see AGENTOS.md, "Log volume").
-                    logger.error {
+                    logger.errorSafe(detail = { "last raw output: $lastRaw" }) {
                         "[$name] generateParameters: all $MAX_PARAMETER_ATTEMPTS attempts produced invalid JSON for '${tool.name}' (last output ${lastRaw.length} chars)"
                     }
-                    logger.debug { "[$name] generateParameters: last raw output for '${tool.name}': $lastRaw" }
                     // Do NOT pass the invalid output to the tool — it would cause a server-side
                     // error (e.g. HTTP 500) instead of a clean failure the agent can reason about.
                     // args=null signals the failure; the WarnEvent is emitted below after returning
@@ -1406,9 +1405,8 @@ Output requirements:
                         enrichmentPhases = enrichmentTraces,
                     )
                 },
-            ) { attemptNumber, previousRaw ->
+            ) { previousRaw ->
                 attemptParameterGeneration(
-                    attemptNumber = attemptNumber,
                     basePrompt = basePrompt,
                     events = accumulatedEventsWithoutCurrentToolCall,
                     toolName = tool.name,
@@ -1437,7 +1435,6 @@ Output requirements:
     }
 
     private fun attemptParameterGeneration(
-        attemptNumber: Int,
         basePrompt: String,
         events: List<CaseEvent>,
         toolName: String,
@@ -1477,12 +1474,10 @@ Output requirements:
                 ),
             )
         } else {
-            logger.warn {
-                "[$name] generateParameters: invalid JSON for '$toolName' " +
-                    "(attempt $attemptNumber/$MAX_PARAMETER_ATTEMPTS, output ${raw.length} chars)"
-            }
             // The full output stays available for diagnosis, at DEBUG only.
-            logger.debug { "[$name] generateParameters: invalid JSON for '$toolName' (attempt $attemptNumber). Raw: $raw" }
+            logger.warnSafe(detail = { "Raw: $raw" }) {
+                "[$name] generateParameters: invalid JSON for '$toolName' (output ${raw.length} chars)"
+            }
             AttemptFailure(raw)
         }
     }
@@ -1619,11 +1614,10 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
         return when {
             tool == null -> {
                 // The tool name was written by the LLM (it can be hallucinated): its length above DEBUG, the name at DEBUG.
-                logger.warn {
+                logger.warnSafe(detail = { "tool '${toolRequest.toolName}'" }) {
                     "[AgentAdvanced] $name tool not found (name ${toolRequest.toolName.length} chars), " +
                         "success=false, errorType=TOOL_NOT_FOUND"
                 }
-                logger.debug { "[AgentAdvanced] $name tool '${toolRequest.toolName}' not found" }
                 ToolResponseEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,

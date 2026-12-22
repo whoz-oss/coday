@@ -259,8 +259,7 @@ class ScheduledPromptExecutor(
                             } catch (e: Exception) {
                                 consecutiveErrors++
                                 val backoffMs = exponentialBackoffMs(consecutiveErrors)
-                                // safe: claim query failure on the scheduler store, no content
-                                logger.error(e) {
+                                logger.errorSafe(e) {
                                     "[Executor] poller error (attempt=$consecutiveErrors), backing off ${backoffMs}ms"
                                 }
                                 delay(backoffMs)
@@ -775,8 +774,7 @@ class ScheduledPromptExecutor(
         runCatching {
             userRunRepository.markTerminal(userRunId, UserRunStatus.FAILED, now, error)
         }.onFailure { e ->
-            // safe: the store failure quotes the query, not its parameters (our own id)
-            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
+            logger.errorSafe(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
         }
     }
 

@@ -4,6 +4,7 @@ import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -178,8 +179,7 @@ class NamespaceController(
                 PermissionRelation.ADMIN,
             )
         }.onFailure { e ->
-            // safe: permission graph failure on our own ids
-            logger.warn(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
+            logger.warnSafe(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
         }
         // Best effort, never blocks: a namespace without its memory file is a normal state.
         memoryFileProvisioner?.ensureNamespaceMemory(namespaceId)
@@ -301,8 +301,7 @@ class NamespaceController(
                     permissionService.revokePermission(uid, EntityType.NAMESPACE, nsStr, rel)
                     revoked++
                 }.onFailure { e ->
-                    // safe: permission graph failure on our own ids
-                    logger.warn(e) { "Failed to revoke $rel on namespace $namespaceId for user $uid" }
+                    logger.warnSafe(e) { "Failed to revoke $rel on namespace $namespaceId for user $uid" }
                 }
             }
         }

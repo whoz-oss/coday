@@ -102,8 +102,7 @@ class ScheduledPromptManualTrigger(
                     error = e.message?.takeIf { it.isNotBlank() } ?: "materialize failed: ${e::class.simpleName}",
                 )
             }.onFailure { updateError ->
-                // safe: the store failure quotes the query, not its parameters (our own id)
-                logger.error(updateError) {
+                logger.errorSafe(updateError) {
                     "[ManualTrigger] Could not mark run=${run.id} as FAILED — will be swept by the scanner"
                 }
             }

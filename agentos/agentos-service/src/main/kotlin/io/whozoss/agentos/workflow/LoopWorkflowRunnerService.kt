@@ -6,6 +6,7 @@ import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -211,10 +212,9 @@ class LoopWorkflowRunnerService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The message of an exception can carry content: class name above DEBUG, full throwable at DEBUG.
+                // The message of an exception can carry content: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
                 val errorType = e::class.simpleName
-                logger.error { "[LoopWorkflowRunner] Search tool '$toolName' threw $errorType (caseId=${context.caseId})" }
-                logger.debug(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
+                logger.errorSafe(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
                 return SearchOutcome.Failure(
                     reason = "Search tool '$toolName' failed: ${e.message}",
                     logReason = "Search tool '$toolName' threw $errorType",
@@ -241,10 +241,9 @@ class LoopWorkflowRunnerService(
         return try {
             SearchOutcome.Success(objectMapper.treeToValue(structured, SearchResult::class.java))
         } catch (e: Exception) {
-            // Jackson errors quote the offending values: class name above DEBUG, full throwable at DEBUG.
+            // Jackson errors quote the offending values: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
             val errorType = e::class.simpleName
-            logger.error { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' ($errorType, caseId=${context.caseId})" }
-            logger.debug(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
+            logger.errorSafe(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
             SearchOutcome.Failure(
                 reason = "Search tool '$toolName' output does not match the expected format: ${e.message}",
                 logReason = "Search tool '$toolName' output does not match the expected format ($errorType)",
@@ -315,12 +314,11 @@ class LoopWorkflowRunnerService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The message of an exception can carry content: class name above DEBUG, full throwable at DEBUG.
-            logger.error {
-                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw ${e::class.simpleName} for $itemLabel " +
+            // The message of an exception can carry content: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
+            logger.errorSafe(e) {
+                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for $itemLabel " +
                     "(loopCase=${context.caseId})"
             }
-            logger.debug(e) { "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for $itemLabel" }
             ItemOutcome.Failed
         }
     }

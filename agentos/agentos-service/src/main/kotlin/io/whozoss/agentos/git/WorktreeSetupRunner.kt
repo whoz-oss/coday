@@ -4,6 +4,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import io.whozoss.agentos.git.core.BoundedProcessOutput
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.infoSafe
 import io.whozoss.agentos.sdk.logging.cutForLog
 import mu.KLogging
 import org.springframework.stereotype.Component
@@ -56,8 +57,7 @@ class WorktreeSetupRunner(
     ) {
         val command = settings.setupCommand?.takeIf { it.isNotBlank() } ?: return
 
-        logger.info { "Running setup for namespace ${settings.namespaceId}" }
-        logger.debug { "Running setup for namespace ${settings.namespaceId} in $worktreePath" }
+        logger.infoSafe(detail = { "in $worktreePath" }) { "Running setup for namespace ${settings.namespaceId}" }
 
         // Setup state is workspace-owned but must not be exposed as shared Exchange documents.
         val home = Files.createDirectories(setupHome.toAbsolutePath().normalize())
@@ -100,31 +100,33 @@ class WorktreeSetupRunner(
                     BoundedProcessOutput.Retain.TAIL,
                 )
             } catch (e: TimeoutException) {
-                logger.error { "Setup command timed out after ${properties.setupTimeout} ($shortContext)" }
-                logger.debug { "Setup command timed out ($context), command: $loggedCommand" }
+                logger.errorSafe(e, detail = { "$context, command: $loggedCommand" }) {
+                    "Setup command timed out after ${properties.setupTimeout} ($shortContext)"
+                }
                 throw IllegalStateException("Setup command timed out after ${properties.setupTimeout}", e)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                logger.error { "Setup command was interrupted ($shortContext, timeout ${properties.setupTimeout})" }
-                logger.debug { "Setup command was interrupted ($context), command: $loggedCommand" }
+                logger.errorSafe(e, detail = { "$context, command: $loggedCommand" }) {
+                    "Setup command was interrupted ($shortContext, timeout ${properties.setupTimeout})"
+                }
                 throw IllegalStateException("Setup command was interrupted", e)
             }
 
         if (result.exitCode != 0) {
             // Metadata above DEBUG: the exit code and the sizes. What the command printed is shell output (it can quote
             // the repository, a token the redaction missed, a path): DEBUG, where the diagnosis of a failed setup is.
-            logger.error {
+            logger.errorSafe(
+                detail = {
+                    buildString {
+                        append("$context, command: $loggedCommand")
+                        appendOutput("stderr", result.stderr, result.truncated && result.stderr.length >= properties.maxOutputChars)
+                        appendOutput("stdout", result.stdout, result.truncated && result.stdout.length >= properties.maxOutputChars)
+                    }
+                },
+            ) {
                 "Setup command failed ($shortContext): exit ${result.exitCode}, output truncated: ${result.truncated}, " +
                     "stderr ${result.stderr.length} chars, stdout ${result.stdout.length} chars; " +
                     "enable DEBUG on ${WorktreeSetupRunner::class.java.name} for the command output"
-            }
-            logger.debug {
-                buildString {
-                    append("Setup command failed ($context): exit ${result.exitCode}, ")
-                    append("output truncated: ${result.truncated}, command: $loggedCommand")
-                    appendOutput("stderr", result.stderr, result.truncated && result.stderr.length >= properties.maxOutputChars)
-                    appendOutput("stdout", result.stdout, result.truncated && result.stdout.length >= properties.maxOutputChars)
-                }
             }
             // The output stays out of the exception message and out of the persisted public failure reason, which
             // callers expose to users.

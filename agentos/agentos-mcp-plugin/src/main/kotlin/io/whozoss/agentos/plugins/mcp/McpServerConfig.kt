@@ -1,7 +1,6 @@
 package io.whozoss.agentos.plugins.mcp
 
-import java.net.URI
-import java.net.URISyntaxException
+import io.whozoss.agentos.sdk.logging.urlForLog
 
 /**
  * Configuration for a single MCP server, supporting two mutually exclusive transports:
@@ -61,12 +60,13 @@ data class McpServerConfig(
 
     /**
      * Human-readable identifier for logs and exception messages: the file name of the command for stdio (not its path,
-     * which holds the OS user name), the URL reduced to `scheme://host[:port]` for HTTP (no userinfo, path, query or
-     * fragment: the path can name a tenant or an account, the rest carries credentials), see [safeUrlLabel].
+     * which holds the OS user name), the URL through [urlForLog] for HTTP (`scheme://host[:port]`, then the path, query and
+     * fragment with letters and digits masked as `x`, no userinfo: the path can name a tenant or an account, the rest carries
+     * credentials).
      * Use it everywhere instead of [url] and [command]; only the connection itself uses the raw values.
      */
     val label: String
-        get() = command?.let(::commandFileName) ?: url?.let(::safeUrlLabel) ?: "(unconfigured)"
+        get() = command?.let(::commandFileName) ?: url?.urlForLog() ?: "(unconfigured)"
 
     /**
      * Safe to log: this config holds secrets ([env] values, [args] that may carry credentials, [authToken]) and paths
@@ -76,37 +76,16 @@ data class McpServerConfig(
     override fun toString(): String =
         "McpServerConfig(command=${command?.let(::commandFileName)}, args=<${args.size}>, env=${env.keys.sorted()}, " +
             "cwd=${if (cwd != null) "<set>" else "null"}, " +
-            "url=${url?.let(::safeUrlLabel)}, authToken=${if (authToken != null) "***" else "null"}, " +
+            "url=${url?.urlForLog()}, authToken=${if (authToken != null) "***" else "null"}, " +
             "timeoutSeconds=$timeoutSeconds, toolCallTimeoutSeconds=$toolCallTimeoutSeconds, " +
             "idleTimeoutMinutes=$idleTimeoutMinutes)"
 }
-
-/** What [McpServerConfig.label] says of a URL that cannot be parsed: a constant, never a part of the input. */
-internal const val INVALID_URL_LABEL = "(invalid url)"
 
 /**
  * The file name of [command], whatever the separator: `/Users/jane.doe/bin/npx` and `C:\\Users\\jane\\npx.cmd` give `npx`
  * and `npx.cmd`. A bare command (`npx`, `docker`) is unchanged. The directory holds the OS user name.
  */
 internal fun commandFileName(command: String): String = command.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { command }
-
-/**
- * Reduces [url] to `scheme://host[:port]`: userinfo, path, query and fragment are dropped (the path can name a tenant or
- * an account, the query and the fragment carry credentials). An unparseable URL, or one without scheme or host, gives
- * [INVALID_URL_LABEL].
- */
-internal fun safeUrlLabel(url: String): String =
-    try {
-        val uri = URI(url)
-        val scheme = uri.scheme
-        val host = uri.host
-        when {
-            scheme == null || host == null -> INVALID_URL_LABEL
-            else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}"
-        }
-    } catch (_: URISyntaxException) {
-        INVALID_URL_LABEL
-    }
 
 enum class McpTransport { STDIO, HTTP }
 

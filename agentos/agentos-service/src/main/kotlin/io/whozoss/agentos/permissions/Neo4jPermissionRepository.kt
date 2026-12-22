@@ -1,5 +1,6 @@
 package io.whozoss.agentos.permissions
 
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 
 /**
@@ -75,8 +76,7 @@ class Neo4jPermissionRepository(
                 else -> hasDirectPermissionOnEntity(userId, entityType, entityId, relation)
             }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error checking direct permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Error checking direct permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
             false // Fail-closed: any error returns false
         }
 
@@ -168,8 +168,7 @@ class Neo4jPermissionRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error checking transitive permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Error checking transitive permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
             false // Fail-closed: any error returns false
         }
     }
@@ -200,8 +199,7 @@ class Neo4jPermissionRepository(
             }
             logger.info { "Granted $relation permission to user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error granting permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Error granting permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
             throw e
         }
     }
@@ -232,8 +230,7 @@ class Neo4jPermissionRepository(
             }
             logger.info { "Revoked $relation permission from user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error revoking permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Error revoking permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
             throw e
         }
     }
@@ -267,8 +264,7 @@ class Neo4jPermissionRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error listing users with permission on $entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Error listing users with permission on $entityType:$entityId, relation=$relation" }
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -319,8 +315,7 @@ class Neo4jPermissionRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error listing entities for user=$userId, type=$entityType, relation=$relation" }
+            logger.errorSafe(e) { "Error listing entities for user=$userId, type=$entityType, relation=$relation" }
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -379,8 +374,7 @@ class Neo4jPermissionRepository(
                 }
             }.toSet()
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error filtering visible ids for user=$userId, type=$entityType, relation=$relation" }
+            logger.errorSafe(e) { "Error filtering visible ids for user=$userId, type=$entityType, relation=$relation" }
             emptySet() // Fail-closed: return empty set on error
         }
     }
@@ -393,8 +387,7 @@ class Neo4jPermissionRepository(
                 entityLabel = entityType.label,
             ) > 0
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error promoting MEMBER to ADMIN for user=$userId on $entityType:$entityId" }
+            logger.errorSafe(e) { "Error promoting MEMBER to ADMIN for user=$userId on $entityType:$entityId" }
             throw e
         }
 
@@ -406,8 +399,7 @@ class Neo4jPermissionRepository(
                 entityLabel = entityType.label,
             ) > 0
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Error demoting ADMIN to MEMBER for user=$userId on $entityType:$entityId" }
+            logger.errorSafe(e) { "Error demoting ADMIN to MEMBER for user=$userId on $entityType:$entityId" }
             throw e
         }
 

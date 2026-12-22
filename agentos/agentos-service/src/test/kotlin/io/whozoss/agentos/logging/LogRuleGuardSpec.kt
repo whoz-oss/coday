@@ -10,8 +10,8 @@ import java.io.File
 /**
  * Guard of the log rule of `AGENTOS.md` ("Log volume", rule 8): above DEBUG, a throwable is not passed to the logger,
  * because logback prints its message and the messages of its whole cause chain, and those can carry content (a prompt,
- * a path with the OS user name, a URL, a config value). Use `warnSafe` / `errorSafe` (`io.whozoss.agentos.sdk.logging`; the
- * service imports them from `io.whozoss.agentos.logging`).
+ * a path with the OS user name, a URL, a config value). Use `warnSafe` / `errorSafe` / `infoSafe`
+ * (`io.whozoss.agentos.sdk.logging`; the service imports them from `io.whozoss.agentos.logging`).
  *
  * The guard reads the sources of `agentos-service` and of the modules in [COVERED_MODULES] (`agentos-git` and the bash,
  * gradle, ktlint, http, mcp and file plugins) and fails on `logger.info`, `logger.warn` and `logger.error` called with a
@@ -19,9 +19,8 @@ import java.io.File
  * - throwable first: `logger.error(e) { ... }`, `logger.warn(e, ...)`;
  * - string first: `logger.error("message", e)`, the message being a literal or a template.
  *
- * A call is accepted when its exception cannot carry content (a store failing on our own ids, a fixed text of ours) and
- * says so with `// safe: <reason>`, either at the end of its own line or alone on the comment line just above it. A
- * marker at the end of the previous line belongs to that line's statement and covers nothing else.
+ * There is no exception: a throwable above DEBUG always goes through the *Safe helpers, whatever its origin. A `// safe:`
+ * comment excuses nothing.
  *
  * Two things are not calls with a throwable and are skipped: comment lines (KDoc examples), and a first argument the
  * same file declares as a function value (`val message = { ... }`, then `logger.warn(message)`): a throwable is never
@@ -33,7 +32,7 @@ import java.io.File
 class LogRuleGuardSpec :
     StringSpec({
 
-        /** The 1-based line numbers of the throwable-passing calls of [source] that carry no `// safe:` justification. */
+        /** The 1-based line numbers of the throwable-passing calls of [source]. */
         fun violationsIn(source: String): List<Int> {
             val lines = source.lines()
             val functionValues = FUNCTION_VALUE.findAll(source).map { it.groupValues[1] }.toSet()
@@ -42,9 +41,7 @@ class LogRuleGuardSpec :
                 .map { source.substring(0, it.range.first).count { c -> c == '\n' } } // 0-based line of the call
                 .distinct()
                 .filterNot { line -> lines[line].trimStart().let { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") } }
-                .filterNot { line ->
-                    lines[line].contains(SAFE_MARKER) || (line > 0 && lines[line - 1].trimStart().startsWith(SAFE_MARKER))
-                }.sorted()
+                .sorted()
                 .map { it + 1 }
                 .toList()
         }
@@ -77,31 +74,20 @@ class LogRuleGuardSpec :
             violationsIn("logger.warn(\"text\")\nlogger.error(\"text\") { \"x\" }").shouldBeEmpty()
         }
 
-        "the guard accepts a call justified on the same line or alone on the line above" {
+        "a safe comment does not excuse a call, on the same line or on the line above" {
             val source =
                 "logger.error(e) { \"a\" } // safe: store failure on our own ids\n" +
                     "// safe: fixed text\n" +
                     "logger.warn(e) { \"b\" }\n" +
                     "    // safe: fixed text\n" +
                     "    logger.error(\"c\", e)"
-            violationsIn(source).shouldBeEmpty()
-        }
-
-        "the guard does not accept a justification two lines above" {
-            violationsIn("// safe: far away\n\nlogger.warn(e) { \"b\" }") shouldContainExactly listOf(3)
-        }
-
-        "a marker at the end of the previous line covers that line only, never the next call" {
-            val source =
-                "logger.error(e) { \"a\" } // safe: store failure on our own ids\n" +
-                    "logger.warn(e) { \"b\" }\n" +
-                    "logger.error(\"c\", e)"
-            violationsIn(source) shouldContainExactly listOf(2, 3)
+            violationsIn(source) shouldContainExactly listOf(1, 3, 5)
         }
 
         "the guard accepts the message-only forms and the safe helpers" {
             val source =
-                "logger.error { \"a\" }\nlogger.warn(\"text\")\nlogger.debug(e) { \"d\" }\nlogger.warnSafe(e) { \"s\" }\nlogger.errorSafe(e) { \"s\" }"
+                "logger.error { \"a\" }\nlogger.warn(\"text\")\nlogger.debug(e) { \"d\" }\nlogger.warnSafe(e) { \"s\" }\n" +
+                    "logger.errorSafe(e) { \"s\" }\nlogger.infoSafe(e) { \"s\" }"
             violationsIn(source).shouldBeEmpty()
         }
 
@@ -122,7 +108,7 @@ class LogRuleGuardSpec :
 
         // The sources
 
-        "no throwable is passed to the logger above DEBUG in agentos-service without a safe justification" {
+        "no throwable is passed to the logger above DEBUG in agentos-service" {
             val root = File(System.getProperty("user.dir"), "src/main/kotlin")
             check(root.isDirectory) { "agentos-service sources not found at ${root.absolutePath}: run the spec from the module directory" }
             val files = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
@@ -134,16 +120,16 @@ class LogRuleGuardSpec :
 
             if (offences.isNotEmpty()) {
                 error(
-                    "A throwable is passed to logger.info/warn/error in ${offences.size} place(s). Use warnSafe/errorSafe " +
-                        "(io.whozoss.agentos.logging), or add `// safe: <reason>` on the same line or alone on the line above " +
-                        "when the exception cannot carry content (AGENTOS.md, Log volume, rule 8):\n" +
+                    "A throwable is passed to logger.info/warn/error in ${offences.size} place(s). Use warnSafe/errorSafe/infoSafe " +
+                        "(io.whozoss.agentos.logging), the only way to log an exception above DEBUG " +
+                        "(AGENTOS.md, Log volume, rule 8):\n" +
                         offences.joinToString("\n") { "  $it" },
                 )
             }
             offences.size shouldBe 0
         }
 
-        "no throwable is passed to the logger above DEBUG in the covered plugins and agentos-git without a safe justification" {
+        "no throwable is passed to the logger above DEBUG in the covered plugins and agentos-git" {
             // The service module directory is agentos/agentos-service: its siblings are the plugins and agentos-git.
             val agentos = File(System.getProperty("user.dir")).parentFile
             val modules = COVERED_MODULES.map { File(agentos, it) }
@@ -164,9 +150,9 @@ class LogRuleGuardSpec :
 
             if (offences.isNotEmpty()) {
                 error(
-                    "A throwable is passed to logger.info/warn/error in ${offences.size} place(s). Use warnSafe/errorSafe " +
-                        "(io.whozoss.agentos.sdk.logging), or add `// safe: <reason>` on the same line or alone on the line above " +
-                        "when the exception cannot carry content (AGENTOS.md, Log volume, rule 8):\n" +
+                    "A throwable is passed to logger.info/warn/error in ${offences.size} place(s). Use warnSafe/errorSafe/infoSafe " +
+                        "(io.whozoss.agentos.sdk.logging), the only way to log an exception above DEBUG " +
+                        "(AGENTOS.md, Log volume, rule 8):\n" +
                         offences.joinToString("\n") { "  $it" },
                 )
             }
@@ -174,8 +160,6 @@ class LogRuleGuardSpec :
         }
     }) {
     private companion object {
-        const val SAFE_MARKER = "// safe:"
-
         /**
          * The modules brought under rule 8, next to `agentos-service`. An explicit list, not every `agentos-*` directory:
          * add a module here once it is converted, and any new plugin from the start.

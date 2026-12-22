@@ -1,6 +1,7 @@
 package io.whozoss.agentos.permissions
 
 import io.whozoss.agentos.caseFlow.CaseNodeNeo4jRepository
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
 import io.whozoss.agentos.project.ProjectNodeNeo4jRepository
 import mu.KLogging
@@ -70,8 +71,7 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: favorite graph failure on our own ids
-            logger.error(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" }
+            logger.errorSafe(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" }
             throw e
         }
 
@@ -106,8 +106,7 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: favorite graph failure on our own ids
-            logger.error(e) { "Error listing direct relations for user=$userId, type=$entityType" }
+            logger.errorSafe(e) { "Error listing direct relations for user=$userId, type=$entityType" }
             emptyMap()
         }
 
@@ -129,8 +128,7 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            // safe: favorite graph failure on our own ids
-            logger.error(e) { "Error listing favorite ids for user=$userId, type=$entityType" }
+            logger.errorSafe(e) { "Error listing favorite ids for user=$userId, type=$entityType" }
             emptySet()
         }
 }

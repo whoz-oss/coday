@@ -342,8 +342,7 @@ class CaseRoomObserverService(
                 )
             }
         }.onFailure { e ->
-            // safe: usage store write on our own ids
-            logger.error(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" }
+            logger.errorSafe(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" }
         }
     }
 

@@ -45,9 +45,6 @@ const val DEFAULT_LOGGED_CHARS = 500
  *
  * [describe] lets a host add what it knows how to read without quoting (the service adds the HTTP status of a provider
  * error). It must give class names and numbers only, never a message.
- *
- * Use `logger.warn(e)` directly only when the exception comes from our own code with a fixed text, or from infrastructure
- * whose message cannot carry user content, and say so where it is.
  */
 fun Logger.warnSafe(
     e: Throwable? = null,
@@ -56,6 +53,17 @@ fun Logger.warnSafe(
     message: () -> Any?,
 ) {
     if (isWarnEnabled) warn(withDescription(message(), e, describe))
+    logDebugSide(e, detail, message)
+}
+
+/** [warnSafe] at INFO. */
+fun Logger.infoSafe(
+    e: Throwable? = null,
+    detail: () -> Any? = { null },
+    describe: (Throwable) -> String = Throwable::safeDescription,
+    message: () -> Any?,
+) {
+    if (isInfoEnabled) info(withDescription(message(), e, describe))
     logDebugSide(e, detail, message)
 }
 
@@ -140,3 +148,41 @@ fun String.cutForLog(max: Int = DEFAULT_LOGGED_CHARS): String {
     require(max >= 0) { "max must not be negative, was $max" }
     return if (length > max) take(max) + "\u2026" else this
 }
+
+/** What [urlForLog] gives for a text that is not a usable absolute URL. */
+const val INVALID_URL_FOR_LOG = "(invalid url)"
+
+/**
+ * The single rule for a URL in a log line above DEBUG, shared by every module.
+ *
+ * A raw URL is not safe to ship: its path can name a tenant or an account, and its query, its fragment and its userinfo
+ * carry credentials (`?token=...`, `user:password@`). Yet an operator diagnosing a connectivity problem needs the shape of
+ * the address. The result keeps `scheme://host[:port]` as is, then the raw path, query (`?`) and fragment (`#`) in which
+ * every letter and every digit is replaced by `x` and every other character (`/ ? & = # . - _ % ~ +` ...) is kept: the
+ * length and the pattern stay visible, the content does not. The userinfo is always dropped.
+ *
+ * `https://user:pw@auth.example.com:8443/tenant-42/.well-known/oauth?token=s3cret#frag` gives
+ * `https://auth.example.com:8443/xxxxxx-xx/.xxxx-xxxxx/xxxxx?xxxxx=xxxxxx#xxxx`.
+ *
+ * A text that does not parse, or has no scheme or no host, gives [INVALID_URL_FOR_LOG]: nothing of it is quoted.
+ */
+fun String.urlForLog(): String =
+    try {
+        val uri = java.net.URI(this)
+        val scheme = uri.scheme
+        val host = uri.host
+        if (scheme.isNullOrEmpty() || host.isNullOrEmpty()) {
+            INVALID_URL_FOR_LOG
+        } else {
+            val port = uri.port.takeIf { it >= 0 }?.let { ":$it" }.orEmpty()
+            val path = uri.rawPath.orEmpty().maskedForLog()
+            val query = uri.rawQuery?.let { "?" + it.maskedForLog() }.orEmpty()
+            val fragment = uri.rawFragment?.let { "#" + it.maskedForLog() }.orEmpty()
+            "$scheme://$host$port$path$query$fragment"
+        }
+    } catch (_: java.net.URISyntaxException) {
+        INVALID_URL_FOR_LOG
+    }
+
+/** Every letter and digit of [this] replaced by `x`, every other character kept. */
+private fun String.maskedForLog(): String = map { if (it.isLetterOrDigit()) 'x' else it }.joinToString("")

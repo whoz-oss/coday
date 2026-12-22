@@ -443,18 +443,4 @@ class OAuthFlowServiceUnitSpec :
             every { credentialService.resolve(userId, authSettingId) } returns null
             service().findUsableCredential(userId, authSettingId).shouldBeNull()
         }
-
-        // ----- safeLabel: what a log line above DEBUG says of a URL -----
-
-        "safeLabel keeps scheme, host and port, never the path, the query, the fragment nor the userinfo" {
-            OAuthFlowService.safeLabel("https://user:pw@auth.example.com:8443/tenant-42/.well-known/oauth?token=secret#frag") shouldBe
-                "https://auth.example.com:8443"
-            OAuthFlowService.safeLabel("https://auth.example.com/tenant-42") shouldBe "https://auth.example.com"
-        }
-
-        "safeLabel of a URL without scheme or host, or that does not parse, is a constant" {
-            OAuthFlowService.safeLabel("/just/a/path?token=secret") shouldBe "(invalid url)"
-            OAuthFlowService.safeLabel("mailto:someone@example.com") shouldBe "(invalid url)"
-            OAuthFlowService.safeLabel("https://exa mple.com/?token=secret") shouldBe "(invalid url)"
-        }
     })

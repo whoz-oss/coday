@@ -27,6 +27,7 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.logging.LogContext
 import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.logging.withLogContext
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -874,10 +875,9 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         error: PromptResolutionException,
     ) {
-        // The message names the prompt the user typed (cycle, missing argument): DEBUG only. It reaches
-        // the case through the WarnEvent below.
-        logger.warn { "Prompt resolution failed for case $caseId (${error::class.simpleName})" }
-        logger.debug(error) { "Prompt resolution failed for case $caseId: ${error.message}" }
+        // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
+        // DEBUG. It reaches the case through the WarnEvent below.
+        logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
         runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
         runtime.emitEvent(
             storeEvent(
@@ -1417,8 +1417,7 @@ class CaseServiceImpl(
                             )
                         }
                     }.onFailure { e ->
-                        // safe: usage store write on our own ids, run outcome unaffected
-                        logger.error(
+                        logger.errorSafe(
                             e,
                         ) { "[UsageRecord] Failed to write usage record for agent $agentName, case $caseId — run outcome unaffected" }
                     }
@@ -1821,12 +1820,10 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            // safe: permission graph failure on our own ids
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
+            logger.errorSafe(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    // safe: kill / status store failure on our own id
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
+                    logger.warnSafe(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1889,8 +1886,7 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                // safe: kill and status store failure on our own id
-                logger.warn(e) { "Error killing case $caseId during shutdown" }
+                logger.warnSafe(e) { "Error killing case $caseId during shutdown" }
             }
         }
         activeRuntimes.clear()

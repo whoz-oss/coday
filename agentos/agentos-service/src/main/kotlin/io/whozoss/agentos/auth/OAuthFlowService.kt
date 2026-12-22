@@ -15,6 +15,7 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.logging.urlForLog
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -360,7 +361,7 @@ class OAuthFlowService(
                 }
             } else {
                 logger.info {
-                    "[OAuth] discoverMcpEndpoints: PRM not available at ${safeLabel(protectedResourceMetadataUrl)} " +
+                    "[OAuth] discoverMcpEndpoints: PRM not available at ${protectedResourceMetadataUrl.urlForLog()} " +
                         "(RFC 9728 not implemented), falling back to direct ASM discovery"
                 }
             }
@@ -383,7 +384,7 @@ class OAuthFlowService(
 
             val authorizationServerMetadataJson = fetchJson(authorizationServerMetadataUrl)
             if (authorizationServerMetadataJson == null) {
-                logger.warn { "[OAuth] discoverMcpEndpoints: ASM fetch failed for ${safeLabel(authorizationServerMetadataUrl)}" }
+                logger.warn { "[OAuth] discoverMcpEndpoints: ASM fetch failed for ${authorizationServerMetadataUrl.urlForLog()}" }
                 return null
             }
 
@@ -409,7 +410,7 @@ class OAuthFlowService(
                 resource = resource,
             )
         } catch (e: Exception) {
-            logger.errorSafe(e, detail = { "resource: $resourceUrl" }) { "[OAuth] MCP discovery failed for ${safeLabel(resourceUrl)}" }
+            logger.errorSafe(e, detail = { "resource: $resourceUrl" }) { "[OAuth] MCP discovery failed for ${resourceUrl.urlForLog()}" }
             null
         }
     }
@@ -426,14 +427,14 @@ class OAuthFlowService(
                 ).execute()
                 .use { response ->
                     if (!response.isSuccessful) {
-                        logger.error { "[OAuth] Fetch ${safeLabel(url)} HTTP ${response.code}" }
+                        logger.error { "[OAuth] Fetch ${url.urlForLog()} HTTP ${response.code}" }
                         return null
                     }
                     val body = response.body?.string() ?: return null
                     objectMapper.readTree(body)
                 }
         } catch (e: Exception) {
-            logger.errorSafe(e, detail = { "url: $url" }) { "[OAuth] Fetch failed: ${safeLabel(url)}" }
+            logger.errorSafe(e, detail = { "url: $url" }) { "[OAuth] Fetch failed: ${url.urlForLog()}" }
             null
         }
 
@@ -707,25 +708,6 @@ class OAuthFlowService(
 
     companion object : KLogging() {
         private const val ACCESS_TYPE = "access_type"
-
-        private const val INVALID_URL_LABEL = "(invalid url)"
-
-        /**
-         * A URL reduced to `scheme://host[:port]` for a log line above DEBUG: the path can name a tenant or an account, and
-         * the query string, the fragment and the userinfo of a discovery or registration URL can carry a client id, a state
-         * or a token. A URL without scheme or host, or one that does not parse, gives a constant. Same rule as
-         * `McpServerConfig.label` in the MCP plugin (the service cannot depend on a plugin).
-         */
-        internal fun safeLabel(url: String): String =
-            runCatching {
-                val uri = java.net.URI(url)
-                val scheme = uri.scheme
-                val host = uri.host
-                when {
-                    scheme == null || host == null -> INVALID_URL_LABEL
-                    else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}"
-                }
-            }.getOrDefault(INVALID_URL_LABEL)
     }
 }
 
