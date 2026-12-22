@@ -143,6 +143,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                     every { findByIds(any(), any()) } answers { listOf(root) }
                     every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
+                    every { findUnstampedDescendants(any()) } returns emptyList()
                     every { findByEnvironmentId(any(), any()) } answers {
                         listOf(root).filter { secondArg<Boolean>() || !it.metadata.removed }
                     }
@@ -179,6 +180,7 @@ class GitWorkspaceLifecycleServiceSpec :
             val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
                 every { findByIds(any(), any()) } answers { listOf(root, child).filter { it.id in firstArg<Collection<UUID>>() } }
                 every { findByParent(any()) } answers { listOf(root, child).filter { !it.metadata.removed } }
+                every { findUnstampedDescendants(any()) } returns emptyList()
                 every { findByEnvironmentId(any(), any()) } answers {
                     listOf(child).filter { secondArg<Boolean>() || !it.metadata.removed }
                 }
@@ -300,6 +302,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 every { findByIds(any(), any()) } answers { listOf(root) }
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
                 every { findByEnvironmentId(any(), any()) } returns emptyList()
+                every { findUnstampedDescendants(any()) } returns emptyList()
             }
             val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
@@ -324,6 +327,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 every { findByIds(any(), any()) } returns listOf(root)
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
                 every { findByEnvironmentId(any(), any()) } returns emptyList()
+                every { findUnstampedDescendants(any()) } returns emptyList()
             }
             val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk {
@@ -353,6 +357,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 every { findByIds(any(), any()) } answers { listOf(root) }
                 every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
                 every { findByEnvironmentId(any(), any()) } returns emptyList()
+                every { findUnstampedDescendants(any()) } returns emptyList()
             }
             val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
@@ -410,6 +415,7 @@ class GitWorkspaceLifecycleServiceSpec :
                             }
                             every { findByParent(any()) } answers { listOf(first, second).filter { !it.metadata.removed } }
                             every { findByEnvironmentId(any(), any()) } returns emptyList()
+                            every { findUnstampedDescendants(any()) } returns emptyList()
                         }
                         val lifecycle = GitWorkspaceLifecycleService(f.environments, cases,
                             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },

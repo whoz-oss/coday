@@ -96,6 +96,19 @@ open class Neo4jCaseRepository(
             .filter { withRemoved || it.removed != true }
             .map { it.toDomain() }
 
+    override fun findUnstampedDescendants(caseId: UUID): List<Case> {
+        val seen = mutableSetOf(caseId.toString())
+        val found = mutableListOf<CaseNode>()
+        var frontier = listOf(caseId.toString())
+        repeat(MAX_DESCENDANT_DEPTH) {
+            if (frontier.isEmpty()) return@repeat
+            val children = caseNodeNeo4jRepository.findByParentCaseIds(frontier).filter { seen.add(it.id) }
+            found += children
+            frontier = children.map { it.id }
+        }
+        return found.filter { it.removed != true && it.environmentId == null }.map { it.toDomain() }
+    }
+
     override fun delete(id: UUID): Boolean =
         findByIds(listOf(id))
             .firstOrNull()
@@ -133,5 +146,8 @@ open class Neo4jCaseRepository(
         return active.size
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        /** Far above the delegation limit: it only ends a cycle in damaged data. */
+        private const val MAX_DESCENDANT_DEPTH = 64
+    }
 }

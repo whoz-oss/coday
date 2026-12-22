@@ -54,6 +54,19 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findByEnvironmentId(environmentId: String): List<CaseNode>
 
     /**
+     * The children of [parentCaseIds] by their `parentCaseId` property, removed ones included, with their namespace
+     * edge. Served by the `case_parent_case_id` index. Behind [CaseRepository.findUnstampedDescendants].
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace)
+            WHERE c.parentCaseId IN $parentCaseIds
+            RETURN c, r, ns
+            """,
+    )
+    fun findByParentCaseIds(parentCaseIds: Collection<String>): List<CaseNode>
+
+    /**
      * The most recent `modified` of the non-removed cases of each of [projectIds], one row per project that has at least
      * one case. Single-column `collect` of maps, like
      * [io.whozoss.agentos.caseEvent.CaseEventNodeNeo4jRepository.findLastMessageTimestamps]; the driver returns the

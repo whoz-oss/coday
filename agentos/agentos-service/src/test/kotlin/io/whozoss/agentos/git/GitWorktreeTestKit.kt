@@ -206,6 +206,7 @@ object GitWorktreeTestKit {
         val cases = mockk<io.whozoss.agentos.caseFlow.CaseRepository> {
             every { findByIds(any(), any()) } returns listOf(removed)
             every { findByParent(any()) } returns emptyList()
+            every { findUnstampedDescendants(any()) } returns emptyList()
             every { findByEnvironmentId(any(), any()) } answers { if (secondArg()) listOf(removed) else emptyList() }
         }
         return GitWorkspaceLifecycleService(f.environments, cases,

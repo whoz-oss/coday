@@ -54,6 +54,19 @@ class InMemoryCaseRepository : CaseRepository {
             .groupBy { it.projectId!! }
             .mapValues { (_, cases) -> cases.maxOf { it.metadata.modified } }
 
+    override fun findUnstampedDescendants(caseId: UUID): List<Case> {
+        val all = delegate.findAll()
+        val seen = mutableSetOf(caseId)
+        var frontier = listOf(caseId)
+        val found = mutableListOf<Case>()
+        repeat(64) {
+            val children = all.filter { it.parentCaseId in frontier && seen.add(it.id) }
+            found += children
+            frontier = children.map { it.id }
+        }
+        return found.filter { !it.metadata.removed && it.environmentId == null }
+    }
+
     override fun findActiveByParentCaseId(parentCaseId: UUID): List<Case> =
         delegate.findAll().filter {
             it.parentCaseId == parentCaseId &&

@@ -66,6 +66,16 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     ): List<Case>
 
     /**
+     * The non-removed cases **without** an [Case.environmentId] that descend from [caseId] through [Case.parentCaseId],
+     * deleted ancestors followed too (a deleted parent does not cut its children off). Bounded in depth, so a cycle in
+     * damaged data ends. Not the cases that use an environment: those are [findByEnvironmentId].
+     *
+     * It exists for the cleanup of a work environment, which must not remove a worktree that a case may still use
+     * while that case was missed by the migration. Transitional like `WorkEnvironment.createdForCaseId` (#2242, step 3).
+     */
+    fun findUnstampedDescendants(caseId: UUID): List<Case>
+
+    /**
      * The most recent modification of a non-removed case of each of [projectIds]. A project with no case is absent from
      * the result. One query for the whole set.
      */

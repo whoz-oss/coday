@@ -226,6 +226,74 @@ class WorkEnvironmentRekeyingSpec : StringSpec() {
             environments.findByIds(listOf(family.root.id), withRemoved = true).single().status shouldBe CaseResourceStatus.REMOVED
         }
 
+        "the cleanup keeps the worktree while a live case below the owner has no environment, and says why" {
+            val family = legacyFamily()
+            migration.migrate()
+            // A case the migration missed: below the owner through a deleted parent, with no environmentId.
+            val deletedMiddle = cases.save(Case(namespaceId = family.root.namespaceId, parentCaseId = family.root.id).let { it.copy(metadata = it.metadata.copy(removed = true)) })
+            val missed = cases.save(Case(namespaceId = family.root.namespaceId, parentCaseId = deletedMiddle.id))
+            cases.delete(family.child.id)
+            cases.delete(family.root.id)
+            val caseService = mockk<io.whozoss.agentos.caseFlow.CaseService> { every { hasRunningExecutions(any()) } returns false }
+            val lifecycle =
+                GitWorkspaceLifecycleService(
+                    environments,
+                    cases,
+                    mockk { every { getObject() } returns caseService },
+                    CaseWorkspaceResolver(cases, environments, family.storage),
+                    family.storage,
+                    runner,
+                )
+            val logger = org.slf4j.LoggerFactory.getLogger(GitWorkspaceLifecycleService::class.java) as ch.qos.logback.classic.Logger
+            val logs = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+            logger.addAppender(logs)
+            try {
+                val retained = lifecycle.cleanupDeleted(family.root.id)
+                // The sweep passes again at the next tick: the reason is recorded, and logged, once.
+                lifecycle.cleanupDeleted(family.root.id)
+
+                retained.status shouldBe CaseResourceStatus.READY
+                retained.cleanupReason shouldBe GitWorkspaceLifecycleService.UNSTAMPED_DESCENDANTS
+                logs.list.count { it.level == ch.qos.logback.classic.Level.WARN && it.formattedMessage.contains(missed.id.toString()) } shouldBe 1
+            } finally {
+                logger.detachAppender(logs)
+                logs.stop()
+            }
+            family.worktree.resolve("README.md").readText() shouldBe "v1\n"
+
+            // Once the migration links it, the case uses the environment: the cleanup still waits, now for the case itself.
+            migration.migrate()
+            cases.findByIds(listOf(missed.id)).single().environmentId shouldBe family.root.id
+            lifecycle.cleanupDeleted(family.root.id).status shouldBe CaseResourceStatus.READY
+            environments.findActiveById(family.root.id)!!.cleanupReason shouldBe null
+            family.worktree.exists() shouldBe true
+
+            cases.delete(missed.id)
+            lifecycle.cleanupDeleted(family.root.id).status shouldBe CaseResourceStatus.REMOVED
+            family.worktree.exists() shouldBe false
+        }
+
+        "a deleted case without environment never holds the cleanup" {
+            val family = legacyFamily()
+            migration.migrate()
+            val deletedMissed = cases.save(Case(namespaceId = family.root.namespaceId, parentCaseId = family.root.id).let { it.copy(metadata = it.metadata.copy(removed = true)) })
+            cases.delete(family.child.id)
+            cases.delete(family.root.id)
+            val caseService = mockk<io.whozoss.agentos.caseFlow.CaseService> { every { hasRunningExecutions(any()) } returns false }
+            val lifecycle =
+                GitWorkspaceLifecycleService(
+                    environments,
+                    cases,
+                    mockk { every { getObject() } returns caseService },
+                    CaseWorkspaceResolver(cases, environments, family.storage),
+                    family.storage,
+                    runner,
+                )
+
+            cases.findByIds(listOf(deletedMissed.id), withRemoved = true).single().environmentId shouldBe null
+            lifecycle.cleanupDeleted(family.root.id).status shouldBe CaseResourceStatus.REMOVED
+        }
+
         "the cleanup waits while a sub-case that uses the environment is alive, whatever became of the case it was created for" {
             val family = legacyFamily()
             migration.migrate()

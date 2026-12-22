@@ -1,5 +1,9 @@
 package io.whozoss.agentos.persistence.neo4j
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -17,6 +21,7 @@ import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import org.neo4j.driver.Driver
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -40,9 +45,13 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
 
     @Autowired lateinit var cases: CaseRepository
+
     @Autowired lateinit var namespaces: NamespaceRepository
+
     @Autowired lateinit var environments: WorkEnvironmentService
+
     @Autowired lateinit var migration: WorkEnvironmentMigration
+
     @Autowired lateinit var driver: Driver
 
     /** A binding as the previous version stored it. */
@@ -68,7 +77,8 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
                 "failureReason" to null,
                 // The stored form of a complete snapshot, as the previous version wrote it.
                 "settingsJson" to
-                    """{"autoWorktreeForRootCases":true,"configId":"${UUID.randomUUID()}","mainBranch":"develop","namespaceId":"$namespaceId",""" +
+                    """{"autoWorktreeForRootCases":true,"configId":"${UUID.randomUUID()}","mainBranch":"develop",""" +
+                    """"namespaceId":"$namespaceId",""" +
                     """"repositoryUrl":"https://forge.example/org/project.git","serviceAuthSettingId":"${UUID.randomUUID()}","setupCommand":null}""",
                 "summaryJson" to """{"prState":"OPEN","prNumber":42}""",
                 "cleanupReason" to null,
@@ -82,10 +92,11 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
             ) + extra
         val labels = if (active) "CaseResourceBinding:ActiveCaseResourceBinding" else "CaseResourceBinding"
         driver.session().use { session ->
-            session.run(
-                "CREATE (b:$labels) SET b = \$properties, b.created = datetime('2026-01-01T00:00:00Z'), b.modified = datetime('2026-01-02T00:00:00Z')",
-                mapOf("properties" to properties.filterValues { it != null }),
-            ).consume()
+            session
+                .run(
+                    "CREATE (b:$labels) SET b = \$properties, b.created = datetime('2026-01-01T00:00:00Z'), b.modified = datetime('2026-01-02T00:00:00Z')",
+                    mapOf("properties" to properties.filterValues { it != null }),
+                ).consume()
         }
         return id
     }
@@ -95,10 +106,12 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
         property: String,
     ): Any? =
         driver.session().use { session ->
-            session.run(
-                "MATCH (b:CaseResourceBinding {id: \$id}) RETURN b.\$property AS value".replace("\$property", property),
-                mapOf("id" to bindingId.toString()),
-            ).single()["value"].asObject()
+            session
+                .run(
+                    "MATCH (b:CaseResourceBinding {id: \$id}) RETURN b.\$property AS value".replace("\$property", property),
+                    mapOf("id" to bindingId.toString()),
+                ).single()["value"]
+                .asObject()
         }
 
     private fun bindingCount(): Int =
@@ -162,7 +175,10 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
             // Historical records may carry parentCaseId without the PARENT_OF graph edge.
             val withoutEdge = cases.save(Case(namespaceId = ns.id, parentCaseId = root.id))
             // Below a deleted case, through the property only: the deleted case must not cut its descendants off.
-            val deleted = cases.save(Case(namespaceId = ns.id, parentCaseId = withEdge.id).let { it.copy(metadata = it.metadata.copy(removed = true)) })
+            val deleted =
+                cases.save(
+                    Case(namespaceId = ns.id, parentCaseId = withEdge.id).let { it.copy(metadata = it.metadata.copy(removed = true)) },
+                )
             val belowDeleted = cases.save(Case(namespaceId = ns.id, parentCaseId = deleted.id, status = CaseStatus.KILLED))
             val ordinary = cases.save(Case(namespaceId = ns.id))
             val ordinaryChild = cases.save(Case(namespaceId = ns.id, parentCaseId = ordinary.id))
@@ -191,7 +207,11 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
 
             migration.migrate()
 
-            cases.findByIds(listOf(foreign.id)).single().environmentId.shouldBeNull()
+            cases
+                .findByIds(listOf(foreign.id))
+                .single()
+                .environmentId
+                .shouldBeNull()
             cases.findByIds(listOf(taken.id)).single().environmentId shouldBe elsewhere
         }
 
@@ -226,8 +246,16 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
             migration.migrate()
             // As if the process had stopped between the two phases: the cases are not stamped, the mark is not set.
             driver.session().use { session ->
-                session.run("MATCH (c:Case) WHERE c.id IN \$ids REMOVE c.environmentId", mapOf("ids" to listOf(root.id.toString(), child.id.toString()))).consume()
-                session.run("MATCH (b:CaseResourceBinding {id: \$id}) REMOVE b.casesLinkedToWorkEnvironment", mapOf("id" to bindingId.toString())).consume()
+                session
+                    .run(
+                        "MATCH (c:Case) WHERE c.id IN \$ids REMOVE c.environmentId",
+                        mapOf("ids" to listOf(root.id.toString(), child.id.toString())),
+                    ).consume()
+                session
+                    .run(
+                        "MATCH (b:CaseResourceBinding {id: \$id}) REMOVE b.casesLinkedToWorkEnvironment",
+                        mapOf("id" to bindingId.toString()),
+                    ).consume()
             }
 
             val result = migration.migrate()
@@ -281,7 +309,11 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
 
             error.message!!.contains("more than one active workspace binding") shouldBe true
             environments.findActiveById(root.id).shouldBeNull()
-            cases.findByIds(listOf(root.id)).single().environmentId.shouldBeNull()
+            cases
+                .findByIds(listOf(root.id))
+                .single()
+                .environmentId
+                .shouldBeNull()
         }
 
         "a binding written before the version and setup-state backfills of the previous release still migrates" {
@@ -289,16 +321,22 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
             val root = cases.save(Case(namespaceId = ns.id))
             val id = UUID.randomUUID()
             driver.session().use { session ->
-                session.run(
-                    """
-                    CREATE (b:CaseResourceBinding:ActiveCaseResourceBinding {
-                        id: ${'$'}id, rootCaseId: ${'$'}root, namespaceId: ${'$'}ns, integrationConfigId: ${'$'}config,
-                        status: 'READY', setupStarted: true, setupCompleted: true,
-                        created: datetime('2026-01-01T00:00:00Z'), modified: datetime('2026-01-01T00:00:00Z')
-                    })
-                    """.trimIndent(),
-                    mapOf("id" to id.toString(), "root" to root.id.toString(), "ns" to ns.id.toString(), "config" to UUID.randomUUID().toString()),
-                ).consume()
+                session
+                    .run(
+                        """
+                        CREATE (b:CaseResourceBinding:ActiveCaseResourceBinding {
+                            id: ${'$'}id, rootCaseId: ${'$'}root, namespaceId: ${'$'}ns, integrationConfigId: ${'$'}config,
+                            status: 'READY', setupStarted: true, setupCompleted: true,
+                            created: datetime('2026-01-01T00:00:00Z'), modified: datetime('2026-01-01T00:00:00Z')
+                        })
+                        """.trimIndent(),
+                        mapOf(
+                            "id" to id.toString(),
+                            "root" to root.id.toString(),
+                            "ns" to ns.id.toString(),
+                            "config" to UUID.randomUUID().toString(),
+                        ),
+                    ).consume()
             }
 
             migration.migrate()
@@ -316,7 +354,157 @@ class EmbeddedNeo4jWorkEnvironmentMigrationSpec : StringSpec() {
 
             result.environments shouldBe 0L
             result.cases shouldBe 0L
-            cases.findByIds(listOf(ordinary.id)).single().environmentId.shouldBeNull()
+            cases
+                .findByIds(listOf(ordinary.id))
+                .single()
+                .environmentId
+                .shouldBeNull()
+        }
+
+        "a family deeper than the bound is stamped as far as it was followed, reported at ERROR, and never declared linked" {
+            val ns = namespaces.save(Namespace(name = "too-deep"))
+            val root = cases.save(Case(namespaceId = ns.id))
+            var parent = root
+            val chain =
+                (1..WorkEnvironmentMigration.MAX_FAMILY_DEPTH + 3).map { _ ->
+                    cases.save(Case(namespaceId = ns.id, parentCaseId = parent.id)).also { parent = it }
+                }
+            val bindingId = legacyBinding(root.id, ns.id)
+            val logger = LoggerFactory.getLogger(WorkEnvironmentMigration::class.java) as Logger
+            val logs = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(logs)
+            try {
+                val first = migration.migrate()
+                val second = migration.migrate()
+
+                first.incompleteFamilies shouldBe 1L
+                // Tried again at the next start, and reported again.
+                second.incompleteFamilies shouldBe 1L
+                logs.list.count { it.level == Level.ERROR && it.formattedMessage.contains(root.id.toString()) } shouldBe 2
+            } finally {
+                logger.detachAppender(logs)
+                logs.stop()
+            }
+
+            // The mark stays absent, so the binding remains visible and is retried.
+            sourceProperty(bindingId, "migratedToWorkEnvironment") shouldBe true
+            sourceProperty(bindingId, "casesLinkedToWorkEnvironment").shouldBeNull()
+            cases.findByIds(listOf(chain.first().id)).single().environmentId shouldBe root.id
+            cases
+                .findByIds(listOf(chain.last().id))
+                .single()
+                .environmentId
+                .shouldBeNull()
+        }
+
+        "a family cut by the bound is linked once the data allows it: the missing mark is what brings it back" {
+            val ns = namespaces.save(Namespace(name = "completed-later"))
+            val root = cases.save(Case(namespaceId = ns.id))
+            var parent = root
+            val chain =
+                (1..WorkEnvironmentMigration.MAX_FAMILY_DEPTH + 2).map { _ ->
+                    cases.save(Case(namespaceId = ns.id, parentCaseId = parent.id)).also { parent = it }
+                }
+            val bindingId = legacyBinding(root.id, ns.id)
+            migration.migrate().incompleteFamilies shouldBe 1L
+            sourceProperty(bindingId, "casesLinkedToWorkEnvironment").shouldBeNull()
+            // An operator detaches the part of the chain below the bound: the family now fits in it.
+            driver.session().use { session ->
+                session
+                    .run(
+                        "MATCH (c:Case {id: \$id}) REMOVE c.parentCaseId",
+                        mapOf("id" to chain[WorkEnvironmentMigration.MAX_FAMILY_DEPTH - 1].id.toString()),
+                    ).consume()
+            }
+
+            val result = migration.migrate()
+
+            result.incompleteFamilies shouldBe 0L
+            sourceProperty(bindingId, "casesLinkedToWorkEnvironment") shouldBe true
+        }
+
+        "the cases of an active environment that were missed are restamped at every start, whatever the binding says" {
+            val ns = namespaces.save(Namespace(name = "restamp"))
+            val root = cases.save(Case(namespaceId = ns.id))
+            val child = cases.save(Case(namespaceId = ns.id, parentCaseId = root.id))
+            legacyBinding(root.id, ns.id)
+            migration.migrate()
+            // A case created by the previous version after a rollback, then a re-upgrade: no environmentId, a live parent.
+            val grandchild = cases.save(Case(namespaceId = ns.id, parentCaseId = child.id))
+            val other = cases.save(Case(namespaceId = ns.id, parentCaseId = child.id, environmentId = UUID.randomUUID()))
+
+            val result = migration.migrate()
+
+            result.cases shouldBe 1L
+            cases.findByIds(listOf(grandchild.id)).single().environmentId shouldBe root.id
+            // Never takes a case from another environment.
+            cases.findByIds(listOf(other.id)).single().environmentId shouldBe other.environmentId
+            // Nothing left: the next start writes nothing.
+            migration.migrate().cases shouldBe 0L
+        }
+
+        "an environment that has no binding is restamped too, and a removed one is not" {
+            val ns = namespaces.save(Namespace(name = "restamp-alone"))
+            val root = cases.save(Case(namespaceId = ns.id))
+            val child = cases.save(Case(namespaceId = ns.id, parentCaseId = root.id))
+            environments.create(
+                io.whozoss.agentos.git.WorkEnvironment(
+                    metadata =
+                        io.whozoss.agentos.sdk.entity
+                            .EntityMetadata(id = root.id),
+                    createdForCaseId = root.id,
+                    namespaceId = ns.id,
+                    integrationConfigId = UUID.randomUUID(),
+                ),
+            )
+            val goneRoot = cases.save(Case(namespaceId = ns.id))
+            val goneChild = cases.save(Case(namespaceId = ns.id, parentCaseId = goneRoot.id))
+            environments
+                .create(
+                    io.whozoss.agentos.git.WorkEnvironment(
+                        metadata =
+                            io.whozoss.agentos.sdk.entity
+                                .EntityMetadata(id = goneRoot.id),
+                        createdForCaseId = goneRoot.id,
+                        namespaceId = ns.id,
+                        integrationConfigId = UUID.randomUUID(),
+                    ),
+                ).also { environments.delete(it.id) }
+
+            migration.migrate()
+
+            cases.findByIds(listOf(child.id)).single().environmentId shouldBe root.id
+            cases
+                .findByIds(listOf(goneChild.id))
+                .single()
+                .environmentId
+                .shouldBeNull()
+        }
+
+        "the restamp pages through more environments than one page holds" {
+            val ns = namespaces.save(Namespace(name = "restamp-pages"))
+            val roots = (1..45).map { cases.save(Case(namespaceId = ns.id)) }
+            val children = roots.map { cases.save(Case(namespaceId = ns.id, parentCaseId = it.id)) }
+            roots.forEach {
+                environments.create(
+                    io.whozoss.agentos.git.WorkEnvironment(
+                        metadata =
+                            io.whozoss.agentos.sdk.entity
+                                .EntityMetadata(id = it.id),
+                        createdForCaseId = it.id,
+                        namespaceId = ns.id,
+                        integrationConfigId = UUID.randomUUID(),
+                    ),
+                )
+            }
+
+            // The roots take their own environment too: 45 roots and their 45 children.
+            migration.migrate().cases shouldBe 90L
+
+            roots.forEach { cases.findByIds(listOf(it.id)).single().environmentId shouldBe it.id }
+            children.forEachIndexed { index, child ->
+                cases.findByIds(listOf(child.id)).single().environmentId shouldBe roots[index].id
+            }
         }
     }
 }
