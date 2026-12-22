@@ -5,9 +5,10 @@
  * components look like agentos-ui: page / card background, divider borders, accent for the selected / focused state,
  * text tokens, radii from the skin.
  *
- * Included once, INSIDE `agentos-shell` (styles.scss): the tokens only exist there, and the CDK overlays (dialogs, select
- * panels, menus, tooltips) are hosted in that element too (core/shell-overlay-container.ts), so they inherit these
- * overrides. Token names are the ones of Angular Material 22 (`--mat-<component>-<name>`), written here without prefix.
+ * Included once, INSIDE `agentos-shell` (styles.scss): the Material theme and these overrides are emitted on that
+ * element, and the CDK overlays (dialogs, select panels, menus, tooltips) are hosted in it too
+ * (core/shell-overlay-container.ts), so they inherit these overrides. The tokens themselves come from the root. Token
+ * names are the ones of Angular Material 22 (`--mat-<component>-<name>`), written here without prefix.
  */
 @mixin overrides {
   @include mat.toolbar-overrides(

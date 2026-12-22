@@ -1,6 +1,6 @@
 @use '@angular/material' as mat;
-// The AgentOS design tokens (Industry, Terminal, Whoz OSS, light + dark), scoped under the `agentos-shell` element, which
-// index.html wraps around <sf-root>. Single source of truth with the Coday client: nothing is copied here.
+// The AgentOS design tokens (Industry, Terminal, Whoz OSS, light + dark), declared on the root (`:root` /
+// `:root[data-theme]`, scope contract in colors.scss). Single source of truth with the Coday client: nothing is copied here.
 @use 'apps/client/src/app/styles/colors';
 @use 'libs/design-system/src/styles' as ds;
 @use './styles/material' as sfmat;
@@ -8,8 +8,8 @@
 /*
  * Software Factory cockpit — global styles.
  *
- * Everything visual comes from agentos-ui: tokens (colors.scss, through <agentos-shell>), primitives (.btn, .input...:
- * ds.agentos-primitives), `ds-*` components. What remains here is what the cockpit alone needs: the Material theme and its
+ * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.btn, .input...:
+ * ds.agentos-primitives, carried by <agentos-shell>), `ds-*` components. What remains here is what the cockpit alone needs: the Material theme and its
  * overrides, the `sf-*` utilities and the four button variants. Always var(--token) of the DS contract, never a color
  * of its own.
  */

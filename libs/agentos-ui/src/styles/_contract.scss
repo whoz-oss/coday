@@ -148,19 +148,24 @@
  *
  * ── Theme variants ───────────────────────────────────────────────────────
  *   The variants are listed in ONE table, THEME_VARIANT_DEFINITIONS in
- *   libs/agentos-ui/src/lib/services/theme.service.ts (id, label, description, supported modes). The default
+ *   libs/design-system/src/lib/theme/theme.service.ts (id, label, description, supported modes), owned by
+ *   DsThemeService, the only writer of <html data-theme> for the client, the AgentOS UI and the cockpit. The default
  *   variant is DEFAULT_THEME_VARIANT (whoz-oss) in the same file, independent of the order of the table:
  *     whoz-oss   light + dark   (default)
  *     industry   light + dark   (the attribute-less light theme: no data-theme attribute in light mode)
  *     terminal   light + dark
- *   Each variant defines the full token list above, scoped under agentos-shell:
- *     - Industry: the base `agentos-shell` block and its dark block
- *     - Terminal: one block per mode
- *     - Whoz OSS: the `whoz-oss-light` and `whoz-oss-dark` mixins (sharing `whoz-oss-base`: font and radii), each
- *                 applied to agentos-shell AND to `.ds-kebab-panel`
- *   A `<variant>-dark` mode must also be listed in the legacy dark alias block of colors.scss, so that dialogs,
- *   snackbars and legacy components take the dark palette.
- *   CDK overlay panels are outside agentos-shell and do not inherit its tokens (see GUIDELINES.md).
+ *
+ *   Scope contract of the skins (the same wording is in apps/client/src/app/styles/colors.scss):
+ *     1. The theme is a property of the document: DsThemeService writes `<html data-theme>`, nobody else.
+ *     2. Every skin token is declared on the root element only: `:root` (Industry light, no attribute) and
+ *        `:root[data-theme='<variant>-<mode>']`. Never on a component, on `agentos-shell` or on an overlay class.
+ *     3. Every element inherits them: the AgentOS shell, the pages outside the shell (/welcome), the CDK overlay
+ *        container under <body> and the cockpit. No copy of a palette for any of them.
+ *     4. Rules that depend on the skin without being tokens (Terminal tags, blueprint corners, CRT scanlines) key on
+ *        `:is([data-theme^='…'])` from any descendant.
+ *   Each variant defines the full token list above: Industry in the base `:root` block and its dark block, Terminal
+ *   one block per mode, Whoz OSS the `whoz-oss-light` and `whoz-oss-dark` mixins (sharing `whoz-oss-base`: font and
+ *   radii). Overlay panels need no copy: they inherit from the root.
  *
  * ── Deprecated aliases ───────────────────────────────────────────────────
  *   old                      canonical

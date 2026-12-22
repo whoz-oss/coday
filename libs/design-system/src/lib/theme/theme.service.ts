@@ -1,43 +1,119 @@
 import { Injectable, OnDestroy, signal } from '@angular/core'
 
 /**
- * Theme of the apps that host the AgentOS design tokens (apps/durable-cockpit, apps/factory-cockpit): light / dark /
- * follow the OS, plus the skin (variant). It applies itself on `<html data-theme>`, where the tokens of
- * apps/client/src/app/styles/colors.scss are keyed.
+ * The one theme of every app (Coday client, AgentOS UI, Factory cockpit): the skin (variant) and the mode
+ * (light / dark / follow the OS). `DsThemeService` is the only writer of `<html data-theme>`, where the skin tokens of
+ * apps/client/src/app/styles/colors.scss are declared (`:root` / `:root[data-theme='<variant>-<mode>']`). The scope
+ * contract of those tokens is in libs/agentos-ui/src/styles/_contract.scss.
  *
- * It mirrors AgentosThemeService of libs/agentos-ui on purpose: same behaviour, same localStorage keys
- * (`agentos.theme.variant` / `agentos.theme.mode`) and same `data-theme` values, so the choice made in Coday, in the
- * AgentOS UI or in a cockpit applies to the others (same origin).
+ * It lives in design-system, not in agentos-ui, because it has no dependency on the AgentOS barrel or on its API
+ * client: the small apps (cockpits) can use it without pulling them in. agentos-ui reads it through its `THEME_PORT`.
  *
- * It is not imported from agentos-ui because its barrel drags the whole lazy lib (and its API client) into these small
- * apps. The tokens themselves are never copied: they come from colors.scss.
+ * The choice is stored under `agentos.theme.variant` / `agentos.theme.mode`: the apps of the same origin share it.
  */
 
-export const DS_THEME_VARIANTS = [
-  { id: 'industry', label: 'Industry' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'whoz-oss', label: 'Whoz OSS' },
-] as const
+/** What a variant can actually render: light or dark (`system` is only a way to pick one of them). */
+export type ResolvedThemeMode = 'light' | 'dark'
 
-export type ThemeVariant = (typeof DS_THEME_VARIANTS)[number]['id']
+/** Supported color modes — light / dark / follow OS. */
+export const THEME_MODES = ['light', 'dark', 'system'] as const
+export type ThemeMode = (typeof THEME_MODES)[number]
 
-export const DS_THEME_MODES = ['light', 'dark', 'system'] as const
-export type ThemeMode = (typeof DS_THEME_MODES)[number]
+/** One entry of the variant table. */
+export interface ThemeVariantDefinition {
+  readonly id: string
+  readonly label: string
+  readonly description: string
+  /** Modes this variant can render. The first one is the fallback when the requested mode is not supported. */
+  readonly modes: readonly ResolvedThemeMode[]
+}
 
+/**
+ * Single source of truth for the theme variants (visual identity / skin), for every app. The `ThemeVariant` type, the
+ * list of ids, the skin selectors (profile page, user menus, cockpit menu) and the mode locking all derive from this
+ * table. The default variant is `DEFAULT_THEME_VARIANT`; the order here is only the display order.
+ */
+export const THEME_VARIANT_DEFINITIONS = [
+  { id: 'whoz-oss', label: 'Whoz OSS', description: 'Bleu franc, Roboto, formes arrondies', modes: ['light', 'dark'] },
+  { id: 'industry', label: 'Industry', description: 'Bleu acier, Barlow', modes: ['light', 'dark'] },
+  { id: 'terminal', label: 'Terminal', description: 'Ambre CRT, JetBrains Mono', modes: ['light', 'dark'] },
+] as const satisfies readonly ThemeVariantDefinition[]
+
+export type ThemeVariant = (typeof THEME_VARIANT_DEFINITIONS)[number]['id']
+
+/** The variant used when nothing (or an unknown id) is stored. Decided in WZ-36916 (strategy/ux.md): Whoz OSS. */
+export const DEFAULT_THEME_VARIANT: ThemeVariant = 'whoz-oss'
+
+/** Ids of the supported variants, derived from the table. */
+export const THEME_VARIANTS: readonly ThemeVariant[] = THEME_VARIANT_DEFINITIONS.map((variant) => variant.id)
+
+/**
+ * Full theme state: variant (skin) × mode (light/dark/system) — what the user chose.
+ * Maps to a `data-theme` attribute value through `resolveEffectiveMode`: no attribute for industry light (the base
+ * CSS block), `"industry-dark"`, `"terminal-light"`, `"terminal-dark"`, `"whoz-oss-light"`, `"whoz-oss-dark"`.
+ */
 export interface ThemeState {
   variant: ThemeVariant
   mode: ThemeMode
 }
 
-const STORAGE_KEY_VARIANT = 'agentos.theme.variant'
-const STORAGE_KEY_MODE = 'agentos.theme.mode'
-
 export function isThemeVariant(value: unknown): value is ThemeVariant {
-  return DS_THEME_VARIANTS.some((v) => v.id === value)
+  return THEME_VARIANT_DEFINITIONS.some((variant) => variant.id === value)
 }
 
 export function isThemeMode(value: unknown): value is ThemeMode {
-  return (DS_THEME_MODES as readonly unknown[]).includes(value)
+  return (THEME_MODES as readonly unknown[]).includes(value)
+}
+
+/** Definition of a variant; an unknown id falls back to the default variant. */
+export function getThemeVariantDefinition(variant: string): ThemeVariantDefinition {
+  return (
+    THEME_VARIANT_DEFINITIONS.find((definition) => definition.id === variant) ??
+    THEME_VARIANT_DEFINITIONS.find((definition) => definition.id === DEFAULT_THEME_VARIANT) ??
+    THEME_VARIANT_DEFINITIONS[0]
+  )
+}
+
+/** Whether the variant renders both light and dark, i.e. whether a light/dark switch makes sense for it. */
+export function supportsModeSwitch(variant: string): boolean {
+  return getThemeVariantDefinition(variant).modes.length > 1
+}
+
+/** Whether the variant honours this mode. `system` only makes sense for a variant that has both light and dark. */
+export function isModeSupported(variant: string, mode: ThemeMode): boolean {
+  const { modes } = getThemeVariantDefinition(variant)
+  return mode === 'system' ? modes.length > 1 : modes.includes(mode)
+}
+
+/**
+ * The mode actually rendered: the chosen mode (`system` resolved against the OS preference) when the variant supports
+ * it, otherwise the first mode the variant supports. Pure: it never changes what the user chose.
+ */
+export function resolveEffectiveMode(variant: string, mode: ThemeMode, systemPrefersDark: boolean): ResolvedThemeMode {
+  return resolveSupportedMode(getThemeVariantDefinition(variant).modes, mode, systemPrefersDark)
+}
+
+/**
+ * The fallback rule behind `resolveEffectiveMode`, on an explicit list of supported modes, so that the guard stays
+ * testable (and reusable) without a light-only variant in the table: the wanted mode when supported, otherwise the
+ * first supported one.
+ */
+export function resolveSupportedMode(
+  modes: readonly ResolvedThemeMode[],
+  mode: ThemeMode,
+  systemPrefersDark: boolean
+): ResolvedThemeMode {
+  const wanted: ResolvedThemeMode = mode === 'dark' || (mode === 'system' && systemPrefersDark) ? 'dark' : 'light'
+  return modes.includes(wanted) ? wanted : (modes[0] ?? 'light')
+}
+
+/** Whether the OS currently prefers a dark color scheme. */
+export function prefersDarkScheme(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  )
 }
 
 /**
@@ -50,12 +126,23 @@ export function nextThemeMode(mode: ThemeMode): ThemeMode {
   return NEXT_MODE[mode]
 }
 
-/** `data-theme` of <html>: none for Industry light (the default), else `<variant>-<mode>`. */
-export function themeAttribute(variant: ThemeVariant, resolvedMode: 'light' | 'dark'): string | null {
-  return variant === 'industry' && resolvedMode === 'light' ? null : `${variant}-${resolvedMode}`
+/** `data-theme` of <html>: none for Industry light (the base CSS block), else `<variant>-<mode>`. */
+export function themeAttribute(variant: string, mode: ResolvedThemeMode): string | null {
+  return variant === 'industry' && mode === 'light' ? null : `${variant}-${mode}`
 }
 
-/** Light / dark / follow the OS, with the skin (variant). Applies itself on <html data-theme>. */
+const STORAGE_KEY_VARIANT = 'agentos.theme.variant'
+const STORAGE_KEY_MODE = 'agentos.theme.mode'
+// Legacy key — migrated on first read.
+const STORAGE_KEY_LEGACY = 'agentos.theme'
+
+/**
+ * Skin (variant) and mode (light / dark / follow the OS) of the whole app. Persists the choice, reflects the resolved
+ * theme on `<html data-theme>` and tracks the OS preference while in `system` mode.
+ *
+ * The stored choice is never rewritten to fit a variant: a light-only variant renders light whatever the stored mode,
+ * and the user's mode comes back as soon as they switch to a variant that supports it.
+ */
 @Injectable({ providedIn: 'root' })
 export class DsThemeService implements OnDestroy {
   private readonly _theme = signal<ThemeState>(this.readStored())
@@ -77,6 +164,10 @@ export class DsThemeService implements OnDestroy {
 
   ngOnDestroy(): void {
     this.media?.removeEventListener('change', this.onSystemChange)
+  }
+
+  setTheme(state: ThemeState): void {
+    this.set(state)
   }
 
   setVariant(variant: ThemeVariant): void {
@@ -105,22 +196,32 @@ export class DsThemeService implements OnDestroy {
 
   private apply(state: ThemeState): void {
     if (typeof document === 'undefined' || !document.documentElement) return
-    const dark = state.mode === 'dark' || (state.mode === 'system' && this.media?.matches === true)
-    const attr = themeAttribute(state.variant, dark ? 'dark' : 'light')
+    const effectiveMode = resolveEffectiveMode(state.variant, state.mode, this.media?.matches === true)
+    const attr = themeAttribute(state.variant, effectiveMode)
     if (attr) document.documentElement.setAttribute('data-theme', attr)
     else document.documentElement.removeAttribute('data-theme')
   }
 
   private readStored(): ThemeState {
     try {
-      const variant = localStorage.getItem(STORAGE_KEY_VARIANT)
-      const mode = localStorage.getItem(STORAGE_KEY_MODE)
+      // Migrate legacy single-key storage (light/dark/system → default variant + mode): those users never chose a variant
+      const legacy = localStorage.getItem(STORAGE_KEY_LEGACY)
+      if (legacy && !localStorage.getItem(STORAGE_KEY_MODE)) {
+        const mode: ThemeMode = isThemeMode(legacy) ? legacy : 'system'
+        localStorage.setItem(STORAGE_KEY_MODE, mode)
+        localStorage.setItem(STORAGE_KEY_VARIANT, DEFAULT_THEME_VARIANT)
+        localStorage.removeItem(STORAGE_KEY_LEGACY)
+        return { variant: DEFAULT_THEME_VARIANT, mode }
+      }
+
+      const storedVariant = localStorage.getItem(STORAGE_KEY_VARIANT)
+      const storedMode = localStorage.getItem(STORAGE_KEY_MODE)
       return {
-        variant: isThemeVariant(variant) ? variant : 'industry',
-        mode: isThemeMode(mode) ? mode : 'system',
+        variant: isThemeVariant(storedVariant) ? storedVariant : DEFAULT_THEME_VARIANT,
+        mode: isThemeMode(storedMode) ? storedMode : 'system',
       }
     } catch {
-      return { variant: 'industry', mode: 'system' }
+      return { variant: DEFAULT_THEME_VARIANT, mode: 'system' }
     }
   }
 }
