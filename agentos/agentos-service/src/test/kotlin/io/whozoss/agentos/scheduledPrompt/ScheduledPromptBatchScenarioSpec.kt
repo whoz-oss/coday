@@ -9,7 +9,7 @@ import io.mockk.mockk
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
@@ -174,19 +174,19 @@ class ScheduledPromptBatchScenarioSpec : StringSpec() {
      * MockK 1.13.x matcher issues) and keeps the scenarios deterministic.
      */
     private fun eventuallyIdleCaseService(): CaseService {
-        val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
+        val runtimeMap = mutableMapOf<UUID, CaseLiveView>()
         val caseMap = mutableMapOf<UUID, Case>()
         return mockk<CaseService>(relaxed = true).also { svc ->
             every { svc.create(any(), any()) } answers {
                 val id = UUID.randomUUID()
                 val flow = MutableStateFlow(CaseStatus.IDLE)
-                val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
+                val rt = mockk<CaseLiveView>(relaxed = true).also { every { it.status } returns flow }
                 runtimeMap[id] = rt
                 val created = Case(metadata = EntityMetadata(id = id), namespaceId = namespaceId, status = CaseStatus.IDLE)
                 caseMap[id] = created
                 created
             }
-            every { svc.findActiveRuntime(any()) } answers { runtimeMap[firstArg<UUID>()] }
+            every { svc.findLiveView(any()) } answers { runtimeMap[firstArg<UUID>()] }
             every { svc.findById(any(), any()) } answers { caseMap[firstArg<UUID>()] }
             every { svc.findByIds(any(), any()) } answers {
                 val ids = firstArg<Collection<UUID>>()

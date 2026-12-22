@@ -7,7 +7,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -32,17 +32,17 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
     val toolRequestId = "parent-tool-request"
     val objectMapper = jacksonObjectMapper()
 
-    class RecordingManager(private val runtime: CaseRuntime, var startFailure: Throwable? = null) : SubCaseManager {
+    class RecordingManager(private val liveView: CaseLiveView, var startFailure: Throwable? = null) : SubCaseManager {
         val parentEvents = mutableListOf<CaseEvent>()
         val startedEmitted = CompletableDeferred<Unit>()
         var resumed = false
-        override fun startSubCase(parentCaseId: UUID, namespaceId: UUID, agentName: String, task: String, userId: UUID, modelName: String?): CaseRuntime {
+        override fun startSubCase(parentCaseId: UUID, namespaceId: UUID, agentName: String, task: String, userId: UUID, modelName: String?): CaseLiveView {
             startFailure?.let { throw it }
-            return runtime
+            return liveView
         }
-        override fun resumeSubCase(subCaseId: UUID, parentCaseId: UUID, agentName: String, task: String, userId: UUID, allowedAgents: List<String>): CaseRuntime {
+        override fun resumeSubCase(subCaseId: UUID, parentCaseId: UUID, agentName: String, task: String, userId: UUID, allowedAgents: List<String>): CaseLiveView {
             resumed = true
-            return runtime
+            return liveView
         }
         override fun interruptCase(caseId: UUID) = Unit
         override fun emitParentEvent(event: CaseEvent) {
@@ -51,9 +51,9 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
         }
     }
 
-    fun runtime(id: UUID): CaseRuntime = mockk<CaseRuntime> {
+    fun runtime(id: UUID): CaseLiveView = mockk<CaseLiveView> {
         every { this@mockk.id } returns id
-        every { statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
+        every { status } returns MutableStateFlow(CaseStatus.IDLE)
         every { activityCount } returns 0L
         every { isToolRunning } returns false
     }
@@ -115,9 +115,9 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
 
     "cancelling the parent run while it waits for the sub-case unwinds instead of reporting a failed delegation" {
         val subCaseId = UUID.randomUUID()
-        val running = mockk<CaseRuntime> {
+        val running = mockk<CaseLiveView> {
             every { this@mockk.id } returns subCaseId
-            every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
+            every { status } returns MutableStateFlow(CaseStatus.RUNNING)
             every { activityCount } returns 0L
             every { isToolRunning } returns false
         }
