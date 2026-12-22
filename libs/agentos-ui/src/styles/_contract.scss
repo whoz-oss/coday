@@ -93,6 +93,7 @@
  *   --color-warning
  *   --color-warning-bg        Warning background tint
  *   --color-info
+ *   --color-info-text         Readable text in the info hue (info is a fill)
  *   --red, --red-deep, --red-bg   Deprecated aliases (see Deprecated aliases)
  *
  *   Case and run statuses, one family per status, three tokens each:
@@ -123,6 +124,8 @@
  *     Whoz OSS   7.9            > 5                           7.0           6.9
  *   waiting/blocked/paused-text = 75% --status-pending-text + 25% --color-text; success-text = 50% --color-success +
  *   50% --color-text.
+ *   info-text (50% --color-info + 50% --color-text) on the page, light modes: Industry 4.6, Terminal 4.8, Whoz OSS 6.6
+ *   (dark modes above 5:1); proven by the spec.
  *
  *   Known debt, existing skin values left unchanged (designer decision): the glyph fills --color-success and
  *   --color-warning on the light page are under 3:1 for non-text (Industry light success 2.0 and warning 2.0, Terminal

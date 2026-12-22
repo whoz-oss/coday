@@ -64,7 +64,7 @@
 }
 .blocker--waiting {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
 }
 /* A decision already taken that the run is applying: calm, read-only. */
 .blocker--processing {
@@ -74,19 +74,19 @@
 /* Real execution failures — high severity */
 .blocker--failure {
   --tone: var(--color-error);
-  --tone-text: var(--sf-error-text);
+  --tone-text: var(--color-error-strong);
   border-color: color-mix(in srgb, var(--tone) 60%, transparent);
   background: color-mix(in srgb, var(--tone) 16%, transparent);
 }
 /* Downstream consequences — mitigated, lower severity */
 .blocker--consequence {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
 }
 /* Keep legacy blocked class for backwards-compat */
 .blocker--blocked {
   --tone: var(--color-error);
-  --tone-text: var(--sf-error-text);
+  --tone-text: var(--color-error-strong);
 }
 .blocker--cost {
   --tone: var(--color-accent);
@@ -95,7 +95,7 @@
 /* Indeterminate: distinct from failures, shown as warning */
 .blocker--indeterminate {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
   border-style: dashed;
 }
 .blocker--unknown {
@@ -126,10 +126,10 @@
   }
 }
 .blocker-group-title--failure {
-  color: var(--sf-error-text);
+  color: var(--color-error-strong);
 }
 .blocker-group-title--consequence {
-  color: var(--sf-warning-text);
+  color: var(--status-waiting-text);
 }
 
 /* ─────────── Actions ─────────── */

@@ -25,11 +25,6 @@
       "count": 2
     }
   },
-  "apps/factory-cockpit/src/app/features/workflows/workflow-detail-page.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 2
-    }
-  },
   "apps/factory-cockpit/src/styles.scss": {
     "design-tokens/no-literal-color": {
       "count": 2

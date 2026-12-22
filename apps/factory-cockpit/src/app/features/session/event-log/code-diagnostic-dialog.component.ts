@@ -101,12 +101,12 @@ export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
       font-weight: 700;
     }
     .state--passed {
-      color: var(--sf-success-text);
+      color: var(--status-success-text);
     }
     .state--failed,
     .state--timed_out,
     .state--refused {
-      color: var(--sf-error-text);
+      color: var(--color-error-strong);
     }
     h3 {
       margin: 18px 0 8px;
@@ -133,7 +133,7 @@ export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
     }
     .truncated {
       margin-left: 6px;
-      color: var(--sf-warning-text);
+      color: var(--status-waiting-text);
       font-size: 11px;
       font-weight: 500;
     }
