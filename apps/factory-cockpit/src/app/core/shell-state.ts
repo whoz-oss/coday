@@ -7,7 +7,7 @@ export interface Crumb {
   mono?: boolean
 }
 
-/** Fil d'Ariane affiché dans la barre du haut ; chaque page le renseigne. */
+/** Breadcrumb shown in the top bar; each page sets it. */
 @Injectable({ providedIn: 'root' })
 export class ShellState {
   readonly crumbs = signal<Crumb[]>([])

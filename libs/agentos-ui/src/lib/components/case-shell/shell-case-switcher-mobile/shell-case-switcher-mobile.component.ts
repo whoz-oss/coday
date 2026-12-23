@@ -1,17 +1,30 @@
 import { WorkspaceView } from '../../../services/case-workspace.service'
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import {
+  NamespaceSectionAction,
+  NamespaceSectionsComponent,
+  NamespaceSectionView,
+} from '../namespace-sections/namespace-sections.component'
+import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
+import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 
 /**
  * ShellCaseSwitcherMobileComponent — full-screen overlay drawer for mobile.
- * Slides in from the left. Contains the namespace picker and the notification bell (the shell's mobile top bar is gone
- * while a case is open, so the drawer carries them), search, the case list and the user menu.
+ * Slides in from the left. Two modes:
+ *
+ * - Menu (default): the namespace picker and the notification bell (the shell's mobile top bar is gone while a case is
+ *   open, so the drawer carries them), search, the case list of the selected namespace and the user menu.
+ * - All at once (`allNamespaces`): no picker and no footer. The header holds the close button, the search through every
+ *   namespace, the bell and the user avatar (with the shared user menu); the body is the collapsible namespace sections
+ *   of the desktop sidebar, in their mobile flavour.
  *
  * The case list is the shared [CaseDrawerComponent], the same one the fixed sidebar renders, so
  * both menus show the same order, groups and nested sub-cases by construction.
@@ -20,10 +33,13 @@ import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.compone
   selector: 'agentos-shell-case-switcher-mobile',
   imports: [
     CaseDrawerComponent,
+    ProjectTreeComponent,
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NamespaceSectionsComponent,
     NotificationBellComponent,
+    ShellUserMenuComponent,
   ],
   templateUrl: './shell-case-switcher-mobile.component.html',
   styleUrl: './shell-case-switcher-mobile.component.scss',
@@ -61,23 +77,69 @@ export class ShellCaseSwitcherMobileComponent {
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
 
+  // ── "All at once" mode (the sections of every namespace instead of the picker and one list) ─────────
+  readonly allNamespaces = input(false)
+  readonly sections = input<NamespaceSectionView[]>([])
+  /** Ids of the namespaces with an unread case, loaded or not: their name is shown in bold. */
+  readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** The lists of the namespaces a search reaches are still loading. */
+  readonly searching = input(false)
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  readonly canShowLess = input(false)
+  /** Active theme variant id, for the shared user menu. */
+  readonly themeVariant = input('')
+
+  /**
+   * What the search box holds. Two-way: in "All at once" the shell needs it to load the lists a search reaches. Bound or
+   * not, the Menu mode filters its one list with it as before.
+   */
+  readonly filterQuery = model('')
+
   // ── Internal state ────────────────────────────────────────
-  protected readonly filterQuery = signal('')
   protected readonly userMenuOpen = signal(false)
 
   // ── Outputs ────────────────────────────────────────────
+  readonly sectionAction = output<NamespaceSectionAction>()
+  readonly namespaceListToggled = output<void>()
+  readonly themeVariantChanged = output<string>()
   readonly closed = output<void>()
   readonly listModeChanged = output<CaseListMode>()
   readonly caseSelected = output<string>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly deleteRequested = output<string>()
   readonly killRequested = output<string>()
+  readonly moveRequested = output<string>()
+  /** The caller is an admin of the namespace: a root case offers "Move to…" (#2121). */
+  readonly canMoveCases = input(false)
+  // Projects of the active namespace: a tree above the list in menu mode, a group of its section in "All at once" (#2121).
+  readonly projects = input<ProjectListItem[]>([])
+  /** The cases of each unfolded project, by project id (null while they load). */
+  readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
+  /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
+  readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
+  /** The namespace-level cases ("Recent"): a list, null while it loads, undefined for the cases of the place in view. */
+  readonly recentCases = input<Case[] | null | undefined>(undefined)
+  readonly selectedProjectId = input<string | null>(null)
+  readonly showProjects = input(false)
+  readonly projectOnly = input(false)
+  readonly projectAction = output<ProjectTreeAction>()
+
+  /** The cases the "Recent" list draws. */
+  protected readonly recentList = computed(() => {
+    const given = this.recentCases()
+    return given === undefined ? this.cases() : given
+  })
   readonly renameRequested = output<{ id: string; title: string }>()
   readonly navigateTo = output<string>()
   readonly themeToggled = output<void>()
   readonly toolCallsToggled = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
   readonly nsMenuToggled = output<MouseEvent>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()
@@ -100,6 +162,11 @@ export class ShellCaseSwitcherMobileComponent {
   protected onMenuThemeToggle(): void {
     this.userMenuOpen.set(false)
     this.themeToggled.emit()
+  }
+
+  protected onMenuThemeVariantChange(variant: string): void {
+    this.userMenuOpen.set(false)
+    this.themeVariantChanged.emit(variant)
   }
 
   protected onMenuToolCallsToggle(): void {

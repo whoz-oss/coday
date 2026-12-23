@@ -1,6 +1,9 @@
 package io.whozoss.agentos.scheduledPrompt
 
+import tools.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.data.forAll
+import io.kotest.data.row
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
@@ -152,6 +155,26 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
     }
 
     // -------------------------------------------------------------------------
+    // targetUserIds (#2227) — fromDomain / toDomain round-trip and legacy nodes
+    // -------------------------------------------------------------------------
+
+    "targetUserIds round-trips through the node" {
+        val selection = listOf(UUID.randomUUID(), UUID.randomUUID())
+        val node = ScheduledPromptNode.fromDomain(minimalPrompt().copy(targetUserIds = selection))
+        node.targetUserIds shouldBe selection.map { it.toString() }
+        node.toDomain().targetUserIds shouldBe selection
+    }
+
+    "a legacy node written before the selection existed (targetUserIds = null) reads as every member" {
+        val legacy = ScheduledPromptNode.fromDomain(minimalPrompt()).copy(targetUserIds = null)
+        legacy.toDomain().targetUserIds shouldBe emptyList()
+    }
+
+    "a ScheduledPrompt built without a selection targets every member" {
+        minimalPrompt().targetUserIds shouldBe emptyList()
+    }
+
+    // -------------------------------------------------------------------------
     // interval (#1935) — fromDomain / toDomain round-trip and legacy nodes
     // -------------------------------------------------------------------------
 
@@ -174,5 +197,22 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
 
     "a Recurrence built without an interval has interval 1" {
         Recurrence(unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(8, 0)).interval shouldBe 1
+    }
+
+    // -------------------------------------------------------------------------
+    // flowConfiguration — fromDomain / toDomain
+    // -------------------------------------------------------------------------
+
+    val mapper = ObjectMapper()
+
+    "flowConfiguration round-trips through its JSON column: an object, none" {
+        forAll(
+            row(mapper.readTree("""{"search": {"tool": "searchAgentUsers", "params": {"a": [1, 2]}}, "act": {"agentName": "Caretaker"}}""")),
+            row(null),
+        ) { config ->
+            val node = ScheduledPromptNode.fromDomain(minimalPrompt().copy(flowConfiguration = config))
+            (node.flowConfigurationJson == null) shouldBe (config == null)
+            node.toDomain().flowConfiguration shouldBe config
+        }
     }
 })

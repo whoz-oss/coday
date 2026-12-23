@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.swagger.v3.oas.annotations.Operation
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -10,6 +11,8 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
+import io.whozoss.agentos.project.ProjectService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.case.AddMessageRequest
@@ -21,6 +24,7 @@ import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
@@ -73,6 +77,8 @@ class CaseController(
     private val favoriteService: FavoriteService,
     private val caseReadService: CaseReadService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
+    private val projectService: ProjectService,
+    private val projectAccessPolicy: ProjectAccessPolicy,
 ) : CaseApi {
     @GetMapping("/{id}")
     @PreAuthorize("hasPermission(#id, 'Case', 'READ')")
@@ -127,7 +133,8 @@ class CaseController(
                 logger.debug { "User $userId not namespace-ADMIN on $parentId — using permission-filtered listing" }
                 caseService.findAccessibleByUserInNamespace(user.id, parentId)
             }
-        return cases.withCallerMeta(userId)
+        // The cases of a project are listed by /by-project/{projectId}, never with the namespace ones.
+        return cases.filter { it.projectId == null }.withCallerMeta(userId)
     }
 
     /**
@@ -148,9 +155,23 @@ class CaseController(
     ): List<CaseDto> {
         val user = userService.getCurrentUser()
         logger.debug { "Listing directly-related cases for user ${user.id} in namespace $parentId" }
-        val cases = caseService.findConcerningUserInNamespace(user.id, parentId)
+        val cases = caseService.findConcerningUserInNamespace(user.id, parentId).filter { it.projectId == null }
         return cases.withCallerMeta(user.id.toString())
     }
+
+    /**
+     * GET /api/cases/by-project/{projectId} — every case of a project, sub-cases included, with the caller's meta.
+     *
+     * Project READ (any relation on the project, namespace ADMIN, super-admin); 404 for anybody else, so that the
+     * existence of a project is not revealed. A guest of the project reads this list too.
+     */
+    @Operation(summary = "List the cases of a project", description = "Every case of the project, sub-cases included.")
+    @GetMapping("/by-project/{projectId}")
+    @PreAuthorize("hasPermission(#projectId, 'Project', 'READ')")
+    @HideOnAccessDenied
+    fun listByProject(
+        @PathVariable projectId: UUID,
+    ): List<CaseDto> = caseService.findByProject(projectId).withCallerMeta(userService.getCurrentUser().id.toString())
 
     /**
      * Map domain [Case] to [CaseDto]s, enriching each with [userId]'s direct
@@ -193,6 +214,7 @@ class CaseController(
     ): CaseDto {
         val userId = userService.getCurrentUser().id.toString()
         resource.parentCaseId?.let { checkParentCasePermission(userId, it) }
+        resource.projectId?.let { checkProjectForCreate(userService.getCurrentUser().id, it, resource.namespaceId) }
         val metadata = EntityMetadata(id = resource.id ?: UUID.randomUUID())
         val domain =
             Case(
@@ -204,7 +226,10 @@ class CaseController(
                 runCostThreshold = resource.runCostThreshold,
                 reasoningEffort = resource.reasoningEffort,
                 modelName = resource.modelName?.trim()?.takeIf { it.isNotEmpty() },
+                delegation = resource.delegation ?: true,
                 parentCaseId = resource.parentCaseId,
+                // A sub-case takes its parent's project in the service, whatever is given here.
+                projectId = resource.projectId,
             )
         val saved = caseService.create(domain, resource.worktree)
         val granted =
@@ -256,6 +281,7 @@ class CaseController(
                     // reasoningEffort is not changed here: an absent field must not erase the
                     // override, and null is a meaningful value. See setReasoningEffort.
                     // modelName is not changed here for the same reason. See setModel.
+                    // delegation is not changed here: it is set at creation only.
                     // summary and summaryMessageCount are not changed here either: they belong to
                     // CaseSummaryService, a client cannot overwrite them.
                     // invitedAgentNames is not changed here either: see PUT /api/cases/{caseId}/agents
@@ -310,7 +336,7 @@ class CaseController(
     ): List<CaseDto> {
         logger.debug { "Listing cases for user $userId" }
         val caller = userService.getCurrentUser()
-        val cases = caseService.findConcerningUser(userId)
+        val cases = caseService.findConcerningUser(userId).visibleToProjectsOf(userId, caller.id)
         // Enrich with caller's meta only when the caller is the target user;
         // otherwise the caller has no direct relation on these cases so favorite would always be false.
         return if (caller.id == userId) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
@@ -325,7 +351,7 @@ class CaseController(
                 ?: throw ResourceNotFoundException("User not found: $externalId")
         logger.debug { "Listing cases for user ${user.id}" }
         val caller = userService.getCurrentUser()
-        val cases = caseService.findConcerningUser(user.id)
+        val cases = caseService.findConcerningUser(user.id).visibleToProjectsOf(user.id, caller.id)
         // Enrich with caller's meta only when the caller is the target user;
         // otherwise the caller has no direct relation on these cases so favorite would always be false.
         return if (caller.id == user.id) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
@@ -343,7 +369,7 @@ class CaseController(
                 ?: throw ResourceNotFoundException("Namespace not found: ${request.namespaceExternalId}")
         logger.debug { "Listing cases for user ${user.id} in namespace ${namespace.id}" }
         val caller = userService.getCurrentUser()
-        val cases = caseService.findConcerningUserInNamespace(user.id, namespace.id)
+        val cases = caseService.findConcerningUserInNamespace(user.id, namespace.id).filter { it.projectId == null }
         // Enrich with caller's meta only when the caller is the target user;
         // otherwise the caller has no direct relation on these cases so favorite would always be false.
         return if (caller.id == user.id) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
@@ -533,6 +559,54 @@ class CaseController(
     }
 
     /**
+     * Creating a case in a project: the project must exist (404) in the namespace of the case (400), and the caller must
+     * be able to contribute to it (403): a member of the project who is not a guest, a namespace admin, a super-admin.
+     */
+    private fun checkProjectForCreate(
+        callerId: UUID,
+        projectId: UUID,
+        namespaceId: UUID,
+    ) {
+        val project = projectService.findById(projectId) ?: throw ResourceNotFoundException("Project not found: $projectId")
+        // A private project the caller cannot read does not exist for them: same 404 as an unknown id, before any other check.
+        if (project.visibility == ProjectVisibility.PRIVATE && !projectAccessPolicy.canRead(callerId, projectId)) {
+            throw ResourceNotFoundException("Project not found: $projectId")
+        }
+        if (project.namespaceId != namespaceId) {
+            throw BadRequestException("The project does not belong to the namespace of the case")
+        }
+        if (!projectAccessPolicy.canContribute(callerId, projectId)) {
+            throw AccessDeniedException("No right to create a case in this project")
+        }
+    }
+
+    /**
+     * Keeps the namespace-level cases, and the project cases whose project [userId] reads: the cases concerning a user
+     * across the namespaces must not name a project the user has no longer any access to. The cases of a PRIVATE project
+     * the caller [callerId] cannot read are dropped too: asking about somebody else must not reveal a project (its id,
+     * the title of its cases) that does not exist for the caller.
+     */
+    private fun List<Case>.visibleToProjectsOf(
+        userId: UUID,
+        callerId: UUID,
+    ): List<Case> {
+        val projectIds = mapNotNull { it.projectId }.toSet()
+        if (projectIds.isEmpty()) return this
+        val readable = projectAccessPolicy.readableProjectIds(userId, projectIds)
+        val ofUser = filter { it.projectId == null || it.projectId in readable }
+        return ofUser.withoutPrivateProjectsHiddenFrom(callerId)
+    }
+
+    private fun List<Case>.withoutPrivateProjectsHiddenFrom(callerId: UUID): List<Case> {
+        val projectIds = mapNotNull { it.projectId }.toSet()
+        if (projectIds.isEmpty()) return this
+        val privateIds = projectService.findByIds(projectIds).filter { it.visibility == ProjectVisibility.PRIVATE }.map { it.id }.toSet()
+        if (privateIds.isEmpty()) return this
+        val callerReads = projectAccessPolicy.readableProjectIds(callerId, privateIds)
+        return filter { it.projectId !in privateIds || it.projectId in callerReads }
+    }
+
+    /**
      * Namespace READ lets a member create a case; attaching it under another case also
      * needs WRITE on that parent, as delegation from it would.
      */
@@ -559,8 +633,10 @@ internal fun toDto(entity: Case) =
         runCostThreshold = entity.runCostThreshold,
         reasoningEffort = entity.reasoningEffort,
         modelName = entity.modelName,
+        delegation = entity.delegation,
         summary = entity.summary,
         invitedAgentNames = entity.invitedAgentNames,
+        projectId = entity.projectId,
         created = entity.metadata.created,
         modified = entity.metadata.modified,
         // lastMessageAt is not stored on Case — it is resolved at list time by

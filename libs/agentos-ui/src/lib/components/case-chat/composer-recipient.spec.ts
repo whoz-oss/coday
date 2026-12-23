@@ -3,6 +3,7 @@ import { hasOffPrefix, RecipientInput, resolveRecipient, stripOffPrefix } from '
 const base: RecipientInput = {
   text: 'hello',
   room: true,
+  shared: false,
   canAddressAgents: true,
   running: false,
   choice: { kind: 'auto' },
@@ -66,6 +67,32 @@ describe('resolveRecipient', () => {
     expect(resolve({ text: '@Picked hi', pickedAgent: 'Picked', lastAgent: 'Archay' })).toEqual(agent('Picked'))
     expect(resolve({ text: '@Invited hi', invitedAgents: ['Invited'], lastAgent: 'Archay' })).toEqual(agent('Invited'))
     expect(resolve({ text: '@Known hi', knownAgents: new Set(['Known']), lastAgent: 'Archay' })).toEqual(agent('Known'))
+  })
+
+  describe('an agent named all', () => {
+    const team = { kind: 'team', reason: 'member' }
+
+    it('is never addressed by @all in a shared case: it is a message to every member', () => {
+      expect(resolve({ shared: true, text: '@all hi', invitedAgents: ['all'], lastAgent: 'Archay' })).toEqual(team)
+      expect(resolve({ shared: true, text: '@ALL hi', knownAgents: new Set(['all']) })).toEqual(team)
+      expect(resolve({ shared: true, text: '@all hi', pickedAgent: 'all' })).toEqual(team)
+    })
+
+    it('is still addressed in a room that is not shared', () => {
+      expect(resolve({ shared: false, text: '@all hi', invitedAgents: ['all'] })).toEqual({
+        kind: 'agent',
+        agentName: 'all',
+        source: 'mention',
+      })
+    })
+
+    it('does not stop another agent from being addressed in a shared case', () => {
+      expect(resolve({ shared: true, text: '@Architect hi', invitedAgents: ['Architect'] })).toEqual({
+        kind: 'agent',
+        agentName: 'Architect',
+        source: 'mention',
+      })
+    })
   })
 
   it('sends a leading @member to the team', () => {

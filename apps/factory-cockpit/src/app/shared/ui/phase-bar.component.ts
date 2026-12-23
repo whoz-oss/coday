@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { PhaseSegment } from '../../core/models'
 
-/** Barre horizontale des phases d'un run ; la phase en cours est hachurée. */
+/** Horizontal bar of the phases of a run; the phase in progress is hatched. */
 @Component({
   selector: 'sf-phase-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -59,13 +59,13 @@ import { PhaseSegment } from '../../core/models'
       background: repeating-linear-gradient(135deg, var(--color-accent) 0 6px, var(--color-accent-700) 6px 12px);
     }
     .seg.skipped {
-      background: var(--sf-outline-strong);
+      background: var(--color-neutral-500);
       opacity: 0.55;
     }
     .legend {
-      font-family: var(--sf-mono);
+      font-family: var(--font-heading);
       font-size: 12px;
-      color: var(--sf-text-muted);
+      color: var(--color-text-secondary);
       white-space: nowrap;
     }
     .legend .current {

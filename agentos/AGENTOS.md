@@ -239,10 +239,37 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    `"$entity"` in a log cannot leak it. Data class equality, `copy` and serialization are unaffected. Examples:
    the `AuthSetting` subtypes, `Credential` (keys only), `AiProvider`, `IntegrationConfig` (parameter keys only),
    `GitCredentials.UsernamePassword`.
+5. **No generated credentials at startup.** `MethodSecurityConfig` declares an empty `UserDetailsService`, so Spring
+   Boot does not create its default user nor print its generated password. `MethodSecurityIntegrationSpec` asserts
+   it, and that HTTP Basic opens nothing while the identity of `AgentOsAuthenticationFilter` still does.
+
+### Log volume
+
+1. **An expected, handled failure is one line, without stack trace.** A client that left (broken pipe on an SSE
+   stream), a saturated SSE buffer, an unreachable Git remote, an agent YAML that does not parse: say what happened
+   and to what, at WARN (or DEBUG if nothing is to be done), and keep the stack trace at DEBUG. A full stack trace is
+   for a failure nobody expected.
+2. **A recurring condition is reported once, not on each pass.** Pollers and caches run the same code every few
+   seconds: report the change of state. `GitWorkspaceStatusService` warns when a workspace status becomes
+   unavailable and says when it is back; `FilesystemYamlCache` reports a bad file once per version of the file and
+   per day, so that each day's log still says the file is skipped.
+3. **Nothing per request or per poll above DEBUG**, including in the Node proxy (`apps/server`), which logs no
+   proxied request at all.
+4. **The default profile is INFO.** It is also the profile of the local Coday install
+   (`<configDir>/logs/agentos-<day>.log`, one file per day, kept 30 days); PF4J and Spring AI stay at INFO. Use the
+   `debug` profile or a `logging.level.*` override to investigate.
+5. **Startup is a summary, not an inventory.** One INFO line per subsystem (schema ensured, tool registry with its
+   plugins); each constraint, index, repository or plugin registration is DEBUG.
+6. **An agent turn costs a few INFO lines**: the status changes, `Running agent` / `Loaded N tool(s)` /
+   `Agent finished`. Per-integration tool resolution, exchange grants and MCP connections are DEBUG.
+7. **Library noise is dropped message by message, never by logger.** `KnownNoiseTurboFilter` lists each repeated
+   library message (logger and message start) with its reason; every other line of those loggers still goes
+   through. A whole logger may be lowered only if it writes nothing else, and never one that relays a diagnosis
+   (the MCP SDK relays the stderr of MCP servers).
 
 ## Detailed Documentation
 
-- **Full architecture**: [docs/ARCHITECTURE.md](docs/to-rework/ARCHITECTURE.md)
+- **Full architecture**: [docs/architecture.md](docs/architecture.md)
 - **File exchange** (storage layout, configuration, REST API, agent tools): [docs/file-exchange.md](docs/file-exchange.md)
 
 ---

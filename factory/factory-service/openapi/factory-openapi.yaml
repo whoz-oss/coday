@@ -183,23 +183,17 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
-  /api/factory/admin/settings/github-token:
-    get:
-      tags:
-      - github-token-admin-controller
-      operationId: getGitHubTokenGithubTokenAdmin
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}:
     put:
       tags:
-      - github-token-admin-controller
-      operationId: updateGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: updateGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -216,8 +210,39 @@ paths:
                 additionalProperties: {}
     delete:
       tags:
-      - github-token-admin-controller
-      operationId: clearGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: deleteGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/workstreams:
+    put:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: assignGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
       responses:
         "200":
           description: OK
@@ -486,7 +511,8 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
-            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_CONFLICT\
+            \ or RELAUNCH_INPUTS_INCOMPATIBLE."
           content:
             application/json:
               schema:
@@ -1938,8 +1964,13 @@ paths:
     get:
       tags:
       - workflows
-      summary: List registered workflow definitions. Archived definitions are excluded
-        unless includeDeprecated is true.
+      summary: List workflow definitions from the organization registry and the repository
+        files of the destination. Archived definitions are excluded unless includeDeprecated
+        is true.
+      description: "Without namespaceId: global view (registry + files of every visible\
+        \ namespace). With namespaceId: registry + files of that namespace only. Each\
+        \ item carries its provenance (sources), conflict and launchable flags; unusable\
+        \ repository files are reported in diagnostics."
       operationId: listWorkflowDefinition
       parameters:
       - name: includeDeprecated
@@ -1948,6 +1979,11 @@ paths:
         schema:
           type: boolean
           default: false
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           description: OK
@@ -2222,11 +2258,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-  /api/factory/admin/settings/github-token/test:
+  /api/factory/admin/github-keys:
+    get:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: overviewGitHubKeyAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
     post:
       tags:
-      - github-token-admin-controller
-      operationId: testGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: createGitHubKeyAdmin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/test:
+    post:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: testGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         "200":
           description: OK
@@ -2819,7 +2892,8 @@ paths:
     get:
       tags:
       - workflows
-      summary: Get one workflow definition by type and version.
+      summary: "Get one workflow definition by type and version, from the registry\
+        \ or the destination repository files."
       operationId: detailWorkflowDefinition
       parameters:
       - name: workflowType
@@ -2830,6 +2904,11 @@ paths:
       - name: version
         in: path
         required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
         schema:
           type: string
       responses:
@@ -2865,6 +2944,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/usage/summary:
+    get:
+      tags:
+      - workflows
+      summary: Per-workflow lifetime usage of a workstream namespace (active and removed
+        runs).
+      operationId: summaryUsageSummary
+      parameters:
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeUsageSummaryDto"
   /api/factory/runs/{runId}:
     get:
       tags:
@@ -4229,6 +4328,19 @@ components:
       required:
       - expectedRevision
       - type
+    BlockerDecisionDto:
+      type: object
+      properties:
+        actionId:
+          type: string
+        actorId:
+          type: string
+        decidedAt:
+          type: string
+        targetStepId:
+          type: string
+      required:
+      - actionId
     WorkflowActionsResponseDto:
       type: object
       properties:
@@ -4254,6 +4366,8 @@ components:
           type: string
         details:
           type: string
+        decision:
+          $ref: "#/components/schemas/BlockerDecisionDto"
       required:
       - code
       - message
@@ -4264,6 +4378,105 @@ components:
           $ref: "#/components/schemas/WorkflowActionsResponseDto"
       required:
       - data
+    UsageFiguresDto:
+      type: object
+      properties:
+        cost:
+          type: number
+          format: double
+        unknownCostCount:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+      required:
+      - cost
+      - inputTokens
+      - outputTokens
+      - totalTokens
+      - unknownCostCount
+    UsageSummaryDto:
+      type: object
+      properties:
+        namespaceId:
+          type: string
+        observedAt:
+          type: string
+        total:
+          $ref: "#/components/schemas/UsageFiguresDto"
+        byWorkflow:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/WorkflowUsageDto"
+        unavailableWorkflowIds:
+          type: array
+          items:
+            type: string
+        workflowStates:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/WorkflowStateDto"
+      required:
+      - byWorkflow
+      - namespaceId
+      - observedAt
+      - total
+      - unavailableWorkflowIds
+      - workflowStates
+    WorkflowDataEnvelopeUsageSummaryDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/UsageSummaryDto"
+      required:
+      - data
+    WorkflowStateDto:
+      type: object
+      properties:
+        status:
+          type: string
+        lifecycle:
+          type: string
+      required:
+      - lifecycle
+      - status
+    WorkflowUsageDto:
+      type: object
+      properties:
+        cost:
+          type: number
+          format: double
+        unknownCostCount:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        removed:
+          type: boolean
+        status:
+          type: string
+      required:
+      - cost
+      - inputTokens
+      - outputTokens
+      - removed
+      - status
+      - totalTokens
+      - unknownCostCount
     FactoryDataEnvelopeListPlanChangeProposalResponse:
       type: object
       properties:

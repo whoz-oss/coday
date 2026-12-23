@@ -1,26 +1,13 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ArrayNode
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import mu.KLogging
-import org.reactivestreams.Publisher
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
-import org.springframework.core.io.buffer.DataBuffer
-import org.springframework.core.io.buffer.DataBufferUtils
-import org.springframework.http.client.ClientHttpRequestInterceptor
-import org.springframework.http.client.reactive.ClientHttpRequest
-import org.springframework.http.client.reactive.ClientHttpRequestDecorator
-import org.springframework.web.reactive.function.BodyInserter
-import org.springframework.web.reactive.function.client.ClientRequest
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction
-import reactor.core.publisher.Flux
-import reactor.core.publisher.Mono
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.net.URI
 
 /**
@@ -30,29 +17,19 @@ import java.net.URI
  * that request is billed in full and writes nothing, even when the same system prompt and tools were cached a
  * minute earlier, and only the second request writes the prefix. Explicit `cache_control` markers make the
  * first request write it and the next run's first request read it. Spring AI cannot express them on OpenAI
- * messages: [interceptor] (blocking calls, RestClient) and [filter] (streaming calls, WebClient) rewrite the
- * outgoing `/chat/completions` JSON body with [addCacheControl] instead. The markers last 5 minutes for
- * [PromptCacheTtl.STANDARD] and one hour for [PromptCacheTtl.EXTENDED].
+ * messages: the [step] rewrites the outgoing `/chat/completions` JSON body with [addCacheControl] instead, through
+ * the OkHttp hook of [RequestyRequestRewriter] (blocking and streaming calls alike).
+ * The markers last 5 minutes for [PromptCacheTtl.STANDARD] and one hour for [PromptCacheTtl.EXTENDED].
  *
- * [ChatModelFactory] only installs the hooks when the base URL [isRequesty] and the model matches
- * [RequestyPromptCacheProperties.modelPattern]. Otherwise nothing is installed and the request stays the one
- * Spring AI builds.
+ * [ChatModelFactory] only adds the [step] when the base URL [isRequesty] and the model matches
+ * [RequestyPromptCacheProperties.modelPattern]. Otherwise the request stays the one Spring AI builds, or only
+ * carries the other Requesty steps.
  *
- * Every rewrite failure leaves the body as it was: the call is never failed for caching. Bodies larger than
- * [MAX_REWRITE_BYTES] are sent as they are.
+ * The size cap, the path check and the "any failure leaves the body as it was" guarantee are those of
+ * [RequestyRequestRewriter]: the call is never failed for caching.
  */
 internal object RequestyPromptCache : KLogging() {
-    /** Above this size a request body is sent unchanged: neither copied, parsed nor rewritten. */
-    const val MAX_REWRITE_BYTES = 8L * 1024 * 1024
-
     private const val REQUESTY_DOMAIN = "requesty.ai"
-    private const val CHAT_COMPLETIONS_PATH = "/chat/completions"
-
-    /** Exact numbers, so a re-serialized body keeps the values Spring AI wrote (e.g. temperature). */
-    private val mapper: ObjectMapper =
-        ObjectMapper()
-            .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true))
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
 
     private val nodes = JsonNodeFactory.instance
 
@@ -68,71 +45,8 @@ internal object RequestyPromptCache : KLogging() {
         return host == REQUESTY_DOMAIN || host.endsWith(".$REQUESTY_DOMAIN")
     }
 
-    /** RestClient hook (blocking calls): rewrites the body of `/chat/completions` requests with [ttl] markers. */
-    fun interceptor(ttl: PromptCacheTtl): ClientHttpRequestInterceptor =
-        ClientHttpRequestInterceptor { request, body, execution ->
-            val rewritten = rewriteChatCompletionsBody(request.uri.path, body, ttl)
-            if (rewritten !== body && request.headers.contentLength >= 0) {
-                request.headers.contentLength = rewritten.size.toLong()
-            }
-            execution.execute(request, rewritten)
-        }
-
-    /**
-     * WebClient hook (streaming calls): the request body is a `BodyInserter`, not bytes. The filter wraps it in
-     * an inserter that renders the original one into [RewritingClientHttpRequest], which collects the encoded
-     * buffers, rewrites them and only then writes them, with a matching `Content-Length`, to the real request.
-     */
-    fun filter(ttl: PromptCacheTtl): ExchangeFilterFunction =
-        ExchangeFilterFunction { request, next ->
-            val path = request.url().path
-            if (!isChatCompletions(path)) {
-                next.exchange(request)
-            } else {
-                val original = request.body()
-                val rewritingInserter =
-                    BodyInserter<Any, ClientHttpRequest> { outputMessage, context ->
-                        original.insert(RewritingClientHttpRequest(outputMessage, path, ttl), context)
-                    }
-                next.exchange(ClientRequest.from(request).body(rewritingInserter).build())
-            }
-        }
-
-    /**
-     * [body] with [ttl] cache markers when [path] is a chat completions endpoint, the body is at most
-     * [MAX_REWRITE_BYTES] and [addCacheControl] placed a marker; the very same array otherwise.
-     */
-    fun rewriteChatCompletionsBody(
-        path: String?,
-        body: ByteArray,
-        ttl: PromptCacheTtl,
-    ): ByteArray {
-        if (!isChatCompletions(path)) return body
-        if (body.size > MAX_REWRITE_BYTES) {
-            logger.debug { "Requesty cache: body of $path is ${body.size} bytes, above $MAX_REWRITE_BYTES, sent unchanged" }
-            return body
-        }
-        return try {
-            val tree = mapper.readTree(body) as? ObjectNode
-            when {
-                tree == null -> {
-                    logger.debug { "Requesty cache: body of $path is not a JSON object, sent unchanged" }
-                    body
-                }
-
-                addCacheControl(tree, ttl) -> {
-                    mapper.writeValueAsBytes(tree)
-                }
-
-                else -> {
-                    body
-                }
-            }
-        } catch (e: Exception) {
-            logger.debug(e) { "Requesty cache: could not rewrite the body of $path, sent unchanged" }
-            body
-        }
-    }
+    /** The [RequestyBodyStep] placing [ttl] cache markers with [addCacheControl]. */
+    fun step(ttl: PromptCacheTtl): RequestyBodyStep = RequestyBodyStep { body -> addCacheControl(body = body, ttl = ttl) }
 
     /**
      * Asks Requesty for explicit caching by editing the OpenAI chat completions [body] in place:
@@ -172,7 +86,8 @@ internal object RequestyPromptCache : KLogging() {
         val lastSystem = objects.lastOrNull { it.get("role")?.asText() == "system" && it.hasText() }
         val lastWithText = objects.lastOrNull { it.hasText() }
         // By identity: two distinct messages may have equal JSON.
-        val placed = listOfNotNull(lastSystem, lastWithText.takeIf { it !== lastSystem }).count { it.markLastTextPart(ttl) }
+        val placed =
+            listOfNotNull(lastSystem, lastWithText.takeIf { it !== lastSystem }).count { it.markLastTextPart(ttl) }
         if (placed == 0) {
             logger.debug { "Requesty cache: no message with text, sent unchanged" }
             return false
@@ -180,8 +95,6 @@ internal object RequestyPromptCache : KLogging() {
         (body.get("requesty") as? ObjectNode ?: body.putObject("requesty")).put("auto_cache", false)
         return true
     }
-
-    private fun isChatCompletions(path: String?): Boolean = path?.endsWith(CHAT_COMPLETIONS_PATH) == true
 
     /** Anthropic's default lifetime is 5 minutes, so [PromptCacheTtl.STANDARD] sends no `ttl`. */
     private fun cacheControl(ttl: PromptCacheTtl): ObjectNode =
@@ -193,12 +106,15 @@ internal object RequestyPromptCache : KLogging() {
     private fun JsonNode.cacheControls(): Sequence<JsonNode> =
         sequence {
             if (this@cacheControls is ObjectNode) get("cache_control")?.let { yield(it) }
-            elements().forEach { yieldAll(it.cacheControls()) }
+            values().forEach { yieldAll(it.cacheControls()) }
         }
 
     private fun JsonNode.isTextPart(): Boolean {
         val text = get("text")
-        return this is ObjectNode && get("type")?.asText() == "text" && text != null && text.isTextual && text.asText().isNotEmpty()
+        return this is ObjectNode && get("type")?.asText() == "text" && text != null && text.isTextual &&
+            text
+                .asText()
+                .isNotEmpty()
     }
 
     private fun ObjectNode.hasText(): Boolean {
@@ -217,7 +133,7 @@ internal object RequestyPromptCache : KLogging() {
             when {
                 content != null && content.isTextual && content.asText().isNotEmpty() -> {
                     nodes.objectNode().put("type", "text").put("text", content.asText()).also {
-                        set<JsonNode>("content", nodes.arrayNode().add(it))
+                        set("content", nodes.arrayNode().add(it))
                     }
                 }
 
@@ -229,69 +145,8 @@ internal object RequestyPromptCache : KLogging() {
                     null
                 }
             } ?: return false
-        part.set<JsonNode>("cache_control", cacheControl(ttl))
+        part.set("cache_control", cacheControl(ttl))
         return true
-    }
-
-    /**
-     * Collects what the original body inserter writes, rewrites it with [rewriteChatCompletionsBody], fixes
-     * `Content-Length` (the JDK connector sizes the body from it) and writes the result to [delegate].
-     *
-     * The whole body is collected before deciding, as references to the encoder's buffers (nothing is copied at
-     * this stage): Spring AI hands over one buffer that Jackson already encoded in full, so collecting adds no
-     * memory. [MAX_REWRITE_BYTES] therefore bounds the parsing and re-serialisation, not the collection: above
-     * it, the original buffers are written unchanged, with the original `Content-Length`.
-     *
-     * Deciding only once the body is complete is also what the JDK connector needs: its `writeWith` completes
-     * before it subscribes to the body, so the body handed to it must be a complete, replayable sequence of
-     * buffers, never a live view of the source. Buffers still held when the write is cancelled or fails are
-     * released.
-     */
-    private class RewritingClientHttpRequest(
-        delegate: ClientHttpRequest,
-        private val path: String,
-        private val ttl: PromptCacheTtl,
-    ) : ClientHttpRequestDecorator(delegate) {
-        override fun writeWith(body: Publisher<out DataBuffer>): Mono<Void> =
-            Flux
-                .from<DataBuffer>(body)
-                .collectList()
-                .flatMap { buffers ->
-                    val size = buffers.sumOf { it.readableByteCount().toLong() }
-                    if (size > MAX_REWRITE_BYTES) {
-                        logger.debug { "Requesty cache: body of $path is $size bytes, above $MAX_REWRITE_BYTES, sent unchanged" }
-                        delegate.writeWith(Flux.fromIterable(buffers))
-                    } else {
-                        writeRewritten(buffers)
-                    }
-                }.doOnDiscard(DataBuffer::class.java) { DataBufferUtils.release(it) }
-
-        /** Flushing boundaries do not matter for a JSON request body: it goes through the same rewrite. */
-        override fun writeAndFlushWith(body: Publisher<out Publisher<out DataBuffer>>): Mono<Void> =
-            writeWith(Flux.from(body).concatMap { Flux.from<DataBuffer>(it) })
-
-        private fun writeRewritten(buffers: List<DataBuffer>): Mono<Void> {
-            val bytes = buffers.drainTo(buffers.sumOf { it.readableByteCount() })
-            val rewritten = rewriteChatCompletionsBody(path, bytes, ttl)
-            if (rewritten !== bytes) delegate.headers.contentLength = rewritten.size.toLong()
-            return delegate.writeWith(Mono.just(delegate.bufferFactory().wrap(rewritten)))
-        }
-
-        /** Copies the buffers into one array and releases them. */
-        private fun List<DataBuffer>.drainTo(size: Int): ByteArray {
-            val bytes = ByteArray(size)
-            var offset = 0
-            try {
-                forEach { buffer ->
-                    val count = buffer.readableByteCount()
-                    buffer.read(bytes, offset, count)
-                    offset += count
-                }
-            } finally {
-                forEach { DataBufferUtils.release(it) }
-            }
-            return bytes
-        }
     }
 }
 

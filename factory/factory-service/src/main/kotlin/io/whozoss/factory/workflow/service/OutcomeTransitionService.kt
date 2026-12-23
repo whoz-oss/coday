@@ -111,6 +111,7 @@ class OutcomeTransitionService(
                 state.status == WorkflowStatuses.NEEDS_RESEARCH -> needsResearchTrigger(scope, namespace, workflow, step, current)
                 step.responsibility.kind == ResponsibilityKind.AGENT -> agentTrigger(scope, namespace, workflow, step, current)
                 step.responsibility.kind == ResponsibilityKind.CODE -> ciTrigger(scope, namespace, workflow, step, current)
+                step.responsibility.kind == ResponsibilityKind.HUMAN -> humanTrigger(scope, namespace, workflow, step, current)
                 else -> null
             } ?: continue
             val handled = (instance.projection["outcomeDecisions"] as? List<*>)?.filterIsInstance<String>().orEmpty()
@@ -769,18 +770,28 @@ class OutcomeTransitionService(
         val claims: Any?,
         val ci: Boolean = false,
         val needsResearch: Boolean = false,
+        val human: Boolean = false,
+        val conflict: Boolean = false,
     )
 
     /** Corrective instruction handed to the replayed target step, tailored to what triggered the return. */
     private fun correctionInstruction(step: WorkflowStepDefinition, trigger: Trigger): String =
-        if (trigger.needsResearch) {
+        if (trigger.human) {
+            // Repository-neutral on purpose: a workflow that needs more (branch, PR, page...) says so in the step mission.
+            "The reviewer rejected your previous output. Address each point of their feedback and update your previous work rather than starting over."
+        } else if (trigger.needsResearch) {
             "Address the research questions or plan discrepancies reported by '${step.id}' in the existing worktree/branch/PR. " +
                 "Read the referenced summary, findings, artifacts and workspace evidence, update the plan or specification if needed " +
                 "without starting over, and do not initialize a new branch or duplicate the PR. " +
                 "Missing or inconsistent provenance requires human clarification, not reset."
         } else {
+            val ciSuffix = if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else ""
+            val conflictSuffix = if (trigger.conflict) {
+                " The pull request conflicts with its base branch; merge the base branch into the pull request branch, " +
+                    "resolve the conflicts and push (no force push). Factory does not merge."
+            } else ""
             "Correct the rejected work in the existing worktree/branch/PR. Read the referenced review and workspace evidence, verify reviewed HEAD against current HEAD, retain the frozen base. Do not initialize a new branch or duplicate the PR. Missing or inconsistent provenance requires human clarification, not reset." +
-                if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else ""
+                ciSuffix + conflictSuffix
         }
 
     /**
@@ -829,6 +840,37 @@ class OutcomeTransitionService(
     }
 
     /**
+     * Eligible human trigger: the closed `checkpoint` gate of the step's CURRENT execution was answered `reject`.
+     * The key is the interaction id, so a replayed advance never opens a second cycle for the same Reject. The
+     * reviewer's own words become the summary (and the single finding) handed to the replayed target step.
+     */
+    private fun humanTrigger(
+        scope: TenantScope, namespace: String, workflow: String, step: WorkflowStepDefinition, current: Map<String, Any?>,
+    ): Trigger? {
+        val executionId = current["executionId"] ?: return null
+        val gate = interactions.list(scope, namespace, workflow, openOnly = false)
+            .filter {
+                it.stepId == step.id && it.interactionType == "checkpoint" && it.status == "closed" &&
+                    it.payload["executionId"] == executionId
+            }
+            .maxByOrNull { it.revision } ?: return null
+        val response = gate.payload["response"] as? Map<*, *> ?: return null
+        if (response["actionId"] != "reject") return null
+        val comment = (response["text"] as? String)?.takeIf { it.isNotBlank() }
+        val decision = evidence.list(scope, namespace, workflow, step.id)
+            .lastOrNull { it.kind == "human-decision" && it.facts["interactionId"] == gate.interactionId }
+        val summary = comment ?: "The reviewer rejected the work without a comment."
+        return Trigger(
+            key = "human:${gate.interactionId}", attemptId = null, resultEvidenceId = decision?.evidenceId,
+            completedAt = current["completedAt"] as? String, summary = summary,
+            findings = listOf(mapOf("severity" to "error", "code" to "HUMAN_REJECTION", "summary" to summary.take(MAX_FINDING_SUMMARY))),
+            artifacts = emptyList(),
+            claims = mapOf("reviewerId" to response["actorId"], "decidedAt" to response["decidedAt"]).filterValues { it != null },
+            human = true,
+        )
+    }
+
+    /**
      * Eligible CI trigger: the `github-pr-checks` code step failed with a REAL red verdict recorded for its current
      * execution. A timeout, a refusal (missing token, draft PR, no PR, auth error) or the evidence of an older
      * execution leaves no such verdict, so the step blocks and no correction budget is consumed.
@@ -843,6 +885,11 @@ class OutcomeTransitionService(
             (raw as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
         }
         val names = failed.mapNotNull { it["name"] as? String }
+        // Evidence written before WZ-36790 has no failureReasons: it is a red CI.
+        val reasons = (verdict.facts["failureReasons"] as? List<*>)?.mapNotNull { it as? String } ?: listOf("ci_failed")
+        val conflict = "merge_conflict" in reasons
+        val ciFailed = "ci_failed" in reasons || !conflict
+        val conflictFacts = (verdict.facts["conflict"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
         val logs = failed.joinToString("\n\n") { check ->
             buildString {
                 appendLine("## ${check["name"]} (${check["conclusion"]})")
@@ -856,14 +903,57 @@ class OutcomeTransitionService(
             }
         }
         val artifact = boundedArtifact(logs)
+        val prNumber = verdict.facts["prNumber"]
+        val headSha8 = (verdict.facts["headSha"] as? String)?.take(8)
+        val ciSummary = "CI failed on PR #$prNumber ($headSha8): ${names.joinToString()}"
+        val ciFindings: List<Map<String, String>> = if (ciFailed) {
+            failed.map { check ->
+                mapOf("severity" to "error", "code" to "CI_CHECK_FAILED", "summary" to "${check["name"]}: ${check["conclusion"]}")
+            }
+        } else {
+            emptyList()
+        }
+        val ciArtifacts: List<Map<String, String>> = if (artifact.isEmpty() || !ciFailed) {
+            emptyList()
+        } else {
+            listOf(mapOf("kind" to "ci-failure-logs", "encoding" to "markdown", "content" to artifact))
+        }
+        if (!conflict) {
+            return Trigger(
+                key = "ci:${verdict.evidenceId}", attemptId = null, resultEvidenceId = verdict.evidenceId, completedAt = null,
+                summary = ciSummary, findings = ciFindings, artifacts = ciArtifacts,
+                claims = emptyMap<String, Any?>(), ci = true,
+            )
+        }
+        val baseRef = conflictFacts["baseRef"]
+        val headRef = conflictFacts["headRef"]
+        val conflictSummary = "PR #$prNumber ($headRef@$headSha8) conflicts with $baseRef@${(conflictFacts["baseSha"] as? String)?.take(8)}"
         return Trigger(
             key = "ci:${verdict.evidenceId}", attemptId = null, resultEvidenceId = verdict.evidenceId, completedAt = null,
-            summary = "CI failed on PR #${verdict.facts["prNumber"]} (${(verdict.facts["headSha"] as? String)?.take(8)}): ${names.joinToString()}",
-            findings = failed.map { check ->
-                mapOf("severity" to "error", "code" to "CI_CHECK_FAILED", "summary" to "${check["name"]}: ${check["conclusion"]}")
-            },
-            artifacts = if (artifact.isEmpty()) emptyList() else listOf(mapOf("kind" to "ci-failure-logs", "encoding" to "markdown", "content" to artifact)),
-            claims = emptyMap<String, Any?>(), ci = true,
+            summary = "Merge conflict on PR #$prNumber with $baseRef" + if (ciFailed && names.isNotEmpty()) "; CI failed: ${names.joinToString()}" else "",
+            findings = listOf(
+                mapOf("severity" to "error", "code" to "PR_MERGE_CONFLICT", "summary" to conflictSummary.take(MAX_FINDING_SUMMARY)),
+            ) + ciFindings,
+            artifacts = listOf(
+                mapOf("kind" to "pr-merge-conflict", "encoding" to "markdown", "content" to conflictArtifact(conflictFacts, verdict.facts)),
+            ) + ciArtifacts,
+            claims = mapOf("conflict" to conflictFacts), ci = ciFailed, conflict = true,
+        )
+    }
+
+    /** The references the architect needs to merge the base branch into the PR branch, as markdown. */
+    private fun conflictArtifact(conflict: Map<String, Any?>, verdictFacts: Map<String, Any?>): String = buildString {
+        appendLine("# Merge conflict")
+        appendLine()
+        appendLine("- Repository: ${conflict["repository"]}")
+        appendLine("- Pull request: #${conflict["prNumber"] ?: verdictFacts["prNumber"]} ${conflict["prUrl"] ?: verdictFacts["prUrl"] ?: ""}".trimEnd())
+        appendLine("- Pull request branch: ${conflict["headRef"]} (head ${conflict["headSha"]})")
+        appendLine("- Base branch: ${conflict["baseRef"]} (head ${conflict["baseSha"]})")
+        appendLine("- GitHub mergeable state: ${conflict["mergeableState"]}")
+        appendLine()
+        appendLine(
+            "Merge `origin/${conflict["baseRef"]}` into `${conflict["headRef"]}`, resolve the conflicts and push without force. " +
+                "Factory does not merge.",
         )
     }
 
@@ -885,6 +975,7 @@ class OutcomeTransitionService(
         )
         private const val CI_CHECKS_EVIDENCE_KIND = "ci-checks"
         private const val MAX_ARTIFACT_BYTES = 262_144
+        private const val MAX_FINDING_SUMMARY = 1000
 
         /** The display label of every decision, the single source shared by the interaction and the actions read. */
         val CORRECTION_ACTION_LABELS: Map<CorrectionDecision, String> =

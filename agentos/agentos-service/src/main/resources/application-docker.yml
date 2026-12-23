@@ -11,6 +11,9 @@ spring:
 
 server:
   port: ${AGENTOS_PORT:8124}
+  # A container is reached from outside: every interface. AgentOS then refuses to start unless
+  # AGENTOS_SECURITY_MODE=auth (with AGENTOS_SECURITY_GATEWAY_TOKEN).
+  address: ${AGENTOS_SERVER_ADDRESS:0.0.0.0}
   shutdown: graceful
 
 management:

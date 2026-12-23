@@ -123,7 +123,9 @@ test('open case: a long reply and its controls remain reachable', async ({ page 
   const send = page.locator('.case-chat__composer').getByRole('button').last()
   await expect(send).toBeInViewport()
   await page.setViewportSize({ width: 1200, height: 300 })
-  const messagesHeight = await page.locator('.case-chat__messages-region').evaluate((el) => el.getBoundingClientRect().height)
+  const messagesHeight = await page
+    .locator('.case-chat__messages-region')
+    .evaluate((el) => el.getBoundingClientRect().height)
   expect(messagesHeight).toBeGreaterThanOrEqual(96)
   await send.scrollIntoViewIfNeeded()
   await expect(send).toBeInViewport()

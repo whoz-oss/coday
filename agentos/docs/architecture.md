@@ -14,13 +14,14 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | Package | Responsibility |
 |---|---|
 | `agent` | `AgentService` / `AgentRegistry` / `AgentDiscoveryService` — runtime agent lifecycle |
-| `aiModel` | `AiModelRegistry` / `AiModelDiscoveryService` — AI model configuration registry |
+| `aiModel` | `AiModelRegistry` / `AiModelDiscoveryService` — AI model configuration registry; `ModelResolver` — model + provider (with user overlays) for a namespace, shared by agent resolution and the generation features |
 | `aiProvider` | `AiProviderRegistry` / `AiProviderDiscoveryService` — AI provider registry |
 | `caseFlow` | `Case` / `CaseService` / `CaseController` — case (conversation) lifecycle |
 | `caseEvent` | `CaseEvent` subtypes, emitter, SSE controller — event streaming |
 | `chat` | `ChatClientProvider` / `ChatModelFactory` — Spring AI client construction |
 | `configAgent` | Built-in `AGENTOS_CONFIG` integration: read and propose tools, frozen plans, server-side apply (see `config-agent.md`) |
 | `entity` | `EntityController` — abstract CRUD base for all REST resources |
+| `generation` | `StructuredLlmClient` — one-shot, non-streaming LLM call returning a small JSON object, run on a bounded dispatcher (`agentos.generation.max-concurrent-calls`) with a timeout (`agentos.generation.timeout-seconds`); shared by the proposal-only generation features (loop-config search block, scheduled-prompt proposal) |
 | `namespace` | `Namespace` / `NamespaceController` — multi-tenancy grouping |
 | `plugin` | `PluginService` — PF4J plugin loading and management |
 | `tool` | `ToolRegistry` / `ToolExecutorService` / `ToolController` — tool registry and execution |
@@ -65,6 +66,16 @@ Because routing annotations live exclusively on the controller (never on the int
 or on `EntityController`), Spring MVC cannot register duplicate routes regardless of
 how many base classes or interfaces a controller inherits from.
 
+**Exception: `suspend` generation endpoints are not part of any `*Api` interface.**
+`POST /api/agent-configs/{id}/loop-config/generate` exists only on its controller (and in the OpenAPI spec). It is
+`suspend`, because it waits on LLM calls, and a `suspend` method in an `*Api` interface would force every Feign
+implementor to be coroutine-aware. Its DTOs still live in `api.*`; consumers call it through the generated client or
+declare the method on their own Feign interface. `AgentConfigApi.getDefinition` predates this rule and stays `suspend`.
+
+`POST /api/scheduled-prompts/generate` is the opposite choice: it is part of `ScheduledPromptApi` so that Feign
+consumers can call it, and is therefore a blocking method. The controller runs the generation service with
+`runBlocking`, which holds the request thread for the chained LLM calls (each one bounded by the generation timeout).
+
 | Package | Responsibility |
 |---|---|
 | `api.agentConfig` | `AgentConfigDto`, `AgentConfigSearchRequest`, `AgentDefinitionDto` — HTTP DTOs for `/api/agent-configs` |
@@ -99,6 +110,17 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 **Disabling.** Set `agentos.case.summary-enabled: false` (environment variable `AGENTOS_CASE_SUMMARY_ENABLED=false`), read at startup. No new summary is generated; existing ones are kept and stay searchable.
 
 **Not context compaction.** The summary is a label for humans and for search. It is never sent back to the agent's model and is unrelated to the context compaction planned in #1285, whose summary is written for the model; the two stay separate, even if some generation code is shared later.
+
+## Case without delegation
+
+`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `CaseServiceImpl.runAgent` passes no `SubCaseManager` to agent resolution, and `AgentServiceImpl.buildDelegationTools` then builds no `DelegationTool` for any agent of the case, whatever its `subAgents`; for an agent whose `subAgents` is not empty it returns instead a short *Delegation disabled* block for the instructions. The block only removes the capability, it does not narrow the work: the scope stays the one of the agent and of its task, so the agent does itself, with its own tools, what belongs to its mission (research it would have delegated, for example). It must not work around the restriction (another way to start an agent or a case), and it reports the part that only another agent could do instead of skipping it silently. `true` grants nothing beyond each agent's own `subAgents`.
+
+- Read at the start of each agent run, like `modelName` and `reasoningEffort`. It cannot be changed after creation: `PUT /api/cases/{id}` ignores it.
+- Sub-cases do not inherit it: a case without delegation starts none through the delegation tool.
+- Stored on the node only when `false`, so a case created before the setting reads as `true`.
+- Who uses it: the Factory sends `false` on the cases it creates unless the agent step declares `responsibility.delegation: true` (opt-in per step, **beta**). The default is no delegation because the Factory follows the events of its own cases only, and a delegated sub-case would be work out of its sight. The agents keep their `subAgents` for free use outside workflows.
+- Beta limit of the Factory opt-in: the activity of a sub-case is relayed to its parent only in memory (`CaseRuntime.recordActivity`, no event), so it does not reach the SSE stream the Factory follows and does not renew the inactivity budget of the step. A long delegation without any event in the step case can make the Factory stop the step. Lifting the beta needs that activity to be observable on the parent stream.
+- Not covered: `FreeCaseStarter` (integration `CASE`) still starts independent cases. It is granted per agent, on purpose.
 
 ## Case listing and the namespace setting for admins
 

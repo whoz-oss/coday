@@ -52,6 +52,8 @@ export interface SetupRouterOptions {
    * (`--auth`): the catch-up only runs for the wizard setup.
    */
   catchUpIdentity?: () => string | undefined
+  /** Gateway token sent with the identity to AgentOS (see ../runtime/gateway-token.ts). */
+  gatewayToken?: () => string | undefined
   /** Overridable for tests. */
   homeDir?: string
   tracker?: ApplyTracker
@@ -121,7 +123,7 @@ export function createSetupRouter(options: SetupRouterOptions): Router {
       }
       running = true
       try {
-        const created = await ensurePlatformModels(new AgentosClient(agentosUrl, email, fetchFn))
+        const created = await ensurePlatformModels(new AgentosClient(agentosUrl, email, fetchFn, options.gatewayToken))
         finished = true
         console.log(
           created > 0
@@ -265,7 +267,12 @@ export function createSetupRouter(options: SetupRouterOptions): Router {
     void runApply(
       input,
       {
-        client: new AgentosClient(() => agentosBase(configDir) ?? `http://${LOOPBACK}:0`, email, fetchFn),
+        client: new AgentosClient(
+          () => agentosBase(configDir) ?? `http://${LOOPBACK}:0`,
+          email,
+          fetchFn,
+          options.gatewayToken
+        ),
         waitForAgentos: async () => {
           const deadline = Date.now() + 10 * 60_000
           while (Date.now() < deadline) {

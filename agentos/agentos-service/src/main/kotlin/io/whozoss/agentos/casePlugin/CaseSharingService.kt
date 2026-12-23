@@ -1,6 +1,5 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseFlow.Case
@@ -24,6 +23,7 @@ import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -44,6 +44,9 @@ import java.util.UUID
  *    silently skips unknown ids; a tool tells the LLM instead.
  * 4. The caller's own entry is dropped, so that an agent never changes the role of its own user. A user given
  *    twice keeps ADMIN. When nothing remains, [CaseShareRefusal.NOTHING_TO_SHARE].
+ * 4b. In a project case, every user must hold a relation on the project ([CaseShareRefusal.NOT_IN_PROJECT]): a case
+ *    of a project is shared with the people of the project only, and a guest is invited on the project, never on the
+ *    case, so the guest confirmation below does not apply to it. Namespace-level cases are unchanged.
  * 5. A user who is a guest of the case (no relation on the namespace, not a super-admin) can only be MEMBER
  *    ([CaseShareRefusal.GUEST_CANNOT_BE_ADMIN], shared with the REST endpoint through [findGuestAdmins]). It is
  *    refused before any warning is shown.
@@ -100,6 +103,7 @@ class CaseSharingService(
         val case = requireCanShare(request)
         val users = resolveUsers(request.members)
         val entries = toShareEntries(request, users)
+        requireInProject(case, entries, users)
         val externalIdById = users.associate { (user, _) -> user.id.toString() to user.externalId }
         val caseIdStr = request.caseId.toString()
 
@@ -126,7 +130,8 @@ class CaseSharingService(
         }
 
         // Read before the write: after it, nobody can tell who was already on the case.
-        val onCaseBefore = permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, entries.map { it.first }).keys
+        val onCaseBefore =
+            permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, entries.map { it.first }).keys
         val applied = permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries).toSet()
         logger.info {
             "[CaseSharing] case ${request.caseId} shared by user ${request.callerUserId}: " +
@@ -168,17 +173,21 @@ class CaseSharingService(
                 )
         val outcome = guestConfirmation(request, runCaseId, entries)
         when (outcome.status) {
-            GuestConfirmation.CONFIRMED ->
+            GuestConfirmation.CONFIRMED -> {
                 logger.info {
                     "[CaseSharing] case ${request.caseId}: ${guests.size} guest(s) invited by user " +
                         "${request.callerUserId} after confirmation ${outcome.questionId}"
                 }
-            GuestConfirmation.DECLINED ->
+            }
+
+            GuestConfirmation.DECLINED -> {
                 refuse(
                     CaseShareRefusal.GUEST_SHARE_DECLINED,
                     "The user declined to share this case with $guestExternalIds. Nothing was shared. " +
                         "Do not call ShareCase again for them unless the user asks for it.",
                 )
+            }
+
             GuestConfirmation.NONE -> {
                 val proposal =
                     CaseGuestShareProposal(
@@ -186,7 +195,13 @@ class CaseSharingService(
                         caseId = request.caseId,
                         askedInCaseId = runCaseId,
                         callerUserId = request.callerUserId,
-                        entries = entries.map { CaseGuestShareEntry(UUID.fromString(it.first), checkNotNull(it.second).name) },
+                        entries =
+                            entries.map {
+                                CaseGuestShareEntry(
+                                    UUID.fromString(it.first),
+                                    checkNotNull(it.second).name,
+                                )
+                            },
                         guestUserIds = guests.map { it.id },
                         createdAtEpochMillis = clock.millis(),
                     )
@@ -222,7 +237,8 @@ class CaseSharingService(
         val events = caseEventService.findByParent(runCaseId).effectiveConversation()
         val wanted = entries.map { it.first to checkNotNull(it.second).name }.toSet()
 
-        val found = events.withIndex().lastOrNull { (_, event) -> readProposal(event, request, runCaseId, wanted) != null }
+        val found =
+            events.withIndex().lastOrNull { (_, event) -> readProposal(event, request, runCaseId, wanted) != null }
         val proposalIndex = found?.index ?: -1
         val proposal = found?.let { readProposal(it.value, request, runCaseId, wanted) }
         val questionIndex =
@@ -242,11 +258,21 @@ class CaseSharingService(
         val answer = answered?.value as? AnswerEvent
 
         return when {
-            proposal == null || answered == null || answer == null -> GuestConfirmationOutcome(GuestConfirmation.NONE)
-            isNoLongerCurrent(events.drop(answered.index + 1), proposal) -> GuestConfirmationOutcome(GuestConfirmation.NONE)
-            answer.answer.trim().equals(CaseGuestShareOptions.CONFIRM, ignoreCase = true) ->
+            proposal == null || answered == null || answer == null -> {
+                GuestConfirmationOutcome(GuestConfirmation.NONE)
+            }
+
+            isNoLongerCurrent(events.drop(answered.index + 1), proposal) -> {
+                GuestConfirmationOutcome(GuestConfirmation.NONE)
+            }
+
+            answer.answer.trim().equals(CaseGuestShareOptions.CONFIRM, ignoreCase = true) -> {
                 GuestConfirmationOutcome(GuestConfirmation.CONFIRMED, proposal.questionId)
-            else -> GuestConfirmationOutcome(GuestConfirmation.DECLINED, proposal.questionId)
+            }
+
+            else -> {
+                GuestConfirmationOutcome(GuestConfirmation.DECLINED, proposal.questionId)
+            }
         }
     }
 
@@ -260,8 +286,14 @@ class CaseSharingService(
         (event as? ToolResponseEvent)
             ?.takeIf { isShareCaseTool(it.toolName) }
             ?.structuredOutput
-            ?.let { json -> runCatching { objectMapper.treeToValue(json, CaseGuestShareProposal::class.java) }.getOrNull() }
-            ?.takeIf {
+            ?.let { json ->
+                runCatching {
+                    objectMapper.treeToValue(
+                        json,
+                        CaseGuestShareProposal::class.java,
+                    )
+                }.getOrNull()
+            }?.takeIf {
                 it.schema == GUEST_SHARE_SCHEMA &&
                     it.askedInCaseId == runCaseId &&
                     it.caseId == request.caseId &&
@@ -337,17 +369,53 @@ class CaseSharingService(
             val added =
                 entries
                     .mapNotNull { (userId, role) ->
-                        role?.takeIf { userId !in onCaseBefore && userId in applied }?.let { UUID.fromString(userId) to it }
+                        role
+                            ?.takeIf { userId !in onCaseBefore && userId in applied }
+                            ?.let { UUID.fromString(userId) to it }
                     }.toMap()
-            val initiator = added.takeIf { it.isNotEmpty() }?.let { userService.findByIds(listOf(request.callerUserId)).firstOrNull() }
+            val initiator =
+                added
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { userService.findByIds(listOf(request.callerUserId)).firstOrNull() }
             when {
-                added.isEmpty() -> Unit
-                initiator == null ->
+                added.isEmpty() -> {
+                    Unit
+                }
+
+                initiator == null -> {
                     logger.warn { "[CaseSharing] initiator ${request.callerUserId} not found: no notification sent" }
-                else -> caseAddedNotifier.notifyAdded(case, initiator, added)
+                }
+
+                else -> {
+                    caseAddedNotifier.notifyAdded(case, initiator, added)
+                }
             }
         } catch (e: Exception) {
             logger.warn(e) { "[CaseSharing] could not notify the users added to case ${request.caseId}" }
+        }
+    }
+
+    /**
+     * In a project case, refuses (before any write) the entries that grant a role to a user holding no relation on the
+     * project: a direct relation on a project case grants nothing to somebody outside the project. A namespace-level
+     * case is not concerned.
+     */
+    private fun requireInProject(
+        case: Case,
+        entries: List<Pair<String, PermissionRelation?>>,
+        users: List<Pair<User, PermissionRelation>>,
+    ) {
+        val projectId = case.projectId ?: return
+        val granted = entries.filter { it.second != null }.map { it.first }
+        val inProject = permissionService.listRelationsForUsers(EntityType.PROJECT, projectId.toString(), granted).keys
+        val outside = granted.filter { it !in inProject }
+        if (outside.isNotEmpty()) {
+            val names = users.map { it.first }.filter { it.id.toString() in outside }.joinToString { it.externalId }
+            refuse(
+                CaseShareRefusal.NOT_IN_PROJECT,
+                "This case belongs to a project: only members of the project can be added to it, and guests are " +
+                    "invited on the project itself. Not on the project: $names",
+            )
         }
     }
 
@@ -370,7 +438,8 @@ class CaseSharingService(
             members.map { entry ->
                 entry to (entry.userId?.let { byId[it] } ?: entry.externalId?.let { byExternalId[it] })
             }
-        val unknown = resolved.filter { it.second == null }.map { (entry, _) -> entry.userId?.toString() ?: entry.externalId }
+        val unknown =
+            resolved.filter { it.second == null }.map { (entry, _) -> entry.userId?.toString() ?: entry.externalId }
         if (unknown.isNotEmpty()) {
             refuse(CaseShareRefusal.UNKNOWN_USER, "Unknown user(s), nothing was shared: ${unknown.joinToString()}")
         }
@@ -465,6 +534,9 @@ enum class CaseShareRefusal {
 
     /** ADMIN was asked for a guest of the case: someone with no relation on the namespace can only be MEMBER. */
     GUEST_CANNOT_BE_ADMIN,
+
+    /** The case belongs to a project and a user to add holds no relation on that project. */
+    NOT_IN_PROJECT,
 
     /** The requester answered the guest warning with anything but "Share with guest". */
     GUEST_SHARE_DECLINED,

@@ -55,6 +55,8 @@ class CaseControllerSpec :
         val favoriteService = mockk<FavoriteService>()
         val caseReadService = mockk<CaseReadService>()
         val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
+        val projectService = mockk<io.whozoss.agentos.project.ProjectService>()
+        val projectAccessPolicy = mockk<io.whozoss.agentos.project.ProjectAccessPolicy>()
         val controller =
             CaseController(
                 caseService,
@@ -65,6 +67,8 @@ class CaseControllerSpec :
                 favoriteService,
                 caseReadService,
                 caseListUpdateBroadcaster,
+                projectService,
+                projectAccessPolicy,
             )
 
         val callerId = UUID.randomUUID()
@@ -151,6 +155,41 @@ class CaseControllerSpec :
         "toDto maps modelName, null when the case has no override" {
             toDto(caseEntity().copy(modelName = "BIG")).modelName shouldBe "BIG"
             toDto(caseEntity()).modelName shouldBe null
+        }
+
+        "toDto maps delegation, true unless the case disables it" {
+            toDto(caseEntity()).delegation shouldBe true
+            toDto(caseEntity().copy(delegation = false)).delegation shouldBe false
+        }
+
+        "create keeps delegation as given, absent meaning true" {
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+            val seen = mutableListOf<Boolean>()
+            every { caseService.create(any(), any()) } answers {
+                seen.add(firstArg<Case>().delegation)
+                caseEntity()
+            }
+
+            controller.create(caseResource(id = null).copy(delegation = false))
+            controller.create(caseResource(id = null).copy(delegation = true))
+            controller.create(caseResource(id = null))
+
+            seen shouldBe listOf(false, true, true)
+        }
+
+        "update keeps delegation: PUT /api/cases/{id} does not touch it" {
+            val existing = caseEntity().copy(delegation = false)
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.edit(existing.metadata.id, any()) } answers {
+                val saved = secondArg<(Case) -> Case>()(existing)
+                saved.delegation shouldBe false
+                saved
+            }
+
+            controller.update(existing.metadata.id, caseResource(id = existing.metadata.id).copy(delegation = true))
+
+            verify(exactly = 1) { caseService.edit(existing.metadata.id, any()) }
         }
 
         // -------------------------------------------------------------------------
@@ -320,6 +359,43 @@ class CaseControllerSpec :
             controller.create(caseResource(id = null))
 
             seen shouldBe listOf("BIG", null, null)
+        }
+
+        "create in a project refuses a caller who cannot contribute to it (a guest), and creates nothing" {
+            val projectId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { projectService.findById(projectId) } returns
+                io.whozoss.agentos.project.Project(
+                    metadata = EntityMetadata(id = projectId),
+                    namespaceId = namespaceId,
+                    name = "Open",
+                )
+            every { projectAccessPolicy.canContribute(callerId, projectId) } returns false
+
+            shouldThrow<AccessDeniedException> { controller.create(caseResource(id = null).copy(projectId = projectId)) }
+
+            verify(exactly = 0) { caseService.create(any(), any()) }
+        }
+
+        "create in a project passes the project to the service for a contributor" {
+            val projectId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { projectService.findById(projectId) } returns
+                io.whozoss.agentos.project.Project(
+                    metadata = EntityMetadata(id = projectId),
+                    namespaceId = namespaceId,
+                    name = "Open",
+                )
+            every { projectAccessPolicy.canContribute(callerId, projectId) } returns true
+            every { caseService.create(any(), any()) } answers {
+                firstArg<Case>().projectId shouldBe projectId
+                caseEntity()
+            }
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+            controller.create(caseResource(id = null).copy(projectId = projectId))
+
+            verify(exactly = 1) { caseService.create(any(), any()) }
         }
 
         "setModel delegates to the service and returns the updated case" {
@@ -739,6 +815,53 @@ class CaseControllerSpec :
 
             result.single().favorite shouldBe false
             verify(exactly = 0) { favoriteService.listDirectRelations(any(), any()) }
+        }
+
+        "listByUser drops the cases of a private project the caller cannot read, when asking about somebody else" {
+            val otherId = UUID.randomUUID()
+            val privateId = UUID.randomUUID()
+            val publicId = UUID.randomUUID()
+            val hidden = caseEntity(title = "hidden").copy(projectId = privateId)
+            val shown = caseEntity(title = "shown").copy(projectId = publicId)
+            val atNamespace = caseEntity(title = "namespace level")
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findConcerningUser(otherId) } returns listOf(hidden, shown, atNamespace)
+            // The target user reads both projects; the caller reads neither of the private ones.
+            every { projectAccessPolicy.readableProjectIds(otherId, setOf(privateId, publicId)) } returns setOf(privateId, publicId)
+            every { projectService.findByIds(setOf(privateId, publicId)) } returns
+                listOf(
+                    io.whozoss.agentos.project.Project(
+                        metadata = EntityMetadata(id = privateId),
+                        namespaceId = namespaceId,
+                        name = "Secret",
+                        visibility = io.whozoss.agentos.sdk.api.project.ProjectVisibility.PRIVATE,
+                    ),
+                    io.whozoss.agentos.project.Project(metadata = EntityMetadata(id = publicId), namespaceId = namespaceId, name = "Open"),
+                )
+            every { projectAccessPolicy.readableProjectIds(callerId, setOf(privateId)) } returns emptySet()
+
+            val result = controller.listByUser(otherId)
+
+            result.map { it.title } shouldBe listOf("shown", "namespace level")
+        }
+
+        "listByUser keeps the cases of a private project the caller reads" {
+            val privateId = UUID.randomUUID()
+            val mine = caseEntity(title = "mine").copy(projectId = privateId)
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findConcerningUser(callerId) } returns listOf(mine)
+            every { projectAccessPolicy.readableProjectIds(callerId, setOf(privateId)) } returns setOf(privateId)
+            every { projectService.findByIds(setOf(privateId)) } returns
+                listOf(
+                    io.whozoss.agentos.project.Project(
+                        metadata = EntityMetadata(id = privateId),
+                        namespaceId = namespaceId,
+                        name = "Secret",
+                        visibility = io.whozoss.agentos.sdk.api.project.ProjectVisibility.PRIVATE,
+                    ),
+                )
+
+            controller.listByUser(callerId).map { it.title } shouldBe listOf("mine")
         }
 
         // -------------------------------------------------------------------------

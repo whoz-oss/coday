@@ -1,11 +1,8 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
-import io.whozoss.agentos.aiModel.AiModelService
-import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -33,8 +30,10 @@ import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.memory.AgentMemoryContext
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.redirect.RedirectToolPlugin
 import io.whozoss.agentos.redirect.globToRegex
 import io.whozoss.agentos.sdk.agent.Agent
@@ -63,6 +62,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -76,8 +76,8 @@ import java.util.UUID
 class AgentServiceImpl(
     private val chatClientProvider: ChatClientProvider,
     private val toolResolverService: ToolResolverService,
-    private val aiModelService: AiModelService,
-    private val aiProviderService: AiProviderService,
+    /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
+    private val agentModelResolver: AgentModelResolver,
     private val namespaceService: NamespaceService,
     private val integrationConfigService: IntegrationConfigService,
     private val userService: UserService,
@@ -107,8 +107,16 @@ class AgentServiceImpl(
     /** Feature-specific adjustments of a run's integrations; none unless a feature installs one. */
     private val runIntegrationCustomizers: List<RunIntegrationCustomizer> = emptyList(),
     private val loopWorkflowRunnerService: LoopWorkflowRunnerService,
-    /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
-    private val agentModelResolver: AgentModelResolver = AgentModelResolver(aiModelService, aiProviderService),
+    /**
+     * Decides the project file scope of a run in a project case (read, contribute). Optional: a service built by
+     * hand without it never grants the project scope, which is what a run without a project gets anyway.
+     */
+    private val projectAccessPolicy: ProjectAccessPolicy? = null,
+    /**
+     * The namespace and project memories put in the system prompt of a run. Optional: a service built by hand without it
+     * adds no memory, which is what a run with no memory gets anyway.
+     */
+    private val agentMemoryContext: AgentMemoryContext? = null,
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -390,6 +398,7 @@ class AgentServiceImpl(
             ResolvedExchangeScopes(
                 case = resolveCaseScope(agentConfig.integrations, context),
                 namespace = resolveNamespaceScope(agentConfig.integrations, context),
+                project = resolveProjectScope(agentConfig.integrations, context),
             )
         val baseInstructions =
             buildInstructions(
@@ -403,6 +412,7 @@ class AgentServiceImpl(
                     ExchangeScopeGuidance.buildBlock(
                         case = exchangeScopes.case?.access,
                         namespace = exchangeScopes.namespace?.access,
+                        project = exchangeScopes.project?.access,
                     ),
             )
         val toolResolution =
@@ -413,13 +423,18 @@ class AgentServiceImpl(
                 credentialProviderFactory = credentialProviderFactory,
             )
         val baseTools = toolResolution.tools
+        val delegation = buildDelegationTools(config = agentConfig, context = context, subCaseManager = subCaseManager)
         // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
         // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
         val instructions =
-            IntegrationLoadFailureNotice.appendTo(
-                instructions = baseInstructions,
-                failedIntegrationNames = toolResolution.failedIntegrations,
-            )
+            listOfNotNull(
+                IntegrationLoadFailureNotice
+                    .appendTo(
+                        instructions = baseInstructions,
+                        failedIntegrationNames = toolResolution.failedIntegrations,
+                    ).takeUnless { it.isBlank() },
+                delegation.notice,
+            ).joinToString(separator = "\n")
         warnCaseOfFailedIntegrations(
             failedIntegrationNames = toolResolution.failedIntegrations,
             context = context,
@@ -449,15 +464,7 @@ class AgentServiceImpl(
             toolResolverService.dedupToolsByName(
                 configTools +
                     baseTools +
-                    listOfNotNull(
-                        subCaseManager?.let {
-                            buildDelegationTools(
-                                config = agentConfig,
-                                context = context,
-                                subCaseManager = it,
-                            )
-                        },
-                    ) +
+                    listOfNotNull(delegation.tool) +
                     exchangeTools +
                     skillTools,
             )
@@ -648,11 +655,12 @@ class AgentServiceImpl(
         resolvedTools: Collection<StandardTool<*>>,
         resolvedUser: User?,
         redirectGuideline: String? = null,
-        loopConfig: com.fasterxml.jackson.databind.JsonNode? = null,
+        loopConfig: tools.jackson.databind.JsonNode? = null,
         maxToolRounds: Int? = null,
     ): Agent {
-        logger.info { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
-        logger.info { "Loaded ${resolvedTools.size} tool(s) for agent '$agentName'" }
+        logger.debug { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
+        // The one line per agent run at INFO: "Running agent" / "Agent finished" (CaseServiceImpl) frame it.
+        logger.info { "Loaded ${resolvedTools.size} tool(s) for agent '$agentName' (mode=$executionMode)" }
         logger.debug { "Tools for '$agentName': ${resolvedTools.map { it.name }}" }
         logger.trace { "Tools detail for '$agentName':\n" + resolvedTools.joinToString("\n") { "  - ${it.name}: ${it.description}" } }
         logger.trace { "Final instructions for '$agentName':\n$resolvedInstructions" }
@@ -780,11 +788,15 @@ class AgentServiceImpl(
                     }.mapNotNull { it.await() }
                     .filter { it.isNotBlank() }
             }
-        return buildString {
+        val namespaceContext = buildString {
             appendLine("## Context: ${namespace?.name ?: namespaceId}")
             namespace?.description?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             integrationDescriptions.forEach { appendLine(it) }
         }.trimEnd()
+        // The memories come last: an edit of one only invalidates what follows it in the cached prompt. A run with no
+        // memory (none written, none readable, or no memory component) gets exactly the context it had before.
+        val memories = agentMemoryContext?.sectionsFor(context)
+        return if (memories == null) namespaceContext else "$namespaceContext\n\n$memories"
     }
 
     /**
@@ -919,25 +931,37 @@ class AgentServiceImpl(
     }
 
     /**
-     * Resolves the [DelegationTool] for [config] if delegation is configured.
+     * What a run gets for delegation: the [DelegationTool], or the [notice] that tells the agent it has none.
+     * At most one of the two is set; both are null when the agent has nothing to delegate.
+     */
+    private data class DelegationGrant(
+        val tool: DelegationTool? = null,
+        val notice: String? = null,
+    )
+
+    /**
+     * Decides delegation for [config] in this run, the tool and what the agent is told about it.
      *
      * Resolution steps:
-     * 1. Skip entirely when [subCaseManager] is null (no delegation support in this call
-     *    path) or [config.subAgents] is null/empty.
-     * 2. Fetch the agents accessible to the current user in the namespace.
-     * 3. Filter them by matching each accessible agent name against the [config.subAgents]
+     * 1. Nothing when [config.subAgents] is null/empty, or outside a live case ([context.caseId]
+     *    null, e.g. the definition inspection endpoint).
+     * 2. No [subCaseManager] in a live case means the case disables delegation
+     *    ([io.whozoss.agentos.caseFlow.Case.delegation]): no tool, and a notice that keeps the agent to its
+     *    own scope, without taking over what its sub-agents would have done.
+     * 3. Fetch the agents accessible to the current user in the namespace.
+     * 4. Filter them by matching each accessible agent name against the [config.subAgents]
      *    glob patterns via [globToRegex] (anchored, case-insensitive, `*` = any sequence).
      *    Examples: `"*Fixer"` matches `BugFixer` and `StoryFixer`; `"*"` matches all agents.
-     * 4. Build a [DelegationTool] only when the resolved allowlist is non-empty and a
-     *    [context.caseId] is available (no delegation outside a live case).
+     * 5. Build a [DelegationTool] only when the resolved allowlist is non-empty.
      */
     private fun buildDelegationTools(
         config: AgentConfig,
         context: AgentExecutionContext,
-        subCaseManager: SubCaseManager,
-    ): DelegationTool? {
+        subCaseManager: SubCaseManager?,
+    ): DelegationGrant {
         val patterns = config.subAgents?.filter { it.isNotBlank() }
-        if (patterns.isNullOrEmpty() || context.caseId == null) return null
+        if (patterns.isNullOrEmpty() || context.caseId == null) return DelegationGrant()
+        if (subCaseManager == null) return DelegationGrant(notice = DELEGATION_DISABLED_NOTICE)
 
         val accessibleConfigs =
             if (context.userId != null) {
@@ -970,7 +994,7 @@ class AgentServiceImpl(
                         ""
                     }
             }
-            return null
+            return DelegationGrant()
         }
 
         logger.info {
@@ -978,19 +1002,22 @@ class AgentServiceImpl(
                 "(source=${if (config.delegationTimeoutSeconds == null) "server" else "agent"})"
         }
         logger.info { "Adding DelegationTool for agent '${config.name}' with allowedAgents=$allowedAgents" }
-        return DelegationTool(
-            subCaseManager = subCaseManager,
-            parentCaseId = context.caseId,
-            namespaceId = context.namespaceId,
-            allowedAgents = allowedAgents,
-            allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
-            agentDescriptions = accessibleConfigs.associate { it.name to it.description },
-            loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
-            timeoutMs =
-                (
-                    config.delegationTimeoutSeconds
-                        ?: agentConfigProperties.delegationTimeoutSeconds
-                ).toLong() * 1_000L,
+        return DelegationGrant(
+            tool =
+                DelegationTool(
+                    subCaseManager = subCaseManager,
+                    parentCaseId = context.caseId,
+                    namespaceId = context.namespaceId,
+                    allowedAgents = allowedAgents,
+                    allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
+                    agentDescriptions = accessibleConfigs.associate { it.name to it.description },
+                    loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
+                    timeoutMs =
+                        (
+                            config.delegationTimeoutSeconds
+                                ?: agentConfigProperties.delegationTimeoutSeconds
+                        ).toLong() * 1_000L,
+                ),
         )
     }
 
@@ -1006,7 +1033,10 @@ class AgentServiceImpl(
     private data class ResolvedExchangeScopes(
         val case: ExchangeScope?,
         val namespace: ExchangeScope?,
-    )
+        val project: ExchangeScope? = null,
+    ) {
+        val granted: List<ExchangeScope> get() = listOfNotNull(case, project, namespace)
+    }
 
     /**
      * Builds the file-exchange tools of the scopes [scopes] already holds, and nothing else: who
@@ -1043,18 +1073,18 @@ class AgentServiceImpl(
         scopes: ResolvedExchangeScopes,
         toolContext: ToolContext,
     ): List<StandardTool<*>> {
-        // The per-tool sentence only makes sense when there are two surfaces to arbitrate between,
-        // which is why both scopes are decided before either is granted. An agent that ends up with
+        // The per-tool sentence only makes sense when there are at least two surfaces to arbitrate between,
+        // which is why every scope is decided before any is granted. An agent that ends up with
         // a single scope keeps the file-plugin's own descriptions byte for byte, and with them its
-        // cached prompt prefix -- the same both-scopes condition [ExchangeScopeGuidance.buildBlock]
-        // applies to the instructions block.
-        val bothGranted = scopes.case != null && scopes.namespace != null
-        val scopeTools = listOfNotNull(scopes.case, scopes.namespace).flatMap { grantScope(it, toolContext, bothGranted) }
+        // cached prompt prefix -- the same condition [ExchangeScopeGuidance.buildBlock] applies to the
+        // instructions block. A run with only the case and namespace scopes is unchanged.
+        val severalGranted = scopes.granted.size >= 2
+        val scopeTools = scopes.granted.flatMap { grantScope(it, toolContext, severalGranted) }
         return scopeTools + listOfNotNull(transferTool(scopes))
     }
 
     /**
-     * The cross-scope transfer tool, only when both scopes are granted and at least one is writable.
+     * The cross-scope transfer tool, only when at least two scopes are granted and at least one is writable.
      *
      * A single scope has nothing to transfer to or from, so its tool set stays byte for byte what it was.
      * The writable set comes from [ExchangeScope.access], which already folds the invoking user's right and
@@ -1065,30 +1095,35 @@ class AgentServiceImpl(
     private fun transferTool(scopes: ResolvedExchangeScopes): ExchangeTransferTool? {
         val case = scopes.case
         val namespace = scopes.namespace
+        val project = scopes.project
+        val granted =
+            listOfNotNull(
+                case?.let { ExchangeTransferTool.Scope.CASE to it },
+                project?.let { ExchangeTransferTool.Scope.PROJECT to it },
+                namespace?.let { ExchangeTransferTool.Scope.NAMESPACE to it },
+            )
         val writable =
-            listOfNotNull(
-                case?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }?.let { ExchangeTransferTool.Scope.CASE },
-                namespace
-                    ?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }
-                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
-            ).toSet()
+            granted
+                .filter { (_, scope) -> scope.access == ExchangeScopeGuidance.Access.READ_WRITE }
+                .map { (name, _) -> name }
+                .toSet()
         val removable =
-            listOfNotNull(
-                case?.takeIf { it.canRemove(ExchangeTransferTool.Scope.CASE, writable) }?.let { ExchangeTransferTool.Scope.CASE },
-                namespace
-                    ?.takeIf { it.canRemove(ExchangeTransferTool.Scope.NAMESPACE, writable) }
-                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
-            ).toSet()
+            granted
+                .filter { (name, scope) -> scope.canRemove(name, writable) }
+                .map { (name, _) -> name }
+                .toSet()
         return when {
-            case == null || namespace == null || writable.isEmpty() -> null
+            granted.size < 2 || writable.isEmpty() -> null
             else ->
                 ExchangeTransferTool(
-                    caseRoot = case.root,
-                    namespaceRoot = namespace.root,
+                    // A scope not granted has no root: the tool refuses it, it never falls back to another one.
+                    caseRoot = case?.root,
+                    namespaceRoot = namespace?.root,
                     writable = writable,
                     removable = removable,
                     exchangeStorageService = exchangeStorageService,
                     denyPatterns = exchangeToolGrantService.transferDenyPatterns(),
+                    projectRoot = project?.root,
                 )
         }
     }
@@ -1184,7 +1219,10 @@ class AgentServiceImpl(
         val canRead =
             root.ownerCaseId == caseId || exchangeCapabilityService.canAccessCase(userId, caseId, root, Action.READ)
         return when {
-            !canRead -> null
+            !canRead -> {
+                null
+            }
+
             else -> {
                 val canWrite =
                     root.ownerCaseId == caseId ||
@@ -1196,6 +1234,43 @@ class AgentServiceImpl(
                     userCanWrite = canWrite,
                     access = accessFor(canWrite, ExchangeIntegrationTypes.CASE_CONFIG_NAME, caseGrant),
                     toolGuidance = ExchangeScopeGuidance.CASE_TOOL_GUIDANCE,
+                )
+            }
+        }
+    }
+
+    /**
+     * The project scope of this run, or null when the agent was not granted it, the case belongs to no project, the
+     * run has no identified user, or that user does not read the project. A guest of the project never reaches
+     * here in practice (a guest never starts an agent turn), and would get it read-only: the write right is the
+     * right to contribute to the project, not the project ADMIN right, because a plain member writes the project
+     * memory. Fail-closed: a run without a [projectAccessPolicy] never gets the scope.
+     */
+    private fun resolveProjectScope(
+        integrations: Map<String, List<String>?>?,
+        context: AgentExecutionContext,
+    ): ExchangeScope? {
+        val policy = projectAccessPolicy
+        val projectId = context.projectId
+        val userId = context.userId
+        // The permission queries run only once every condition that is free holds.
+        val grant =
+            when {
+                policy == null || projectId == null || userId == null -> null
+                else -> exchangeToolGrantService.resolveProjectGrant(integrations)
+            }
+        return when {
+            grant == null || policy == null || projectId == null || userId == null -> null
+            !policy.canRead(userId, projectId) -> null
+            else -> {
+                val canWrite = policy.canContribute(userId, projectId)
+                ExchangeScope(
+                    root = exchangeStorageService.projectRoot(context.namespaceId, projectId),
+                    configName = ExchangeIntegrationTypes.PROJECT_CONFIG_NAME,
+                    grant = grant,
+                    userCanWrite = canWrite,
+                    access = accessFor(canWrite, ExchangeIntegrationTypes.PROJECT_CONFIG_NAME, grant),
+                    toolGuidance = ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE,
                 )
             }
         }
@@ -1238,7 +1313,10 @@ class AgentServiceImpl(
                 entityId = context.namespaceId.toString(),
             )
         return when {
-            !userCanReadNamespace -> null
+            !userCanReadNamespace -> {
+                null
+            }
+
             else -> {
                 // Read/write for a namespace admin (Namespace WRITE, super-admin included),
                 // read-only for a plain member.
@@ -1286,5 +1364,19 @@ class AgentServiceImpl(
 
         /** Enough reachable names to correct a selector by hand; a large namespace must not flood the log. */
         private const val DELEGATION_CANDIDATES_LOGGED = 20
+
+        /**
+         * Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. It only
+         * removes a capability: the scope of the work stays the one of the agent and of its task. The agent does with
+         * its own tools what belongs to its mission, and must not work around the restriction (another way to start
+         * an agent or a case); what it cannot do itself, it reports instead of skipping silently.
+         */
+        internal const val DELEGATION_DISABLED_NOTICE =
+            "\n## Delegation disabled\n" +
+                "Delegation to sub-agents is not available in this case: you have no delegation tool. " +
+                "Your mission and its scope are unchanged: do yourself, with your own tools, the work that belongs " +
+                "to your task. Do not work around this restriction, for example by starting another agent or case " +
+                "by other means. If a part of the task can only be done by another agent, leave it out and say in " +
+                "your answer which part and which agent or role it belongs to."
     }
 }

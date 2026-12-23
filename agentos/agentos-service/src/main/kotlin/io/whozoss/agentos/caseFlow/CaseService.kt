@@ -94,6 +94,18 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun findConcerningUserInNamespace(userId: UUID, namespaceId: UUID): List<Case>
 
+    /**
+     * List every non-removed case of the project [projectId], sub-cases included. No permission logic here: the caller
+     * checks that the user reads the project.
+     */
+    fun findByProject(projectId: UUID): List<Case>
+
+    /**
+     * The most recent modification of a case of each of [projectIds]; a project with no case is absent. No permission
+     * logic here: the caller passes only the projects the user may read.
+     */
+    fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant>
+
     // ========================================
     // Runtime Instance Management
     // ========================================

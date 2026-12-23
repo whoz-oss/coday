@@ -1,10 +1,13 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.modelcontextprotocol.json.McpJsonMapper
-import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper
+import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper
+import io.modelcontextprotocol.json.schema.JsonSchemaValidator
+import io.modelcontextprotocol.json.schema.jackson3.DefaultJsonSchemaValidator
 import io.modelcontextprotocol.spec.McpSchema
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.type.TypeFactory
 
 /**
  * Builds the [McpJsonMapper] handed to every MCP transport of this plugin.
@@ -23,15 +26,30 @@ import io.modelcontextprotocol.spec.McpSchema
  * The mapper built here is the SDK default configuration (a plain [ObjectMapper] that ignores unknown properties)
  * with its `TypeFactory` bound to the class loader that defined [McpSchema], i.e. the plugin class loader. The thread
  * context class loader of the Reactor threads is deliberately left alone.
+ *
+ * ## Why not `McpJsonDefaults.getSchemaValidator()`
+ *
+ * `McpClient.build()` falls back to it when no validator is given. It finds the validator with `ServiceLoader.load`,
+ * which also goes through the thread context class loader: the `META-INF/services` entry bundled in the plugin jar is
+ * invisible from the application class loader, and the client fails with `ServiceConfigurationError: No
+ * JsonSchemaValidatorSupplier available`. The validator is therefore built here and given to every client.
  */
-internal object McpJsonMapperFactory {
 
+internal object McpJsonMapperFactory {
     /** Shared instance: an [ObjectMapper] is thread-safe once configured. */
     val mapper: McpJsonMapper by lazy { JacksonMcpJsonMapper(createObjectMapper()) }
 
-    /** Builds a new [ObjectMapper] whose class resolution is bound to the class loader of the MCP SDK classes. */
-    fun createObjectMapper(): ObjectMapper =
-        ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-            .also { it.typeFactory = it.typeFactory.withClassLoader(McpSchema::class.java.classLoader) }
+    /** Shared instance: the validator caches compiled schemas and is thread-safe. */
+    val schemaValidator: JsonSchemaValidator by lazy { DefaultJsonSchemaValidator(createObjectMapper()) }
+
+    /** Builds a new [JsonMapper] whose class resolution is bound to the class loader of the MCP SDK classes. */
+    fun createObjectMapper(): JsonMapper =
+        JsonMapper
+            .builder()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .typeFactory(
+                TypeFactory
+                    .createDefaultInstance()
+                    .withClassLoader(McpSchema::class.java.classLoader),
+            ).build()
 }

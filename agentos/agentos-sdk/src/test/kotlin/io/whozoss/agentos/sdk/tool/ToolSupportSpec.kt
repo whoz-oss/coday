@@ -1,10 +1,10 @@
 package io.whozoss.agentos.sdk.tool
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /** Tests for the helpers shared by the tools: [ToolTimeout], [ToolSchema] and [prefixedToolName]. */
 class ToolSupportSpec :
@@ -54,18 +54,22 @@ class ToolSupportSpec :
                     ),
                 )
 
-            schema["\$schema"].asText() shouldBe "https://json-schema.org/draft/2020-12/schema"
-            schema["type"].asText() shouldBe "object"
+            schema["\$schema"].asString() shouldBe "https://json-schema.org/draft/2020-12/schema"
+            schema["type"].asString() shouldBe "object"
             schema["additionalProperties"].asBoolean() shouldBe false
-            schema["required"].map { it.asText() } shouldBe listOf("files")
-            schema["properties"]["files"]["type"].asText() shouldBe "array"
-            schema["properties"]["files"]["items"]["type"].asText() shouldBe "string"
-            schema["properties"]["timeoutSeconds"]["type"].asText() shouldBe "integer"
-            schema["properties"]["name"]["description"].asText() shouldBe "A name"
+            schema["required"].values().map { it.asString() } shouldBe listOf("files")
+            schema["properties"]["files"]["type"].asString() shouldBe "array"
+            schema["properties"]["files"]["items"]["type"].asString() shouldBe "string"
+            schema["properties"]["timeoutSeconds"]["type"].asString() shouldBe "integer"
+            schema["properties"]["name"]["description"].asString() shouldBe "A name"
         }
 
         "schema has no required array when nothing is required" {
-            val schema = ToolSchema.schema(required = emptyList(), properties = mapOf("name" to ToolSchema.string(description = "A name")))
+            val schema =
+                ToolSchema.schema(
+                    required = emptyList(),
+                    properties = mapOf("name" to ToolSchema.string(description = "A name")),
+                )
 
             schema shouldNotContain "\"required\""
         }
@@ -93,11 +97,11 @@ class ToolSupportSpec :
                     itemProperties = mapOf("name" to ToolSchema.string(description = "A name")),
                 )
 
-            property["type"].asText() shouldBe "array"
-            property["items"]["type"].asText() shouldBe "object"
-            property["items"]["required"].map { it.asText() } shouldBe listOf("name")
+            property["type"].asString() shouldBe "array"
+            property["items"]["type"].asString() shouldBe "object"
+            property["items"]["required"].values().map { it.asString() } shouldBe listOf("name")
             property["items"]["additionalProperties"].asBoolean() shouldBe false
-            property["items"]["properties"]["name"]["type"].asText() shouldBe "string"
+            property["items"]["properties"]["name"]["type"].asString() shouldBe "string"
         }
 
         // --- prefixedToolName ---

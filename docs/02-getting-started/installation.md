@@ -5,6 +5,7 @@ This guide walks you through installing and launching Coday for the first time.
 ## Prerequisites
 
 - **Node.js**: Version 22 or higher
+- **Java**: Version 25 or higher (AgentOS and the Factory run on the JVM)
 - **npm**: Comes with Node.js (no additional installation needed)
 - **ripgrep**: Fast text search utility (`brew install ripgrep` on macOS)
 - **AI Provider API Key**: At least one of:
@@ -30,7 +31,7 @@ To make these permanent, add them to your shell configuration file (`~/.zshrc`, 
   source ~/.zshrc
 ```
 
-**Alternative**: You can also configure API keys through the Coday web interface after launch (see [User Configuration](../04-configuration/user-config.md)).
+**Alternative**: You can also enter the API keys in the setup wizard that opens on the first launch.
 
 ## Launching Coday
 
@@ -56,14 +57,8 @@ You can have an alias too in your shell configuration
 
 ## First Launch
 
-When you first open Coday in your browser, the interface will be ready to use. Coday automatically creates a project based on the directory where you ran the command.
-
-You can optionally:
-- Create additional projects from the interface
-- Select different project directories
-- Configure custom agents and settings
-
-See [First Conversation](./first-conversation.md) to start using Coday.
+On the first launch the browser opens the setup wizard: your email, your AI providers, the files folder. Then Coday
+opens your personal namespace, ready for a first case with the Coday agent. See [Launching Coday](./launching.md).
 
 ## Alternative: Development Installation
 
@@ -77,12 +72,8 @@ For contributors or those who want to run from source:
   # Install dependencies
   pnpm install
   
-  # Run in development mode (open Express on http://localhost:4000; Angular client 4001 and AgentOS 4005 are internal)
-  pnpm web:dev
+  # Run the full dev stack (open Express on http://localhost:4000; Angular client 4001 and AgentOS 4005 are internal)
+  pnpm web:serve:dev
 ```
 
-## Next Steps
-
-- **[First Conversation](./first-conversation.md)** - Start your first conversation with an agent
-- **[Interface Basics](../03-using-coday/interface-basics.md)** - Learn the web interface
-- **[Configuration](../04-configuration/configuration-levels.md)** - Customize Coday for your needs
+Contributors: see [Development Workflow](../DEV_WORKFLOW.md).

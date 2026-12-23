@@ -10,7 +10,32 @@ The SDK is a lightweight library that contains:
 - Extension points for custom implementations
 - HTTP API contracts (`api.*`) for all AgentOS REST resources — shared between the service and external consumers
 
-**Dependencies:** Only PF4J - No Spring Boot, No Spring AI
+**Dependencies:** PF4J and Jackson 3 (`tools.jackson.*`, with the 2.x `jackson-annotations`) - No Spring Boot, No Spring AI
+
+## Migrating a plugin to SDK 4.0.0
+
+SDK 4.0.0 moves the plugin contract to **Jackson 3**: `ToolPlugin`, `StandardTool`, `ToolExecutionResult` and
+`CaseEvent` expose `tools.jackson.databind.JsonNode` instead of `com.fasterxml.jackson.databind.JsonNode`. A plugin
+built against SDK 3.x fails to load (or fails at runtime with `NoSuchMethodError` / `ClassCastException`): it must be
+updated and **rebuilt** against 4.0.0.
+
+1. Depend on `agentos-sdk:4.0.0` and on Jackson 3 (`tools.jackson.core:jackson-databind`,
+   `tools.jackson.module:jackson-module-kotlin`) at the version AgentOS uses, `compileOnly`: the service provides it.
+2. Replace the imports: `com.fasterxml.jackson.databind` → `tools.jackson.databind`,
+   `com.fasterxml.jackson.core` → `tools.jackson.core`, `com.fasterxml.jackson.module.kotlin` →
+   `tools.jackson.module.kotlin`. Annotations stay in `com.fasterxml.jackson.annotation`.
+3. Adapt the renamed APIs:
+   - `fields()` / `fieldNames()` / `elements()` → `properties()` / `propertyNames()` / `values()`;
+   - `isTextual` / `asText()` → `isString` / `asString()` (the old names are deprecated, and `asText()` now throws
+     on an array or an object);
+   - mappers are immutable: configure them with `JsonMapper.builder()` (or `jacksonMapperBuilder()`), not with
+     setters;
+   - exceptions are unchecked (`JacksonException`).
+4. **Check every `.map { }`, `.filter { }`, `.forEach { }`, `.any { }` called directly on a `JsonNode`.** In Jackson 3
+   these resolve to `JsonNode`'s own methods, which apply the lambda to the node itself, not to its children: the
+   code still compiles but no longer iterates. Write `node.values().map { }`.
+5. Jackson 3 defaults differ: `FAIL_ON_UNKNOWN_PROPERTIES` is off and `FAIL_ON_TRAILING_TOKENS` is on. Re-enable what
+   your plugin relied on.
 
 ## Installation
 
@@ -31,7 +56,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.whozoss.agentos:agentos-sdk:1.0.0")
+    compileOnly("io.whozoss.agentos:agentos-sdk:4.0.0")
 }
 ```
 

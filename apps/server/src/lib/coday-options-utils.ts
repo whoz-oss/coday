@@ -28,7 +28,10 @@ export interface Argv {
 export interface CodayOptions {
   /** Root config directory (defaults to ~/.coday) — hosts the managed AgentOS/Factory JARs. */
   configDir: string
-  /** Whether web auth (x-forwarded-email / Cloudflare Access) is enforced. */
+  /**
+   * Whether web auth is enforced: the identity comes from a verified OIDC ID token or Cloudflare Access JWT when one
+   * is configured, else from the x-forwarded-email header of the auth proxy.
+   */
   auth: boolean
   /**
    * Interface Express listens on. Explicit `--host` / `CODAY_HOST` wins; otherwise loopback, except
@@ -48,7 +51,7 @@ export interface CodayOptions {
  * Parse command line arguments and return Coday options
  *
  * For complete documentation of all command line options, see:
- * docs/02-getting-started/launching.md
+ * docs/02-getting-started/launching.md and apps/web/README.md
  *
  * @returns CodayOptions object
  */
@@ -60,7 +63,9 @@ export function parseCodayOptions(
   const argv: Argv = yargs(rawArgs)
     .option('auth', {
       type: 'boolean',
-      description: 'Enables web auth check (expects x-forwarded-email header from auth proxy)',
+      description:
+        'Enables web auth: identity from a verified OIDC ID token or Cloudflare Access JWT when configured, ' +
+        'else from the x-forwarded-email header of the auth proxy',
     })
     .option('configDir', {
       type: 'string',

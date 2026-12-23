@@ -1,7 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -20,6 +18,8 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryRequest
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryResult
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryStatus
 import org.pf4j.PluginManager
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 
 private open class TestChannel(
     id: String,

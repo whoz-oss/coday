@@ -18,10 +18,10 @@ import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.chat.model.ChatResponse
 import org.springframework.ai.chat.model.Generation
-import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.ToolCallingChatOptions
 import org.springframework.ai.tool.ToolCallback
@@ -152,7 +152,7 @@ class ChatClientProviderUnitSpec :
             val chatModel = mockk<ChatModel>(relaxed = true)
 
             every {
-                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns chatModel
 
             chatClientProvider.getChatClient(m, p, promptCacheTtl = PromptCacheTtl.EXTENDED).shouldNotBeNull()
@@ -167,6 +167,49 @@ class ChatClientProviderUnitSpec :
                     headers = any(),
                     reasoningEffort = null,
                     promptCacheTtl = PromptCacheTtl.EXTENDED,
+                )
+            }
+        }
+
+        // The case id is a constant of the chat model: it reaches the factory, which only uses it for Requesty.
+        "getChatClient forwards the case id to ChatModelFactory" {
+            val m = model(apiName = "anthropic/claude-sonnet-4-5", temperature = null)
+            val p = provider(apiType = AiApiType.OpenAI, baseUrl = "https://router.eu.requesty.ai")
+            every {
+                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns mockk<ChatModel>(relaxed = true)
+
+            chatClientProvider.getChatClient(m, p, caseId = "case-42", promptCacheTtl = PromptCacheTtl.STANDARD).shouldNotBeNull()
+            chatClientProvider.getChatClient(m, p, promptCacheTtl = PromptCacheTtl.STANDARD).shouldNotBeNull()
+
+            verify(exactly = 1) {
+                chatModelFactory.createChatModel(
+                    apiType = any(),
+                    baseUrl = any(),
+                    apiKey = any(),
+                    modelName = any(),
+                    temperature = any(),
+                    maxCompletionTokens = any(),
+                    headers = any(),
+                    reasoningEffort = any(),
+                    promptCacheTtl = any(),
+                    providerCost = any(),
+                    caseId = "case-42",
+                )
+            }
+            verify(exactly = 1) {
+                chatModelFactory.createChatModel(
+                    apiType = any(),
+                    baseUrl = any(),
+                    apiKey = any(),
+                    modelName = any(),
+                    temperature = any(),
+                    maxCompletionTokens = any(),
+                    headers = any(),
+                    reasoningEffort = any(),
+                    promptCacheTtl = any(),
+                    providerCost = any(),
+                    caseId = null,
                 )
             }
         }
@@ -201,11 +244,25 @@ class ChatClientProviderUnitSpec :
                     .toolCalls(listOf(AssistantMessage.ToolCall("call-1", "function", "lookup", "{}")))
                     .build()
             val nativeModel = mockk<ChatModel>()
-            every { nativeModel.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { nativeModel.options } returns ToolCallingChatOptions.builder().build()
             every { nativeModel.call(any<Prompt>()) } returns ChatResponse(listOf(Generation(toolCall)))
             val factory =
                 mockk<ChatModelFactory> {
-                    every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
+                    every {
+                        createChatModel(
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                        )
+                    } returns nativeModel
                 }
             val client =
                 ChatClientProvider(factory, limits, UsageConfigProperties(enabled = true))
@@ -217,37 +274,57 @@ class ChatClientProviderUnitSpec :
                         promptCacheTtl = PromptCacheTtl.STANDARD,
                     )
 
-            val response = client.prompt("Hello").toolCallbacks(callback).call().chatResponse()
+            val response =
+                client
+                    .prompt("Hello")
+                    .tools(callback)
+                    .call()
+                    .chatResponse()
             response?.metadata?.get<Int>(UsageTrackingChatModel.MAX_ITERATIONS_REACHED) shouldBe
                 (namespaceMaxToolRounds ?: limits.agentMaxIterations)
             return executed.get()
         }
 
         "the namespace tool rounds override the platform value" {
-            toolExecutionsUntilCapped(LimitsConfigProperties(agentMaxIterations = 1000), namespaceMaxToolRounds = 2) shouldBe 2
+            toolExecutionsUntilCapped(
+                LimitsConfigProperties(agentMaxIterations = 1000),
+                namespaceMaxToolRounds = 2,
+            ) shouldBe 2
         }
 
         "a namespace without tool rounds inherits the platform value" {
-            toolExecutionsUntilCapped(LimitsConfigProperties(agentMaxIterations = 3), namespaceMaxToolRounds = null) shouldBe 3
+            toolExecutionsUntilCapped(
+                LimitsConfigProperties(agentMaxIterations = 3),
+                namespaceMaxToolRounds = null,
+            ) shouldBe 3
         }
 
-        "enabled accounting still preserves native model behavior when no accumulator is supplied" {
+        "enabled accounting still calls the native model directly when no accumulator is supplied" {
             val nativeModel = mockk<ChatModel>()
-            every { nativeModel.defaultOptions } returns ToolCallingChatOptions.builder()
-                .internalToolExecutionEnabled(true)
-                .build()
-            every { nativeModel.call(any<Prompt>()) } answers {
-                (firstArg<Prompt>().options as ToolCallingChatOptions).internalToolExecutionEnabled shouldBe true
-                ChatResponse(listOf(Generation(AssistantMessage("Done"))))
-            }
-            val factory = mockk<ChatModelFactory> {
-                every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
-            }
+            every { nativeModel.options } returns ToolCallingChatOptions.builder().build()
+            every { nativeModel.call(any<Prompt>()) } returns ChatResponse(listOf(Generation(AssistantMessage("Done"))))
+            val factory =
+                mockk<ChatModelFactory> {
+                    every {
+                        createChatModel(
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                        )
+                    } returns nativeModel
+                }
             val clientProvider = ChatClientProvider(factory, usageConfig = UsageConfigProperties(enabled = true))
             val client = clientProvider.getChatClient(model(), provider(), promptCacheTtl = PromptCacheTtl.STANDARD)
 
             client.prompt("Hello").call().content() shouldBe "Done"
             verify(exactly = 1) { nativeModel.call(any<Prompt>()) }
         }
-
     })

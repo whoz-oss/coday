@@ -1,12 +1,16 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { namespaceInitials } from '../namespace-sections/namespace-order'
 
 /**
- * ShellTopbarMobileComponent — mobile top bar.
+ * ShellTopbarMobileComponent — mobile top bar, shown while no case is open.
  *
- *
+ * Two modes. Menu (default): hamburger, logo, namespace picker (with its gear), bell, +. All at once
+ * (`allNamespaces`): the drawer lists every namespace, so there is no picker: the hamburger (with an unread dot), the
+ * active namespace as a label that opens the drawer, bell, +.
  */
 @Component({
   selector: 'agentos-shell-topbar-mobile',
@@ -22,10 +26,21 @@ export class ShellTopbarMobileComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
+
+  // ── "All at once" mode ────────────────────────────────────────
+  /** The drawer lists every namespace: the picker gives way to the label of the active namespace. */
+  readonly allNamespaces = input(false)
+  /** A notification is unread: the hamburger carries a dot ("All at once" only, the bell is not the only hint). */
+  readonly navUnread = input(false)
 
   // ── Cases ────────────────────────────────────────────────
   /** Disables the New case button: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the New case button is offered: not to a caller who reads projects but not the namespace (a guest). */
+  readonly canCreateCase = input(true)
 
   // ── Outputs ──────────────────────────────────────────────
   /** Ouvre/ferme le drawer mobile (liste des cases) */
@@ -43,5 +58,9 @@ export class ShellTopbarMobileComponent {
    */
   protected closeMenu(): void {
     this.nsMenuClosed.emit(new Event('close'))
+  }
+
+  protected initials(name: string | null | undefined): string {
+    return namespaceInitials(name)
   }
 }

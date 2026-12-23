@@ -50,6 +50,8 @@ class AgentOsSseClient(
     private val humanWaitTimeoutMs: Long = DEFAULT_HUMAN_WAIT_TIMEOUT_MS,
     private val now: () -> Long = System::currentTimeMillis,
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
+    /** Sent in `X-Gateway-Token` when set: AgentOS in auth mode reads the identity header only with it. */
+    private val gatewayToken: String? = null,
 ) {
 
     /** Result of a REST catch-up: the durable events seen, plus the verdict they derive (null = not terminal). */
@@ -299,6 +301,7 @@ class AgentOsSseClient(
             .header("Accept", "text/event-stream")
             .GET()
         if (!externalUserId.isNullOrBlank()) requestBuilder.header("X-External-User-Id", externalUserId)
+        if (!gatewayToken.isNullOrBlank()) requestBuilder.header("X-Gateway-Token", gatewayToken)
         val response = try {
             httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream())
         } catch (_: Exception) {

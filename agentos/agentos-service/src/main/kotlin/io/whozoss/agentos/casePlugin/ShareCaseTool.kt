@@ -1,14 +1,14 @@
 package io.whozoss.agentos.casePlugin
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -81,7 +81,7 @@ class ShareCaseTool(
             "The current user must be able to manage the case. The tool never removes anyone, and ignores the " +
             "current user if given. A user who is a guest of the case (no role on the namespace) can only be MEMBER. " +
             "If any user cannot be shared with, nothing is shared. It returns the members " +
-            "of the case after the change."
+            "of the case after the change. In a project case, only members of the project can be added."
 
     override val inputSchema: String = INPUT_SCHEMA
 
@@ -104,15 +104,18 @@ class ShareCaseTool(
         val entries = given.map { toEntry(it) ?: return invalidMember(it) }
         val caseId =
             when (val raw = input?.caseId?.takeIf { it.isNotBlank() }) {
-                null ->
+                null -> {
                     context.caseId
                         ?: return ToolExecutionResult.error(
                             "No caseId was given and the tool context has no current case.",
                             errorType = "MISSING_CASE_CONTEXT",
                         )
-                else ->
+                }
+
+                else -> {
                     runCatching { UUID.fromString(raw) }.getOrNull()
                         ?: return ToolExecutionResult.error("caseId must be a valid UUID.", errorType = "INVALID_INPUT")
+                }
             }
 
         return try {

@@ -404,9 +404,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -455,6 +452,42 @@ paths:
       summary: Compare an agent that overrides a file with that file
       tags:
       - config-file-controller
+  /api/agent-configs/{id}/loop-config/generate:
+    post:
+      description: "Uses the agent's configured LLM to translate a plain-English description\
+        \ into the `search` block (`tool` and `params`) of a loop configuration. The\
+        \ `act` block is not generated: the result is a proposal to complete, not\
+        \ a complete loop configuration."
+      operationId: generateLoopConfigAgentConfig
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: namespaceId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoopConfigGenerationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoopConfigGenerationResult"
+          description: OK
+      summary: Generate the loop-config search block from a natural-language description
+      tags:
+      - agent-config-controller
   /api/agent-configs/{id}/write-to-file:
     post:
       operationId: agentConfigWriteToFileConfigFile
@@ -1271,6 +1304,29 @@ paths:
       summary: List my cases by namespace
       tags:
       - case-controller
+  /api/cases/by-project/{projectId}:
+    get:
+      description: "Every case of the project, sub-cases included."
+      operationId: listByProjectCase
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Case"
+          description: OK
+      summary: List the cases of a project
+      tags:
+      - case-controller
   /api/cases/by-user/external/{externalId}:
     get:
       description: "GET /api/cases/by-user/external/{externalId} — list cases for\
@@ -2038,6 +2094,62 @@ paths:
       summary: Delete a message
       tags:
       - case-controller
+  /api/cases/{caseId}/move:
+    post:
+      description: "Moves a root case and its sub-cases to a project of its namespace,\
+        \ or back to the namespace level (targetProjectId null). Namespace administrators\
+        \ only; refused while the case is running."
+      operationId: moveCaseMove
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Move a case
+      tags:
+      - case-move-controller
+  /api/cases/{caseId}/move/preview:
+    post:
+      description: Warnings and the members who would lose access. Changes nothing.
+      operationId: previewCaseMove
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseMovePreview"
+          description: OK
+      summary: Preview the move of a case
+      tags:
+      - case-move-controller
   /api/cases/{caseId}/read:
     post:
       description: "POST /api/cases/{caseId}/read — record that the current user has\
@@ -2691,6 +2803,48 @@ paths:
       summary: Star a case
       tags:
       - case-controller
+  /api/exchange/file-moves:
+    post:
+      description: "Create-only: copies the file, then removes the source. A 409 means\
+        \ the target exists."
+      operationId: moveExchangeFileMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileEntry"
+          description: OK
+      summary: Move a file between the namespace files and project files
+      tags:
+      - exchange-file-move-controller
+  /api/exchange/file-moves/preview:
+    post:
+      description: Lists the cases of the source scope that may reference the file.
+        Changes nothing.
+      operationId: previewExchangeFileMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileMovePreview"
+          description: OK
+      summary: Preview the move of a file
+      tags:
+      - exchange-file-move-controller
   /api/feedbacks:
     post:
       operationId: createFeedback
@@ -2948,9 +3102,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -4277,6 +4428,607 @@ paths:
           description: OK
       tags:
       - plugin-controller
+  /api/projects:
+    get:
+      operationId: listByNamespaceProject
+      parameters:
+      - in: query
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProjectListItem"
+          description: OK
+      tags:
+      - project-controller
+    post:
+      operationId: createProject
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectCreateRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: Created
+      tags:
+      - project-controller
+  /api/projects/mine:
+    get:
+      operationId: listMineProject
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MyProjectItem"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - project-membership-controller
+  /api/projects/{entityId}/guests:
+    post:
+      operationId: inviteGuestProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - project-membership-controller
+  /api/projects/{entityId}/members:
+    get:
+      description: Returns all users holding a direct ADMIN or MEMBER relation on
+        the entity.
+      operationId: getMembersProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      summary: List members
+      tags:
+      - project-membership-controller
+    patch:
+      description: "Delta update: add, change role, or revoke users. Users absent\
+        \ from the list are untouched."
+      operationId: updateMembersProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/UserMembershipRole"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      summary: Update members
+      tags:
+      - project-membership-controller
+  /api/projects/{id}:
+    delete:
+      operationId: deleteProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - project-controller
+    get:
+      operationId: getByIdProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+    put:
+      operationId: updateProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/archive:
+    post:
+      operationId: archiveProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/deletion-preview:
+    get:
+      operationId: deletionPreviewProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDeletionPreview"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/star:
+    delete:
+      operationId: unstarProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - project-controller
+    put:
+      operationId: starProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/unarchive:
+    post:
+      operationId: unarchiveProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{projectId}/files:
+    delete:
+      operationId: deleteProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - project-exchange-controller
+    post:
+      operationId: uploadProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/content:
+    get:
+      operationId: getProjectFileContentProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
+      tags:
+      - project-exchange-controller
+    put:
+      operationId: updateProjectFileContentProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/directory:
+    get:
+      operationId: browseProjectFilesProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryListing"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/download:
+    get:
+      operationId: downloadProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/manifest:
+    get:
+      operationId: getProjectFilesManifestProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeManifest"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/move:
+    post:
+      operationId: moveProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/folders:
+    delete:
+      operationId: deleteProjectFolderProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - project-exchange-controller
+    post:
+      operationId: createProjectFolderProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/folders/summary:
+    get:
+      operationId: getProjectFolderSummaryProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
+      tags:
+      - project-exchange-controller
   /api/prompts:
     post:
       description: |-
@@ -4522,9 +5274,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -4696,6 +5445,34 @@ paths:
                   $ref: "#/components/schemas/ScheduledPrompt"
           description: OK
       summary: Effective scheduled prompts for the authenticated user in a namespace
+      tags:
+      - scheduled-prompt-controller
+  /api/scheduled-prompts/generate:
+    post:
+      description: "Returns a proposal, nothing is persisted. Every field but the\
+        \ description is optional: missing ones (loop agent, target agent, prompt,\
+        \ recurrence, planning, search tool) are decided by an LLM. The proposed scheduledPrompt\
+        \ is disabled and can be POSTed as is to /api/scheduled-prompts once reviewed.\
+        \ When no baseFlowConfiguration is given, flowConfigurationPresets (named\
+        \ base flow configurations) can be provided: the LLM chooses one from the\
+        \ description, which is then used as the base, and its name is returned as\
+        \ chosenPreset. Requires WRITE on the namespace."
+      operationId: generateScheduledPrompt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduledPromptGenerationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptGenerationResult"
+          description: OK
+      summary: Propose a scheduled prompt driving a LOOP agent from a natural-language
+        description
       tags:
       - scheduled-prompt-controller
   /api/scheduled-prompts/search:
@@ -5032,9 +5809,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -5472,6 +6246,53 @@ paths:
           description: OK
       tags:
       - user-group-controller
+  /api/user-groups/{userGroupId}/members/count:
+    get:
+      description: Counts exactly the members the list walks.
+      operationId: countMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the members of a group
+      tags:
+      - user-group-controller
+  /api/user-groups/{userGroupId}/members/list:
+    post:
+      operationId: listMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CursorPageRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserGroupMembersListResponse"
+          description: OK
+      summary: "List the members of a group, one cursor-paged page at a time"
+      tags:
+      - user-group-controller
   /api/users:
     get:
       operationId: listAllUser
@@ -5567,6 +6388,26 @@ paths:
           description: OK
       tags:
       - user-controller
+  /api/users/count:
+    post:
+      description: Counts exactly the users the list walks for the same filters.
+      operationId: countUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListFilters"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the users matching the filters of the users list
+      tags:
+      - user-controller
   /api/users/groups-by-external-ids:
     post:
       operationId: getGroupsByExternalIdsUser
@@ -5587,6 +6428,25 @@ paths:
                   items:
                     $ref: "#/components/schemas/UserGroupSummary"
           description: OK
+      tags:
+      - user-controller
+  /api/users/list:
+    post:
+      operationId: listUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsersListResponse"
+          description: OK
+      summary: "List users, one cursor-paged page at a time, optionally filtered"
       tags:
       - user-controller
   /api/users/me:
@@ -5767,6 +6627,7 @@ components:
             \ from its sub-case, nested delegations included, before stopping it.\
             \ Null or omitted inherits the server default; on PUT this clears an existing\
             \ override."
+          exclusiveMinimum: 0
           minimum: 1
         description:
           type: string
@@ -5797,10 +6658,8 @@ components:
               type: string
         loopConfig:
           $ref: "#/components/schemas/JsonNode"
-          description: Default AgentLoopPayload for LOOP-mode agents. Used when the
-            triggering message carries no parseable payload. A payload in the first
-            user message always takes precedence. Ignored for SIMPLE and ADVANCED
-            agents.
+          description: "Default loop payload for LOOP-mode agents, used when the start\
+            \ message carries no flowConfiguration."
         modelName:
           type: string
           minLength: 1
@@ -6297,6 +7156,13 @@ components:
         created:
           type: string
           format: date-time
+        delegation:
+          type: boolean
+          description: "Whether the agents of the case may delegate to sub-agents.\
+            \ Accepted on create only (null means true); ignored on update. With false,\
+            \ no agent of the case gets the delegation tool, whatever its subAgents;\
+            \ true grants nothing beyond each agent's own subAgents. Sub-cases do\
+            \ not inherit it."
         favorite:
           type: boolean
         id:
@@ -6328,6 +7194,12 @@ components:
         parentCaseId:
           type: string
           format: uuid
+        projectId:
+          type: string
+          format: uuid
+          description: "Project the case belongs to, null for a namespace-level case.\
+            \ Accepted on create only (a sub-case takes its parent's); changed afterwards\
+            \ through POST /api/cases/{id}/move only."
         readAt:
           type: string
           format: date-time
@@ -6508,6 +7380,44 @@ components:
       properties:
         modelName:
           type: string
+    CaseMovePreview:
+      type: object
+      properties:
+        keptAsCaseGuests:
+          type: array
+          description: Direct members of the case who hold no role on the namespace
+            and would stay as case guests.
+          items:
+            $ref: "#/components/schemas/MemberItem"
+        losingAccess:
+          type: array
+          description: Direct members of the case who would lose their access to it.
+          items:
+            $ref: "#/components/schemas/MemberItem"
+        sourceProjectId:
+          type: string
+          format: uuid
+        targetProjectId:
+          type: string
+          format: uuid
+        warnings:
+          type: array
+          description: "Warnings to show before the move, such as references that\
+            \ may break."
+          items:
+            type: string
+      required:
+      - keptAsCaseGuests
+      - losingAccess
+      - warnings
+    CaseMoveRequest:
+      type: object
+      properties:
+        targetProjectId:
+          type: string
+          format: uuid
+          description: "Destination project of the case, or null for the namespace\
+            \ level."
     CaseReasoningEffortRequest:
       type: object
       properties:
@@ -7127,6 +8037,14 @@ components:
       - cache
       - input
       - output
+    CountResponse:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+      required:
+      - totalCount
     CumulativeUsageDto:
       type: object
       properties:
@@ -7167,6 +8085,20 @@ components:
       - outputTokens
       - totalTokens
       - unknownCostCount
+    CursorPageRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     EffectiveSettings:
       type: object
       description: The settings the next message runs with; every field is null when
@@ -7443,6 +8375,7 @@ components:
           enum:
           - CASE
           - NAMESPACE
+          - PROJECT
         size:
           type: integer
           format: int64
@@ -7453,6 +8386,33 @@ components:
       - path
       - scope
       - size
+    ExchangeFileMovePreview:
+      type: object
+      properties:
+        referencingCaseCount:
+          type: integer
+          format: int32
+        referencingCases:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReferencingCase"
+        truncated:
+          type: boolean
+          description: True when more cases reference the file than the ones listed.
+      required:
+      - referencingCaseCount
+      - referencingCases
+      - truncated
+    ExchangeFileMoveRequest:
+      type: object
+      properties:
+        source:
+          $ref: "#/components/schemas/ExchangeLocation"
+        target:
+          $ref: "#/components/schemas/ExchangeLocation"
+      required:
+      - source
+      - target
     ExchangeFileUpdateRequest:
       type: object
       properties:
@@ -7509,6 +8469,29 @@ components:
       - base
       - deletions
       - files
+    ExchangeLocation:
+      type: object
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+          description: "The namespace id for the NAMESPACE scope, the project id for\
+            \ the PROJECT scope."
+        path:
+          type: string
+          description: "Path of the file in the scope. May be blank on the target:\
+            \ the source path is then kept."
+        scope:
+          type: string
+          description: NAMESPACE or PROJECT (CASE is refused).
+          enum:
+          - CASE
+          - NAMESPACE
+          - PROJECT
+      required:
+      - ownerId
+      - path
+      - scope
     ExchangeManifest:
       type: object
       description: Files in an exchange scope plus the caller's capability.
@@ -7602,6 +8585,51 @@ components:
           format: int32
       required:
       - clearedDirectories
+    FlowConfigurationPreset:
+      type: object
+      properties:
+        baseFlowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration to start from, `{ search: { tool, params\
+            \ }, act: { agentName, prompt } }`, every part optional, with the same\
+            \ meaning as the request's `baseFlowConfiguration`."
+        name:
+          type: string
+          maxLength: 200
+          minLength: 0
+      required:
+      - baseFlowConfiguration
+      - name
+    GeneratedFieldDecision:
+      type: object
+      properties:
+        field:
+          type: string
+          enum:
+          - LOOP_AGENT
+          - TARGET_AGENT
+          - PROMPT
+          - NAME
+          - RECURRENCE
+          - PLANNING
+          - SEARCH
+          - PRESET
+        rationale:
+          type:
+          - string
+          - "null"
+        source:
+          type: string
+          enum:
+          - PROVIDED
+          - INFERRED
+        value:
+          type:
+          - string
+          - "null"
+      required:
+      - field
+      - source
     GetByIdsRequest:
       type: object
       properties:
@@ -7826,6 +8854,12 @@ components:
       required:
       - namespaceExternalId
       - userExternalId
+    ListMetadata:
+      type: object
+      properties:
+        next:
+          type: string
+          description: Cursor of the next page; null on the last page
     LlmUsage:
       type: object
       properties:
@@ -7853,6 +8887,42 @@ components:
       - inputTokens
       - outputTokens
       - totalTokens
+    LoopConfigGenerationRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        searchToolName:
+          type: string
+          description: "Name of the search tool to use, bare or prefixed by its integration\
+            \ config. When omitted, the LLM picks the best tool from the search tools\
+            \ available to this agent."
+          maxLength: 200
+          minLength: 0
+      required:
+      - description
+    LoopConfigGenerationResult:
+      type: object
+      properties:
+        loopConfig:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Generated search block: `{ \"search\": { \"tool\", \"params\"\
+            \ } }`. It is not a complete loop configuration: the `act` block is missing\
+            \ and must be added by the caller. `search.tool` is the real name of the\
+            \ tool, possibly prefixed by its integration config (e.g. `USER_GROUP__searchAgentUsers`\
+            \ for a requested `searchAgentUsers`). Null when generation failed (see\
+            \ `warning`)."
+        rawResponse:
+          type: string
+          description: "Raw LLM response text, present only when it could not be used.\
+            \ Never an error message."
+        warning:
+          type: string
+          description: "Human-readable explanation: why nothing was generated, or\
+            \ a caveat on the result (e.g. empty object generated, or fallback parse\
+            \ used)."
     MemberItem:
       type: object
       properties:
@@ -7987,6 +9057,53 @@ components:
           format: double
       required:
       - isEmpty
+    MyProjectItem:
+      type: object
+      properties:
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
+        description:
+          type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
+        guest:
+          type: boolean
+          description: True when the caller holds no role on the namespace of the
+            project.
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        namespaceName:
+          type: string
+        role:
+          type: string
+          description: The caller's direct role on the project.
+          enum:
+          - ADMIN
+          - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
+      required:
+      - guest
+      - id
+      - name
+      - namespaceId
+      - namespaceName
+      - role
+      - visibility
     Namespace:
       type: object
       properties:
@@ -8824,6 +9941,7 @@ components:
         maxOccurrenceCount:
           type: integer
           format: int32
+          exclusiveMinimum: 0
         startDate:
           type: string
           format: date
@@ -8882,6 +10000,213 @@ components:
       required:
       - message
       - success
+    Project:
+      type: object
+      properties:
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
+        canAdminister:
+          type: boolean
+          description: True when the caller can edit the project and manage its members.
+        canContribute:
+          type: boolean
+          description: True when the caller can create cases and write files in the
+            project (a member who is not a guest).
+        canDelete:
+          type: boolean
+          description: "True when the caller can delete the project: a project admin,\
+            \ a namespace admin or a super-admin."
+        created:
+          type: string
+          format: date-time
+        description:
+          type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
+        guest:
+          type: boolean
+          description: "True when the caller is a guest of the project: a member with\
+            \ no role on the namespace."
+        id:
+          type: string
+          format: uuid
+        modified:
+          type: string
+          format: date-time
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          description: "The caller's effective role on the project: ADMIN (project\
+            \ admin, namespace admin or super-admin), MEMBER or null."
+          enum:
+          - ADMIN
+          - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
+      required:
+      - id
+      - name
+      - namespaceId
+      - visibility
+    ProjectCreateRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Optional, at most 1000 characters."
+        name:
+          type: string
+          description: "Required, trimmed, 1 to 100 characters, unique in the namespace\
+            \ (case-insensitive)."
+        namespaceId:
+          type: string
+          format: uuid
+        visibility:
+          type: string
+          description: "Optional: PUBLIC when absent."
+          enum:
+          - PUBLIC
+          - PRIVATE
+      required:
+      - name
+      - namespaceId
+    ProjectDeletionPreview:
+      type: object
+      properties:
+        caseCount:
+          type: integer
+          format: int32
+          description: "Cases of the project that would be deleted, sub-cases included."
+        fileCount:
+          type: integer
+          format: int32
+          description: "Files of the project files, which would be permanently deleted."
+        folderCount:
+          type: integer
+          format: int32
+          description: "Folders of the project files, which would be permanently deleted."
+        guestCount:
+          type: integer
+          format: int32
+          description: Guests of the project (no role on its namespace); they lose
+            their only access.
+        memberCount:
+          type: integer
+          format: int32
+          description: Members of the project who hold a role on its namespace; they
+            lose their role on the project.
+        runningCaseCount:
+          type: integer
+          format: int32
+          description: "Cases of the project that are running or waiting to run: the\
+            \ project cannot be deleted while any exists."
+        runningCases:
+          type: array
+          description: "The running or pending cases, at most 20."
+          items:
+            $ref: "#/components/schemas/ReferencingCase"
+      required:
+      - caseCount
+      - fileCount
+      - folderCount
+      - guestCount
+      - memberCount
+      - runningCaseCount
+      - runningCases
+    ProjectGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ every case and every file of the project, including anything the agents\
+            \ took from the namespace files and wrote there."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedRisk
+      - externalId
+    ProjectListItem:
+      type: object
+      properties:
+        accessible:
+          type: boolean
+          description: "True when the caller can read the content of the project (cases,\
+            \ files)."
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
+        description:
+          type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
+        id:
+          type: string
+          format: uuid
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: "Last modification of a case of the project, null when it has\
+            \ none or when the caller cannot read the project."
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          description: "The caller's effective role on the project, or null when the\
+            \ caller has none."
+          enum:
+          - ADMIN
+          - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
+      required:
+      - accessible
+      - id
+      - name
+      - namespaceId
+      - visibility
+    ProjectUpdateRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Optional, at most 1000 characters."
+        name:
+          type: string
+          description: "Required, trimmed, 1 to 100 characters, unique in the namespace\
+            \ (case-insensitive)."
+        visibility:
+          type: string
+          description: "Optional: when absent the current visibility is kept."
+          enum:
+          - PUBLIC
+          - PRIVATE
+      required:
+      - name
     Prompt:
       type: object
       properties:
@@ -9141,6 +10466,7 @@ components:
           format: int32
         timeUtc:
           type: string
+          format: time-local
         unit:
           type: string
           enum:
@@ -9154,6 +10480,20 @@ components:
       - interval
       - timeUtc
       - unit
+    ReferencingCase:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        title:
+          type: string
+      required:
+      - id
+      - title
     RewindCaseRequest:
       type: object
       properties:
@@ -9221,6 +10561,10 @@ components:
         externalMetadata:
           type: object
           additionalProperties: {}
+        flowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Loop payload run by a LOOP agent for this scheduled prompt,\
+            \ overriding the agent's loopConfig."
         id:
           type: string
           format: uuid
@@ -9247,6 +10591,11 @@ components:
           $ref: "#/components/schemas/Recurrence"
         removed:
           type: boolean
+        targetUserIds:
+          type: array
+          items:
+            type: string
+            format: uuid
         updatedBy:
           type: string
         updatedOn:
@@ -9267,6 +10616,7 @@ components:
       - promptContent
       - recurrence
       - removed
+      - targetUserIds
       - worktree
     ScheduledPromptEffectiveRequest:
       type: object
@@ -9285,6 +10635,116 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptGenerationRequest:
+      type: object
+      properties:
+        baseFlowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration to start from, `{ search: { tool, params\
+            \ }, act: { agentName, prompt } }`, every part optional. The generation\
+            \ only enriches it: `search.tool` is used as the search tool, `search.params`\
+            \ are kept as they are and only completed, `act.agentName` is the target\
+            \ agent and `act.prompt` the prompt. An explicit request field wins over\
+            \ its counterpart here."
+        description:
+          type: string
+          maxLength: 2000
+          minLength: 1
+        flowConfigurationPresets:
+          type:
+          - array
+          - "null"
+          description: "Named base flow configurations, used only when `baseFlowConfiguration`\
+            \ is absent. The LLM chooses one from the description (a single preset\
+            \ is chosen as is), and its `baseFlowConfiguration` then acts exactly\
+            \ like the request's `baseFlowConfiguration`: an explicit request field\
+            \ still wins over it. The chosen name is returned as `chosenPreset`."
+          items:
+            $ref: "#/components/schemas/FlowConfigurationPreset"
+          maxItems: 20
+          minItems: 0
+        loopAgentName:
+          type:
+          - string
+          - "null"
+          description: LOOP agent running the automation. Inferred when absent.
+          maxLength: 200
+          minLength: 0
+        namespaceExternalId:
+          type:
+          - string
+          - "null"
+        namespaceId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        planning:
+          $ref: "#/components/schemas/Planning"
+        prompt:
+          type:
+          - string
+          - "null"
+          description: Opening message of each started case. Inferred when absent.
+          maxLength: 4000
+          minLength: 0
+        recurrence:
+          $ref: "#/components/schemas/Recurrence"
+        searchToolName:
+          type:
+          - string
+          - "null"
+          description: Search tool of the loop agent. Chosen by the LLM when absent.
+          maxLength: 200
+          minLength: 0
+        targetAgentName:
+          type:
+          - string
+          - "null"
+          description: Agent started for each search result. Inferred when absent.
+          maxLength: 200
+          minLength: 0
+      required:
+      - description
+    ScheduledPromptGenerationResult:
+      type: object
+      properties:
+        chosenPreset:
+          type:
+          - string
+          - "null"
+          description: "Name of the flow configuration preset the generation started\
+            \ from. Null when `baseFlowConfiguration` was given, no presets were given,\
+            \ or no preset could be chosen (see `warnings`). Returned whether or not\
+            \ there is a proposal."
+        decisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/GeneratedFieldDecision"
+        rawResponse:
+          type:
+          - string
+          - "null"
+        scheduledPrompt:
+          $ref: "#/components/schemas/ScheduledPrompt"
+          description: "The proposal, absent (null) when a part of it could not be\
+            \ determined: see `warnings`."
+        summary:
+          type:
+          - string
+          - "null"
+          description: "Markdown summary of the proposal for a non-technical end user,\
+            \ in their preferred language: a bold schedule and the agent's name on\
+            \ the opening line, then `- ` bullets for what is selected each time and\
+            \ what is done for each item. Render it as Markdown. Null when there is\
+            \ no proposal or when it could not be written."
+        warnings:
+          type: array
+          items:
+            type: string
+      required:
+      - decisions
+      - warnings
     ScheduledPromptRun:
       type: object
       properties:
@@ -9849,6 +11309,7 @@ components:
           type: string
         email:
           type: string
+          format: email
         externalId:
           type: string
         firstname:
@@ -9936,6 +11397,18 @@ components:
       - externalId
       - role
       - userId
+    UserGroupMembersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserGroupMember"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     UserGroupSearchResult:
       type: object
       properties:
@@ -9981,9 +11454,29 @@ components:
         adminExternalIds:
           type: array
           description: "Complete desired set of member external IDs holding the ADMIN\
-            \ role (replace semantics): members not listed are demoted to MEMBER,\
-            \ and an omitted or empty set demotes every current admin. Every listed\
-            \ id must be a member after the update."
+            \ role (replace semantics): members not listed are demoted to MEMBER.\
+            \ Applies only when non-empty: an omitted or empty set changes no role\
+            \ (to demote every admin, send them in adminExternalIdsToRemove). Every\
+            \ listed id must be a member after the update. Must stay empty when a\
+            \ delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToAdd:
+          type: array
+          description: "Delta mode: member external IDs to promote to ADMIN; each\
+            \ must be a member after the update."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToRemove:
+          type: array
+          description: "Delta mode: member external IDs to demote to MEMBER; a non-admin\
+            \ is left unchanged."
           items:
             type: string
           maxItems: 200
@@ -10038,6 +11531,48 @@ components:
           description: Internal user id.
       required:
       - userId
+    UsersListFilters:
+      type: object
+      description: "Filters of the users list, and body of the users count."
+      properties:
+        fullText:
+          type: string
+          description: "externalId contains match (case-sensitive); email contains\
+            \ match (case-sensitive, accent-literal); no first/last name matching.\
+            \ Blank means no filter."
+        namespaceId:
+          type: string
+          format: uuid
+          description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
+            namespace
+    UsersListRequest:
+      type: object
+      properties:
+        filters:
+          $ref: "#/components/schemas/UsersListFilters"
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
+    UsersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     VoiceMessageCapabilityResponse:
       type: object
       properties:

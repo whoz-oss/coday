@@ -1,7 +1,7 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.core.type.TypeReference
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.persistence.OverlayKeyEncoding
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
 import io.whozoss.agentos.util.toSlug
@@ -67,6 +67,8 @@ data class ScheduledPromptNode(
     val enabled: Boolean = true,
     /** Null on nodes written before the option existed: read as false. */
     val worktree: Boolean? = null,
+    /** Null on nodes written before the option existed: read as empty (all members). */
+    val targetUserIds: List<String>? = null,
     val nextRunAt: Instant,
     val lastRunAt: Instant? = null,
     val tripleKey: String,
@@ -77,6 +79,7 @@ data class ScheduledPromptNode(
     @LastModifiedBy val modifiedBy: String? = null,
     val removed: Boolean? = null,
     val externalMetadataJson: String? = null,
+    val flowConfigurationJson: String? = null,
 ) {
     fun toDomain(): ScheduledPrompt =
         ScheduledPrompt(
@@ -109,9 +112,11 @@ data class ScheduledPromptNode(
             ),
             enabled = enabled,
             worktree = worktree ?: false,
+            targetUserIds = targetUserIds.orEmpty().map { UUID.fromString(it) },
             nextRunAt = nextRunAt,
             lastRunAt = lastRunAt,
             externalMetadata = externalMetadataJson?.let { MAPPER.readValue(it, EXTERNAL_METADATA_TYPE) },
+            flowConfiguration = flowConfigurationJson?.let { MAPPER.readTree(it) },
         )
 
     companion object {
@@ -142,6 +147,7 @@ data class ScheduledPromptNode(
                 maxOccurrenceCount = scheduledPrompt.planning.maxOccurrenceCount,
                 enabled = scheduledPrompt.enabled,
                 worktree = scheduledPrompt.worktree,
+                targetUserIds = scheduledPrompt.targetUserIds.map { it.toString() },
                 nextRunAt = scheduledPrompt.nextRunAt,
                 lastRunAt = scheduledPrompt.lastRunAt,
                 tripleKey = computeTripleKey(scheduledPrompt.namespaceId, scheduledPrompt.userId, scheduledPrompt.name),
@@ -152,6 +158,7 @@ data class ScheduledPromptNode(
                 modifiedBy = scheduledPrompt.metadata.modifiedBy,
                 removed = scheduledPrompt.metadata.removed.takeIf { it },
                 externalMetadataJson = scheduledPrompt.externalMetadata?.let { MAPPER.writeValueAsString(it) },
+                flowConfigurationJson = scheduledPrompt.flowConfiguration?.let { MAPPER.writeValueAsString(it) },
             )
     }
 }

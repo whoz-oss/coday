@@ -8,17 +8,42 @@
 >
   <div dsDrawerSide class="case-home__drawer-side">
     @if (filesOpen()) {
-      <agentos-exchange-shell
-        [active]="filesOpen()"
-        [selectable]="true"
-        [referenced]="referencedFiles()"
-        (referenceToggled)="onReferenceToggled($event)"
-        (closeRequested)="filesOpen.set(false)"
-      />
+      @if (drawerPanel() === 'members' && projectId(); as membersProjectId) {
+        <agentos-project-members-panel
+          [projectId]="membersProjectId"
+          [namespaceId]="namespaceIdSignal()"
+          [members]="projectMembers()"
+          [canManage]="canManageProject()"
+          (saved)="onProjectMembersSaved()"
+          (closeRequested)="filesOpen.set(false)"
+        />
+      } @else {
+        <agentos-exchange-shell
+          [active]="filesOpen()"
+          [selectable]="true"
+          [referenced]="referencedFiles()"
+          (referenceToggled)="onReferenceToggled($event)"
+          (closeRequested)="filesOpen.set(false)"
+        />
+      }
     }
   </div>
 
   <div dsDrawerContent class="case-home__host">
+    @if (showProjectToolbar()) {
+      <!-- The bar of a case, for the landing page of a project: its people, and the two tools of a case. -->
+      <agentos-project-toolbar
+        [projectName]="projectName() ?? selectedProjectName()"
+        [members]="projectMembers()"
+        [target]="projectMenuTarget()"
+        [archived]="projectMenuTarget()?.archived ?? false"
+        [phone]="isPhone()"
+        (filesRequested)="openProjectFiles()"
+        (membersRequested)="openProjectMembers()"
+        (favoriteToggled)="onProjectMenu('favorite')"
+        (menuSelected)="onProjectMenu($event)"
+      />
+    }
     <div
       class="case-home"
       (dragenter)="canStageFiles && attachments.onDragEnter($event)"
@@ -28,7 +53,7 @@
     >
       @if (attachments.isDragOver()) {
         <div class="case-home__drop-overlay" aria-hidden="true">
-          <span class="material-icons">upload_file</span>
+          <span class="material-symbols-outlined">upload_file</span>
           <span>Drop files to attach</span>
         </div>
       }
@@ -36,94 +61,126 @@
         <!-- Namespace label above headline -->
         <div class="case-home__ns-block">
           @if (namespaceId) {
-            <div class="case-home__ns-label">Namespace · {{ namespaceName() ?? namespaceId }}</div>
+            <div class="case-home__ns-label">
+              Namespace · {{ namespaceName() ?? namespaceId }}
+              @if (projectId()) {
+                · Project · {{ projectName() ?? projectId() }}
+              }
+            </div>
           }
           @if (parentCaseId()) {
             <button type="button" class="case-home__parent" title="Back to parent case" (click)="returnToParent()">
-              <span class="material-icons" aria-hidden="true">subdirectory_arrow_right</span>
+              <span class="material-symbols-outlined" aria-hidden="true">subdirectory_arrow_right</span>
               Parent case: {{ parentCaseTitle() }}
             </button>
           }
           <h1 class="case-home__headline">{{ parentCaseId() ? 'New sub-case' : 'What can I help you with?' }}</h1>
         </div>
 
-        <div class="case-home__composer" dsBlueprint>
-          @if (submitError()) {
-            <p role="alert">{{ submitError() }}</p>
+        @if (readOnlyProject()) {
+          <!-- A guest of the project reads its cases and posts in them, but never starts a case or an agent turn. -->
+          <p class="case-home__readonly" role="status">
+            You are a guest of this project: open one of its cases to read it and post a message to the team.
+          </p>
+        } @else {
+          @if (composerStatus(); as status) {
+            <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->
+            <agentos-composer-status [status]="status" (retry)="onSendClick()" />
           }
-          @if (autocomplete.atSuggestions().length > 0) {
-            <div class="case-home__autocomplete">
-              <agentos-agent-autocomplete
-                [agents]="autocomplete.atSuggestions()"
-                (selected)="onAgentSelected($event)"
-                (dismissed)="closeAtAutocomplete()"
-              />
-            </div>
-          }
-          @if (autocomplete.fileSuggestions().length > 0) {
-            <div class="case-home__autocomplete">
-              <agentos-file-autocomplete
-                [files]="autocomplete.fileSuggestions()"
-                (selected)="onFileSelected($event)"
-                (dismissed)="closeFileAutocomplete()"
-              />
-            </div>
-          }
-          @if (autocomplete.slashSuggestions().length > 0) {
-            <div class="case-home__autocomplete">
-              <agentos-prompt-autocomplete
-                [prompts]="autocomplete.slashSuggestions()"
-                (selected)="onPromptSelected($event)"
-                (dismissed)="closeSlashAutocomplete()"
-              />
-            </div>
-          }
-          <agentos-composer-attachments
-            #attachmentsUi
-            class="case-home__attachments"
-            [attachments]="attachments.attachments()"
-            [namespaceBadge]="namespaceTargeted()"
-            [limitError]="attachments.limitError()"
-            [disabled]="attachments.isUploading()"
-            [references]="referencedFiles()"
-            (removed)="attachments.remove($event)"
-            (referenceRemoved)="removeReference($event)"
-            (filesSelected)="attachments.addFiles($event)"
-          />
-          <textarea
-            #composerInput
-            class="case-home__input"
-            [placeholder]="placeholder()"
-            rows="4"
-            [value]="inputValue()"
-            [hidden]="voice.isActive()"
-            [disabled]="isCreating()"
-            (input)="onInput($event)"
-            (keydown)="onKeydown($event)"
-            (paste)="!isCreating() && attachments.onPaste($event)"
-          ></textarea>
-          <agentos-voice-recorder
-            [state]="voice.state()"
-            [elapsedMs]="voice.elapsedMs()"
-            [error]="voice.error()"
-            [sendKey]="sendKeyLabel"
-            (keyPressed)="onRecordingKeydown($event)"
-          />
-          <div class="case-home__composer-footer">
-            <div class="case-home__footer-left">
+          <div class="case-home__composer" dsBlueprint>
+            @if (autocomplete.atSuggestions().length > 0) {
+              <div class="case-home__autocomplete">
+                <agentos-agent-autocomplete
+                  [agents]="autocomplete.atSuggestions()"
+                  (selected)="onAgentSelected($event)"
+                  (dismissed)="closeAtAutocomplete()"
+                />
+              </div>
+            }
+            @if (autocomplete.fileSuggestions().length > 0) {
+              <div class="case-home__autocomplete">
+                <agentos-file-autocomplete
+                  [files]="autocomplete.fileSuggestions()"
+                  (selected)="onFileSelected($event)"
+                  (dismissed)="closeFileAutocomplete()"
+                />
+              </div>
+            }
+            @if (autocomplete.slashSuggestions().length > 0) {
+              <div class="case-home__autocomplete">
+                <agentos-prompt-autocomplete
+                  [prompts]="autocomplete.slashSuggestions()"
+                  (selected)="onPromptSelected($event)"
+                  (dismissed)="closeSlashAutocomplete()"
+                />
+              </div>
+            }
+            <agentos-composer-attachments
+              #attachmentsUi
+              class="case-home__attachments"
+              [attachments]="attachments.attachments()"
+              [namespaceBadge]="namespaceTargeted()"
+              [limitError]="attachments.limitError()"
+              [disabled]="attachments.isUploading()"
+              [references]="referencedFiles()"
+              (removed)="attachments.remove($event)"
+              (referenceRemoved)="removeReference($event)"
+              (filesSelected)="attachments.addFiles($event)"
+            />
+            <textarea
+              #composerInput
+              class="case-home__input"
+              [placeholder]="placeholder()"
+              rows="4"
+              [value]="inputValue()"
+              [hidden]="voice.isActive()"
+              [disabled]="isCreating()"
+              (input)="onInput($event)"
+              (keydown)="onKeydown($event)"
+              (paste)="!isCreating() && attachments.onPaste($event)"
+            ></textarea>
+            <agentos-voice-recorder
+              [state]="voice.state()"
+              [elapsedMs]="voice.elapsedMs()"
+              [error]="voice.error()"
+              [sendKey]="sendKeyLabel"
+              (keyPressed)="onRecordingKeydown($event)"
+            />
+            <agentos-composer-toolbar
+              class="case-home__toolbar"
+              primary="send"
+              [primaryTitle]="
+                voice.isRecording() ? 'Send voice message' : parentCaseId() ? 'Start sub-case' : 'Start case'
+              "
+              [primaryDisabled]="!canSendNow"
+              [mic]="micControl()"
+              [micDisabled]="micControl() === 'record' && !canRecord"
+              (primaryAction)="onSendClick()"
+              (micAction)="onMicAction()"
+            >
               <ds-icon-button
                 icon="attach_file"
-                variant="default"
+                variant="neutral"
                 title="Attach files"
                 [disabled]="!canStageFiles"
                 (action)="attachmentsUi.openPicker()"
               />
               <ds-icon-button
-                icon="folder"
-                variant="default"
+                icon="file_copy"
+                variant="neutral"
                 title="Browse namespace files"
-                (action)="filesOpen.set(true)"
+                [disabled]="voice.isBusy()"
+                (action)="openProjectFiles()"
               />
+              @if (showProjectPicker()) {
+                <agentos-composer-project-picker
+                  [options]="projectOptions()"
+                  [selectedId]="targetProjectId()"
+                  [selectedName]="targetProjectName()"
+                  [disabled]="!canChangeSettings()"
+                  (selectedChange)="onTargetProjectChange($event)"
+                />
+              }
               @if (worktreeOffered() && !parentCaseId()) {
                 <label
                   class="case-home__worktree"
@@ -147,30 +204,9 @@
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />
-            </div>
-            <!-- Mic (or cancel while recording) right next to the send button, on its left -->
-            <div class="case-home__footer-right">
-              @if (voice.isRecording()) {
-                <ds-icon-button icon="close" variant="default" title="Cancel recording" (action)="cancelRecording()" />
-              } @else if (voiceCapability.available()) {
-                <ds-icon-button
-                  icon="mic"
-                  variant="default"
-                  title="Record a voice message"
-                  [disabled]="!canRecord"
-                  (action)="startRecording()"
-                />
-              }
-              <ds-icon-button
-                icon="send"
-                variant="primary"
-                [title]="voice.isRecording() ? 'Send voice message' : parentCaseId() ? 'Start sub-case' : 'Start case'"
-                [disabled]="!canSendNow"
-                (action)="onSendClick()"
-              />
-            </div>
+            </agentos-composer-toolbar>
           </div>
-        </div>
+        }
       </div>
     </div>
   </div>

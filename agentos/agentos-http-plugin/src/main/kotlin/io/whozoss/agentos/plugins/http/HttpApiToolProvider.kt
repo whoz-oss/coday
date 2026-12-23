@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.http
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import io.whozoss.agentos.plugins.http.auth.AuthHeaderSpec
 import io.whozoss.agentos.plugins.http.auth.RunAuth
 import io.whozoss.agentos.plugins.http.cache.Catalogue
@@ -108,7 +108,8 @@ class HttpApiToolProvider @JvmOverloads constructor(
             urlPolicy = services.urlPolicy,
             client = services.client,
         )
-        logger.info {
+        // DEBUG: one line per integration and per agent run (the total is logged by AgentServiceImpl).
+        logger.debug {
             "$INTEGRATION_TYPE integration '$configName': providing ${catalogue.operations.size} tool(s), " +
                 "auth=${if (provider == null) "none" else "resolved by the first call"}"
         }

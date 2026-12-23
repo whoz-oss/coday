@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { Case, CaseStatusEnum, NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
+import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import {
   NamespaceSectionAction,
   NamespaceSectionsComponent,
@@ -35,6 +36,7 @@ const view = (namespace: NamespaceListItem, extra: Partial<NamespaceSectionView>
   canConfigure: false,
   canSwitchListMode: false,
   listMode: 'mine',
+  projects: null,
   ...extra,
 })
 
@@ -265,6 +267,220 @@ describe('NamespaceSectionsComponent', () => {
 
       fixture.componentInstance['emit']({ kind: 'list-mode', namespaceId: 'a', mode: 'all' })
       expect(actions).toEqual([{ kind: 'list-mode', namespaceId: 'a', mode: 'all' }])
+    })
+  })
+
+  describe('projects', () => {
+    const project = (
+      id: string,
+      name: string,
+      accessible = true,
+      extra: Partial<ProjectListItem> = {}
+    ): ProjectListItem => ({
+      id,
+      namespaceId: 'a',
+      name,
+      role: accessible ? 'MEMBER' : null,
+      accessible,
+      ...extra,
+    })
+    const apollo = project('p-1', 'Apollo')
+
+    /** The sections, with the component-level inputs of the active namespace. */
+    function renderWithProjects(
+      sections: NamespaceSectionView[],
+      inputs: Record<string, unknown> = { showProjects: true }
+    ): HTMLElement {
+      const el = render(sections)
+      for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value)
+      fixture.detectChanges()
+      return el
+    }
+
+    it('draws the full tree in the active section, and a browse-only one in another section that has projects', () => {
+      const el = renderWithProjects([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [], projects: [project('p-2', 'Borealis')] }),
+      ])
+
+      expect(all(el, 'agentos-project-tree')).toHaveLength(2)
+      expect(el.querySelector('.namespace-section--active agentos-project-tree .project-tree__chevron')).not.toBeNull()
+      const other = all(el, '.namespace-section')[1]
+      expect(other.querySelector('.project-tree__name')?.textContent?.trim()).toBe('Borealis')
+      expect(other.querySelector('.project-tree__chevron')).toBeNull()
+      expect(other.querySelector('ds-kebab-menu')).toBeNull()
+      expect(other.querySelector('button[aria-label="New project"]')).toBeNull()
+    })
+
+    it('draws no tree in a section whose projects are not loaded, empty or closed (another namespace)', () => {
+      const el = renderWithProjects([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [], projects: null }),
+        view(ns('c', 'Charlie'), { expanded: true, cases: [], projects: [] }),
+        view(ns('d', 'Delta'), { expanded: false, projects: [apollo] }),
+      ])
+
+      expect(all(el, 'agentos-project-tree')).toHaveLength(1)
+    })
+
+    it('draws no tree when the caller reads no namespace projects, or the active section is closed', () => {
+      const noProjects = renderWithProjects(
+        [view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] })],
+        { showProjects: false }
+      )
+      expect(all(noProjects, 'agentos-project-tree')).toHaveLength(0)
+
+      TestBed.resetTestingModule()
+      const closed = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: false, projects: [apollo] })])
+      expect(all(closed, 'agentos-project-tree')).toHaveLength(0)
+    })
+
+    it('draws the tree of the active section, with its New project action, even with no project yet', () => {
+      const el = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [] })])
+
+      expect(all(el, 'agentos-project-tree')).toHaveLength(1)
+      expect(button(el, 'New project')).not.toBeNull()
+    })
+
+    it('reports a click of the tree as one action carrying the namespace', () => {
+      const el = renderWithProjects([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] }),
+      ])
+
+      el.querySelector<HTMLButtonElement>('button.project-tree__item')!.click()
+      el.querySelector<HTMLButtonElement>('button[aria-label="New project"]')!.click()
+
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'a', action: { kind: 'open-project', projectId: 'p-1' } },
+        { kind: 'project', namespaceId: 'a', action: { kind: 'create-project' } },
+      ])
+    })
+
+    it('reports the click on a project of another namespace with that namespace', () => {
+      const el = renderWithProjects([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [], projects: [project('p-2', 'Borealis')] }),
+      ])
+
+      all(el, '.namespace-section')[1].querySelector<HTMLButtonElement>('button.project-tree__item')!.click()
+
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'b', action: { kind: 'open-project', projectId: 'p-2' } },
+      ])
+    })
+
+    it('keeps the New project action out of the project-only mode', () => {
+      const el = renderWithProjects(
+        [view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] })],
+        { showProjects: true, projectOnly: true }
+      )
+
+      expect(button(el, 'New project')).toBeNull()
+      expect(el.textContent).not.toContain('Namespace')
+    })
+
+    it('keeps the Mine / All switch of the active section, which is the one of the namespace level', () => {
+      const sections = [
+        view(ns('a', 'Alpha'), {
+          active: true,
+          expanded: true,
+          cases: [],
+          canSwitchListMode: true,
+          projects: [apollo],
+        }),
+      ]
+
+      const atNamespace = renderWithProjects(sections, { showProjects: true })
+      expect(all(atNamespace, '.namespace-section__list-mode')).toHaveLength(1)
+
+      fixture.componentRef.setInput('selectedProjectId', 'p-1')
+      fixture.detectChanges()
+      expect(all(atNamespace, '.namespace-section__list-mode')).toHaveLength(1)
+    })
+
+    describe('Recent title', () => {
+      const titles = (el: HTMLElement): string[] =>
+        all(el, '.namespace-section__recent-title').map((title) => title.textContent?.trim() ?? '')
+
+      it('sits under the projects of a section that draws them, active or not', () => {
+        const el = renderWithProjects([
+          view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] }),
+          view(ns('b', 'Bravo'), { expanded: true, cases: [], projects: [project('p-2', 'Borealis')] }),
+        ])
+
+        expect(titles(el)).toEqual(['Recent', 'Recent'])
+        const body = all(el, '.namespace-section__body')[0]
+        const children = Array.from(body.children).map((child) => child.tagName.toLowerCase())
+        expect(children.indexOf('div')).toBeGreaterThan(children.indexOf('agentos-project-tree'))
+      })
+
+      it('is at the level of the Projects title: same class of look, same header height row', () => {
+        const el = renderWithProjects([
+          view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] }),
+        ])
+
+        expect(el.querySelector('.project-tree__title')?.textContent?.trim()).toBe('Projects')
+        expect(el.querySelector('.namespace-section__recent-header')).not.toBeNull()
+      })
+
+      it('is not drawn for a section with no projects group', () => {
+        const el = renderWithProjects([
+          view(ns('b', 'Bravo'), { expanded: true, cases: [], projects: [] }),
+          view(ns('c', 'Charlie'), { expanded: true, cases: [], projects: null }),
+        ])
+
+        expect(titles(el)).toEqual([])
+      })
+
+      it('is not drawn for the active section in project-only mode: the guest reads no namespace level', () => {
+        const el = renderWithProjects(
+          [view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], projects: [apollo] })],
+          { showProjects: true, projectOnly: true }
+        )
+
+        expect(titles(el)).toEqual([])
+      })
+    })
+
+    describe('counter', () => {
+      const counts = (el: HTMLElement): string[] =>
+        all(el, '.namespace-section__count').map((count) => count.textContent?.trim() ?? '')
+
+      it('is the root cases plus the projects that are not archived', () => {
+        const el = render([
+          view(ns('a', 'Alpha'), {
+            expanded: true,
+            cases: [caseWith('c-1'), caseWith('c-2'), caseWith('sub', { parentCaseId: 'c-1' } as Partial<Case>)],
+            projects: [project('p-1', 'One'), project('p-2', 'Two'), project('p-3', 'Three', true, { archived: true })],
+          }),
+        ])
+
+        // 2 root cases (the sub-case is not counted) + 2 projects (the archived one is not).
+        expect(counts(el)).toEqual(['4'])
+      })
+
+      it('counts the cases alone while the projects are not loaded', () => {
+        const el = render([view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1')], projects: null })])
+
+        expect(counts(el)).toEqual(['1'])
+      })
+
+      it('says nothing while the cases are not loaded, whatever the projects', () => {
+        const el = render([view(ns('a', 'Alpha'), { expanded: true, cases: null, projects: [apollo] })])
+
+        expect(counts(el)).toEqual([])
+      })
+
+      it('counts the projects of the sections on the mobile layout as well', () => {
+        fixture = TestBed.createComponent(NamespaceSectionsComponent)
+        fixture.componentRef.setInput('mobile', true)
+        fixture.componentRef.setInput('sections', [
+          view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1')], projects: [apollo] }),
+        ])
+        fixture.detectChanges()
+
+        expect(counts(fixture.nativeElement as HTMLElement)).toEqual(['2'])
+      })
     })
   })
 
@@ -564,6 +780,231 @@ describe('NamespaceSectionsComponent', () => {
 
     it('shows no dot when the unread case is in a shown namespace', () => {
       expect(renderWithHidden([ns('x', 'X')], '', ['a']).querySelector('.namespace-sections__more-unread')).toBeNull()
+    })
+  })
+
+  describe('mobile', () => {
+    function renderMobile(sections: NamespaceSectionView[]): HTMLElement {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', sections)
+      fixture.componentRef.setInput('mobile', true)
+      actions = []
+      fixture.componentInstance.action.subscribe((action) => actions.push(action))
+      fixture.detectChanges()
+      return fixture.nativeElement as HTMLElement
+    }
+    const row = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__row')!
+    const moreBtn = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__more-btn')!
+    const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet')
+    const sheetItems = (el: HTMLElement): string[] =>
+      all(el, '.namespace-sections__sheet-item').map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+    const sheetItem = (el: HTMLElement, label: string): HTMLButtonElement =>
+      all<HTMLButtonElement>(el, '.namespace-sections__sheet-item').find((item) => item.textContent?.includes(label))!
+    /** The icon of the favorite item of the sheet: the glyph is `star` in both states, the FILL class tells them apart. */
+    const sheetStar = (el: HTMLElement): HTMLElement | null =>
+      all<HTMLButtonElement>(el, '.namespace-sections__sheet-item')
+        .find((item) => item.textContent?.includes('favorites'))
+        ?.querySelector<HTMLElement>('.material-symbols-outlined') ?? null
+    const open = (el: HTMLElement): void => {
+      moreBtn(el).click()
+      fixture.detectChanges()
+    }
+
+    it('marks the host as mobile, and only then', () => {
+      const mobileEl = renderMobile([view(ns('a', 'Alpha'))])
+      expect(mobileEl.classList.contains('namespace-sections--mobile')).toBe(true)
+
+      TestBed.resetTestingModule()
+      const desktopEl = render([view(ns('a', 'Alpha'))])
+      expect(desktopEl.classList.contains('namespace-sections--mobile')).toBe(false)
+    })
+
+    it('makes the whole header one button that folds the section, and does not create', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
+      const toggle = row(el)
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle.getAttribute('aria-label')).toBe('Collapse Alpha')
+      expect(toggle.querySelector('.namespace-section__mark')).not.toBeNull()
+      expect(toggle.querySelector('.namespace-section__name')?.textContent?.trim()).toBe('Alpha')
+      expect(el.querySelector(`#${toggle.getAttribute('aria-controls')}`)).not.toBeNull()
+
+      toggle.click()
+
+      expect(actions).toEqual([{ kind: 'toggle', namespaceId: 'a' }])
+    })
+
+    it('marks the row of the active section as current', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { active: true }), view(ns('b', 'Bravo'))])
+      const [alpha, bravo] = all<HTMLButtonElement>(el, '.namespace-section__row')
+
+      expect(alpha.getAttribute('aria-current')).toBe('true')
+      expect(bravo.hasAttribute('aria-current')).toBe(false)
+    })
+
+    it('keeps the count, the running dot and the unread state in the row', () => {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('mobile', true)
+      fixture.componentRef.setInput('unreadNamespaceIds', new Set(['a']))
+      fixture.componentRef.setInput('sections', [
+        view(ns('a', 'Alpha'), { cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING }), caseWith('c-2')] }),
+      ])
+      fixture.detectChanges()
+      const toggle = row(fixture.nativeElement as HTMLElement)
+
+      expect(toggle.querySelector('.namespace-section__count')?.textContent?.trim()).toBe('2')
+      expect(toggle.querySelector('.namespace-section__running')).not.toBeNull()
+      expect(toggle.querySelector('.namespace-section__name--unread')).not.toBeNull()
+      expect(toggle.textContent).toContain('(unread)')
+    })
+
+    it('has the + always rendered, and it asks for a new case without folding the section', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+
+      button(el, 'New case in Alpha')!.click()
+
+      expect(actions).toEqual([{ kind: 'create', namespaceId: 'a' }])
+    })
+
+    it('has no star, no settings and no desktop name/chevron buttons in the header', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+
+      expect(button(el, 'Star Alpha')).toBeNull()
+      expect(button(el, 'Configure Alpha')).toBeNull()
+      expect(el.querySelector('.namespace-section__actions')).toBeNull()
+      expect(el.querySelector('.namespace-section__toggle')).toBeNull()
+      expect(el.querySelector('.namespace-section__open')).toBeNull()
+    })
+
+    it('opens a sheet titled with the namespace name from the ... button', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      expect(sheet(el)).toBeNull()
+      expect(moreBtn(el).getAttribute('aria-label')).toBe('More actions for Alpha')
+
+      open(el)
+
+      expect(sheet(el)).not.toBeNull()
+      expect(sheet(el)!.getAttribute('role')).toBe('dialog')
+      expect(sheet(el)!.getAttribute('aria-label')).toBe('Alpha')
+      expect(el.querySelector('.namespace-sections__sheet-title')?.textContent?.trim()).toBe('Alpha')
+    })
+
+    it('does not open a sheet with the desktop flavour', () => {
+      const el = render([view(ns('a', 'Alpha'))])
+
+      expect(el.querySelector('.namespace-section__more-btn')).toBeNull()
+      expect(sheet(el)).toBeNull()
+    })
+
+    it('offers New case, favorite and Collapse, in that order, for an ordinary namespace', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
+
+      open(el)
+
+      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star Add to favorites', 'unfold_less Collapse'])
+    })
+
+    it('offers Configure only where the caller may, between favorite and Collapse', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+
+      open(el)
+
+      expect(sheetItems(el)).toEqual([
+        'add New case in Alpha',
+        'star Add to favorites',
+        'settings Configure Alpha',
+        'unfold_more Expand',
+      ])
+    })
+
+    it('offers no favorite for the personal namespace', () => {
+      const el = renderMobile([view(ns('me', 'Me', { personal: true }))])
+
+      open(el)
+
+      expect(sheetItems(el).some((item) => item.includes('favorites'))).toBe(false)
+    })
+
+    it('reads the favorite label from the namespace, and unstars a starred one', () => {
+      const el = renderMobile([view(ns('a', 'Alpha', { favorite: true }))])
+
+      open(el)
+      expect(sheetItems(el)[1]).toBe('star Remove from favorites')
+      sheetItem(el, 'Remove from favorites').click()
+
+      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'a', starred: false }])
+    })
+
+    it('follows a new favorite state while the sheet is open', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      open(el)
+      expect(sheetItems(el)[1]).toBe('star Add to favorites')
+      expect(sheetStar(el)?.classList.contains('ds-icon--filled')).toBe(false)
+
+      fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha', { favorite: true }))])
+      fixture.detectChanges()
+
+      expect(sheetItems(el)[1]).toBe('star Remove from favorites')
+      expect(sheetStar(el)?.classList.contains('ds-icon--filled')).toBe(true)
+    })
+
+    it.each([
+      { label: 'New case in Alpha', action: { kind: 'create', namespaceId: 'a' } },
+      { label: 'Add to favorites', action: { kind: 'star-namespace', namespaceId: 'a', starred: true } },
+      { label: 'Configure Alpha', action: { kind: 'configure', namespaceId: 'a' } },
+      { label: 'Expand', action: { kind: 'toggle', namespaceId: 'a' } },
+    ])('emits the action of "$label" and closes the sheet', ({ label, action }) => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+      open(el)
+
+      sheetItem(el, label).click()
+      fixture.detectChanges()
+
+      expect(actions).toEqual([action])
+      expect(sheet(el)).toBeNull()
+    })
+
+    it('collapses an expanded section from the sheet', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
+      open(el)
+
+      sheetItem(el, 'Collapse').click()
+
+      expect(actions).toEqual([{ kind: 'toggle', namespaceId: 'a' }])
+    })
+
+    it('closes the sheet from its backdrop without emitting', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      open(el)
+
+      el.querySelector<HTMLButtonElement>('.namespace-sections__sheet-backdrop')!.click()
+      fixture.detectChanges()
+
+      expect(sheet(el)).toBeNull()
+      expect(actions).toEqual([])
+    })
+
+    it('closes the sheet on Escape without emitting', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      open(el)
+
+      sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      fixture.detectChanges()
+
+      expect(sheet(el)).toBeNull()
+      expect(actions).toEqual([])
+    })
+
+    it('gives the embedded case list the mobile mode, and the desktop flavour does not', () => {
+      const mobileSections = [view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1')] })]
+      renderMobile(mobileSections)
+      const mobileDrawer = fixture.debugElement.query((node) => node.name === 'agentos-case-drawer').componentInstance
+      expect(mobileDrawer.mobile()).toBe(true)
+
+      TestBed.resetTestingModule()
+      render(mobileSections)
+      const desktopDrawer = fixture.debugElement.query((node) => node.name === 'agentos-case-drawer').componentInstance
+      expect(desktopDrawer.mobile()).toBe(false)
     })
   })
 })

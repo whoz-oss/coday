@@ -1,9 +1,5 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ArrayNode
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -31,6 +27,10 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.flow.toList
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 /**
@@ -80,10 +80,19 @@ class AgentSimpleReplayWireSpec :
             vararg calls: Call,
         ): String {
             fun chunk(choice: String) = """{"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[$choice]}"""
+
             val events =
                 buildList {
                     if (text.isNotEmpty()) {
-                        add(chunk("""{"index":0,"delta":{"role":"assistant","content":${mapper.writeValueAsString(text)}},"finish_reason":null}"""))
+                        add(
+                            chunk(
+                                """{"index":0,"delta":{"role":"assistant","content":${
+                                    mapper.writeValueAsString(
+                                        text,
+                                    )
+                                }},"finish_reason":null}""",
+                            ),
+                        )
                     }
                     calls.forEachIndexed { index, call ->
                         val toolCall =
@@ -92,7 +101,9 @@ class AgentSimpleReplayWireSpec :
                         add(chunk("""{"index":0,"delta":{"tool_calls":[$toolCall]},"finish_reason":null}"""))
                     }
                     add(chunk("""{"index":0,"delta":{},"finish_reason":"${if (calls.isEmpty()) "stop" else "tool_calls"}"}"""))
-                    add("""{"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}""")
+                    add(
+                        """{"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}""",
+                    )
                     add("[DONE]")
                 }
             return events.joinToString("") { "data: $it\n\n" }
@@ -112,10 +123,17 @@ class AgentSimpleReplayWireSpec :
                     )
                     var index = 0
                     if (text.isNotEmpty()) {
-                        add("content_block_start" to """{"type":"content_block_start","index":$index,"content_block":{"type":"text","text":""}}""")
+                        add(
+                            "content_block_start" to
+                                """{"type":"content_block_start","index":$index,"content_block":{"type":"text","text":""}}""",
+                        )
                         add(
                             "content_block_delta" to
-                                """{"type":"content_block_delta","index":$index,"delta":{"type":"text_delta","text":${mapper.writeValueAsString(text)}}}""",
+                                """{"type":"content_block_delta","index":$index,"delta":{"type":"text_delta","text":${
+                                    mapper.writeValueAsString(
+                                        text,
+                                    )
+                                }}}""",
                         )
                         add("content_block_stop" to """{"type":"content_block_stop","index":$index}""")
                         index++
@@ -201,13 +219,13 @@ class AgentSimpleReplayWireSpec :
             when (this) {
                 is ObjectNode -> {
                     val copy = mapper.createObjectNode()
-                    fields().forEach { (name, value) ->
-                        if (name != "cache_control") copy.set<JsonNode>(name, value.withoutCacheMarkers())
+                    properties().forEach { (name, value) ->
+                        if (name != "cache_control") copy.set(name, value.withoutCacheMarkers())
                     }
                     val content = copy.get("content")
                     if (content != null && content.isTextual && copy.has("role")) {
                         val part = mapper.createObjectNode().put("type", "text").put("text", content.asText())
-                        copy.set<JsonNode>("content", mapper.createArrayNode().add(part))
+                        copy.set("content", mapper.createArrayNode().add(part))
                     }
                     copy
                 }
@@ -216,7 +234,9 @@ class AgentSimpleReplayWireSpec :
                     mapper.createArrayNode().also { array -> forEach { array.add(it.withoutCacheMarkers()) } }
                 }
 
-                else -> this
+                else -> {
+                    this
+                }
             }
 
         val paths =
@@ -231,7 +251,8 @@ class AgentSimpleReplayWireSpec :
                 "$apiType, $loop: the second turn starts with the exact request that ended the first one" {
                     val path = paths.getValue(apiType)
                     val answer = if (apiType == AiApiType.Anthropic) ::anthropic else ::openAi
-                    val firstRound = arrayOf(Call("call_a", """{"filePath":"a"}"""), Call("call_b", """{"filePath":"b"}"""))
+                    val firstRound =
+                        arrayOf(Call("call_a", """{"filePath":"a"}"""), Call("call_b", """{"filePath":"b"}"""))
                     stub.enqueueSse(path, answer("Let me look.", firstRound))
                     stub.enqueueSse(path, answer("", arrayOf(Call("call_c", """{"filePath":"c"}"""))))
                     stub.enqueueSse(path, answer("Done.", emptyArray()))
@@ -271,16 +292,19 @@ class AgentSimpleReplayWireSpec :
 
         /** The ids of the tool calls and tool results a request replays, in either format. */
         fun JsonNode.replayedCallIds(): List<String> =
-            get("messages").flatMap { message ->
-                message.path("tool_calls").map { it.get("id").asText() } +
-                    listOfNotNull(message.path("tool_call_id").takeIf { it.isTextual }?.asText()) +
-                    message.path("content").mapNotNull { part ->
+            get("messages").values().flatMap { message ->
+                val callIds: List<String> = message.path("tool_calls").values().map { it.get("id").asText() }
+                val resultIds: List<String> =
+                    listOfNotNull(message.path("tool_call_id").takeIf { it.isTextual }?.asText())
+                val partIds: List<String> =
+                    message.path("content").values().mapNotNull { part ->
                         when (part.path("type").asText()) {
                             "tool_use" -> part.get("id").asText()
                             "tool_result" -> part.get("tool_use_id").asText()
                             else -> null
                         }
                     }
+                callIds + resultIds + partIds
             }
 
         // The case model can change, and another agent replays the calls: a model of another provider made them.
@@ -308,6 +332,7 @@ class AgentSimpleReplayWireSpec :
                         llmProvider = "stub",
                         llmModel = "m",
                     )
+
                 val firstTurn = userMessage("Read the file")
                 val stored =
                     agent(AiApiType.OpenAI)

@@ -12,6 +12,12 @@ import { MatIcon } from '@angular/material/icon'
 import { MatMenu, MatMenuModule } from '@angular/material/menu'
 import { IconButtonComponent } from '../icon-button/icon-button.component'
 
+/**
+ * `inline`: a native square button matching `ds.action-btn` row actions (star / delete);
+ * `default`: the Material icon button.
+ */
+export type KebabMenuAppearance = 'default' | 'inline'
+
 export interface KebabMenuItem {
   /** Unique key identifying this action — emitted on selection. */
   key: string
@@ -19,6 +25,8 @@ export interface KebabMenuItem {
   label: string
   /** Optional Material icon name shown before the label. */
   icon?: string
+  /** Fills the icon glyph, for an icon whose filled form is a state, such as a favourite. */
+  iconFilled?: boolean
   /** Visual variant — 'danger' renders the item in error color, 'separator' renders a divider (label and key are ignored). */
   variant?: 'default' | 'danger' | 'separator'
   /** When true the item is shown but cannot be clicked. */
@@ -38,6 +46,9 @@ export interface KebabMenuItem {
  *
  * @example
  * <ds-kebab-menu [items]="menuItems" (itemSelected)="onAction($event)" />
+ *
+ * @example Row action, drawn like the other inline action buttons (size: --ds-kebab-size, icon: --ds-kebab-icon-size)
+ * <ds-kebab-menu [items]="menuItems" appearance="inline" (itemSelected)="onAction($event)" />
  */
 @Component({
   selector: 'ds-kebab-menu',
@@ -55,6 +66,12 @@ export class KebabMenuComponent implements AfterViewInit {
 
   /** Optional automation identifier forwarded to the trigger button as `data-track`. */
   @Input() trackId: string | null = null
+
+  /**
+   * Look of the trigger. `inline`: a native square button matching `ds.action-btn` row actions
+   * (star / delete); `default`: the Material icon button.
+   */
+  @Input() appearance: KebabMenuAppearance = 'default'
 
   /** Emits the `key` of the selected menu item. */
   @Output() itemSelected = new EventEmitter<string>()

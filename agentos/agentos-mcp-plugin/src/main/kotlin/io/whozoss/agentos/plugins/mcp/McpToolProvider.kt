@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -56,7 +56,7 @@ class McpToolProvider : ToolPlugin {
             return emptyList()
         }
 
-        logger.info { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
+        logger.debug { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
         return connection.tools.map { McpTool(it, connection, configName) }
     }
 

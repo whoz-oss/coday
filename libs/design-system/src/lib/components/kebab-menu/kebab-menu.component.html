@@ -1,10 +1,24 @@
-<ds-icon-button
-  icon="more_vert"
-  [title]="label"
-  [inputTrack]="trackId"
-  [matMenuTriggerFor]="menu"
-  (menuClosed)="closed.emit()"
-/>
+@if (appearance === 'inline') {
+  <button
+    type="button"
+    class="ds-kebab__inline"
+    [title]="label"
+    [attr.aria-label]="label"
+    [attr.data-track]="trackId"
+    [matMenuTriggerFor]="menu"
+    (menuClosed)="closed.emit()"
+  >
+    <mat-icon aria-hidden="true">more_vert</mat-icon>
+  </button>
+} @else {
+  <ds-icon-button
+    icon="more_vert"
+    [title]="label"
+    [inputTrack]="trackId"
+    [matMenuTriggerFor]="menu"
+    (menuClosed)="closed.emit()"
+  />
+}
 
 <mat-menu #menu="matMenu">
   @for (item of items; track item.key) {
@@ -19,7 +33,7 @@
         (click)="onItemClick(item.key)"
       >
         @if (item.icon) {
-          <mat-icon>{{ item.icon }}</mat-icon>
+          <mat-icon [class.ds-icon--filled]="item.iconFilled ?? false">{{ item.icon }}</mat-icon>
         }
         <span>{{ item.label }}</span>
       </button>

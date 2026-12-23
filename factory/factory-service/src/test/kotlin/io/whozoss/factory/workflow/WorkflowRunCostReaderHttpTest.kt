@@ -34,9 +34,18 @@ import org.springframework.test.context.TestPropertySource
  * The superclass DynamicPropertySource does not set security mode, so this override selects the real auth resolver
  * and disables the shared fixed-local-identity bean.
  */
-@TestPropertySource(properties = ["factory.security.mode=auth"])
+@TestPropertySource(
+    properties = [
+        "factory.security.mode=auth",
+        "factory.security.gateway-token=" + WorkflowRunCostReaderHttpTest.GATEWAY_TOKEN,
+    ],
+)
 @Import(WorkflowRunCostReaderHttpTest.ReaderProxyConfiguration::class)
 class WorkflowRunCostReaderHttpTest : Neo4jDomainIntegrationTest() {
+
+    companion object {
+        const val GATEWAY_TOKEN = "run-cost-reader-gateway-token-0123456789"
+    }
 
     @TestConfiguration
     class ReaderProxyConfiguration {
@@ -91,7 +100,12 @@ class WorkflowRunCostReaderHttpTest : Neo4jDomainIntegrationTest() {
         val response = restTemplate.exchange(
             "$path?namespaceId=$namespace",
             HttpMethod.GET,
-            HttpEntity<Void>(HttpHeaders().apply { set("X-External-User-Id", reader) }),
+            HttpEntity<Void>(
+                HttpHeaders().apply {
+                    set("X-External-User-Id", reader)
+                    set("X-Gateway-Token", GATEWAY_TOKEN)
+                },
+            ),
             object : ParameterizedTypeReference<Map<String, Any?>>() {},
         )
         assertThat(response.statusCode).isEqualTo(HttpStatus.OK)

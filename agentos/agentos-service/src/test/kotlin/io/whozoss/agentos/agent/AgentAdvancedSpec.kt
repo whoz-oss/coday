@@ -1,19 +1,41 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.mockk.*
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
-import io.whozoss.agentos.sdk.caseEvent.*
+import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
+import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
+import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
+import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
+import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
+import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
+import io.whozoss.agentos.sdk.caseEvent.ThinkingEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
+import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
-import io.whozoss.agentos.sdk.tool.*
+import io.whozoss.agentos.sdk.tool.ConfirmationMode
+import io.whozoss.agentos.sdk.tool.EnrichmentResult
+import io.whozoss.agentos.sdk.tool.IntermediatePhaseDescriptor
+import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
@@ -25,8 +47,9 @@ import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.retry.NonTransientAiException
 import reactor.core.publisher.Flux
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
-import java.util.*
+import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
@@ -63,7 +86,10 @@ internal class TestRemoveTool(
         return ToolExecutionResult.success("File $path deleted successfully")
     }
 
-    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = forcedMode
+    override suspend fun getConfirmationMode(
+        argsJson: String?,
+        context: ToolContext?,
+    ) = forcedMode
 
     override fun getConfirmationInstructions(): String = "Be strict: explicit confirmation only after the assistant's question."
 
@@ -611,7 +637,11 @@ class AgentAdvancedSpec :
 
             events.filterIsInstance<ToolResponseEvent>() shouldHaveSize 2
             events.filterIsInstance<WarnEvent>().single().message shouldContain "maximum iterations (2)"
-            events.filterIsInstance<MessageEvent>().single().content.single() shouldBe MessageContent.Text("Final answer.")
+            events
+                .filterIsInstance<MessageEvent>()
+                .single()
+                .content
+                .single() shouldBe MessageContent.Text("Final answer.")
             (events.last() as AgentFinishedEvent).maxIterationsReached shouldBe 2
         }
 
@@ -636,10 +666,11 @@ class AgentAdvancedSpec :
         "tool result images are copied onto the emitted ToolResponseEvent" {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
-            val images = listOf(
-                MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = 791, height = 1024),
-                MessageContent.Image(content = "d29ybGQ=", mimeType = "image/jpeg", width = 791, height = 1024),
-            )
+            val images =
+                listOf(
+                    MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = 791, height = 1024),
+                    MessageContent.Image(content = "d29ybGQ=", mimeType = "image/jpeg", width = 791, height = 1024),
+                )
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
@@ -895,6 +926,7 @@ class AgentAdvancedSpec :
                 promptSlot.captured.instructions
                     .first()
                     .text
+                    .orEmpty()
             promptText shouldContain "Angular developers"
             // The old message must NOT appear: threshold was reached after the newest message alone
             (promptText.contains("old message from the start")) shouldBe false
@@ -993,12 +1025,21 @@ class AgentAdvancedSpec :
         }
 
         "preferred language follows latest invoking participant not passive context" {
-            val invoking = MessageEvent(namespaceId = UUID.randomUUID(), caseId = UUID.randomUUID(),
-                actor = Actor("alice", "Alice", ActorRole.USER), content = emptyList(),
-                sessionContext = mapOf("preferredLanguage" to "alice-language"))
+            val invoking =
+                MessageEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = Actor("alice", "Alice", ActorRole.USER),
+                    content = emptyList(),
+                    sessionContext = mapOf("preferredLanguage" to "alice-language"),
+                )
             val earlier = invoking.copy(sessionContext = mapOf("preferredLanguage" to "earlier-language"))
-            val passive = invoking.copy(actor = Actor("bob", "Bob", ActorRole.USER), startsAgentTurn = false,
-                sessionContext = mapOf("preferredLanguage" to "bob-language"))
+            val passive =
+                invoking.copy(
+                    actor = Actor("bob", "Bob", ActorRole.USER),
+                    startsAgentTurn = false,
+                    sessionContext = mapOf("preferredLanguage" to "bob-language"),
+                )
             val guidelines = makeParserAgent().buildUserFacingGuidelines(listOf(earlier, invoking, passive))!!
             guidelines shouldContain "alice-language"
             guidelines.contains("bob-language") shouldBe false
@@ -1110,7 +1151,7 @@ class AgentAdvancedSpec :
             guidelines shouldNotBe null
             // Static rules present but no language constraint
             guidelines!! shouldContain "discriminate"
-            guidelines shouldNotBe ""  // not empty
+            guidelines shouldNotBe "" // not empty
             // No IMPORTANT language constraint should be present
             (guidelines.lines().any { it.startsWith("IMPORTANT") }) shouldBe false
         }
@@ -1566,7 +1607,14 @@ class AgentAdvancedSpec :
                     content = listOf(MessageContent.Text("oui")),
                 )
             val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
-            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.CONFIRMED
+            every {
+                confirmationManager.analyzeConfirmation(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns ConfirmationDecision.CONFIRMED
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
             val agent =
                 AgentAdvanced(
@@ -1676,7 +1724,14 @@ class AgentAdvancedSpec :
                     content = listOf(MessageContent.Text("non")),
                 )
             val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
-            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.REJECTED
+            every {
+                confirmationManager.analyzeConfirmation(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns ConfirmationDecision.REJECTED
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
             val intentionGenerator = mockGeneratorReturning(namespaceId, caseId, agentId, "Answer")
             val agent =
@@ -1743,7 +1798,16 @@ class AgentAdvancedSpec :
             every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns
                 ConfirmationDecision.AMBIGUOUS
             val clarificationText = "Pour \u00eatre s\u00fbr \u2014 veux-tu vraiment supprimer old.txt ? Oui ou non."
-            every { confirmationManager.formulateQuestion(any(), any(), any(), any(), any(), any()) } returns clarificationText
+            every {
+                confirmationManager.formulateQuestion(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns clarificationText
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
             val agent =
                 AgentAdvanced(
@@ -1834,7 +1898,10 @@ class AgentAdvancedSpec :
                     override val version = "1.0.0"
                     override val paramType = null
 
-                    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = ConfirmationMode.INFER
+                    override suspend fun getConfirmationMode(
+                        argsJson: String?,
+                        context: ToolContext?,
+                    ) = ConfirmationMode.INFER
 
                     override suspend fun execute(
                         input: Map<String, Any>?,
@@ -1980,7 +2047,10 @@ class AgentAdvancedSpec :
                     override val version = "1.0.0"
                     override val paramType = null
 
-                    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = ConfirmationMode.INFER
+                    override suspend fun getConfirmationMode(
+                        argsJson: String?,
+                        context: ToolContext?,
+                    ) = ConfirmationMode.INFER
 
                     override fun getConfirmationInstructions(): String = "Be strict: 'pourquoi pas' is not consent."
 
@@ -2272,7 +2342,14 @@ class AgentAdvancedSpec :
                     inputJson = """{"path":"old.txt"}""",
                 )
             val confirmation = mockk<ConfirmationManager>(relaxed = true)
-            every { confirmation.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.CONFIRMED
+            every {
+                confirmation.analyzeConfirmation(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns ConfirmationDecision.CONFIRMED
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmation)
             val agent =
                 AgentAdvanced(
@@ -2285,8 +2362,14 @@ class AgentAdvancedSpec :
                     llmProvider = "test-provider",
                     llmModel = "test-model",
                 )
-            val discussion = MessageEvent(namespaceId = namespaceId, caseId = caseId,
-                actor = Actor("bob", "Bob", ActorRole.USER), content = listOf(MessageContent.Text("yes")), startsAgentTurn = false)
+            val discussion =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("bob", "Bob", ActorRole.USER),
+                    content = listOf(MessageContent.Text("yes")),
+                    startsAgentTurn = false,
+                )
             val events = agent.run(initialUserMsg + pending + discussion).toList()
 
             events.filterIsInstance<ConfirmationResolvedEvent>() shouldHaveSize 0
@@ -2314,8 +2397,11 @@ class AgentAdvancedSpec :
             val confirmation = mockk<ConfirmationManager>(relaxed = true)
             val judgeHistory = slot<List<org.springframework.ai.chat.messages.Message>>()
             every { confirmation.analyzeConfirmation(any(), capture(judgeHistory), any(), any()) } answers {
-                if (judgeHistory.captured.any { it.text.contains("yes, delete it") }) ConfirmationDecision.CONFIRMED
-                else ConfirmationDecision.REJECTED
+                if (judgeHistory.captured.any { it.text!!.contains("yes, delete it") }) {
+                    ConfirmationDecision.CONFIRMED
+                } else {
+                    ConfirmationDecision.REJECTED
+                }
             }
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmation)
             val agent =
@@ -2329,13 +2415,24 @@ class AgentAdvancedSpec :
                     llmProvider = "test-provider",
                     llmModel = "test-model",
                 )
-            val discussion = MessageEvent(namespaceId = namespaceId, caseId = caseId,
-                actor = Actor("bob", "Bob", ActorRole.USER), content = listOf(MessageContent.Text("yes, delete it")), startsAgentTurn = false)
-            val invocation = MessageEvent(namespaceId = namespaceId, caseId = caseId,
-                actor = Actor("alice", "Alice", ActorRole.USER), content = listOf(MessageContent.Text("summarize our discussion")))
+            val discussion =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("bob", "Bob", ActorRole.USER),
+                    content = listOf(MessageContent.Text("yes, delete it")),
+                    startsAgentTurn = false,
+                )
+            val invocation =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("alice", "Alice", ActorRole.USER),
+                    content = listOf(MessageContent.Text("summarize our discussion")),
+                )
             val events = agent.run(initialUserMsg + pending + discussion + invocation).toList()
-            judgeHistory.captured.any { it.text.contains("yes, delete it") } shouldBe false
-            judgeHistory.captured.any { it.text.contains("summarize our discussion") } shouldBe true
+            judgeHistory.captured.any { it.text!!.contains("yes, delete it") } shouldBe false
+            judgeHistory.captured.any { it.text!!.contains("summarize our discussion") } shouldBe true
 
             events.filterIsInstance<ConfirmationResolvedEvent>().single().confirmed shouldBe false
             events.filterIsInstance<WarnEvent>() shouldHaveSize 0
@@ -2355,7 +2452,10 @@ class AgentAdvancedSpec :
                     override val version = "1.0.0"
                     override val paramType = null
 
-                    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = ConfirmationMode.EVERY_TIME
+                    override suspend fun getConfirmationMode(
+                        argsJson: String?,
+                        context: ToolContext?,
+                    ) = ConfirmationMode.EVERY_TIME
 
                     override suspend fun execute(
                         input: Map<String, Any>?,
@@ -2383,7 +2483,14 @@ class AgentAdvancedSpec :
                     content = listOf(MessageContent.Text("oui")),
                 )
             val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
-            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.CONFIRMED
+            every {
+                confirmationManager.analyzeConfirmation(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns ConfirmationDecision.CONFIRMED
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
             val agent =
                 AgentAdvanced(
@@ -2458,7 +2565,9 @@ class AgentAdvancedSpec :
                     .filter { it.actor.role == ActorRole.AGENT }
                     .single { (it.content.first() as MessageContent.Text).content.contains("Cannot resolve confirmation") }
             (agentMsg.content.first() as MessageContent.Text).content shouldContain "SOMETHING__obsolete"
-            events.filterIsInstance<WarnEvent>().any { it.message.contains("Cannot resolve pending confirmation") } shouldBe true
+            events
+                .filterIsInstance<WarnEvent>()
+                .any { it.message.contains("Cannot resolve pending confirmation") } shouldBe true
         }
 
         "NonTransientAiException from LLM during generateParameters surfaces as ErrorEvent + AgentFinishedEvent, no loop" {
@@ -2696,7 +2805,9 @@ class AgentAdvancedSpec :
             toolRequests shouldHaveSize 1
             toolRequests[0].args shouldBe """{"value":"hello"}"""
             // No error event: retry succeeded before exhausting all attempts
-            events.filterIsInstance<WarnEvent>().filter { it.message.contains("all") && it.message.contains("attempts") } shouldHaveSize 0
+            events
+                .filterIsInstance<WarnEvent>()
+                .filter { it.message.contains("all") && it.message.contains("attempts") } shouldHaveSize 0
         }
 
         "generateParameters: extracts JSON from canonical <parameter> tags on first attempt" {
@@ -2720,7 +2831,8 @@ class AgentAdvancedSpec :
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("done")
 
             // LLM correctly wraps JSON in <parameter> tags as instructed
-            val response = """<parameter>{"entitiesId":["6790ca2213906f27c141a80b","698c66db04182c7fb1dbd119"]}</parameter>"""
+            val response =
+                """<parameter>{"entitiesId":["6790ca2213906f27c141a80b","698c66db04182c7fb1dbd119"]}</parameter>"""
             every { mockChatClient.prompt(any<Prompt>()).call().content() } returns response
 
             val mockGenerator = mockk<AgentIntentionGenerator>()
@@ -3528,7 +3640,8 @@ class AgentAdvancedSpec :
         "WZ-32491: handleRepetition returns ForceStop when count exceeds REPETITION_THRESHOLD" {
             val agent = makeParserAgent()
             // count > THRESHOLD triggers ForceStop directly — no need for prior WarnEvent
-            val repetition = ToolRepetition(toolName = "FILES__ReadFile", count = AgentAdvanced.REPETITION_THRESHOLD + 1)
+            val repetition =
+                ToolRepetition(toolName = "FILES__ReadFile", count = AgentAdvanced.REPETITION_THRESHOLD + 1)
 
             val outcome =
                 agent.handleRepetition(

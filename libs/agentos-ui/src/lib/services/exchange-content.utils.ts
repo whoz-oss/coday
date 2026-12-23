@@ -274,11 +274,13 @@ export function reindentJson(content: string): string {
 /**
  * The exchange scope a mutating file-plugin tool (edit/remove/move/copy/embedImages) acts on, or null when
  * the tool is not an exchange mutation. Drives the live manifest refresh in the case chat.
- * Tool names follow `<case|namespace>-exchange__<tool>`. The service-side `exchange__transferFile` copies or moves
- * between the two scopes: it answers `'both'`.
+ * Tool names follow `<case|namespace|project>-exchange__<tool>`. The service-side `exchange__transferFile` copies or
+ * moves between scopes: it answers `'both'`.
  */
-export function exchangeMutationScope(toolName?: string): 'case' | 'namespace' | 'both' | null {
+export function exchangeMutationScope(toolName?: string): 'case' | 'namespace' | 'project' | 'both' | null {
   if (toolName === 'exchange__transferFile') return 'both'
-  const match = /^(case|namespace)-exchange__(editFiles|remove|moveFile|copyFile|embedImages)$/.exec(toolName ?? '')
-  return match ? (match[1] as 'case' | 'namespace') : null
+  const match = /^(case|namespace|project)-exchange__(editFiles|remove|moveFile|copyFile|embedImages)$/.exec(
+    toolName ?? ''
+  )
+  return match ? (match[1] as 'case' | 'namespace' | 'project') : null
 }

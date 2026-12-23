@@ -164,9 +164,7 @@ describe('toolActivityLabel', () => {
   })
 
   it('phrases the file transport tools', () => {
-    expect(toolActivityLabel('case-exchange__copyFile', '{"from":"img/a.png","to":"b.png"}')).toBe(
-      'Copying img/a.png'
-    )
+    expect(toolActivityLabel('case-exchange__copyFile', '{"from":"img/a.png","to":"b.png"}')).toBe('Copying img/a.png')
     expect(toolActivityLabel('case-exchange__copyFile')).toBe('Copying a file')
     expect(toolActivityLabel('case-exchange__embedImages', '{"path":"report.html"}')).toBe(
       'Embedding images in report.html'

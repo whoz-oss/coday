@@ -11,7 +11,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
@@ -351,6 +351,26 @@ class UserControllerSelfRuleIntegrationSpec : StringSpec() {
             // findByIds returning empty (which would yield 404). If the annotation
             // were ever removed, this assertion would fail.
             verify(exactly = 0) { userService.findByIds(listOf(targetUserId), false) }
+        }
+
+        "POST /api/users/list as a non-admin returns 403 and never reads the users" {
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc
+                .perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden)
+
+            verify(exactly = 0) { userService.findPage(any(), any()) }
+        }
+
+        "POST /api/users/count as a non-admin returns 403 and never reads the users" {
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc
+                .perform(post("/api/users/count").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden)
+
+            verify(exactly = 0) { userService.countMatching(any()) }
         }
     }
 }

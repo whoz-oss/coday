@@ -3,11 +3,14 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   AgentConfigControllerService,
   DayOfWeek,
+  MemberItem,
+  MemberItemRoleEnum,
   ScheduledPrompt,
   SchedulerEndType,
   SchedulerUnit,
 } from '@whoz-oss/agentos-api-client'
-import { of } from 'rxjs'
+import { of, throwError } from 'rxjs'
+import { NamespaceMemberStateService } from '../../services/namespace-member-state.service'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
 import { ScheduledPromptFormComponent, dayOfWeekFromIsoDate } from './scheduled-prompt-form.component'
 
@@ -27,6 +30,19 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     create: jest.fn(),
     update: jest.fn(),
   }
+  const memberState = { listMembers: jest.fn() }
+
+  const members: MemberItem[] = [
+    {
+      id: 'u-1',
+      externalId: 'alice',
+      email: 'alice@example.com',
+      firstname: 'Alice',
+      lastname: 'Smith',
+      role: MemberItemRoleEnum.MEMBER,
+    },
+    { id: 'u-2', externalId: 'bob', email: 'bob@example.com', role: MemberItemRoleEnum.ADMIN },
+  ]
 
   type Internals = {
     form: {
@@ -42,6 +58,7 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
         timeUtc: { setValue: (v: string) => void }
         startDate: { setValue: (v: string) => void }
         worktree: { value: boolean; setValue: (v: boolean) => void }
+        targetUserIds: { value: string[]; setValue: (v: string[]) => void }
       }
     }
     submit: () => void
@@ -59,6 +76,7 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     planning: { startDate: '2026-06-02', endType: SchedulerEndType.NEVER },
     enabled: true,
     worktree: false,
+    targetUserIds: [],
     removed: false,
   }
 
@@ -77,6 +95,7 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
         },
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: ScheduledPromptStateService, useValue: state },
+        { provide: NamespaceMemberStateService, useValue: memberState },
         {
           provide: AgentConfigControllerService,
           useValue: { listByParentAgentConfig: () => of([]), listPlatformAgentsAgentConfig: () => of([]) },
@@ -91,6 +110,7 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     state.getById.mockReset()
     state.create.mockReset().mockReturnValue(of({}))
     state.update.mockReset().mockReturnValue(of({}))
+    memberState.listMembers.mockReset().mockReturnValue(of(members))
   })
 
   describe('dayOfWeekFromIsoDate', () => {
@@ -380,6 +400,118 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
       internals().submit()
 
       expect(state.create.mock.calls[0][0].worktree).toBe(false)
+    })
+  })
+
+  describe('target members', () => {
+    const memberCheckboxes = (): HTMLInputElement[] =>
+      Array.from(root().querySelectorAll('[data-testid="target-members"] input[type="checkbox"]'))
+    const memberLabels = (): string[] =>
+      Array.from(root().querySelectorAll('[data-testid="target-members"] label')).map(
+        (l) => l.textContent?.trim() ?? ''
+      )
+
+    function fillRequiredFields(): void {
+      const { name, agentConfigId, promptContent } = internals().form.controls
+      name.setValue('Nightly')
+      agentConfigId.setValue('agent-1')
+      promptContent.setValue('Hello')
+    }
+
+    it('lists the namespace members unchecked and sends an empty selection by default', () => {
+      setup()
+      fixture.detectChanges()
+
+      expect(memberState.listMembers).toHaveBeenCalledWith('ns-1')
+      expect(memberLabels()).toEqual(['Alice Smith', 'bob@example.com'])
+      expect(memberCheckboxes().every((c) => !c.checked)).toBe(true)
+
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].targetUserIds).toEqual([])
+    })
+
+    it('sends the checked member', () => {
+      setup()
+      fixture.detectChanges()
+
+      memberCheckboxes()[1].click()
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].targetUserIds).toEqual(['u-2'])
+    })
+
+    it('hydrates the selection of a stored prompt and renders it checked', () => {
+      state.getById.mockReturnValue(of({ ...weekPromptWithoutDays, targetUserIds: ['u-1'] }))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.targetUserIds.value).toEqual(['u-1'])
+      expect(memberCheckboxes().map((c) => c.checked)).toEqual([true, false])
+    })
+
+    it('keeps a selected id that is not a listed member visible, and in the payload', () => {
+      state.getById.mockReturnValue(of({ ...weekPromptWithoutDays, targetUserIds: ['u-gone'] }))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(memberLabels()).toContain('Unknown user (u-gone)')
+      expect(memberCheckboxes()[2].checked).toBe(true)
+
+      internals().submit()
+      expect(state.update.mock.calls[0][1].targetUserIds).toEqual(['u-gone'])
+    })
+
+    it('drops an unknown selected id once it is unchecked', () => {
+      state.getById.mockReturnValue(of({ ...weekPromptWithoutDays, targetUserIds: ['u-gone'] }))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      memberCheckboxes()[2].click()
+      internals().submit()
+
+      expect(state.update.mock.calls[0][1].targetUserIds).toEqual([])
+    })
+
+    it('reads a stored prompt without the field as every member', () => {
+      const legacy: Partial<ScheduledPrompt> = { ...weekPromptWithoutDays }
+      delete legacy.targetUserIds
+      state.getById.mockReturnValue(of(legacy))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.targetUserIds.value).toEqual([])
+    })
+
+    it('offers no picker for a platform-scope prompt, does not list members and sends an empty selection', () => {
+      setup(null, true)
+      fixture.detectChanges()
+
+      expect(root().querySelector('[data-testid="target-members"]')).toBeNull()
+      expect(memberState.listMembers).not.toHaveBeenCalled()
+
+      internals().form.controls.targetUserIds.setValue(['u-1'])
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].targetUserIds).toEqual([])
+    })
+
+    it('shows the hint and still submits when the members cannot be listed', () => {
+      memberState.listMembers.mockReturnValue(throwError(() => new Error('403')))
+      setup()
+      fixture.detectChanges()
+
+      expect(memberCheckboxes()).toEqual([])
+      expect(root().textContent).toContain('No member to list')
+
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create).toHaveBeenCalledTimes(1)
+      expect(state.create.mock.calls[0][0].targetUserIds).toEqual([])
     })
   })
 

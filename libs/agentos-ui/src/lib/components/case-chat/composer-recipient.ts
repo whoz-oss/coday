@@ -1,4 +1,5 @@
 import { leadingMentionOf } from '../../services/case-agent-room.utils'
+import { isReservedAgentName } from '../composer-autocomplete/member-mention'
 
 /** What the user chose in the recipient pill; reset when the chat moves to another case, never stored. */
 export type RecipientChoice = { kind: 'auto' } | { kind: 'agent'; agentName: string } | { kind: 'team' }
@@ -24,6 +25,11 @@ export interface RecipientInput {
   text: string
   /** The case is a room (shared with someone, or with invited agents), or the user is a guest. */
   room: boolean
+  /**
+   * The case is shared with another person: `@all` then means every member, so an agent named `all` is never the one
+   * addressed (a legacy agent, the server refuses the name now).
+   */
+  shared: boolean
   /** False for a guest and for a member without Case WRITE, who cannot start an agent turn. */
   canAddressAgents: boolean
   /** A turn is running. */
@@ -73,6 +79,8 @@ export function resolveRecipient(input: RecipientInput): ComposerRecipient {
   if (input.running) return { kind: 'team', reason: 'running' }
 
   const mention = leadingMentionOf(input.text)
+  // In a shared case `@all` is a message to every member, passive and notifying them: it never calls an agent.
+  if (input.shared && isReservedAgentName(mention)) return { kind: 'team', reason: 'member' }
   if (startsWithPickedAgent(input.text, input.pickedAgent)) {
     return { kind: 'agent', agentName: input.pickedAgent as string, source: 'mention' }
   }

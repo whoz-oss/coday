@@ -218,4 +218,98 @@ class ExchangeTransferToolSpec :
                 result.output shouldNotContain f.case.parent.toString()
             }
         }
+
+        // -------------------------------------------------------------------------
+        // Three scopes: a project run
+        // -------------------------------------------------------------------------
+
+        class ProjectFixture(
+            val case: Path,
+            val project: Path,
+            val namespace: Path,
+            val tool: ExchangeTransferTool,
+        )
+
+        fun projectFixture(
+            writable: Set<ExchangeTransferTool.Scope> = ExchangeTransferTool.Scope.entries.toSet(),
+            removable: Set<ExchangeTransferTool.Scope> = writable,
+        ): ProjectFixture {
+            val base = Files.createTempDirectory("agentos-transfer-project-")
+            val case = base.resolve("case").createDirectories()
+            val project = base.resolve("project").createDirectories()
+            val namespace = base.resolve("namespace").createDirectories()
+            val tool =
+                ExchangeTransferTool(
+                    caseRoot = case,
+                    namespaceRoot = namespace,
+                    writable = writable,
+                    removable = removable,
+                    exchangeStorageService = service,
+                    denyPatterns = SensitiveFileDetector.DEFAULT_SENSITIVE_PATTERNS,
+                    projectRoot = project,
+                )
+            return ProjectFixture(case, project, namespace, tool)
+        }
+
+        "with a project scope, every ordered pair of distinct scopes copies a file byte for byte" {
+            val scopes = listOf("case", "project", "namespace")
+            for (from in scopes) {
+                for (to in scopes.filter { it != from }) {
+                    val f = projectFixture()
+                    val roots = mapOf("case" to f.case, "project" to f.project, "namespace" to f.namespace)
+                    roots.getValue(from).resolve("data.bin").toFile().writeBytes(binary)
+
+                    val result = f.tool.execute(input(from, "data.bin", to, "copied.bin"), ctx)
+
+                    result.success shouldBe true
+                    roots.getValue(to).resolve("copied.bin").toFile().readBytes().contentEquals(binary) shouldBe true
+                    roots.getValue(from).resolve("data.bin").exists() shouldBe true
+                }
+            }
+        }
+
+        "a file moved from the namespace to the project is removed from the namespace" {
+            val f = projectFixture()
+            f.namespace.resolve("MEMORY.md").writeText("remember")
+
+            val result = f.tool.execute(input("namespace", "MEMORY.md", "project", "MEMORY.md", "move"), ctx)
+
+            result.success shouldBe true
+            result.output shouldContain "Moved namespace:MEMORY.md to project:MEMORY.md"
+            f.namespace.resolve("MEMORY.md").exists() shouldBe false
+            f.project.resolve("MEMORY.md").readText() shouldBe "remember"
+        }
+
+        "a read-only project scope is refused as a destination and nothing is written" {
+            val f = projectFixture(writable = setOf(ExchangeTransferTool.Scope.CASE))
+            f.case.resolve("report.md").writeText("report")
+
+            val result = f.tool.execute(input("case", "report.md", "project", "report.md"), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "SCOPE_READ_ONLY"
+            f.project.resolve("report.md").exists() shouldBe false
+        }
+
+        "a project file cannot be moved out of a project whose allowlist does not allow removing" {
+            val writable = ExchangeTransferTool.Scope.entries.toSet()
+            val f = projectFixture(writable = writable, removable = writable - ExchangeTransferTool.Scope.PROJECT)
+            f.project.resolve("a.txt").writeText("a")
+
+            val result = f.tool.execute(input("project", "a.txt", "case", "a.txt", "move"), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "SCOPE_READ_ONLY"
+            f.project.resolve("a.txt").exists() shouldBe true
+        }
+
+        "the description and the schema name the project scope only when it is granted" {
+            val withProject = projectFixture().tool
+            val withoutProject = fixture().tool
+
+            withProject.description shouldContain "project-exchange"
+            withProject.inputSchema shouldContain "\"project\""
+            withoutProject.description shouldNotContain "project"
+            withoutProject.inputSchema shouldNotContain "project"
+        }
     })

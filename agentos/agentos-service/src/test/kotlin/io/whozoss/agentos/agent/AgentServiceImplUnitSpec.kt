@@ -1,10 +1,9 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -82,6 +81,8 @@ import io.whozoss.agentos.util.IdCompressorService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.springframework.ai.chat.client.ChatClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -93,6 +94,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val toolResolverService: ToolResolverService = mockk()
     private val aiModelService: AiModelService = mockk()
     private val aiProviderService: AiProviderService = mockk()
+    private val agentModelResolver = AgentModelResolver(aiModelService, aiProviderService)
     private val namespaceService: NamespaceService = mockk()
     private val integrationConfigService: IntegrationConfigService = mockk(relaxed = true)
     private val userService: UserService = mockk(relaxed = true)
@@ -117,6 +119,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val exchangeStorageService: ExchangeStorageService = mockk(relaxed = true)
     private val exchangeCapabilityService: ExchangeCapabilityService = mockk(relaxed = true)
 
+    // Strict on purpose: only the tests about the project scope declare what it answers.
+    private val projectAccessPolicy: io.whozoss.agentos.project.ProjectAccessPolicy = mockk()
     // Default resolution, which a test can replace with a directory owned by another case.
     private var sharedRoot: ResolvedExchangeRoot? = null
     private val defaultRootResolver = DefaultExchangeRootResolver(exchangeStorageService)
@@ -136,8 +140,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = toolResolverService,
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -163,6 +166,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
             limitsConfig = LimitsConfigProperties(),
             exchangeRootResolver = exchangeRootResolver,
             loopWorkflowRunnerService = mockk(relaxed = true),
+            projectAccessPolicy = projectAccessPolicy,
         )
 
     private val namespaceId: UUID = UUID.randomUUID()
@@ -173,8 +177,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = ToolResolverService(toolRegistryService),
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -201,6 +204,41 @@ class AgentServiceImplUnitSpec : StringSpec() {
             exchangeRootResolver = exchangeRootResolver,
             loopWorkflowRunnerService = mockk(relaxed = true),
         )
+
+    /** An [AgentServiceImpl] wired like [agentService] but with the given [memories] component. */
+    private fun memoryAgentService(memories: io.whozoss.agentos.memory.AgentMemoryContext): AgentServiceImpl =
+        AgentServiceImpl(
+            chatClientProvider = chatClientProvider,
+            toolResolverService = toolResolverService,
+            agentModelResolver = agentModelResolver,
+            namespaceService = namespaceService,
+            integrationConfigService = integrationConfigService,
+            userService = userService,
+            agentConfigService = agentConfigService,
+            intentionGenerator = intentionGenerator,
+            confirmationManager = confirmationManager,
+            objectMapper = testObjectMapper,
+            toolRegistryService = toolRegistryService,
+            toolMetricsService = toolMetricsService,
+            caseEventService = caseEventService,
+            authServiceFactory = authServiceFactory,
+            oAuthFlowService = oAuthFlowService,
+            staticCredentialFactory = staticCredentialFactory,
+            exchangeStorageService = exchangeStorageService,
+            exchangeCapabilityService = exchangeCapabilityService,
+            exchangeToolGrantService = exchangeToolGrantService,
+            agentDocumentResolver = agentDocumentResolver,
+            skillService = skillService,
+            skillToolGrantService = skillToolGrantService,
+            configToolGrantService = configToolGrantService,
+            idCompressorService = IdCompressorService(),
+            agentConfigProperties = AgentConfigProperties(),
+            limitsConfig = LimitsConfigProperties(),
+            exchangeRootResolver = exchangeRootResolver,
+            loopWorkflowRunnerService = mockk(relaxed = true),
+            agentMemoryContext = memories,
+        )
+
     private val aiProviderId: UUID = UUID.randomUUID()
     private val caseId: UUID = UUID.randomUUID()
     private val caseCreatedAt: Instant = Instant.parse("2025-12-15T10:30:00Z")
@@ -310,6 +348,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         // Both exchange scopes are denied unless a test says otherwise, mirroring the shipped defaults.
         every { exchangeToolGrantService.resolveCaseGrant(any()) } returns null
         every { exchangeToolGrantService.resolveNamespaceGrant(any()) } returns null
+        every { exchangeToolGrantService.resolveProjectGrant(any()) } returns null
         every { exchangeToolGrantService.grantTools(any(), any(), any(), any(), any(), any()) } returns emptyList()
         every { exchangeToolGrantService.transferDenyPatterns() } returns listOf("*.key")
 
@@ -391,6 +430,35 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     (testScheduler.currentTime - started) shouldBe expectedSeconds * 1000L
                     verify(exactly = 1) { manager.interruptCase(childId) }
                 }
+            }
+        }
+
+        "a run without a sub-case manager gets no delegation tool and tells an agent that had sub-agents" {
+            for ((delegation, subAgents) in listOf(true to listOf("child"), false to listOf("child"), false to null)) {
+                val name = "deleg-$delegation-${subAgents != null}"
+                val config = agentConfig(name = name, instructions = "Delegate when useful.").copy(subAgents = subAgents)
+                val model = modelConfig(alias = "sonnet")
+                val provider = providerConfig()
+                every { agentConfigService.findByName(namespaceId, name) } returns config
+                every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns
+                    listOf(agentConfig(name = "child"))
+                every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+                every { aiProviderService.getById(aiProviderId) } returns provider
+                every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns
+                    mockk(relaxed = true)
+
+                val agent =
+                    agentService.findAgentByName(
+                        name,
+                        context,
+                        mockk<SubCaseManager>(relaxed = true).takeIf { delegation },
+                    ) as AgentSimple
+                val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+                val delegationTools = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>()
+
+                delegationTools.size shouldBe if (delegation && subAgents != null) 1 else 0
+                val told = (agent.instructions ?: "").contains("Delegation disabled")
+                told shouldBe (!delegation && subAgents != null)
             }
         }
 
@@ -873,6 +941,106 @@ class AgentServiceImplUnitSpec : StringSpec() {
             }
         }
 
+        // -------------------------------------------------------------------------
+        // The project scope: granted only to a run of a project case whose user reads the project.
+        // -------------------------------------------------------------------------
+
+        /**
+         * Runs an agent granted the case and project scopes, in a case of project [projectId] when it is not null.
+         * [reads] and [contributes] are what the policy answers for the invoking user. Returns the agent.
+         */
+        suspend fun agentInProject(
+            name: String,
+            projectId: UUID?,
+            reads: Boolean = true,
+            contributes: Boolean = true,
+        ): AgentSimple {
+            val memberId = UUID.randomUUID()
+            every { exchangeToolGrantService.resolveCaseGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeToolGrantService.resolveProjectGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeStorageService.caseRoot(namespaceId, caseId, any()) } returns Path.of("/tmp/proj-case")
+            projectId?.let {
+                every { exchangeStorageService.projectRoot(namespaceId, it) } returns Path.of("/tmp/proj-root")
+                every { projectAccessPolicy.canRead(memberId, it) } returns reads
+                every { projectAccessPolicy.canContribute(memberId, it) } returns contributes
+            }
+            val config =
+                agentConfig(name = name, modelName = "sonnet").copy(
+                    integrations = mapOf("CASE_FILE_EXCHANGE" to null, "PROJECT_FILE_EXCHANGE" to null),
+                )
+            every {
+                agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(namespaceId, memberId, name)
+            } returns listOf(config)
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
+            every { aiProviderService.getById(aiProviderId) } returns providerConfig()
+            every { aiProviderService.resolveProvider(any(), any(), any()) } returns providerConfig()
+            every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+
+            return agentService.findAgentByName(name, context.copy(userId = memberId, projectId = projectId)) as AgentSimple
+        }
+
+        "in a project case, a member gets the project scope, writable, and the block names the memory" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-member-agent", projectId).instructions ?: ""
+
+            instructions shouldContain "## File scopes"
+            instructions shouldContain "`project-exchange__`"
+            // The exact wording of the memory paragraph, with and without the namespace scope, belongs to
+            // ExchangeScopeGuidanceSpec: here, only what both wordings say.
+            instructions shouldContain "in your context when"
+            instructions shouldContain "`MEMORY.md` at the root of the"
+            instructions shouldContain "`project-exchange` scope"
+            verify(exactly = 1) {
+                exchangeToolGrantService.grantTools(
+                    root = Path.of("/tmp/proj-root"),
+                    readOnly = false,
+                    configName = "project-exchange",
+                    allowedTools = null,
+                    toolContext = any(),
+                    scopeGuidance = ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE,
+                )
+            }
+        }
+
+        "a project reader who cannot contribute gets the project scope read-only" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-reader-agent", projectId, contributes = false).instructions ?: ""
+
+            instructions shouldContain "The project scope is read-only for you"
+            verify(exactly = 1) {
+                exchangeToolGrantService.grantTools(
+                    root = Path.of("/tmp/proj-root"),
+                    readOnly = true,
+                    configName = "project-exchange",
+                    allowedTools = any(),
+                    toolContext = any(),
+                    scopeGuidance = any(),
+                )
+            }
+        }
+
+        "a user who does not read the project gets no project scope" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-stranger-agent", projectId, reads = false).instructions ?: ""
+
+            instructions shouldNotContain "project-exchange"
+            verify(exactly = 0) {
+                exchangeToolGrantService.grantTools(any(), any(), "project-exchange", any(), any(), any())
+            }
+        }
+
+        "a namespace-level case gets no project scope, and no project permission is asked" {
+            val instructions = agentInProject("project-none-agent", projectId = null).instructions ?: ""
+
+            instructions shouldNotContain "project-exchange"
+            instructions shouldNotContain "## File scopes"
+            verify(exactly = 0) { projectAccessPolicy.canRead(any(), any()) }
+            verify(exactly = 0) { exchangeToolGrantService.resolveProjectGrant(any()) }
+        }
+
         "namespace permissions are not queried when the namespace grant is denied" {
             // Locks the decision-before-permission order: canRead/canWrite are Neo4j lookups, and a
             // scope nobody was granted must not pay for them. Regressing to computing the rights up
@@ -912,8 +1080,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1008,12 +1175,18 @@ class AgentServiceImplUnitSpec : StringSpec() {
             val impostor = mockk<StandardTool<*>>()
             every { impostor.name } returns "AGENTOS_CONFIG__propose"
             every {
-                toolResolverService.resolveToolsForRun(agentIntegrations = any(), context = any(), allIntegrationConfigs = any(), credentialProviderFactory = any())
+                toolResolverService.resolveToolsForRun(
+                    agentIntegrations = any(),
+                    context = any(),
+                    allIntegrationConfigs = any(),
+                    credentialProviderFactory = any(),
+                )
             } returns ToolResolution(tools = listOf(impostor), failedIntegrations = emptyList())
             every { configToolGrantService.grantTools(any(), any(), any(), any(), any()) } returns listOf(builtIn)
             val combinedTools = mutableListOf<List<StandardTool<*>>>()
             every { toolResolverService.dedupToolsByName(capture(combinedTools)) } answers { firstArg() }
-            every { agentConfigService.findByName(namespaceId, "config-agent") } returns agentConfig(name = "config-agent", modelName = "sonnet")
+            every { agentConfigService.findByName(namespaceId, "config-agent") } returns
+                agentConfig(name = "config-agent", modelName = "sonnet")
             every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
             every { aiProviderService.getById(aiProviderId) } returns providerConfig()
             every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
@@ -1355,8 +1528,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1602,6 +1774,54 @@ class AgentServiceImplUnitSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // Namespace and project memories in the system prompt
+        // -------------------------------------------------------------------------
+
+        fun stubMemoryAgent() {
+            val config = agentConfig(name = "memory-agent", modelName = "sonnet")
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            every { agentConfigService.findByName(namespaceId, "memory-agent") } returns config
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+        }
+
+        "the memories are appended to the system prompt, after the namespace context" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns "## Namespace memory\n\nrelease on Friday"
+
+            val prompt = (memoryAgentService(memories).findAgentByName("memory-agent", context) as AgentSimple).systemPrompt ?: ""
+
+            prompt shouldContain namespace.name
+            prompt shouldContain "Engineering namespace for backend services"
+            prompt shouldContain "## Namespace memory\n\nrelease on Friday"
+            prompt.indexOf("## Namespace memory") shouldBeGreaterThan prompt.indexOf("Engineering namespace for backend services")
+        }
+
+        "a run with no memory has exactly the system prompt it had before memories existed" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns null
+
+            val withMemories = (memoryAgentService(memories).findAgentByName("memory-agent", context) as AgentSimple).systemPrompt
+            val without = (agentService.findAgentByName("memory-agent", context) as AgentSimple).systemPrompt
+
+            withMemories shouldBe without
+        }
+
+        "the memories are asked for the context of the run" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns null
+
+            memoryAgentService(memories).findAgentByName("memory-agent", context)
+
+            verify(exactly = 1) { memories.sectionsFor(match { it.namespaceId == namespaceId }) }
+        }
+
+        // -------------------------------------------------------------------------
         // Integration descriptions block injection into instructions
         // -------------------------------------------------------------------------
 
@@ -1639,8 +1859,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = localIntegrationService,
                     userService = userService,
@@ -3228,8 +3447,15 @@ class AgentServiceImplUnitSpec : StringSpec() {
         }
 
         "the failed integrations are listed sorted, once each, in the instructions" {
-            val zulu = IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ZULU", integrationType = "ATLASSIAN_TYPE")
-            val alpha = IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ALPHA", integrationType = "ATLASSIAN_TYPE")
+            val zulu =
+                IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ZULU", integrationType = "ATLASSIAN_TYPE")
+            val alpha =
+                IntegrationConfig(
+                    metadata = EntityMetadata(),
+                    namespaceId = namespaceId,
+                    name = "ALPHA",
+                    integrationType = "ATLASSIAN_TYPE",
+                )
             every { integrationConfigService.findEffective(namespaceId, null) } returns listOf(zulu, alpha)
             every { toolRegistryService.findPlugin("ATLASSIAN_TYPE") } returns failingPlugin
             every { agentConfigService.findByName(namespaceId, "two-failures") } returns

@@ -7,7 +7,9 @@ import { ControlDirective } from './control.directive'
   template: `
     <input dsControl id="plain-input" type="text" />
     <input dsControl mono id="mono-input" type="text" />
-    <select dsControl id="select"><option value="a">A</option></select>
+    <select dsControl id="select">
+      <option value="a">A</option>
+    </select>
     <textarea dsControl id="textarea"></textarea>
     <input dsControl id="toggled" type="text" [mono]="mono()" />
     <input id="not-a-control" type="text" />

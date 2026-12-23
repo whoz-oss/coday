@@ -3,8 +3,10 @@ package io.whozoss.agentos.plugin.filesystem
 import mu.KLogging
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -44,11 +46,22 @@ class FilesystemYamlCache<T>(
     private val ttl: Duration = DEFAULT_TTL,
     private val filePredicate: (Path) -> Boolean = { it.toString().endsWith(".yaml") || it.toString().endsWith(".yml") },
     private val maxDepth: Int = Int.MAX_VALUE,
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) {
     private data class CacheEntry<T>(val items: List<FilesystemEntry<T>>, val loadedAt: Instant)
 
     @Volatile
     private var entry: CacheEntry<T>? = null
+
+    /**
+     * The files already reported as unparsable, with what was reported: the version of the file and the day. A bad
+     * file is read again at every reload (each [ttl], each [invalidate]): without this it would be reported each
+     * time. Reported again when the file changes, and once a day while it stays bad, so that each day's log says the
+     * file is still skipped. Forgotten once the file parses or is gone. Guarded by the instance lock, like [reload].
+     */
+    private val reportedFailures = HashMap<Path, ReportedFailure>()
+
+    private data class ReportedFailure(val modified: Long, val day: LocalDate)
 
     fun getAll(): List<T> = getEntries().map { it.value }
 
@@ -91,7 +104,7 @@ class FilesystemYamlCache<T>(
             return emptyList()
         }
 
-        val items =
+        val files =
             Files
                 .walk(directory, maxDepth)
                 .use { stream ->
@@ -99,16 +112,36 @@ class FilesystemYamlCache<T>(
                         .filter { Files.isRegularFile(it) }
                         .filter { filePredicate(it) }
                         .toList()
-                }.mapNotNull { file: Path ->
-                    runCatching { parser(file) }
-                        .onFailure { logger.error(it) { "[FilesystemYamlCache] Failed to parse $file: ${it.message}" } }
-                        .getOrNull()
-                        ?.let { FilesystemEntry<T>(it, file) }
                 }
+        // A file gone from the directory has nothing left to report.
+        reportedFailures.keys.retainAll(files.toSet())
+        val items =
+            files.mapNotNull { file: Path ->
+                runCatching { parser(file) }
+                    .onSuccess { reportedFailures.remove(file) }
+                    .onFailure { reportParseFailure(file, it) }
+                    .getOrNull()
+                    ?.let { FilesystemEntry<T>(it, file) }
+            }
 
         logger.debug { "[FilesystemYamlCache] Loaded ${items.size} item(s) from $directory" }
         entry = CacheEntry(items, now)
         return items
+    }
+
+    /**
+     * A file that does not parse is a configuration mistake, not a failure of the service: one WARN line with the
+     * whole parser message, folded on one line (Jackson puts the line and column of the error on a following line
+     * of it), once per version of the file and per day. The stack trace, about two hundred lines of Jackson and
+     * Spring frames that say nothing about the file, stays at DEBUG.
+     */
+    private fun reportParseFailure(file: Path, error: Throwable) {
+        val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(-1L)
+        val report = ReportedFailure(modified, LocalDate.now(clock))
+        if (reportedFailures.put(file, report) == report) return
+        val message = error.message?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+        logger.warn { "[FilesystemYamlCache] Skipping $file, it does not parse: $message" }
+        logger.debug(error) { "[FilesystemYamlCache] Parse failure of $file" }
     }
 
     companion object : KLogging() {

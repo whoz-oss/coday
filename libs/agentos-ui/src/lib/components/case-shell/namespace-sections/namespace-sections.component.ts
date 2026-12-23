@@ -1,11 +1,23 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
+import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
 import { namespaceInitials } from './namespace-order'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
 
@@ -26,6 +38,11 @@ export interface NamespaceSectionView {
   /** Whether the Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   canSwitchListMode: boolean
   listMode: CaseListMode
+  /**
+   * The projects this section lists, already narrowed by the shell to those the caller can open: null while they are not
+   * loaded (the section then draws none and counts none). An archived one is listed under Archives and not counted.
+   */
+  projects: ProjectListItem[] | null
 }
 
 /** Everything a click in a section can ask the shell for, in one typed event. */
@@ -41,6 +58,8 @@ export type NamespaceSectionAction =
   | { kind: 'rename-case'; namespaceId: string; caseId: string; title: string }
   | { kind: 'delete-case'; namespaceId: string; caseId: string }
   | { kind: 'kill-case'; namespaceId: string; caseId: string }
+  | { kind: 'move-case'; namespaceId: string; caseId: string }
+  | { kind: 'project'; namespaceId: string; action: ProjectTreeAction }
 
 /**
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
@@ -50,18 +69,40 @@ export type NamespaceSectionAction =
  * its own body (see the stylesheet). The header has three targets: the chevron folds the section, the name and the +
  * open the new case page of the namespace.
  *
+ * With `mobile` (the drawer of a phone, no hover) the header is one button that folds the section, the + and a ...
+ * button are always visible, and the ... button opens a bottom sheet with the other actions (new case, favorite,
+ * configure, collapse).
+ *
  * Presentational: it draws the sections it is given, in the order it is given, and reports every click as one
  * {@link NamespaceSectionAction}. The shell owns the data, the navigation and the mutations.
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, SegmentedComponent],
+  imports: [CaseDrawerComponent, ProjectTreeComponent, SegmentedComponent],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.namespace-sections--mobile]': 'mobile()' },
 })
 export class NamespaceSectionsComponent {
   readonly sections = input.required<NamespaceSectionView[]>()
+  /** The mobile flavour: touch-sized rows, header folds the section, actions in a bottom sheet. Desktop by default. */
+  readonly mobile = input(false)
+  /** The caller can move cases of the active namespace (a namespace admin): their rows offer "Move to…" (#2121). */
+  readonly canMoveCases = input(false)
+
+  // Projects (#2121, #2158): each section carries its own projects. The active one is the full tree; another expanded
+  // namespace lists its projects to browse (the name opens the project), its cases being not loaded there.
+  /** The cases of each unfolded project, by project id (null while they load). */
+  readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
+  /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
+  readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
+  /** The project in view, null at namespace level. */
+  readonly selectedProjectId = input<string | null>(null)
+  /** Whether the active section shows the projects group (the caller reads the active namespace). */
+  readonly showProjects = input(false)
+  /** The caller reads projects but not the namespace (a guest): no "Namespace" row, no "New project". */
+  readonly projectOnly = input(false)
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')
@@ -141,9 +182,29 @@ export class NamespaceSectionsComponent {
     return `namespace-section-${section.namespace.id}`
   }
 
-  /** Root cases of the section, once loaded. */
+  /**
+   * What the counter of a section says (#2158): its root cases, and the projects it lists that are not archived (an
+   * archived one is not counted, it sits under Archives). Null while the cases are not loaded. The projects not loaded yet
+   * count nothing, so that a server that cannot list them never hides the count of the cases.
+   */
   protected count(section: NamespaceSectionView): number | null {
-    return section.cases ? section.cases.filter((item) => !item.parentCaseId).length : null
+    if (!section.cases) return null
+    const projects = (section.projects ?? []).filter((project) => !project.archived).length
+    return section.cases.filter((item) => !item.parentCaseId).length + projects
+  }
+
+  /**
+   * Whether the section draws the projects group: the active section for a caller who reads the namespace (even with no
+   * project yet, it carries the "New project" action), another one only when it has a project to browse.
+   */
+  protected showsProjects(section: NamespaceSectionView): boolean {
+    if (!section.projects) return false
+    return section.active ? this.showProjects() : section.projects.length > 0
+  }
+
+  /** The "Recent" title that sits under the projects group: the namespace-level cases, in the same level as "Projects". */
+  protected showsRecentTitle(section: NamespaceSectionView): boolean {
+    return this.showsProjects(section) && !(section.active && this.projectOnly())
   }
 
   protected hasRunningCase(section: NamespaceSectionView): boolean {
@@ -161,5 +222,39 @@ export class NamespaceSectionsComponent {
 
   protected emit(action: NamespaceSectionAction): void {
     this.action.emit(action)
+  }
+
+  // ── Mobile bottom sheet ──────────────────────────────────────
+
+  /** Id of the namespace whose actions sheet is open. */
+  private readonly sheetNamespaceId = signal<string | null>(null)
+
+  /** The section of the open sheet, read from the sections so that its favorite label follows the latest data. */
+  protected readonly sheetFor = computed(() => {
+    const id = this.sheetNamespaceId()
+    return id === null ? null : (this.sections().find((section) => section.namespace.id === id) ?? null)
+  })
+
+  private readonly firstSheetItem = viewChild<ElementRef<HTMLElement>>('firstSheetItem')
+
+  constructor() {
+    // The sheet is modal: its first action takes the focus when it opens.
+    effect(() => {
+      this.firstSheetItem()?.nativeElement.focus()
+    })
+  }
+
+  protected openSheet(section: NamespaceSectionView): void {
+    this.sheetNamespaceId.set(section.namespace.id)
+  }
+
+  protected closeSheet(): void {
+    this.sheetNamespaceId.set(null)
+  }
+
+  /** An action of the sheet: closes it, then reports the action. */
+  protected sheetAction(action: NamespaceSectionAction): void {
+    this.closeSheet()
+    this.emit(action)
   }
 }

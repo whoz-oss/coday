@@ -24,6 +24,13 @@ import {
 
 const startedAt = '2026-09-30T16:00:00.000Z'
 
+/** Browser-local HH:mm:ss of an instant, via Date getters: stable whatever timezone the runner uses. */
+function localClock(iso: string): string {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 function isoOffset(seconds: number): string {
   return new Date(Date.parse(startedAt) + seconds * 1000).toISOString()
 }
@@ -1074,6 +1081,48 @@ describe('mappers', () => {
       expect(extractInteractions({ data: [{ interactionId: 'b' }] }).map((i) => i.interactionId)).toEqual(['b'])
     })
 
+    it('reads the submission of the real API shape: top-level, no payload', () => {
+      const [gate] = extractInteractions({
+        items: [
+          {
+            interactionId: 'g-1',
+            workflowId: 'wf-1',
+            stepId: 'human-plan-review',
+            interactionType: 'checkpoint',
+            status: 'waiting',
+            revision: 1,
+            actions: [{ id: 'approve', label: 'Approve', comment: 'optional' }],
+            prompt: null,
+            submission: {
+              instructions: 'Review the plan.',
+              items: [
+                {
+                  stepId: 'architect-plan',
+                  attemptId: 'attempt-1',
+                  caseId: 'case-1',
+                  summary: 'Plan: https://example.com/plan',
+                  artifacts: [{ kind: 'notes', content: 'Details' }],
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(gate?.submission).toEqual({
+        instructions: 'Review the plan.',
+        items: [
+          {
+            stepId: 'architect-plan',
+            attemptId: 'attempt-1',
+            caseId: 'case-1',
+            summary: 'Plan: https://example.com/plan',
+            artifacts: [{ kind: 'notes', content: 'Details' }],
+          },
+        ],
+      })
+    })
+
     it('degrades gracefully on empty and malformed payloads', () => {
       expect(extractInteractions(undefined)).toEqual([])
       expect(extractInteractions(null)).toEqual([])
@@ -1589,7 +1638,7 @@ describe('mappers', () => {
 
       const interactionEvents = session.events.filter((event) => event.text.includes('Approve the deploy?'))
       expect(interactionEvents).toHaveLength(1)
-      expect(interactionEvents[0]).toMatchObject({ time: '16:00:00', type: 'agent_message' })
+      expect(interactionEvents[0]).toMatchObject({ time: localClock(startedAt), type: 'agent_message' })
       expect(interactionEvents[0]?.text).toContain('Human validation')
       // The interaction event is additive: the projection step events survive.
       expect(session.events.some((event) => event.type === 'phase_start')).toBe(true)
@@ -2141,8 +2190,8 @@ describe('mappers', () => {
 
     it('returns all events when no stepId is provided (global view)', () => {
       const allEvents = [
-        { time: '16:00:00', type: 'tool_call' as const, text: 'plan.md' },
-        { time: '16:00:01', type: 'tool_call' as const, text: 'npm test' },
+        { time: localClock(startedAt), type: 'tool_call' as const, text: 'plan.md' },
+        { time: localClock(isoOffset(1)), type: 'tool_call' as const, text: 'npm test' },
       ]
       const result = filterEventsForSelection(allEvents, evidenceItems, [], [], undefined, undefined)
       expect(result).toBe(allEvents)
@@ -3031,6 +3080,32 @@ describe('mappers', () => {
       expect(session.phase.sections.some((candidate) => candidate.label === 'External wait')).toBe(false)
     })
 
+    describe('wait category (WZ-36790)', () => {
+      const externalWaitItems = (pollState: Record<string, unknown>) =>
+        mapProjectionToSessionDetail({
+          workflowId: 'poll-run',
+          projection: { status: 'waiting_external', steps: [pollingStep('waiting_external', pollState)] },
+        }).phase.sections.find((candidate) => candidate.label === 'External wait')?.items
+
+      it.each([
+        ['approval_required', 'Approval awaited'],
+        ['github_computing', 'GitHub state being computed'],
+        ['ci_running', 'CI checks running'],
+        ['github_unavailable', 'GitHub temporarily unavailable'],
+        ['brand_new_code', 'brand_new_code'],
+        ['constructor', 'constructor'],
+      ])('shows category %s as "Waiting on: %s" before the raw reason', (category, label) => {
+        const items = externalWaitItems({ ...poll, category, reason: 'PR_APPROVAL_REQUIRED' }) ?? []
+        const waitingOn = items.findIndex((item) => item.title === 'Waiting on')
+        expect(items[waitingOn]).toEqual({ title: 'Waiting on', subtitle: label })
+        expect(items[waitingOn + 1]).toEqual({ title: 'Reason', subtitle: 'PR_APPROVAL_REQUIRED' })
+      })
+
+      it('adds no Waiting on item without a category', () => {
+        expect(externalWaitItems(poll)?.some((item) => item.title === 'Waiting on')).toBe(false)
+      })
+    })
+
     it('ends a polling block at its last observation instead of the wall clock', () => {
       jest.useFakeTimers().setSystemTime(new Date(isoOffset(5_000)))
       try {
@@ -3131,6 +3206,115 @@ describe('mappers', () => {
       const session = detailOf(ciEvidence('failed'), 'waiting_external')
       expect(session.steps[0]?.status).toBe('waiting_external')
       expect(session.phase.stepStatus).toBe('waiting_external')
+    })
+
+    describe('merge conflicts and approvals (WZ-36790)', () => {
+      const conflict = {
+        repository: 'acme/widgets',
+        prNumber: 7,
+        prUrl: 'https://github.com/acme/widgets/pull/7',
+        baseRef: 'main',
+        baseSha: 'abcdef0123456789abcdef0123456789abcdef01',
+        headRef: 'feat/x',
+        headSha: '0123456789abcdef0123456789abcdef01234567',
+        mergeableState: 'dirty',
+      }
+      const outputsOf = (item: unknown, status = 'failed') =>
+        detailOf(item, status).phase.sections.find((section) => section.label === 'Outputs')
+
+      it('renders a confirmed conflict with its refs and the conflict label', () => {
+        const outputs = outputsOf(ciEvidence('failed', { failureReasons: ['merge_conflict'], conflict }))
+        expect(outputs?.items).toEqual([
+          {
+            title: 'CI checks',
+            status: 'failed',
+            subtitle: 'PR #7 \u00b7 01234567 \u00b7 Merge conflicts to resolve',
+            details: 'Merge conflicts to resolve: feat/x \u2190 main (abcdef01)',
+          },
+        ])
+      })
+
+      it('renders both reasons with the conflict line first, then the failed checks', () => {
+        const outputs = outputsOf(
+          ciEvidence('failed', {
+            failureReasons: ['merge_conflict', 'ci_failed'],
+            conflict,
+            failedChecks: [{ name: 'validate-jvm', conclusion: 'failure', logExcerpt: 'SECRET-LOG-LINE' }],
+          })
+        )
+        expect(outputs?.items).toEqual([
+          {
+            title: 'CI checks',
+            status: 'failed',
+            subtitle: 'PR #7 \u00b7 01234567 \u00b7 Merge conflicts to resolve, CI checks failed',
+            details: 'Merge conflicts to resolve: feat/x \u2190 main (abcdef01)\nvalidate-jvm: failure',
+          },
+        ])
+        expect(JSON.stringify(outputs)).not.toContain('SECRET-LOG-LINE')
+      })
+
+      it('falls back to the bare conflict label when the refs are missing', () => {
+        const outputs = outputsOf(ciEvidence('failed', { failureReasons: ['merge_conflict'] }))
+        expect(outputs?.items?.[0]?.details).toBe('Merge conflicts to resolve')
+      })
+
+      it('labels a red verdict that records only ci_failed, and shows unknown reasons raw', () => {
+        const red = outputsOf(ciEvidence('failed', { failureReasons: ['ci_failed'] }))
+        expect(red?.items?.[0]?.subtitle).toBe('PR #7 \u00b7 01234567 \u00b7 CI checks failed')
+        const unknown = outputsOf(ciEvidence('failed', { failureReasons: ['something_new'] }))
+        expect(unknown?.items?.[0]?.subtitle).toBe('PR #7 \u00b7 01234567 \u00b7 something_new')
+      })
+
+      it.each([
+        ['ci_running', 'CI checks running'],
+        ['approval_required', 'Approval awaited'],
+        ['github_computing', 'GitHub state being computed'],
+        ['github_unavailable', 'GitHub temporarily unavailable'],
+        ['brand_new_code', 'brand_new_code'],
+      ])('labels a pending evidence of category %s', (category, label) => {
+        const outputs = outputsOf(ciEvidence('pending', { category, reason: 'X' }), 'waiting_external')
+        expect(outputs?.items).toEqual([
+          { title: 'CI checks', status: 'pending', subtitle: `PR #7 \u00b7 01234567 \u00b7 ${label}` },
+        ])
+      })
+
+      it('emits conflict and approval event texts', () => {
+        const conflictEvents = detailOf(
+          ciEvidence('failed', { failureReasons: ['merge_conflict'], conflict }),
+          'failed'
+        ).events
+        expect(conflictEvents).toEqual([
+          expect.objectContaining({ type: 'log', text: 'CI checks failed on PR #7: Merge conflicts to resolve' }),
+        ])
+        const bothEvents = detailOf(
+          ciEvidence('failed', {
+            failureReasons: ['merge_conflict', 'ci_failed'],
+            conflict,
+            failedChecks: [{ name: 'validate-jvm', conclusion: 'failure' }],
+          }),
+          'failed'
+        ).events
+        expect(bothEvents).toEqual([
+          expect.objectContaining({
+            text: 'CI checks failed on PR #7: Merge conflicts to resolve; validate-jvm',
+          }),
+        ])
+        const approval = detailOf(ciEvidence('pending', { category: 'approval_required' }), 'waiting_external').events
+        expect(approval).toEqual([
+          expect.objectContaining({ type: 'log', text: 'CI checks pending on PR #7: Approval awaited' }),
+        ])
+      })
+
+      it('keeps legacy evidence (no new keys) identical', () => {
+        const legacyPending = outputsOf(ciEvidence('pending', { reason: 'CI_CHECKS_PENDING' }), 'waiting_external')
+        expect(legacyPending?.items).toEqual([
+          { title: 'CI checks', status: 'pending', subtitle: 'PR #7 \u00b7 01234567' },
+        ])
+        const legacyFailed = outputsOf(ciEvidence('failed'))
+        expect(legacyFailed?.items).toEqual([
+          { title: 'CI checks', status: 'failed', subtitle: 'PR #7 \u00b7 01234567' },
+        ])
+      })
     })
   })
 

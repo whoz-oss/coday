@@ -23,16 +23,16 @@ import { MatTooltipModule } from '@angular/material/tooltip'
       border-radius: var(--radius-md, 0);
       border: 1px solid var(--color-divider);
       background: var(--color-bg);
-      font-family: var(--sf-mono);
+      font-family: var(--font-heading);
       font-size: 13px;
       font-weight: 600;
-      color: var(--sf-text);
+      color: var(--color-text);
     }
     mat-icon {
       width: 16px;
       height: 16px;
       font-size: 16px;
-      color: var(--sf-text-muted);
+      color: var(--color-text-secondary);
     }
   `,
 })

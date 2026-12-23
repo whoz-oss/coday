@@ -33,12 +33,13 @@ come from the deployment's trusted membership resolver, not from model arguments
 - **`local`**: no credential is needed. Every header and bearer is ignored, so an Auth Setting that still holds an old
   static token keeps working, and the caller is always the OS user running Factory (never a `401`). A system account
   (`root`, `daemon`, `www-data`, ...) is refused with `403 FORBIDDEN_SYSTEM_ACCOUNT`: start Factory under a personal
-  user. Meant for a single-user machine; Factory logs a warning when it is bound to a non-loopback address.
-- **`auth`**: the caller comes from, in order, a valid Factory JWT (the Auth Setting of these integrations),
-  `X-External-User-Id`, the `email` of `Cf-Access-Jwt-Assertion`, the `preferred_username` of any other bearer, or
-  `x-forwarded-email`. The last four are decoded, not signature-checked (as in AgentOS), so run Factory behind a proxy
-  that authenticates callers and strips these headers. Without any of them the answer is
-  `401 UNAUTHENTICATED`, before any controller runs.
+  user. Meant for a single-user machine: Factory refuses to start when `server.address` is not a loopback address.
+- **`auth`**: the caller comes from a valid Factory JWT (the Auth Setting of these integrations), else, only when the
+  request carries the shared gateway token (`FACTORY_SECURITY_GATEWAY_TOKEN`) in `X-Gateway-Token`, from
+  `X-External-User-Id` then `x-forwarded-email`. Coday Express sends that token with the identity it authenticated.
+  Unverified tokens (`Cf-Access-Jwt-Assertion`, any bearer that is not a valid Factory JWT) are never read. Without an
+  identity the answer is `401 UNAUTHENTICATED`, before any controller runs. Factory refuses to start in this mode with
+  an empty or public `FACTORY_FAKE_IDP_SECRET`.
 
 `FACTORY_INSECURE_MODE` / `factory.security.insecure-mode` no longer exist: if either is set, Factory refuses to
 start.

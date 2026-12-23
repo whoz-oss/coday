@@ -38,7 +38,7 @@ export const DRAWER_KEYBOARD_STEP = 16
  * parent owns the width: it binds `drawerWidth` and listens to `widthChange` (px, emitted once at the end of a
  * drag, or on each keyboard step) to store the new value.
  *
- * CSS contract: --color-border, --glass-bg, --glass-backdrop-blur, --color-divider, --color-accent
+ * CSS contract: --color-border, --color-bg, --color-divider, --color-accent
  *
  * @example
  * <ds-drawer [(open)]="open" drawerWidth="300px">
