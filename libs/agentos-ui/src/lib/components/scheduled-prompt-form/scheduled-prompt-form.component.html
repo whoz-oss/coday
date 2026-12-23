@@ -171,11 +171,17 @@
           [error]="timeUtcControl.invalid && timeUtcControl.touched ? 'Valid time is required (HH:mm).' : null"
         >
           <div class="ds-inline">
-            <input dsControl id="sp-time" type="time" [formControl]="timeUtcControl" />
+            <input
+              dsControl
+              id="sp-time"
+              type="time"
+              [formControl]="timeUtcControl"
+              [describedBy]="localTimeHint() ? 'sp-local-time-hint' : null"
+            />
             <span class="ds-meta">UTC</span>
           </div>
           @if (localTimeHint(); as localHint) {
-            <p class="ds-hint" data-testid="local-time-hint">{{ localHint }}</p>
+            <p class="ds-hint" id="sp-local-time-hint" data-testid="local-time-hint">{{ localHint }}</p>
           }
         </ds-form-field>
       </ds-fieldset>

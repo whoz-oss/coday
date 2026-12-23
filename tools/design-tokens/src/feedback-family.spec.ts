@@ -160,13 +160,11 @@ const FROZEN_FEEDBACK: Readonly<Record<string, string>> = Object.fromEntries(
 /** Feedback lines that are not this family, each with its reason. */
 const EXEMPT_FEEDBACK: Readonly<Record<string, string>> = {
   'apps/client/src/app/app.html': 'root loader: the container is the live region of its decorative spinner',
-  [`${COCKPIT}/admin/admin-page.component.html`]: 'field error of the number input (DS 11, fields)',
   [`${COCKPIT}/session/session-page.component.html`]: 'rename field error (DS 11, fields)',
   [`${COCKPIT}/workflows/workflow-detail-page.component.html`]:
     'validation and dirty lines of the save form (DS 11, fields)',
   [agentosHtml('agent-activity')]: 'screen-reader announcer',
   [agentosHtml('agent-config-form')]: 'field error (DS 11, fields)',
-  [agentosHtml('agent-config-launch')]: 'field error (DS 11, fields)',
   [agentosHtml('case-drawer')]: 'rename field error and screen-reader announcer',
   [agentosHtml('composer-attachments')]: 'inline state of the composer control',
   [agentosHtml('composer-status')]: 'inline state of the composer control',
