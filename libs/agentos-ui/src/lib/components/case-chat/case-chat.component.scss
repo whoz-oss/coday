@@ -305,35 +305,15 @@
   min-width: 0;
 }
 
-%header-edit-input {
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--color-accent);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13px;
-  font-family: inherit;
-  outline: none;
-
-  &:focus {
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 20%, transparent);
-  }
-}
-
+// The title and threshold inputs are `dsControl`: only the layout is set here.
 .case-chat__header-edit-title {
-  @extend %header-edit-input;
-
   flex: 1;
   min-width: 0;
-  font-weight: 600;
 }
 
-.case-chat__header-edit-threshold {
-  @extend %header-edit-input;
-
-  width: 100px;
-  flex: none;
+// The threshold input is hidden on narrow screens through its wrapper (a `display` is not set on a control).
+.case-chat__header-edit-threshold-wrap {
+  flex: 0 0 7rem;
 
   @media (max-width: 600px) {
     display: none;

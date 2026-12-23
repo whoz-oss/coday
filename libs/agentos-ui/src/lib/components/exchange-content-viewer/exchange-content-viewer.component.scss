@@ -51,22 +51,10 @@
   gap: 0.25rem;
 }
 
+// A dsControl: only the layout is set here.
 .exchange-content-viewer__link-input {
-  flex: 1;
-  min-width: 8rem;
-  box-sizing: border-box;
-  padding: 0.35rem 0.5rem;
-  font: inherit;
-  font-size: 0.8125rem;
-  color: var(--color-text, #1d1d1f);
-  background: var(--color-bg, #ffffff);
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
-  border-radius: var(--radius-md, 0);
-
-  &:focus {
-    outline: none;
-    border-color: var(--color-accent, var(--color-primary, #007aff));
-  }
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 
 .exchange-content-viewer__link-error {

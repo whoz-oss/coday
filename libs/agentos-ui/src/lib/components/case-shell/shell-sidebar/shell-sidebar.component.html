@@ -22,17 +22,20 @@
         <div class="shell-sidebar__ns-wrap">
           @if (allNamespaces()) {
             <div class="shell-sidebar__search-row">
-              <input
-                #searchInput
-                class="input shell-sidebar__search"
-                [id]="searchInputId"
-                placeholder="Search every namespace…"
-                type="search"
-                aria-label="Search cases in every namespace"
-                [value]="caseFilter()"
-                (input)="caseFilter.set($any($event.target).value)"
-                (keyup.escape)="closeSearch()"
-              />
+              <ds-search-field class="shell-sidebar__search-field">
+                <input
+                  #searchInput
+                  dsControl
+                  class="shell-sidebar__search"
+                  [id]="searchInputId"
+                  placeholder="Search every namespace…"
+                  type="search"
+                  aria-label="Search cases in every namespace"
+                  [value]="caseFilter()"
+                  (input)="caseFilter.set($any($event.target).value)"
+                  (keyup.escape)="closeSearch()"
+                />
+              </ds-search-field>
             </div>
           } @else {
             <div class="shell-sidebar__ns-picker">
@@ -166,30 +169,34 @@
 
           @if (!allNamespaces() && searchVisible()) {
             <div class="shell-sidebar__search-row">
-              <input
-                #searchInput
-                class="input shell-sidebar__search"
-                [id]="searchInputId"
-                placeholder="Filter cases…"
-                type="search"
-                aria-label="Filter cases"
-                [value]="caseFilter()"
-                (input)="caseFilter.set($any($event.target).value)"
-                (keyup.escape)="closeSearch()"
-              />
-              @if (caseFilter()) {
-                <button
-                  dsIconButton
-                  size="sm"
-                  class="shell-sidebar__search-clear"
-                  label="Clear filter"
-                  (click)="closeSearch()"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  </svg>
-                </button>
-              }
+              <ds-search-field class="shell-sidebar__search-field">
+                <input
+                  #searchInput
+                  dsControl
+                  class="shell-sidebar__search"
+                  [id]="searchInputId"
+                  placeholder="Filter cases…"
+                  type="search"
+                  aria-label="Filter cases"
+                  [value]="caseFilter()"
+                  (input)="caseFilter.set($any($event.target).value)"
+                  (keyup.escape)="closeSearch()"
+                />
+                @if (caseFilter()) {
+                  <button
+                    dsIconButton
+                    dsSearchFieldClear
+                    size="sm"
+                    class="shell-sidebar__search-clear"
+                    label="Clear filter"
+                    (click)="closeSearch()"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                    </svg>
+                  </button>
+                }
+              </ds-search-field>
             </div>
           }
         </div>
@@ -458,29 +465,33 @@
         [style.top.px]="compactSearchTop()"
         [style.left.px]="compactSearchLeft()"
       >
-        <input
-          class="input shell-sidebar__compact-search-input"
-          type="search"
-          placeholder="Filter cases…"
-          aria-label="Filter cases"
-          [value]="caseFilter()"
-          (input)="onCompactSearchInput($any($event.target).value)"
-          (keyup.escape)="closeCompactSearch()"
-          #compactSearchInput
-        />
-        @if (caseFilter()) {
-          <button
-            dsIconButton
-            size="sm"
-            class="shell-sidebar__compact-search-clear"
-            label="Clear filter"
-            (click)="clearCompactSearch()"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-          </button>
-        }
+        <ds-search-field class="shell-sidebar__compact-search-field">
+          <input
+            dsControl
+            class="shell-sidebar__compact-search-input"
+            type="search"
+            placeholder="Filter cases…"
+            aria-label="Filter cases"
+            [value]="caseFilter()"
+            (input)="onCompactSearchInput($any($event.target).value)"
+            (keyup.escape)="closeCompactSearch()"
+            #compactSearchInput
+          />
+          @if (caseFilter()) {
+            <button
+              dsIconButton
+              dsSearchFieldClear
+              size="sm"
+              class="shell-sidebar__compact-search-clear"
+              label="Clear filter"
+              (click)="clearCompactSearch()"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          }
+        </ds-search-field>
       </div>
     }
 

@@ -1,7 +1,7 @@
 ///
 /// Coday Design System — AgentOS primitives
 ///
-/// The global utility classes of the AgentOS skin: `.input`, `.tag`,
+/// The global utility classes of the AgentOS skin: `.tag`,
 /// `.tag-neutral` and the `.blueprint-corner` marks used by the `dsBlueprint` directive, plus what Terminal and
 /// Whoz OSS change about them (no blueprint corners, bracketed tags).
 ///
@@ -45,29 +45,6 @@
       bottom: -1px;
       right: -1px;
       border-width: 0 1.5px 1.5px 0;
-    }
-  }
-
-  /* Input — agentos-ui design system */
-  .input {
-    width: 100%;
-    border: 1px solid var(--color-divider);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font-family: var(--font-body);
-    font-size: 15px;
-    padding: 0 10px;
-    min-height: 34px;
-    outline: none;
-    border-radius: var(--radius-md, 0);
-    box-sizing: border-box;
-
-    &:focus {
-      border-color: var(--color-accent);
-    }
-
-    &::placeholder {
-      color: var(--color-neutral-500);
     }
   }
 

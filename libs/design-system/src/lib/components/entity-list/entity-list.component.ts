@@ -16,6 +16,8 @@ import { NgTemplateOutlet } from '@angular/common'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { EntityCardComponent, EntityCardBadge } from '../entity-card/entity-card.component'
 import { IconButtonDirective } from '../icon-button/icon-button.directive'
+import { ControlDirective } from '../control/control.directive'
+import { SearchFieldComponent } from '../search-field/search-field.component'
 
 export interface EntityListItem {
   id: string
@@ -44,7 +46,14 @@ export interface GroupedItems {
     '[attr.title]': 'null',
     '[class.ds-entity-list--toolbar-only]': 'toolbarOnly()',
   },
-  imports: [MatExpansionModule, EntityCardComponent, IconButtonDirective, NgTemplateOutlet],
+  imports: [
+    MatExpansionModule,
+    EntityCardComponent,
+    IconButtonDirective,
+    NgTemplateOutlet,
+    ControlDirective,
+    SearchFieldComponent,
+  ],
   templateUrl: './entity-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './entity-list.component.scss',
@@ -53,6 +62,8 @@ export class EntityListComponent implements AfterViewInit, OnDestroy {
   readonly title = input.required<string>()
   readonly items = input<EntityListItem[]>([])
   readonly searchPlaceholder = input<string>('Filter…')
+  /** Accessible name of the search input (the placeholder is never the name). */
+  readonly searchLabel = input<string>('Filter list')
   readonly emptyMessage = input<string>('No items found.')
   readonly autoFocusSearch = input<boolean>(false)
   readonly cardMinWidth = input<string>('260px')

@@ -632,6 +632,7 @@
         }
         <input
           id="exchange-drawer-name-input"
+          dsControl
           class="exchange-drawer__name-input"
           type="text"
           autocomplete="off"
@@ -644,7 +645,7 @@
                 ? 'Move ' + entryName(form.path) + ' to folder'
                 : 'New name for ' + (form.path ?? '')
           "
-          [attr.aria-invalid]="nameFormMessage() ? 'true' : null"
+          [invalid]="!!nameFormMessage()"
           [placeholder]="
             form.mode === 'create'
               ? createPlaceholder(form.scope)
@@ -683,33 +684,38 @@
 
   <ng-template #filterField let-scope="scope" let-value="value" let-status="status">
     <div class="exchange-drawer__filter">
-      <span class="exchange-drawer__filter-icon material-symbols-outlined" aria-hidden="true">search</span>
-      <input
-        #filterInput
-        class="exchange-drawer__filter-input"
-        type="search"
-        placeholder="Filter files…"
-        [attr.aria-label]="
-          scope === CASE ? 'Filter case files by name or path' : 'Filter namespace files by name or path'
-        "
-        [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseFilterInput' : 'ExchangeDrawer-namespaceFilterInput'"
-        autocomplete="off"
-        [value]="value"
-        (input)="onFilterInput(scope, $event)"
-        (keydown)="onFilterKeydown(scope, $event)"
-      />
-      @if (value) {
-        <button
-          dsIconButton
-          size="sm"
-          class="exchange-drawer__filter-clear"
-          label="Clear filter"
-          [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseClearFilter' : 'ExchangeDrawer-namespaceClearFilter'"
-          (click)="clearFilterAndFocus(scope, filterInput)"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">close</span>
-        </button>
-      }
+      <ds-search-field class="exchange-drawer__filter-field">
+        <input
+          #filterInput
+          dsControl
+          class="exchange-drawer__filter-input"
+          type="search"
+          placeholder="Filter files…"
+          [attr.aria-label]="
+            scope === CASE ? 'Filter case files by name or path' : 'Filter namespace files by name or path'
+          "
+          [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseFilterInput' : 'ExchangeDrawer-namespaceFilterInput'"
+          autocomplete="off"
+          [value]="value"
+          (input)="onFilterInput(scope, $event)"
+          (keydown)="onFilterKeydown(scope, $event)"
+        />
+        @if (value) {
+          <button
+            dsIconButton
+            dsSearchFieldClear
+            size="sm"
+            class="exchange-drawer__filter-clear"
+            label="Clear filter"
+            [attr.data-track]="
+              scope === CASE ? 'ExchangeDrawer-caseClearFilter' : 'ExchangeDrawer-namespaceClearFilter'
+            "
+            (click)="clearFilterAndFocus(scope, filterInput)"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        }
+      </ds-search-field>
     </div>
     <span class="exchange-drawer__announcement" role="status" aria-live="polite" aria-atomic="true">{{ status }}</span>
   </ng-template>

@@ -1,5 +1,3 @@
-@use 'libs/design-system/src/styles/typography' as typo;
-
 :host {
   display: flex;
   flex-direction: column;
@@ -55,50 +53,10 @@
   letter-spacing: -0.02em;
 }
 
-.entity-list__search-wrap {
+.entity-list__search {
   margin-left: auto;
   flex: 0 1 240px;
   min-width: 80px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-divider);
-  border-radius: 0;
-  transition: border-color 150ms;
-
-  &:focus-within {
-    border-color: var(--color-accent);
-    background: var(--color-bg);
-  }
-}
-
-.entity-list__search-icon {
-  font-size: 0.8rem;
-  color: var(--color-neutral-500);
-  flex-shrink: 0;
-  line-height: 1;
-}
-
-.entity-list__search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  outline: none;
-  font-family: typo.$font-ui;
-  font-size: 0.875rem;
-  color: var(--color-text);
-
-  &::placeholder {
-    color: var(--color-neutral-500);
-  }
-
-  &::-webkit-search-cancel-button {
-    display: none;
-  }
 }
 
 // The clear and create buttons are `dsIconButton` (sm): the classes are hooks.

@@ -9,7 +9,7 @@ import * as path from 'node:path'
  * page. Material fields (`matInput`, `mat-select`, `mat-checkbox`, `mat-slide-toggle`) stay. `apps/desktop` (Electron
  * static pages with their own markup) is out of this family.
  *
- * Sub-perimeter B (search / filter fields and in-row editors) is WZ-36966: exempted below by class with that reason.
+ * Search / filter fields are `ds-search-field` around a `dsControl`, in-row editors are plain `dsControl` (WZ-36966).
  */
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 
@@ -98,24 +98,11 @@ const FIELDS = fieldTags()
 
 // ── 1. Allow-list: every field is in the family or exempted with a reason ───────────────────────────────────────────────────
 
-const B = 'WZ-36966: search / filter field or in-row editor (follow-up of this lot)'
 const COMPOSER = 'composer or editor surface, not a form field'
 const ROW_SELECTION = 'row selection (menus and lists family)'
 
 /** The fields that are NOT in the family, by class, with the reason. This map is the "open" part of the inventory. */
 const EXEMPT: Readonly<Record<string, string>> = {
-  // sub-perimeter B (WZ-36966)
-  'table-filter__input': B,
-  'entity-list__search-input': B,
-  'exchange-drawer__filter-input': B,
-  'exchange-drawer__name-input': B,
-  'model-effort__search': B,
-  'case-tree-node__name-input': B,
-  'case-chat__header-edit-title': B,
-  'case-chat__header-edit-threshold': B,
-  'exchange-content-viewer__link-input': B,
-  // the global `.input` search of the sidebar, the namespace menu and the mobile switcher
-  input: B,
   // composers
   'case-chat__input': COMPOSER,
   'case-home__input': COMPOSER,
@@ -130,8 +117,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
 const EXEMPT_FILES: Readonly<Record<string, string>> = {
   'libs/agentos-ui/src/lib/components/case-home/case-home.component.html':
     'worktree checkbox of the composer toolbar (' + COMPOSER + ')',
-  'libs/agentos-ui/src/lib/components/exchange-environment/exchange-diff.component.ts':
-    B + ' (file filter of the diff)',
 }
 
 // ── 4. R1: a class kept on a dsControl is a hook or a layout rule, never a look ───────────────────────────────────────
@@ -215,6 +200,16 @@ const FORBIDDEN: ReadonlyArray<{ name: string; pattern: RegExp; except?: readonl
   { name: 'the removed `.continue-case-dialog__select`', pattern: /continue-case-dialog__select/ },
   { name: 'the removed compact autocomplete', pattern: /autocomplete-container--compact/ },
   { name: 'the `ds-control` class written without the directive', pattern: /class="ds-control(?![\w-])/ },
+  { name: 'the removed global `.input` class', pattern: /class="input(?![\w-])/ },
+  { name: 'a `.input` rule (the global input is removed)', pattern: /(?<![\w-])\.input\s*\{/ },
+  { name: 'the removed `table-filter__icon`', pattern: /table-filter__icon/ },
+  { name: 'the removed `table-filter__label`', pattern: /table-filter__label/ },
+  { name: 'the removed `entity-list__search-wrap`', pattern: /entity-list__search-wrap/ },
+  { name: 'the removed `entity-list__search-icon`', pattern: /entity-list__search-icon/ },
+  { name: 'the removed `exchange-drawer__filter-icon`', pattern: /exchange-drawer__filter-icon/ },
+  { name: 'the removed `model-effort__search-icon`', pattern: /model-effort__search-icon/ },
+  { name: 'the removed `mobile-drawer__search-icon`', pattern: /mobile-drawer__search-icon/ },
+  { name: 'the removed `header-edit-input`', pattern: /header-edit-input/ },
 ]
 
 describe('one field look, no local copy', () => {
@@ -295,7 +290,9 @@ describe('one field look, no local copy', () => {
   it('ships the field primitives', () => {
     const source = (file: string): string => read(`libs/design-system/src/${file}`)
     expect(source('lib/components/form-field/form-field-context.ts')).toContain('export const DS_FORM_FIELD')
+    expect(source('lib/components/search-field/search-field-context.ts')).toContain('export const DS_SEARCH_FIELD')
     expect(source('index.ts')).toContain("./lib/components/form-field/form-field-context'")
+    expect(source('index.ts')).toContain("./lib/components/search-field/search-field.component'")
     expect(source('lib/components/control/control.directive.ts')).toContain(
       "selector: 'input[dsControl], select[dsControl], textarea[dsControl]'"
     )

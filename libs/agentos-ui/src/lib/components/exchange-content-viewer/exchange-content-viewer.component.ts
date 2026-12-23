@@ -22,6 +22,7 @@ import {
   BlueprintDirective,
   ButtonDirective,
   ConfirmDialogComponent,
+  ControlDirective,
   EmptyStateComponent,
   IconButtonComponent,
   NoticeComponent,
@@ -329,6 +330,7 @@ function unwrapMarks(root: Element): void {
   standalone: true,
   imports: [
     ButtonDirective,
+    ControlDirective,
     NoticeComponent,
     SpinnerComponent,
     EmptyStateComponent,

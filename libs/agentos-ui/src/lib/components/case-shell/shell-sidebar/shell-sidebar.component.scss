@@ -125,18 +125,16 @@
     flex-shrink: 0;
   }
 
-  // The clear buttons of the filters are `dsIconButton` (32px).
+  // The clear buttons of the filters are `dsIconButton` laid out by ds-search-field: the classes are hooks.
   &__search-clear,
   &__compact-search-clear {
     flex-shrink: 0;
   }
 
-  // Search input inside top bar
-  &__search {
+  &__search-field,
+  &__compact-search-field {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 34px;
-    font-size: 14px;
   }
 
   // The search toggle of the top row is a `dsIconButton` (outlined, 32px): its open state is `aria-expanded`, the
@@ -506,12 +504,6 @@
     display: flex;
     align-items: center;
     gap: 4px;
-  }
-
-  &__compact-search-input {
-    width: 100%;
-    min-height: 34px;
-    font-size: 14px;
   }
 
   &__compact-backdrop {
