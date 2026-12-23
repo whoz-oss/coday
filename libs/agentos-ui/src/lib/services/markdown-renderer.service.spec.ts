@@ -1,14 +1,25 @@
 import { TestBed } from '@angular/core/testing'
 import { SafeHtml } from '@angular/platform-browser'
 import { COPY_FEEDBACK_MS } from './clipboard.utils'
-import { MarkdownRendererService } from './markdown-renderer.service'
+import {
+  codeLineCount,
+  COLLAPSE_CODE_MIN_LINES,
+  expandEnclosingCodeBlock,
+  MarkdownRenderOptions,
+  MarkdownRendererService,
+} from './markdown-renderer.service'
+
+/** A fenced block of n lines (`line 1` .. `line n`). */
+function fence(n: number): string {
+  return '```\n' + Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n') + '\n```'
+}
 
 describe('MarkdownRendererService code blocks', () => {
   let service: MarkdownRendererService
   let writeText: jest.Mock
   let host: HTMLElement
 
-  function mount(markdown: string, options?: { copyButton?: boolean }): HTMLElement {
+  function mount(markdown: string, options?: MarkdownRenderOptions): HTMLElement {
     const html = service.render(markdown, options) as SafeHtml & { changingThisBreaksApplicationSecurity: string }
     host.innerHTML = html.changingThisBreaksApplicationSecurity
     return host
@@ -78,6 +89,90 @@ describe('MarkdownRendererService code blocks', () => {
     await click(el.querySelector('pre') as HTMLElement)
     await click(document.body)
     expect(writeText).not.toHaveBeenCalled()
+  })
+
+  describe('long code blocks', () => {
+    const LONG = COLLAPSE_CODE_MIN_LINES + 1
+    const block = (el: HTMLElement): HTMLElement => el.querySelector('.ds-md-code') as HTMLElement
+    const toggle = (el: HTMLElement): HTMLElement | null => el.querySelector('.ds-md-code__toggle')
+
+    it('counts source lines, without the trailing newline', () => {
+      expect(codeLineCount('')).toBe(0)
+      expect(codeLineCount('a')).toBe(1)
+      expect(codeLineCount('a\n')).toBe(1)
+      expect(codeLineCount('a\nb\n')).toBe(2)
+    })
+
+    it('leaves a block of the threshold size untouched, byte for byte', () => {
+      const source = fence(COLLAPSE_CODE_MIN_LINES)
+      const plain = mount(source).innerHTML
+      const el = mount(source, { collapseLongCode: true })
+      expect(el.innerHTML).toBe(plain)
+      expect(block(el).classList.contains('ds-md-code--collapsible')).toBe(false)
+      expect(toggle(el)).toBeNull()
+    })
+
+    it('collapses a longer block, with the toggle after the copy button', () => {
+      const el = mount(fence(LONG), { collapseLongCode: true })
+      expect(block(el).classList.contains('ds-md-code--collapsible')).toBe(true)
+      expect(block(el).classList.contains('ds-md-code--expanded')).toBe(false)
+      const button = el.querySelector('.ds-md-code > pre + button.ds-md-code__copy + button.ds-md-code__toggle')
+      expect(button?.getAttribute('type')).toBe('button')
+      expect(button?.getAttribute('aria-expanded')).toBe('false')
+      expect(button?.textContent).toBe(`Show all ${LONG} lines`)
+    })
+
+    it('counts a trailing newline after the closing fence as no extra line', () => {
+      const exact = mount(fence(LONG) + '\n', { collapseLongCode: true })
+      expect(toggle(exact)?.textContent).toBe(`Show all ${LONG} lines`)
+    })
+
+    it('expands and collapses on click, updating aria-expanded and the label', async () => {
+      const el = mount(fence(LONG), { collapseLongCode: true })
+      await click(toggle(el) as HTMLElement)
+      expect(block(el).classList.contains('ds-md-code--expanded')).toBe(true)
+      expect(toggle(el)?.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle(el)?.textContent).toBe('Collapse')
+
+      await click(toggle(el) as HTMLElement)
+      expect(block(el).classList.contains('ds-md-code--expanded')).toBe(false)
+      expect(toggle(el)?.getAttribute('aria-expanded')).toBe('false')
+      expect(toggle(el)?.textContent).toBe(`Show all ${LONG} lines`)
+    })
+
+    it('does not collapse without the option, by default or when false', () => {
+      for (const options of [undefined, { collapseLongCode: false }]) {
+        const el = mount(fence(40), options)
+        expect(block(el).classList.contains('ds-md-code--collapsible')).toBe(false)
+        expect(toggle(el)).toBeNull()
+      }
+    })
+
+    it('copies the full code of a collapsed block', async () => {
+      const el = mount(fence(25), { collapseLongCode: true })
+      await click(el.querySelector('.ds-md-code__copy .material-symbols-outlined') as HTMLElement)
+      expect(writeText).toHaveBeenCalledWith(Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join('\n'))
+    })
+
+    it('collapses without a copy button, and the toggle still works', async () => {
+      const el = mount(fence(LONG), { collapseLongCode: true, copyButton: false })
+      expect(el.querySelector('.ds-md-code__copy')).toBeNull()
+      await click(toggle(el) as HTMLElement)
+      expect(block(el).classList.contains('ds-md-code--expanded')).toBe(true)
+    })
+
+    it('expands the collapsed block around a node, and only then', () => {
+      const el = mount(fence(LONG), { collapseLongCode: true })
+      const text = el.querySelector('code')?.firstChild as Node
+      expect(expandEnclosingCodeBlock(text)).toBe(true)
+      expect(block(el).classList.contains('ds-md-code--expanded')).toBe(true)
+      expect(toggle(el)?.getAttribute('aria-expanded')).toBe('true')
+      expect(expandEnclosingCodeBlock(text)).toBe(false)
+
+      const outside = mount('plain text', { collapseLongCode: true }).firstChild
+      expect(expandEnclosingCodeBlock(outside)).toBe(false)
+      expect(expandEnclosingCodeBlock(null)).toBe(false)
+    })
   })
 
   describe('case references', () => {

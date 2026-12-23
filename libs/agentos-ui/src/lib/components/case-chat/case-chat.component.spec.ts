@@ -5153,6 +5153,27 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
+    it('collapses a long fenced block of an answer of the agent, and leaves a short one alone', async () => {
+      const fence = (n: number): string =>
+        '```\n' + Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n') + '\n```'
+      const { ref, host } = render([
+        message('m-long', ActorRoleEnum.AGENT, fence(25)),
+        message('m-short', ActorRoleEnum.AGENT, fence(5)),
+      ])
+      try {
+        await settle(ref)
+
+        const long = host.querySelector('[data-message-id="m-long"]')
+        expect(long?.querySelector('.ds-md-code--collapsible')).not.toBeNull()
+        expect(long?.querySelector('.ds-md-code__toggle')?.textContent).toBe('Show all 25 lines')
+        const short = host.querySelector('[data-message-id="m-short"]')
+        expect(short?.querySelector('.ds-md-code')).not.toBeNull()
+        expect(short?.querySelector('.ds-md-code--collapsible')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
     it('opens the case in the app on a plain click, and leaves a Ctrl-click to the browser', async () => {
       const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
       try {

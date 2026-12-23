@@ -15,6 +15,7 @@ import {
   viewChild,
 } from '@angular/core'
 import { rangeFromTextOffsets, rangeTextOffsets } from '../../services/exchange-passage'
+import { expandEnclosingCodeBlock } from '../../services/markdown-renderer.service'
 import {
   anchorFromRects,
   computePopoverPosition,
@@ -244,6 +245,8 @@ export class MessageAnnotatorComponent {
     const range = this.rangeOf(eventId, quote, from, to)
     const element = this.messageElement(eventId)
     if (!element) return
+    // A passage inside a collapsed long code block is hidden: open the block first (the text nodes do not change).
+    expandEnclosingCodeBlock(range?.startContainer ?? null)
     const target = range?.startContainer.parentElement ?? element
     target.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
     if (!range) return
