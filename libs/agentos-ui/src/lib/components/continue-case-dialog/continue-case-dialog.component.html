@@ -41,10 +41,10 @@
     }
 
     @if (submitting()) {
-      <p class="continue-case-dialog__status" role="status">Creating your case in {{ selected()?.name }}...</p>
+      <ds-spinner size="sm" showLabel [label]="'Creating your case in ' + (selected()?.name ?? '') + '...'" />
     }
     @if (error(); as message) {
-      <p class="continue-case-dialog__error" role="alert">{{ message }}</p>
+      <ds-notice>{{ message }}</ds-notice>
     }
 
     <ng-container ngProjectAs="[dsDialogActions]">

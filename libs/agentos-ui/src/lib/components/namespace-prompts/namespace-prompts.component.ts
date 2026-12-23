@@ -2,7 +2,15 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { ConfigFileKindEnum, Prompt } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, of, switchMap } from 'rxjs'
 import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
@@ -21,7 +29,10 @@ interface PromptRow {
   selector: 'agentos-namespace-prompts',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

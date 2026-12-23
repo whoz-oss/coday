@@ -4,7 +4,7 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     @if (!isSuperAdmin()) {
       <p class="ds-hint">

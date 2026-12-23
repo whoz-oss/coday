@@ -24,6 +24,7 @@ import {
   SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
@@ -75,6 +76,7 @@ let nextSearchInputId = 0
     NamespaceSectionsComponent,
     NotificationBellComponent,
     AppVersionComponent,
+    SpinnerComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',

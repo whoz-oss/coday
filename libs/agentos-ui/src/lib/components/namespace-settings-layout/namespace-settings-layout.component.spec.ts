@@ -55,7 +55,7 @@ describe('NamespaceSettingsLayoutComponent', () => {
     harness.detectChanges()
 
     expect(document.body.querySelector('agentos-test-page')).not.toBeNull()
-    expect(document.body.querySelector('p[role="status"]')).toBeNull()
+    expect(document.body.querySelector('ds-spinner')).toBeNull()
   })
 
   it('shows a Member the pages every role may open, from the first render', async () => {

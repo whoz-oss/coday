@@ -2,7 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { PageComponent, SectionHeaderComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import {
+  EmptyStateComponent,
+  PageComponent,
+  SectionHeaderComponent,
+  SegmentedComponent,
+  SegmentedOption,
+} from '@whoz-oss/design-system'
 import { UserGroupListComponent } from '../user-group-list/user-group-list.component'
 import { UserListComponent } from '../user-list/user-list.component'
 
@@ -20,7 +26,14 @@ type AdminTab = 'users' | 'groups'
  */
 @Component({
   selector: 'agentos-admin-users-groups',
-  imports: [PageComponent, SectionHeaderComponent, SegmentedComponent, UserListComponent, UserGroupListComponent],
+  imports: [
+    EmptyStateComponent,
+    PageComponent,
+    SectionHeaderComponent,
+    SegmentedComponent,
+    UserListComponent,
+    UserGroupListComponent,
+  ],
   templateUrl: './admin-users-groups.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

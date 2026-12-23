@@ -114,7 +114,7 @@
         </div>
       } @empty {
         @if (!loading()) {
-          <p class="notification-bell__empty">No notifications.</p>
+          <ds-empty-state compact heading="No notifications." />
         }
       }
 

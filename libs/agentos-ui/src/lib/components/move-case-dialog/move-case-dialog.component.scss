@@ -1,12 +1,5 @@
-// The backdrop, surface, title, description and actions are drawn by `ds-dialog`.
-
-.move-case-dialog__status,
-.move-case-dialog__hint {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-}
+// The backdrop, surface, title, description and actions are drawn by `ds-dialog`; the checking and moving lines are
+// `ds-spinner`, the preview and the failure are `ds-notice` (`__preview` is a layout hook).
 
 // A `dsCheck` row: the radio is disabled for the current place, which greys the row.
 .move-case-dialog__option {
@@ -18,40 +11,18 @@
   font-size: 0.75rem;
 }
 
-.move-case-dialog__preview {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.75rem;
-  border-radius: var(--radius-md, 0);
-  background: var(--color-bg-hover);
-}
-
-.move-case-dialog__warning {
+// Inside the preview notice: layout only, the size and the colour come from the notice.
+.move-case-dialog__warning,
+.move-case-dialog__hint {
   margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text);
 }
 
 .move-case-dialog__list-title {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--color-text-secondary);
+  margin: 0.375rem 0 0;
 }
 
 .move-case-dialog__list {
   margin: 0;
   padding-left: 1.25rem;
-  font-size: 0.875rem;
-  color: var(--color-text);
-}
-
-.move-case-dialog__error {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-error-strong);
 }
 // The buttons are `dsButton` (secondary / primary); the __button classes are hooks for the specs.

@@ -1,7 +1,13 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { ButtonDirective, ControlDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  NoticeComponent,
+  type NoticeTone,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import {
   ConfigChangeControllerService,
   ConfigChangeReportDto,
@@ -49,6 +55,13 @@ const DECISION_LABELS: Record<ConfigChangeReportDtoDecisionEnum, string> = {
   [ConfigChangeReportDtoDecisionEnum.REJECTED]: 'The plan was rejected.',
 }
 
+const DECISION_TONES: Record<ConfigChangeReportDtoDecisionEnum, NoticeTone> = {
+  [ConfigChangeReportDtoDecisionEnum.APPLIED]: 'success',
+  [ConfigChangeReportDtoDecisionEnum.PARTIAL]: 'warning',
+  [ConfigChangeReportDtoDecisionEnum.FAILED]: 'error',
+  [ConfigChangeReportDtoDecisionEnum.REJECTED]: 'neutral',
+}
+
 /** A field of a created entity, as shown in a step's details. */
 interface DisplayField {
   key: string
@@ -86,7 +99,7 @@ interface PendingSecret {
  */
 @Component({
   selector: 'agentos-config-change-card',
-  imports: [ButtonDirective, ControlDirective, StatusComponent, TagComponent],
+  imports: [ButtonDirective, ControlDirective, NoticeComponent, SpinnerComponent, StatusComponent, TagComponent],
   templateUrl: './config-change-card.component.html',
   styleUrl: './config-change-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -325,6 +338,10 @@ export class ConfigChangeCardComponent implements OnInit {
 
   protected decisionLabel(decision: ConfigChangeReportDtoDecisionEnum): string {
     return DECISION_LABELS[decision]
+  }
+
+  protected decisionTone(decision: ConfigChangeReportDtoDecisionEnum): NoticeTone {
+    return DECISION_TONES[decision]
   }
 
   /** The server's reason for a step that did not succeed, once applied from this card. */

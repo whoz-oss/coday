@@ -12,19 +12,9 @@
   gap: 20px;
 }
 
-.case-members__loading {
-  margin: 0;
-  padding: 12px;
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-  line-height: 1.4;
-}
-
+// A `ds-notice` (hook of the specs): layout only, the look comes from the notice.
 .case-members__error {
-  margin: 0;
-  padding: 0 12px 12px;
-  font-size: 0.8125rem;
-  color: var(--color-error);
+  margin: 0 12px 12px;
 }
 
 // The section is a flex column (ds-panel-section): this only spaces what it holds.
@@ -153,13 +143,6 @@
   flex-shrink: 0;
 }
 
-.case-members__empty-hint {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary);
-  line-height: 1.4;
-}
-
 .case-members__hint {
   margin: 0;
   display: flex;
@@ -169,12 +152,6 @@
   font-size: 0.75rem;
   color: var(--color-text-secondary);
   line-height: 1.4;
-}
-
-.case-members__warning {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--color-warning);
 }
 
 // Save and Cancel, projected in the footer of the panel.

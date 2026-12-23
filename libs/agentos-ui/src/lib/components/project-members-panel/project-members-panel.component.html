@@ -2,7 +2,7 @@
   <div class="project-members__sections">
     <ds-panel-section class="project-members__section" heading="Members" hint="ADMIN or MEMBER">
       @if (people().length === 0) {
-        <p class="project-members__empty">No members yet.</p>
+        <ds-empty-state compact heading="No members yet." />
       } @else {
         <ul class="project-members__list">
           @for (member of people(); track member.userId) {
@@ -66,7 +66,7 @@
 
     <ds-panel-section class="project-members__section" heading="Guests" hint="outside the namespace">
       @if (guests().length === 0) {
-        <p class="project-members__empty">No guests.</p>
+        <ds-empty-state compact heading="No guests." />
       } @else {
         <ul class="project-members__list">
           @for (guest of guests(); track guest.userId) {
@@ -110,17 +110,17 @@
           (itemSelected)="onGuestPicked($event)"
         />
         @if (invitedGuest(); as invited) {
-          <p class="project-members__hint" role="status">
+          <ds-notice tone="success">
             {{ invited }} was added as a guest. Send them the link to this project:
-            <ds-copy-button [text]="projectLink()" title="Copy the link to this project" />
-          </p>
+            <ds-copy-button dsNoticeActions [text]="projectLink()" title="Copy the link to this project" />
+          </ds-notice>
         }
       }
     </ds-panel-section>
   </div>
 
   @if (errorMessage()) {
-    <p class="project-members__error" role="alert">{{ errorMessage() }}</p>
+    <ds-notice class="project-members__error">{{ errorMessage() }}</ds-notice>
   }
 
   @if (canManage()) {

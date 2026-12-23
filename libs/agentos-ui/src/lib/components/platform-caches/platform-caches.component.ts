@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FilesystemCacheControllerService } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent, SectionHeaderComponent } from '@whoz-oss/design-system'
 
 /**
  * PlatformCachesComponent — lets a super-admin make the service read the configuration files again.
@@ -14,7 +14,7 @@ import { ButtonDirective, SectionHeaderComponent } from '@whoz-oss/design-system
  */
 @Component({
   selector: 'agentos-platform-caches',
-  imports: [ButtonDirective, SectionHeaderComponent],
+  imports: [ButtonDirective, NoticeComponent, SectionHeaderComponent],
   templateUrl: './platform-caches.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

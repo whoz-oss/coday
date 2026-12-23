@@ -2,13 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { CaseWorkspaceService, WorkspaceAction, WorkspaceView } from '../../services/case-workspace.service'
 import { CaseWorkspaceViewStatusEnum, WorkspaceRetryRequest } from '@whoz-oss/agentos-api-client'
 import { Subscription } from 'rxjs'
-import { ButtonDirective, CheckDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, CheckDirective, NoticeComponent } from '@whoz-oss/design-system'
 import { CaseStateService } from '../../services/case-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
 
 @Component({
   selector: 'agentos-case-workspace',
-  imports: [ButtonDirective, CheckDirective],
+  imports: [ButtonDirective, CheckDirective, NoticeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `@if (view(); as workspace) {
     @if (actionable()) {
@@ -21,7 +21,7 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
           <p>{{ workspace.failureReason || workspace.cleanupReason }}</p>
         }
         @if (error()) {
-          <p role="alert">{{ error() }}</p>
+          <ds-notice>{{ error() }}</ds-notice>
         }
         <div class="actions">
           @if (workspace.rootCaseId === caseId() && canWrite()) {

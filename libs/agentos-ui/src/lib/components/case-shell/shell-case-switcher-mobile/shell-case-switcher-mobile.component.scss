@@ -250,11 +250,9 @@
   color: var(--color-neutral-500);
 }
 
+// A `ds-spinner` (hook of the specs): the look comes from the primitive.
 .mobile-drawer__recent-loading {
-  margin: 0;
   padding: 4px 12px;
-  font-size: 12px;
-  color: var(--color-neutral-500);
 }
 
 // ── User menu footer ──────────────────────────────────────────────────────────

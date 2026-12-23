@@ -27,6 +27,7 @@ import {
   DisclosureComponent,
   FormActionsComponent,
   NoticeComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import {
   catchError,
@@ -84,6 +85,7 @@ const PREFIX: Record<ConfigFileDiffRow['kind'], string> = { same: '  ', removed:
     DisclosureComponent,
     FormActionsComponent,
     NoticeComponent,
+    SpinnerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './config-file-panel.component.html',

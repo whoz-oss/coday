@@ -87,9 +87,9 @@ describe('ScheduledPromptListComponent', () => {
     fixture.detectChanges()
 
     expect(state.runNow).toHaveBeenCalledWith('sp-1')
-    const status = root().querySelector('p[role="status"]')
+    const status = root().querySelector('ds-notice[role="status"]')
     expect(status?.textContent).toContain('Run started for "Nightly"')
-    expect(root().querySelector('p[role="alert"]')).toBeNull()
+    expect(root().querySelector('ds-notice[role="alert"]')).toBeNull()
   })
 
   it('shows the message of the server when the run is refused', () => {
@@ -108,7 +108,7 @@ describe('ScheduledPromptListComponent', () => {
     runNowButton()?.click()
     fixture.detectChanges()
 
-    expect(root().querySelector('p[role="alert"]')?.textContent).toContain('already in progress')
+    expect(root().querySelector('ds-notice[role="alert"]')?.textContent).toContain('already in progress')
   })
 
   it('falls back to a generic message when the server gives none', () => {
@@ -119,7 +119,7 @@ describe('ScheduledPromptListComponent', () => {
     runNowButton()?.click()
     fixture.detectChanges()
 
-    expect(root().querySelector('p[role="alert"]')?.textContent).toContain('Starting "Nightly" failed')
+    expect(root().querySelector('ds-notice[role="alert"]')?.textContent).toContain('Starting "Nightly" failed')
   })
 
   it('does not offer Run now on an inherited platform prompt', () => {

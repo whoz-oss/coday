@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, signal } from '@angular/core'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { CostPipe, PLATFORM_CURRENCY } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -33,7 +33,7 @@ export type UsageMetric = 'cost' | 'tokens' | 'context'
  */
 @Component({
   selector: 'agentos-case-usage',
-  imports: [ButtonDirective, NgTemplateOutlet, CostPipe, TokenCountPipe],
+  imports: [ButtonDirective, NgTemplateOutlet, NoticeComponent, SpinnerComponent, CostPipe, TokenCountPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './case-usage.component.html',
   styleUrl: './case-usage.component.scss',

@@ -11,14 +11,14 @@
   <button dsButton variant="primary" type="button" (click)="openCreateForm()">New integration</button>
 </ds-section-header>
 @if (deletion.error()) {
-  <p class="settings-table__error" role="alert">{{ deletion.error() }}</p>
+  <ds-notice class="settings-table__feedback">{{ deletion.error() }}</ds-notice>
 }
 @if (isLoading()) {
-  <p class="settings-table__status" role="status">Loading integrations…</p>
+  <ds-spinner class="settings-table__feedback" showLabel label="Loading integrations…" />
 } @else if (configs().length === 0) {
-  <p class="settings-table__status">No platform integrations defined yet.</p>
+  <ds-empty-state heading="No platform integrations defined yet." />
 } @else if (rowFilter.filteredRows().length === 0) {
-  <p class="settings-table__status" role="status">No integrations match the current filter.</p>
+  <ds-empty-state heading="No integrations match the current filter." />
 } @else {
   <div class="settings-table__wrap">
     <table dsTable role="table" aria-label="Platform integrations">

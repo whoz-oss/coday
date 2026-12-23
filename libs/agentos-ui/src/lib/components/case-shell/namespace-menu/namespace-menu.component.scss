@@ -138,12 +138,7 @@
     background: var(--color-divider);
   }
 
-  &__empty {
-    margin: 0;
-    padding: 8px;
-    color: var(--color-neutral-600);
-    font-size: 13px;
-  }
+  // A `ds-empty-state`: the look comes from the primitive (`__empty` is a hook without a rule).
 
   &__config-icon {
     width: 18px;

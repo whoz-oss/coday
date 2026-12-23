@@ -10,7 +10,10 @@ import {
 import {
   ButtonDirective,
   CheckDirective,
+  EmptyStateComponent,
+  NoticeComponent,
   SectionHeaderComponent,
+  SpinnerComponent,
   TableDirective,
   TagComponent,
 } from '@whoz-oss/design-system'
@@ -32,7 +35,10 @@ interface AgentConfigRow {
   imports: [
     ButtonDirective,
     CheckDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

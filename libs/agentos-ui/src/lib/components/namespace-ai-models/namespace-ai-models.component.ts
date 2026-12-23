@@ -7,7 +7,15 @@ import {
   AiProviderControllerService,
   AiModelControllerService,
 } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, Observable, of, switchMap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
@@ -24,7 +32,10 @@ interface AiModelRow {
   selector: 'agentos-namespace-ai-models',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

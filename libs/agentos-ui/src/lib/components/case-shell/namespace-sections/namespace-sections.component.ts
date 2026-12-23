@@ -11,7 +11,13 @@ import {
 } from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { IconButtonDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import {
+  EmptyStateComponent,
+  IconButtonDirective,
+  SegmentedComponent,
+  SegmentedOption,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
@@ -76,7 +82,14 @@ export type NamespaceSectionAction =
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, IconButtonDirective, ProjectTreeComponent, SegmentedComponent],
+  imports: [
+    CaseDrawerComponent,
+    EmptyStateComponent,
+    IconButtonDirective,
+    ProjectTreeComponent,
+    SegmentedComponent,
+    SpinnerComponent,
+  ],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -26,14 +26,9 @@
     ></textarea>
   </ds-form-field>
   @if (stepFeedback(); as feedback) {
-    <p
-      class="action-feedback"
-      [class.action-feedback--conflict]="feedback.kind === 'conflict'"
-      [class.action-feedback--error]="feedback.kind !== 'conflict'"
-      role="alert"
-    >
-      {{ feedback.message }}
-    </p>
+    <ds-notice class="action-feedback" [tone]="feedback.kind === 'conflict' ? 'warning' : 'error'">{{
+      feedback.message
+    }}</ds-notice>
   }
   <div class="action-row">
     <button dsButton variant="primary" type="submit" [disabled]="disabled() || !valid()">

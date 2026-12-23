@@ -9,7 +9,7 @@
   }
 
   @if (loading() && !configuration()) {
-    <p class="ds-hint">Loading…</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else if (configuration()) {
     <ds-group heading="Channels">
       @for (view of channelViews(); track view.channel.id) {

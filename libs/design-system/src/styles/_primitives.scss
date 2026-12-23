@@ -626,16 +626,10 @@ table.ds-table {
   overflow-x: auto;
 }
 
-.settings-table__status {
-  margin: 20px 0;
-  color: var(--color-text-secondary, #5c5c5f);
-  font-size: t.$text-body;
-}
-
-.settings-table__error {
-  margin: 0 0 0.75rem;
-  color: var(--color-error, #ec3013);
-  font-size: t.$text-body;
+// A notice or a loading spinner of a list page that is not in a ds-page (layout only: the look is the primitive's).
+.settings-table__feedback {
+  display: flex;
+  margin-block: 0.75rem;
 }
 
 .settings-table__name {

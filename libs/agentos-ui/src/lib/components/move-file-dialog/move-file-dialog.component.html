@@ -8,7 +8,7 @@
     (dismissed)="onCancel()"
   >
     @if (places().length === 0) {
-      <p class="move-file-dialog__hint">There is no other place you can move this file to.</p>
+      <ds-empty-state compact heading="There is no other place you can move this file to." />
     } @else {
       <ds-fieldset variant="plain" legend="Move to">
         @for (place of places(); track place.scope + ':' + place.ownerId) {
@@ -27,11 +27,11 @@
     }
 
     @if (previewing()) {
-      <p class="move-file-dialog__status" role="status">Looking for the cases that refer to this file…</p>
+      <ds-spinner size="sm" showLabel label="Looking for the cases that refer to this file…" />
     }
 
     @if (preview(); as result) {
-      <div class="move-file-dialog__preview" role="status">
+      <ds-notice class="move-file-dialog__preview" [tone]="result.referencingCaseCount === 0 ? 'info' : 'warning'">
         @if (result.referencingCaseCount === 0) {
           <p class="move-file-dialog__hint">No case refers to this file.</p>
         } @else {
@@ -50,14 +50,14 @@
             </p>
           }
         }
-      </div>
+      </ds-notice>
     }
 
     @if (moving()) {
-      <p class="move-file-dialog__status" role="status">Moving the file…</p>
+      <ds-spinner size="sm" showLabel label="Moving the file…" />
     }
     @if (error(); as message) {
-      <p class="move-file-dialog__error" role="alert">{{ message }}</p>
+      <ds-notice>{{ message }}</ds-notice>
     }
 
     <ng-container ngProjectAs="[dsDialogActions]">

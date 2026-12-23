@@ -175,7 +175,7 @@
   <!-- ===== EXPANDED LIST ===== -->
   <div class="case-drawer-list">
     @if (displayItems().length === 0 && hiddenCount() === 0) {
-      <p class="case-drawer-list__empty">No cases yet.</p>
+      <ds-empty-state compact heading="No cases yet." class="case-drawer-list__empty" />
     } @else {
       @for (item of displayItems(); track item.id) {
         <!-- Group label -->
