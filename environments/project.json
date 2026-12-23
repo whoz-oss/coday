@@ -1,0 +1,29 @@
+{
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "name": "environments",
+  "implicitDependencies": ["environment-manager-service", "environment-gateway-service"],
+  "targets": {
+    "test": { "executor": "nx:noop", "dependsOn": ["^test"] },
+    "status": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "parallel": false,
+        "commands": [
+          "docker compose -f environments/environment-docker-plugin/deployment/docker-compose.yml ps -a",
+          "docker ps -a --filter label=io.whozoss.environment.profile --format 'table {{.Names}}\\t{{.Label \"io.whozoss.environment.profile\"}}\\t{{.Status}}'"
+        ]
+      }
+    },
+    "stop": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "docker compose -f environments/environment-docker-plugin/deployment/docker-compose.yml down" }
+    },
+    "logs": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "docker compose -f environments/environment-docker-plugin/deployment/docker-compose.yml logs --tail 100" }
+    }
+  }
+}

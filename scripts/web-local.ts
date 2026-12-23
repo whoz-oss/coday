@@ -42,6 +42,8 @@
  */
 
 import { execFileSync, spawn } from 'child_process'
+import { randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -56,8 +58,13 @@ import {
   installManifest,
   isSetupDone,
   localLayout,
+  localInstallation,
+  localVerificationKey,
   NPM_PACKAGES,
   pluginArtifactIds,
+  pilotGrant,
+  pilotSettings,
+  savePilotGrant,
   resolveLocalRoot,
   tarballPrefix,
   unsafeRootReason,
@@ -101,7 +108,8 @@ function discoverPlugins(kind: 'agentos' | 'factory'): string[] {
   const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())
   return pluginArtifactIds(
     kind,
-    entries.map((e) => e.name)
+    entries.map((e) => e.name),
+    (relativePath) => fs.statSync(path.join(dir, relativePath), { throwIfNoEntry: false })?.isFile() === true
   )
 }
 
@@ -171,6 +179,105 @@ function readSetupDone(configDir: string): boolean {
   }
 }
 
+async function startEnvironments(root: string, args: string[]): Promise<NodeJS.ProcessEnv> {
+  const unavailable = { AGENTOS_ENV_SIGNING_FILE: undefined, AGENTOS_ENV_POLICY_FILE: undefined }
+  const settings = pilotSettings(os.homedir(), root, process.env)
+  const policy = settings.AGENTOS_ENV_POLICY_FILE
+  const grants = args.filter((arg) => arg.startsWith('--grant='))
+  if (grants.length > 1) throw new Error('Specify one --grant per launch')
+  if (grants.length) {
+    const fields = grants[0]!
+      .slice('--grant='.length)
+      .split(',')
+      .map((field) => field.trim())
+    if (fields.length !== 4) throw new Error('Expected --grant=namespace-uuid,integration,profile,agent')
+    const rule = pilotGrant(fields[0]!, fields[1]!, fields[2]!, fields[3]!)
+    if (
+      process.env['AGENTOS_ENV_POLICY_FILE'] &&
+      policy !== pilotSettings(os.homedir(), root, {}).AGENTOS_ENV_POLICY_FILE
+    ) {
+      throw new Error('Cannot append grants to an externally managed policy')
+    }
+    savePilotGrant(policy, rule)
+  }
+  if (!fs.existsSync(policy)) {
+    log(
+      'No local grant yet. Set up the namespace and agent first, then relaunch with --grant=namespace-uuid,integration,profile,agent-name. Starting without environments.'
+    )
+    return unavailable
+  }
+  // An operator-managed Gateway needs no local distribution or infrastructure CLI.
+  if (process.env['AGENTOS_ENV_GATEWAY']) return settings
+  const local = path.join(workspaceRoot, 'environments/local')
+  if (!fs.statSync(path.join(local, 'catalogue.yml'), { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('Missing environments/local/catalogue.yml; see environments/README.md')
+  }
+  const socket =
+    process.env['DOCKER_HOST'] ||
+    execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], {
+      encoding: 'utf8',
+    }).trim()
+  if (!socket.startsWith('unix:///')) throw new Error('Local environments require a local Unix socket')
+  const dockerEnv = { ...process.env, DOCKER_HOST: socket, DOCKER_CONTEXT: undefined }
+  const docker = (...params: string[]) =>
+    execFileSync('docker', params, { env: dockerEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  const active = docker(
+    'ps',
+    '-a',
+    '--filter',
+    'name=^/environments-demo-gateway$',
+    '--format',
+    '{{.Label "io.whozoss.gateway"}}'
+  )
+  const installation = localInstallation(path.join(local, 'installation-id'), active)
+  const verification = localVerificationKey(settings.AGENTOS_ENV_SIGNING_FILE, workspaceRoot)
+  const helper = () => docker('image', 'inspect', '--format', '{{.Id}}', 'alpine:latest')
+  let image: string
+  try {
+    image = helper()
+  } catch {
+    execFileSync('docker', ['pull', 'alpine:latest'], { env: dockerEnv, stdio: 'inherit' })
+    image = helper()
+  }
+  execFileSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      'environments/environment-docker-plugin/deployment/docker-compose.yml',
+      'up',
+      '-d',
+      '--build',
+      '--force-recreate',
+      'manager',
+      'gateway',
+    ],
+    {
+      cwd: workspaceRoot,
+      stdio: 'inherit',
+      env: {
+        ...dockerEnv,
+        ENV_INSTALLATION_ID: installation,
+        ENV_CONTROL_SECRET: randomBytes(32).toString('hex'),
+        ENV_HELPER_IMAGE: image,
+        ENV_VERIFY_KEY: verification,
+      },
+    }
+  )
+  for (let attempt = 0; attempt < 90; attempt++) {
+    // Exercise both services without allocating a workload or sending a real credential.
+    const response = await fetch('http://127.0.0.1:7700/services/readiness/', {
+      headers: { Authorization: 'Bearer invalid' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => null)
+    await response?.body?.cancel()
+    if (response?.status === 403) return settings
+    await delay(1000)
+  }
+  throw new Error('Gateway not ready; see pnpm nx run environments:logs')
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const flag = (name: string) => args.includes(name)
@@ -227,8 +334,18 @@ async function main(): Promise<void> {
     ...(flag('--no-open') ? ['--no-open'] : []),
   ]
   const port = value('--port')
+  let pilot: NodeJS.ProcessEnv = {}
+  if (flag('--environments') && !flag('--prepare-only')) {
+    try {
+      pilot = await startEnvironments(root, args)
+    } catch (error) {
+      log(`Environment setup skipped: ${error instanceof Error ? error.message : 'invalid configuration'}`)
+      pilot = { AGENTOS_ENV_SIGNING_FILE: undefined, AGENTOS_ENV_POLICY_FILE: undefined }
+    }
+  }
   const env = {
     ...process.env,
+    ...pilot,
     CODAY_AGENTOS_VERSION: 'dev',
     CODAY_FACTORY_VERSION: 'dev',
     // The wizard proposes this folder instead of ~/Coday: the local stack never writes in the real home.

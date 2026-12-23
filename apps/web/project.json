@@ -91,6 +91,20 @@
         "cwd": "{workspaceRoot}"
       }
     },
+    "environments": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        "^build",
+        "build-first-run-jars",
+        { "target": "bootJar", "projects": ["environment-manager-service", "environment-gateway-service"] },
+        { "target": "jar", "projects": ["environment-docker-plugin"] }
+      ],
+      "options": {
+        "command": "tsx scripts/web-local.ts --environments",
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "first-run": {
       "executor": "nx:run-commands",
       "cache": false,

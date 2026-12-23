@@ -283,6 +283,8 @@ the AgentOS and Factory boot JARs, then `scripts/web-local.ts` works in a **pers
   files/Coday   folder proposed by the wizard instead of ~/Coday
 ```
 
+For the optional signed personal-environment pilot, use `pnpm nx run web:environments` instead of `web:local`. See [provider setup and initial authorization](../../environments/README.md#local-quick-start). Standard launches do not provision infrastructure.
+
 Every run re-packs and re-installs (the code may have changed), overwrites the `dev`-layout JARs in
 `config/{agentos,factory}` (`agentos-service-dev.jar`, plugins in `plugins/`; the data directories are left alone) and
 runs the installed `coday-web --configDir ~/.coday-local/config` with `CODAY_AGENTOS_VERSION=dev

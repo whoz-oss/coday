@@ -1,18 +1,81 @@
 import * as path from 'path'
+import * as fs from 'fs'
+import * as os from 'os'
 import {
   builtJarGlob,
   devJarTarget,
   installManifest,
   isSetupDone,
   localLayout,
+  localInstallation,
+  localVerificationKey,
   NPM_PACKAGES,
   pluginArtifactIds,
+  pilotGrant,
+  pilotSettings,
+  savePilotGrant,
   resolveLocalRoot,
   tarballPrefix,
   unsafeRootReason,
 } from './utils/web-local-helpers'
 
 describe('web-local helpers', () => {
+  it('reuses the existing local pilot without exports and isolates custom roots', () => {
+    const home = path.resolve('fake-home')
+    const defaults = pilotSettings(home, path.join(home, '.coday-local'), {})
+    expect(defaults.AGENTOS_ENV_SIGNING_FILE).toBe(path.join(home, '.coday-environments', 'agentos.key'))
+    expect(defaults.AGENTOS_ENV_POLICY_FILE).toBe(path.join(home, '.coday-environments', 'policy.conf'))
+    expect(pilotSettings(home, path.join(home, 'other'), {}).AGENTOS_ENV_POLICY_FILE).not.toBe(
+      defaults.AGENTOS_ENV_POLICY_FILE
+    )
+    expect(() => pilotSettings(home, home, { AGENTOS_ENV_POLICY_FILE: 'relative' })).toThrow()
+  })
+
+  it('creates a private policy once and preserves prior grants on restart', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pilot-test-'))
+    try {
+      const file = path.join(dir, 'local', 'policy.conf')
+      const ns = '00000000-0000-0000-0000-000000000001'
+      const first = pilotGrant(ns, 'ONE', 'example', 'Operator')
+      const next = pilotGrant(ns, 'TWO', 'example', 'Operator')
+      savePilotGrant(file, first)
+      savePilotGrant(file, first)
+      savePilotGrant(file, next)
+      expect(fs.readFileSync(file, 'utf8')).toEqual(`${first}\n${next}\n`)
+      if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o077).toBe(0)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the installation and signing identity stable and rejects conflicting or incomplete state', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'env-local-'))
+    try {
+      const workspace = path.join(dir, 'repo')
+      fs.mkdirSync(workspace)
+      const file = path.join(dir, 'id')
+      const id = localInstallation(file, '')
+      expect(localInstallation(file, id)).toBe(id)
+      expect(() => localInstallation(file, 'conflict')).toThrow()
+      const key = path.join(dir, 'agentos.key')
+      const first = localVerificationKey(key, workspace)
+      expect(localVerificationKey(key, workspace)).toBe(first)
+      expect(() => localVerificationKey(path.join(workspace, 'key'), workspace)).toThrow()
+      fs.unlinkSync(`${key}.pub`)
+      expect(() => localVerificationKey(key, workspace)).toThrow()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('only emits an exact, single-line local grant', () => {
+    const ns = '00000000-0000-0000-0000-000000000001'
+    expect(pilotGrant(ns, 'APP_HTTP', 'example', 'My Agent')).toBe(`${ns}|APP_HTTP|example|My Agent`)
+    expect(() => pilotGrant('<UUID_NAMESPACE>', 'APP_HTTP', 'example', 'Agent')).toThrow()
+    for (const name of ['*', 'agent|other', 'agent\nother', '<NAME>']) {
+      expect(() => pilotGrant(ns, 'APP_HTTP', 'example', name)).toThrow()
+    }
+  })
   it('packs the four npm packages of the published runtime', () => {
     expect(NPM_PACKAGES.map((p) => p.name)).toEqual([
       '@whoz-oss/coday-client',
@@ -65,6 +128,20 @@ describe('web-local helpers', () => {
         expect(target.endsWith('-dev.jar')).toBe(true)
       }
     }
+  })
+
+  it('ignores stale plugin folders but keeps Gradle projects even before they produce a JAR', () => {
+    const files = new Set([
+      path.join('agentos-old-plugin', '.gradle', 'cache'),
+      path.join('agentos-old-plugin', 'build', 'libs', 'old.jar'),
+      path.join('agentos-new-plugin', 'build.gradle.kts'),
+      path.join('agentos-other-plugin', 'build.gradle'),
+    ])
+    const entries = ['agentos-old-plugin', 'agentos-new-plugin', 'agentos-other-plugin']
+    expect(pluginArtifactIds('agentos', entries, (file) => files.has(file))).toEqual([
+      'agentos-new-plugin',
+      'agentos-other-plugin',
+    ])
   })
 
   it('derives the plugins from what the repository holds, whatever their name', () => {
