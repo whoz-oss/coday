@@ -1111,6 +1111,7 @@
   message="The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards."
   confirmLabel="Stop case"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="kill()"
   (cancelled)="confirmingKill.set(false)"
 />
@@ -1121,6 +1122,7 @@
   message="The case, its sub-cases and its conversation will be deleted. This cannot be undone."
   confirmLabel="Delete case"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteRequested.emit(caseId); confirmingDelete.set(false)"
   (cancelled)="confirmingDelete.set(false)"
 />
@@ -1131,6 +1133,7 @@
   message="This message and everything after it will be removed from the conversation. Its text goes back in the composer so you can edit and resend it. Files, sub-cases and costs already spent are kept."
   confirmLabel="Rewind"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="rewind()"
   (cancelled)="rewindTarget.set(null)"
 />
@@ -1141,6 +1144,7 @@
   message="This message will be permanently deleted, for everyone, and the agents will no longer see it. This cannot be undone."
   confirmLabel="Delete"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteMessage()"
   (cancelled)="deleteMessageTarget.set(null)"
 />
@@ -1151,6 +1155,7 @@
   [message]="deleteFileMessage()"
   confirmLabel="Delete"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteFile()"
   (cancelled)="deleteFileTarget.set(null)"
 />

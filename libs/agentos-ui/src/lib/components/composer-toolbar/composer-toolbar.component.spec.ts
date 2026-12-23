@@ -69,7 +69,7 @@ describe('ComposerToolbarComponent', () => {
     expect(buttons().at(-1)).toBe(primaryButton())
     expect(primaryButton().title).toBe('Send')
     expect(primaryButton().querySelector('mat-icon')!.textContent!.trim()).toBe('arrow_upward')
-    expect(primaryButton().classList).toContain('variant-filled')
+    expect(primaryButton().classList).toContain('ds-icon-button--filled')
 
     update({ primary: 'stop' })
 

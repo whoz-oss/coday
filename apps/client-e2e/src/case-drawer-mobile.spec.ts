@@ -308,7 +308,15 @@ for (const viewport of [
 
       const dialog = page.getByRole('dialog', { name: 'Delete this case?' })
       await expect(dialog).toBeVisible()
-      await dialog.getByRole('button', { name: 'Cancel' }).tap()
+      // A dialog fits the small screen, and its actions are a touch target.
+      const viewport = page.viewportSize()!
+      const box = (await dialog.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width)
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height)
+      const cancel = dialog.getByRole('button', { name: 'Cancel' })
+      expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await cancel.tap()
 
       await expect(dialog).toBeHidden()
       await expect(page.locator(`[data-track="CaseDrawer-menu_${RUNNING_ID}"]`)).toBeVisible()

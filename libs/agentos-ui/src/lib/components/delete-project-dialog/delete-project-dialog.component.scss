@@ -1,42 +1,4 @@
-.delete-project-dialog__backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: var(--color-overlay, rgba(0, 0, 0, 0.4));
-}
-
-.delete-project-dialog {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 32rem;
-  max-height: calc(100vh - 2rem);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1.5rem;
-
-  background: var(--color-modal-bg, #ffffff);
-  border: 1px solid var(--color-modal-border, rgba(0, 0, 0, 0.12));
-  border-radius: 14px;
-  box-shadow: var(--color-modal-shadow, 0 12px 40px rgba(0, 0, 0, 0.18));
-
-  &:focus {
-    outline: none;
-  }
-}
-
-.delete-project-dialog__title {
-  margin: 0;
-  font-size: 1.0625rem;
-  font-weight: 600;
-  color: var(--color-text, #1d1d1f);
-  overflow-wrap: anywhere;
-}
+// The backdrop, surface, title and actions are drawn by `ds-dialog`.
 
 .delete-project-dialog__lead,
 .delete-project-dialog__status,
@@ -118,12 +80,5 @@
   font-size: 0.875rem;
   line-height: 1.5;
   color: var(--color-error, #d70015);
-}
-
-.delete-project-dialog__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 // The buttons are `dsButton` (secondary / danger-solid); the __button classes are hooks for the specs.

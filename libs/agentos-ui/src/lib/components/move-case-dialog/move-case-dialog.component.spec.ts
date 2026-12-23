@@ -116,7 +116,7 @@ describe('MoveCaseDialogComponent', () => {
   it('names the case and offers the namespace level and every project', () => {
     render()
 
-    expect(host().querySelector('.move-case-dialog__title')?.textContent).toContain('My case')
+    expect(host().querySelector('.ds-dialog__title')?.textContent).toContain('My case')
     expect(Array.from(host().querySelectorAll('.move-case-dialog__option')).map((o) => o.textContent?.trim())).toEqual([
       expect.stringContaining('Namespace level'),
       'Alpha',
@@ -240,7 +240,7 @@ describe('MoveCaseDialogComponent', () => {
 
     moveButton().click()
     moveButton().click()
-    ;(host().querySelector('.move-case-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(api.moveCase).toHaveBeenCalledTimes(1)
     expect(cancelled).toBe(0)
@@ -249,9 +249,41 @@ describe('MoveCaseDialogComponent', () => {
   it('cancels from the button and from the backdrop', () => {
     render()
     ;(host().querySelector('.move-case-dialog__button--cancel') as HTMLButtonElement).click()
-    ;(host().querySelector('.move-case-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(cancelled).toBe(2)
+  })
+
+  describe('focus', () => {
+    const settle = async () => {
+      fixture.detectChanges()
+      await fixture.whenStable()
+      fixture.detectChanges()
+    }
+    const pressShiftTab = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      )
+
+    it('starts on the first enabled radio: the current place is disabled', async () => {
+      render()
+      await settle()
+
+      expect(radios()[0].disabled).toBe(true)
+      expect(document.activeElement).toBe(radios()[1])
+    })
+
+    it('stays in the dialog on Shift+Tab from the chosen radio, on the last enabled action', async () => {
+      render()
+      await settle()
+      choose(1)
+      radios()[1].focus()
+
+      pressShiftTab(radios()[1])
+
+      expect(host().querySelector('.ds-dialog__panel')?.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).toBe(moveButton())
+    })
   })
 
   it('starts clean at each opening', () => {

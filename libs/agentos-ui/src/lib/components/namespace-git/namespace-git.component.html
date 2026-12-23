@@ -220,6 +220,7 @@
   message="Existing workspaces keep their worktree."
   confirmLabel="Remove"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="confirmRemove()"
   (cancelled)="confirmingRemove.set(false)"
 />

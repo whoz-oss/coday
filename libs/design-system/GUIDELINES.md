@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -60,6 +60,18 @@ Two roles, two reference implementations, both **directives on a native element*
 - **Target sizes** (`strategy/ux.md`): an icon button is at least 32 × 32 px on desktop and 44 × 44 px with `(pointer: coarse)`; a text button is at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px. There is no compact size. A layout that needs a bigger button sets `--ds-icon-button-size` / `--ds-icon-button-icon-size` (never a smaller one).
 - **Focus and states**: `:focus-visible` draws `--color-focus-ring`; hover, pressed and disabled use `--color-state-hover`, `--color-state-pressed` and `--opacity-disabled`.
 - **Components that add a responsibility keep it and delegate the look**: `ds-copy-button` (clipboard), `ds-kebab-menu` (menu, its trigger is a `dsIconButton`), `agentos-row-delete-action` (two-step confirmation, `dsButton`), `ds-icon-button` (component wrapper).
+
+## Dialogs
+
+One contract for every modal dialog, whatever the engine: a **title** (required, the accessible name), an optional **description** (the accessible description), **content** (the part that scrolls), **actions** (always visible), a **size**. A dialog is never drawn with a local backdrop or surface: `tools/design-tokens/src/dialog-family.spec.ts` fails on a hand-made `aria-modal`, on a local `--color-overlay` / `--color-modal-*` surface and on a Material dialog opened without `dsDialogSize`.
+
+- **Sizes** (one table, `dialog-size.ts`): `sm` 28rem (confirmations), `md` 32rem (choices and short forms, default), `lg` 47.5rem (reading: a message, a diagnostic). Never wider or taller than the screen minus a margin: the content scrolls, the title and the actions stay.
+- **Action roles**: the dismiss action is a `dsButton` (secondary), the main action `variant="primary"`, or `variant="danger-solid"` when it deletes, stops or discards something. At most one main action; dismiss first, then main. An action inside or bound to a `<form>` keeps an explicit `type`.
+- **`ds-dialog`** (in place): open while rendered, there is no `open` input, the host wraps it in `@if (open())`. Inputs: `heading` (required), `description`, `ariaDescribedBy` (id of an element of the content, wins over `description`), `size`, `dialogRole` (`dialog` or `alertdialog`). Slots: the content, and `[dsDialogActions]` (project it with `<ng-container ngProjectAs="[dsDialogActions]">`). Output `dismissed`: Escape, or a click on the backdrop itself. The dialog never closes itself: the host decides, so a busy dialog refuses by ignoring `dismissed`, and an error stays in the dialog.
+- **Focus**: the first element marked `data-ds-dialog-focus`, else the first focusable of the content, then of the actions, else the panel. Tab and Shift+Tab wrap inside; on close the focus goes back to the opener. A field that appears later (a preview that loads) is focused by the host.
+- **`ds-confirm-dialog`** is `ds-dialog` (`sm`) with a Cancel and a Confirm. `destructive` makes Confirm `danger-solid` and puts the initial focus on Cancel, the least destructive action. It keeps `role="dialog"`.
+- **Material dialogs** (the Factory cockpit, the AgentOS file viewers) keep Material as their engine: open them with `{ ...dsDialogSize('md'), data }`, write `mat-dialog-title`, `mat-dialog-content` (it scrolls, no local `max-height`) and `<mat-dialog-actions align="end">`. The adapter draws the surface, the title size and the backdrop.
+- **Exempted**: the full-size viewers (exchange diff, HTML full view, image lightbox) keep their own geometry; the non-modal popovers, sheets and drawers that carry `role="dialog"` belong to other families.
 
 ## Statuses and tags
 
