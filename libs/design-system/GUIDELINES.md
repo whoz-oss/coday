@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -50,6 +50,16 @@ One icon font: Material Symbols Outlined (class `material-symbols-outlined`), lo
 - Axes: `src/styles/_icons.scss` (outlined, weight 400, grade 0, optical size 20) is plain CSS, included **once at the top level** of each app's global stylesheet (not forwarded by the barrel).
 - Filled: `ds-icon--filled` (FILL 1) only where the filled glyph carries a state, such as a favourite (`ds-icon-button` `iconFilled`, `KebabMenuItem.iconFilled`). The glyph name stays the same in both states (`star`).
 - A new ligature name is checked against the Material Symbols Outlined codepoints file: a name absent from it (an old `*_outline` name) is painted as text.
+
+## Statuses and tags
+
+Two primitives, two meanings:
+
+- `ds-status` says **in which state** a thing is (`<ds-status tone="running" icon="progress_activity" spin>Running</ds-status>`). It takes a tone, never a business value. Tones: `running`, `waiting`, `blocked`, `failed`, `success`, `paused` (tokens `--status-<tone>-color` for the border and the 12 % tint, `--status-<tone>-text` for the text) and `neutral` (nothing to report: idle, killed, pending, destroyed; `--color-neutral-500` / `--color-text-secondary`). Sizes `md` (26px) and `sm` (24px).
+- `ds-tag` says **what kind** of thing it is: a scope, a source, a category. Variants `accent`, `neutral`, `outline`, `warning`.
+- The label (the projected text) is mandatory: a status is never shown by colour alone. The icon is optional and decorative (`aria-hidden`); `spin` is for an activity in progress only.
+- The mapping from business statuses to tones is a typed table in the consumer (`Record<BusinessStatus, DsStatusTone>`), next to the page or the utils that own the status, with a spec that checks every value. Never put a business status in the design system.
+- The contrast of the seven tones (text on the page and on its tint, six skin x mode) is checked by `tools/design-tokens/src/skin-tokens.spec.ts`; a tone that fails is a token question for the designer, not a local override.
 
 ## Adding a New Component
 

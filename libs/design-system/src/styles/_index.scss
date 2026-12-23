@@ -9,7 +9,6 @@
 ///   .my-card   { @include ds.surface-card; }
 ///   .my-title  { @include ds.text-title; }
 ///   .my-chip   { @include ds.chip; }
-///   .my-badge  { @include ds.badge-success; }
 ///
 /// Variables are also forwarded and accessible via the namespace:
 ///
@@ -35,9 +34,6 @@
 
 // ── Interactive — chip, icon-button, menu-item, focus-ring, button-reset ─────
 @forward 'interactive';
-
-// ── Badges — badge-base, badge(), badge-success/warning/error/info ────────────
-@forward 'badges';
 
 // ── AgentOS primitives — .btn, .input, .tag, .blueprint-corner (include inside `agentos-shell`) ──
 @forward 'agentos-primitives';

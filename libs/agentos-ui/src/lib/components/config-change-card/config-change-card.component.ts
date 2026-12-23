@@ -13,6 +13,7 @@ import {
   ConfigOperationViewDto,
   ConfigSecretInputDto,
 } from '@whoz-oss/agentos-api-client'
+import { StatusComponent, TagComponent } from '@whoz-oss/design-system'
 import { diffLines, DiffRow } from './field-diff'
 
 /** Label shown instead of the actions when the plan can no longer be applied. */
@@ -84,6 +85,7 @@ interface PendingSecret {
  */
 @Component({
   selector: 'agentos-config-change-card',
+  imports: [StatusComponent, TagComponent],
   templateUrl: './config-change-card.component.html',
   styleUrl: './config-change-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

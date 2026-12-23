@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core'
 import { MatDialog, MatDialogRef } from '@angular/material/dialog'
 import { GitWorkspaceSummaryBranchStateEnum, GitWorkspaceSummaryPrStateEnum } from '@whoz-oss/agentos-api-client'
+import { StatusComponent } from '@whoz-oss/design-system'
 import {
   catchError,
   combineLatest,
@@ -23,12 +24,13 @@ import {
   ExchangeEnvironmentService,
 } from '../../services/exchange-environment.service'
 import { ExchangeDiffComponent } from './exchange-diff.component'
+import { workspaceStatusTone } from '../../utils/status-tones'
 
 const UNAVAILABLE = 'unavailable' as const
 
 @Component({
   selector: 'agentos-exchange-environment',
-  imports: [DatePipe],
+  imports: [DatePipe, StatusComponent],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './exchange-environment.component.html',
@@ -41,6 +43,7 @@ export class ExchangeEnvironmentComponent {
   protected readonly view = signal<ExchangeEnvironment | null>(null)
   protected readonly BranchState = GitWorkspaceSummaryBranchStateEnum
   protected readonly PrState = GitWorkspaceSummaryPrStateEnum
+  protected readonly workspaceStatusTone = workspaceStatusTone
   protected readonly error = signal(false)
   private readonly service = inject(ExchangeEnvironmentService)
   private readonly dialog = inject(MatDialog)
