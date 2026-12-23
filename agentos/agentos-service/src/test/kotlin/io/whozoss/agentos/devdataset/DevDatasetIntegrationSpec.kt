@@ -7,9 +7,13 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockk
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
+import io.whozoss.agentos.bootstrap.BootstrapService
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.EntityType
@@ -21,6 +25,7 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import io.whozoss.agentosdev.dataset.DevDataset
+import io.whozoss.agentosdev.dataset.DevDatasetException
 import io.whozoss.agentosdev.dataset.DevDatasetProperties
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -70,18 +75,26 @@ class DevDatasetIntegrationSpec : StringSpec() {
         userService.create(User(metadata = EntityMetadata(), externalId = externalId, email = "", isAdmin = false))
     }
 
+    /** Says who the first admin is, like the real bootstrap does ([BootstrapService.adminExternalId]). */
+    private val bootstrap: BootstrapService by lazy {
+        mockk<BootstrapService> { every { adminExternalId() } returns admin.externalId }
+    }
+
     private fun dataset(
         repoPath: String = repoDir.path,
         requestyApiKey: String = DUMMY_KEY,
+        namespaces: NamespaceService = namespaceService,
+        providers: AiProviderService = aiProviderService,
+        bootstrapService: BootstrapService? = bootstrap,
     ) = DevDataset(
         properties = DevDatasetProperties(enabled = true, repoPath = repoPath, requestyApiKey = requestyApiKey),
-        namespaceService = namespaceService,
+        namespaceService = namespaces,
         permissionService = permissionService,
         userService = userService,
         memoryFileProvisioner = memoryFileProvisioner,
-        aiProviderService = aiProviderService,
+        aiProviderService = providers,
         aiModelService = aiModelService,
-        adminExternalId = admin.externalId,
+        bootstrapService = bootstrapService,
     )
 
     private fun codayNamespace() = namespaceService.findByExternalId(DevDataset.CODAY_EXTERNAL_ID)
@@ -106,7 +119,12 @@ class DevDatasetIntegrationSpec : StringSpec() {
         )[admin.id.toString()]
 
     init {
-        afterSpec { reset() }
+        afterSpec {
+            reset()
+            // What the spec created and nobody else cleans: its temp repository and its user (soft-deleted).
+            repoDir.deleteRecursively()
+            runCatching { admin }.onSuccess { userService.delete(it.id) }
+        }
 
         "the first apply creates the Coday namespace on the repository, with Archay as default agent" {
             reset()
@@ -142,6 +160,7 @@ class DevDatasetIntegrationSpec : StringSpec() {
             dataset().apply()
             val first = codayNamespace().shouldNotBeNull()
 
+            repoDir.resolve("elsewhere").mkdirs()
             dataset(repoPath = repoDir.resolve("elsewhere").path).apply()
 
             val second = codayNamespace().shouldNotBeNull()
@@ -170,12 +189,52 @@ class DevDatasetIntegrationSpec : StringSpec() {
             codayNamespace().shouldBeNull()
         }
 
-        "a relative repository path is refused, nothing is created" {
+        "a relative repository path skips the namespace with no write, the provider and its models are still created" {
             reset()
 
-            runCatching { dataset(repoPath = "relative/path").apply() }.isFailure shouldBe true
+            dataset(repoPath = "relative/path").apply()
 
             codayNamespace().shouldBeNull()
+            requesty().shouldNotBeNull()
+            requestyModels().map { it.alias }.toSet() shouldBe setOf("BIG", "SMALL", "default")
+        }
+
+        "a repository path that is not an existing directory skips the namespace the same way" {
+            reset()
+
+            dataset(repoPath = repoDir.resolve("nope").path).apply()
+
+            codayNamespace().shouldBeNull()
+            requesty().shouldNotBeNull()
+        }
+
+        "a failing namespace does not hide the provider: both are tried, and the failure names the piece" {
+            reset()
+            val broken = mockk<NamespaceService> { every { findByExternalId(any()) } throws IllegalStateException("store down") }
+
+            val failure = runCatching { dataset(namespaces = broken).apply() }.exceptionOrNull()
+
+            failure.shouldBeInstanceOf<DevDatasetException>().pieces shouldBe listOf("namespace")
+            requesty().shouldNotBeNull()
+            requestyModels().map { it.alias }.toSet() shouldBe setOf("BIG", "SMALL", "default")
+        }
+
+        "a failing provider does not hide the namespace" {
+            reset()
+            val broken = mockk<AiProviderService> { every { findByTriple(any(), any(), any()) } throws IllegalStateException("store down") }
+
+            val failure = runCatching { dataset(providers = broken).apply() }.exceptionOrNull()
+
+            failure.shouldBeInstanceOf<DevDatasetException>().pieces shouldBe listOf("requesty provider and models")
+            codayNamespace().shouldNotBeNull()
+        }
+
+        "without a bootstrap the namespace is created and nobody is granted" {
+            reset()
+
+            dataset(bootstrapService = null).apply()
+
+            adminRelation(codayNamespace().shouldNotBeNull().id).shouldBeNull()
         }
 
         // -- the platform provider and its models ---------------------------------------------------------------

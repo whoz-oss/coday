@@ -42,7 +42,10 @@ class DevDatasetLoader(
                 DevDatasetOutcome.Applied
             } catch (e: Exception) {
                 log.errorSafe(e) { "[DevDataset] could not be applied" }
-                DevDatasetOutcome.Failed(e.safeDescription())
+                // The pieces that failed are our own names; any other failure is described by its classes only.
+                DevDatasetOutcome.Failed(
+                    (e as? DevDatasetException)?.let { "failed: ${it.pieces.joinToString(", ")}" } ?: e.safeDescription(),
+                )
             }
     }
 

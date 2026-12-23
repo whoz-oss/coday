@@ -8,6 +8,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentosdev.dataset.DevDataset
+import io.whozoss.agentosdev.dataset.DevDatasetException
 import io.whozoss.agentosdev.dataset.DevDatasetLoader
 import io.whozoss.agentosdev.dataset.DevDatasetOutcome
 
@@ -38,5 +39,15 @@ class DevDatasetLoaderUnitSpec :
             val failed = loader.outcome.shouldBeInstanceOf<DevDatasetOutcome.Failed>()
             failed.reason shouldNotContain "dummy-not-a-key"
             failed.reason.contains("IllegalStateException") shouldBe true
+        }
+
+        "a failure of pieces is kept as Failed naming them, nothing else" {
+            val dataset = mockk<DevDataset>()
+            every { dataset.apply() } throws DevDatasetException(listOf("namespace"))
+            val loader = DevDatasetLoader(dataset)
+
+            loader.onReady()
+
+            loader.outcome shouldBe DevDatasetOutcome.Failed("failed: namespace")
         }
     })

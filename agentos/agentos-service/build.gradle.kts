@@ -185,6 +185,8 @@ dependencies {
     // fixtures run on the boot JAR's classpath, anything else would be missing at runtime.
     "testFixturesCompileOnly"(platform(libs.spring.boot.platform))
     "testFixturesCompileOnly"(libs.spring.boot.starter.webmvc)
+    // The health indicator of the dataset (/management/health): the actuator is on the boot JAR, never added to it.
+    "testFixturesCompileOnly"(libs.spring.boot.starter.actuator)
 
     // Test dependencies
     testImplementation(libs.spring.boot.starter.test)

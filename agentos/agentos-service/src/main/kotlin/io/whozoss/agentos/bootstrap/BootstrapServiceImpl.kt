@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service
  * thread without competing with HTTP-driven user creation.
  *
  * Two invariants are enforced:
- * 1. **Empty database** → create a default user with [effectiveAdminExternalId] and
+ * 1. **Empty database** → create a default user with [adminExternalId] and
  *    `isAdmin = true`.
  * 2. **Single user with `isAdmin = false`** → promote that user. Covers legacy
  *    deployments where the User predates the `isAdmin` field and was therefore
@@ -54,8 +54,8 @@ class BootstrapServiceImpl(
     private val jvmUserName: String,
 ) : BootstrapService, ApplicationRunner {
 
-    private val effectiveAdminExternalId: String
-        get() = configuredAdminExternalId.takeIf { it.isNotBlank() }
+    override fun adminExternalId(): String =
+        configuredAdminExternalId.takeIf { it.isNotBlank() }
             ?: jvmUserName.takeIf { it.isNotBlank() }
             ?: "admin"
 
@@ -82,7 +82,7 @@ class BootstrapServiceImpl(
     }
 
     private fun createDefaultAdmin() {
-        val externalId = effectiveAdminExternalId
+        val externalId = adminExternalId()
         logger.info { "[Bootstrap] No users found. Creating default admin" }
         val admin =
             userService.create(

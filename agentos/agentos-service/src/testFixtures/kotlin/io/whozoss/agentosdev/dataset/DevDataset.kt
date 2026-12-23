@@ -2,6 +2,7 @@ package io.whozoss.agentosdev.dataset
 
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
+import io.whozoss.agentos.bootstrap.BootstrapService
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -13,8 +14,11 @@ import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.logging.safeDescription
 import io.whozoss.agentos.user.UserService
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.UUID
 
@@ -24,15 +28,21 @@ import java.util.UUID
  * [apply] is **create-only**, each piece keyed by a stable identifier: it creates what is absent and never updates what
  * exists (the contract of the other startup seeders: existence, not content). What a developer changed afterwards
  * stays as they left it, and applying twice changes nothing. Every piece logs one INFO line, `created ...` or
- * `... already exists, left untouched`, and a piece whose setting is blank is skipped with a WARN naming the property.
+ * `... already exists, left untouched`, and a piece whose setting is blank or invalid is skipped with a WARN naming the
+ * property.
+ *
+ * The two pieces, the Coday namespace (with its admin grant) and the Requesty provider (with its models), are
+ * **independent**: each runs in its own guard, so a failure of one never hides the other. [apply] throws
+ * [DevDatasetException], naming the failed pieces, once both have run.
  *
  * It writes through the domain services, like [io.whozoss.agentos.user.PersonalNamespaceProvisioner]: they carry no
  * method security (the `@PreAuthorize` checks sit on the controllers), so a dataset applied at startup, without any
  * request, needs no `unsecured*` method. Their own invariants apply: the unique key of a provider, the unique alias of
  * a model in its provider, the scope of a model taken from its provider.
  *
- * @param adminExternalId the external id of the user who administers what the dataset creates: the OS user that
- *   [io.whozoss.agentos.bootstrap.BootstrapServiceImpl] creates, see [adminExternalId].
+ * @param bootstrapService absent when `agentos.bootstrap.enabled` is false: the namespace is then created without a grant.
+ *   Otherwise it says who the user to administer for is. The bootstrap is an `ApplicationRunner`, so that user exists
+ *   before `ApplicationReadyEvent`, when this runs.
  */
 class DevDataset(
     private val properties: DevDatasetProperties,
@@ -42,22 +52,25 @@ class DevDataset(
     private val memoryFileProvisioner: MemoryFileProvisioner,
     private val aiProviderService: AiProviderService,
     private val aiModelService: AiModelService,
-    private val adminExternalId: String,
+    private val bootstrapService: BootstrapService?,
 ) {
+    /** @throws DevDatasetException when a piece failed, after both have run. */
     fun apply() {
-        ensureCodayNamespace()
-        ensureRequesty()
+        val failed = PIECES.filter { (_, piece) -> runCatching { piece(this) }.onFailure { logFailure(it) }.isFailure }.map { it.first }
+        if (failed.isNotEmpty()) throw DevDatasetException(failed)
+    }
+
+    private fun logFailure(e: Throwable) {
+        // The description (classes, first line of our code) only: the message of a store or provider failure can echo what was written.
+        log.error("[DevDataset] a piece failed ({})", e.safeDescription())
+        log.debug("[DevDataset] detail of the failure", e)
     }
 
     // -- the Coday namespace --------------------------------------------------------------------------------------
 
     private fun ensureCodayNamespace() {
-        when {
-            properties.repoPath.isBlank() -> {
-                log.warn("[DevDataset] namespace '{}' skipped: set agentos.dev-dataset.repo-path to the root of the repository", CODAY_NAME)
-            }
-
-            else -> {
+        when (val problem = repoPathProblem(properties.repoPath)) {
+            null -> {
                 val namespace =
                     when (val existing = namespaceService.findByExternalId(CODAY_EXTERNAL_ID)) {
                         null -> createCodayNamespace()
@@ -65,11 +78,14 @@ class DevDataset(
                     }
                 ensureAdmin(namespace)
             }
+
+            else -> {
+                log.warn("[DevDataset] namespace '{}' skipped: agentos.dev-dataset.repo-path {}", CODAY_NAME, problem)
+            }
         }
     }
 
     private fun createCodayNamespace(): Namespace {
-        require(Path.of(properties.repoPath).isAbsolute) { "agentos.dev-dataset.repo-path must be an absolute path" }
         val namespace =
             namespaceService.create(
                 Namespace(
@@ -82,18 +98,24 @@ class DevDataset(
                     defaultAgentName = CODAY_DEFAULT_AGENT,
                 ),
             )
-        // Like the provisioner of a personal namespace: only the creator writes it.
+        // Best effort, like the provisioner of a personal namespace, and only the creator writes it. Not retried here: the
+        // MemoryFileBackfill creates the missing memory file of every namespace at each startup, so a failure heals itself.
         memoryFileProvisioner.ensureNamespaceMemory(namespace.id)
         log.info("[DevDataset] created namespace '{}' ({}), configPath={}", CODAY_NAME, namespace.id, properties.repoPath)
         return namespace
     }
 
-    /** ADMIN for the OS user, unless they already hold a relation on the namespace (then it is left as it is). */
+    /** ADMIN for the user the bootstrap makes the first admin, unless they already hold a relation (then it is left as it is). */
     private fun ensureAdmin(namespace: Namespace) {
-        val user = userService.findByExternalId(adminExternalId)
-        when (user) {
-            null -> {
-                log.warn("[DevDataset] no ADMIN grant on namespace '{}': user '{}' does not exist (yet)", CODAY_NAME, adminExternalId)
+        val adminExternalId = bootstrapService?.adminExternalId()
+        val user = adminExternalId?.let { userService.findByExternalId(it) }
+        when {
+            bootstrapService == null -> {
+                log.warn("[DevDataset] no ADMIN grant on namespace '{}': the bootstrap is disabled (agentos.bootstrap.enabled)", CODAY_NAME)
+            }
+
+            user == null -> {
+                log.warn("[DevDataset] no ADMIN grant on namespace '{}': user '{}' does not exist", CODAY_NAME, adminExternalId)
             }
 
             else -> {
@@ -125,8 +147,9 @@ class DevDataset(
         when {
             properties.requestyApiKey.isBlank() -> {
                 log.warn(
-                    "[DevDataset] provider '{}' and its models skipped: set agentos.dev-dataset.requesty-api-key",
+                    "[DevDataset] provider '{}' and its models skipped: set {}",
                     REQUESTY_NAME,
+                    "agentos.dev-dataset.requesty-api-key ($REQUESTY_KEY_VARIABLE with pnpm dev:stack)",
                 )
             }
 
@@ -254,17 +277,44 @@ class DevDataset(
          */
         const val CODAY_DEFAULT_AGENT = "Archay"
 
+        /** The variable a caller of `pnpm dev:stack` sets: named in the WARN, so that whoever reads the log knows what to do. */
+        const val REQUESTY_KEY_VARIABLE = "CODAY_DEV_REQUESTY_API_KEY"
+
+        /** The two independent pieces, in order. The name is what a [DevDatasetException] lists. */
+        private val PIECES: List<Pair<String, (DevDataset) -> Unit>> =
+            listOf(
+                "namespace" to { it.ensureCodayNamespace() },
+                "requesty provider and models" to { it.ensureRequesty() },
+            )
+
         /**
-         * The user the dataset administers for: the same rule as `BootstrapServiceImpl.effectiveAdminExternalId`, which is
-         * private there. The configured admin external id, else the JVM user name (the OS user, which is who
-         * `LocalSecurityService` resolves), else `admin`.
+         * Why [repoPath] cannot be the `configPath` of the namespace, or null when it can: absolute and an existing
+         * directory. Checked before any write, so that a wrong path creates nothing (a namespace on a path that does not
+         * exist would never be updated, the dataset being create-only).
          */
-        fun adminExternalId(
-            configuredAdminExternalId: String,
-            jvmUserName: String,
-        ): String =
-            configuredAdminExternalId.takeIf { it.isNotBlank() }
-                ?: jvmUserName.takeIf { it.isNotBlank() }
-                ?: "admin"
+        fun repoPathProblem(repoPath: String): String? =
+            when {
+                repoPath.isBlank() -> {
+                    "is not set (the root of the repository clone)"
+                }
+
+                else -> {
+                    runCatching { Path.of(repoPath) }.fold(
+                        onSuccess = { path ->
+                            when {
+                                !path.isAbsolute -> "must be an absolute path"
+                                !Files.isDirectory(path) -> "is not an existing directory"
+                                else -> null
+                            }
+                        },
+                        onFailure = { e -> if (e is InvalidPathException) "is not a valid path" else throw e },
+                    )
+                }
+            }
     }
 }
+
+/** The pieces of the dev dataset that failed; the others did run. [pieces] only holds our own names, never a message. */
+class DevDatasetException(
+    val pieces: List<String>,
+) : RuntimeException("dev dataset pieces failed: ${pieces.joinToString(", ")}")
