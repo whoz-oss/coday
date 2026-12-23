@@ -337,6 +337,8 @@
           </svg>
         </button>
       </div>
+      <!-- Release version of AgentOS, under the user block. -->
+      <agentos-app-version class="shell-sidebar__version" />
     }
   } @else {
     <!-- ===== COLLAPSED RAIL (64px) ===== -->
@@ -499,6 +501,8 @@
       >
         <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />
       </button>
+      <!-- Release version of AgentOS, centred under the avatar. -->
+      <agentos-app-version align="center" class="shell-sidebar__version shell-sidebar__version--rail" />
 
       <!-- Menu en position fixe pour échapper à overflow:hidden -->
       <agentos-shell-user-menu

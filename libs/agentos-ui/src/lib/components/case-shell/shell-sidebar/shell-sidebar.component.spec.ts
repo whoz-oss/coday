@@ -3,16 +3,21 @@ import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
+import { AppVersionStateService } from '../../../services/app-version-state.service'
 import { ShellSidebarComponent } from './shell-sidebar.component'
 
 /**
  * The sidebar hosts the notification bell, which reads the inbox state: a stub of it, since these specs are about the
- * New case buttons and must not open the global stream.
+ * New case buttons and must not open the global stream. The release version line reads AgentOS: stubbed too.
  */
 function provideInboxStub(): void {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
+      {
+        provide: AppVersionStateService,
+        useValue: { label: signal('v1.0.0'), fullVersion: signal('1.0.0'), load: jest.fn() },
+      },
       {
         provide: NotificationInboxStateService,
         useValue: {
@@ -698,6 +703,46 @@ describe('ShellSidebarComponent', () => {
       button.click()
 
       expect(emissions()).toBe(disabled ? 0 : 1)
+    })
+  })
+
+  describe('Release version', () => {
+    const versionLines = (ref: ComponentRef<ShellSidebarComponent>) =>
+      host(ref).querySelectorAll<HTMLElement>('agentos-app-version')
+
+    it('is shown under the user block when expanded, in the bottom bar column and not inside it', () => {
+      const ref = makeComponentRef()
+
+      expect(versionLines(ref)).toHaveLength(1)
+      const line = versionLines(ref)[0]
+      expect(line.textContent?.trim()).toBe('v1.0.0')
+      expect(line.classList).toContain('shell-sidebar__version')
+      expect(line.closest('.shell-sidebar__bottom')).toBeNull()
+      expect(line.previousElementSibling?.classList).toContain('shell-sidebar__bottom')
+      expect(line.querySelector('p')!.classList).not.toContain('app-version--center')
+    })
+
+    it('is centred under the avatar button of the compact rail', () => {
+      const ref = makeComponentRef()
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(versionLines(ref)).toHaveLength(1)
+      const line = versionLines(ref)[0]
+      expect(line.classList).toContain('shell-sidebar__version--rail')
+      expect(line.previousElementSibling?.classList).toContain('shell-sidebar__user-avatar-btn')
+      expect(line.querySelector('p')!.classList).toContain('app-version--center')
+    })
+
+    it('is not shown in "All at once" mode, expanded or compact', () => {
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(versionLines(ref)).toHaveLength(0)
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(versionLines(ref)).toHaveLength(0)
     })
   })
 
