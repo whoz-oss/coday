@@ -4,49 +4,23 @@
   align-items: center;
   padding: 0.75rem 0;
   font-size: 0.8125rem;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 
   &__status {
     margin: 0;
 
     &:focus-visible {
-      outline: 2px solid var(--color-primary, #007aff);
+      outline: 2px solid var(--color-focus-ring);
     }
   }
 
   &__error {
-    color: var(--color-error, #ff3b30);
+    color: var(--color-error);
   }
 
+  // The look and the glyph size are `dsButton` (secondary); only the spacing is local.
   &__button {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
     margin-top: 0.5rem;
-    cursor: pointer;
-    border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
-    background: transparent;
-    padding: 0.2rem 0.6rem;
-    color: var(--color-text, #1d1d1f);
-
-    &:hover:not(:disabled) {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-    }
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.6;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-primary, #007aff);
-    }
-
-    mat-icon {
-      width: 1.125rem;
-      height: 1.125rem;
-      font-size: 1.125rem;
-    }
   }
 
   &__spin {

@@ -15,6 +15,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { EntityCardComponent, EntityCardBadge } from '../entity-card/entity-card.component'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 
 export interface EntityListItem {
   id: string
@@ -43,7 +44,7 @@ export interface GroupedItems {
     '[attr.title]': 'null',
     '[class.ds-entity-list--toolbar-only]': 'toolbarOnly()',
   },
-  imports: [MatExpansionModule, EntityCardComponent, NgTemplateOutlet],
+  imports: [MatExpansionModule, EntityCardComponent, IconButtonDirective, NgTemplateOutlet],
   templateUrl: './entity-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './entity-list.component.scss',

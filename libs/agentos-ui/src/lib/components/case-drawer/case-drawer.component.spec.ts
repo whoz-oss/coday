@@ -1068,12 +1068,12 @@ describe('CaseDrawerComponent', () => {
         expect(glyphsOf(row)).toHaveLength(0)
       })
 
-      it('draws the kebab of a desktop row as an inline button', () => {
+      it('draws the kebab of a desktop row as a small native icon button', () => {
         const ref = makeComponentRef([mk('Idle', 'IDLE')])
         render(ref)
 
         const row = rowOf(ref, 'Idle')
-        expect(row.querySelector('ds-kebab-menu button.ds-kebab__inline')).not.toBeNull()
+        expect(row.querySelector('ds-kebab-menu button.ds-icon-button--sm')).not.toBeNull()
         expect(row.querySelector('ds-kebab-menu ds-icon-button')).toBeNull()
       })
 

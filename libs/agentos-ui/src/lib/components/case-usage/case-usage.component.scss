@@ -310,18 +310,6 @@
   padding: 0 1rem;
 }
 
-// Only the settings-failure retry is a button outside the strip: the cost decision lives in the composer.
-p + button {
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-pill, 0.4rem);
-  padding: 0.5rem 0.75rem;
-  margin: 0.3rem 0.5rem 0 0;
-  cursor: pointer;
-}
-
 @media (max-width: 600px) {
   .usage__popover {
     left: 0.5rem;

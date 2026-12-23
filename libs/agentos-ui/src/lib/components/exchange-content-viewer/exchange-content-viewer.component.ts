@@ -20,6 +20,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { fromEvent } from 'rxjs'
 import {
   BlueprintDirective,
+  ButtonDirective,
   ConfirmDialogComponent,
   EmptyStateComponent,
   IconButtonComponent,
@@ -326,6 +327,7 @@ function unwrapMarks(root: Element): void {
   selector: 'agentos-exchange-content-viewer',
   standalone: true,
   imports: [
+    ButtonDirective,
     SpinnerComponent,
     EmptyStateComponent,
     IconButtonComponent,

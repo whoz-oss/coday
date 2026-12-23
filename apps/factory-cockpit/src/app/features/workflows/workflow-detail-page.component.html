@@ -1,8 +1,6 @@
 <div class="page">
   <header class="page-head">
-    <a mat-stroked-button class="sf-secondary back-btn" [routerLink]="backLink" data-workflow-back>
-      <mat-icon>arrow_back</mat-icon> Back
-    </a>
+    <a dsButton class="back-btn" [routerLink]="backLink" data-workflow-back> <mat-icon>arrow_back</mat-icon> Back </a>
     <div class="titles">
       <h1 class="sf-mono" data-workflow-detail-type>
         @if (state.creating()) {
@@ -34,13 +32,13 @@
     @if (!state.editing() && !state.creating() && !state.loading()) {
       <div>
         <div class="save-actions">
-          <button mat-flat-button class="sf-primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
+          <button dsButton variant="primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
             Edit workflow
           </button>
           @if (!archived() && inRegistry()) {
             <button
-              mat-stroked-button
-              class="sf-danger"
+              dsButton
+              variant="danger"
               type="button"
               (click)="deleteWorkflow()"
               [disabled]="deleting()"
@@ -112,8 +110,8 @@
       <section class="step-contract" aria-label="Agent discovery">
         <h2>Available agents</h2>
         <button
-          mat-stroked-button
-          class="sf-secondary composer-action"
+          dsButton
+          class="composer-action"
           type="button"
           (click)="state.loadDiscovery()"
           [disabled]="state.saving()"
@@ -158,8 +156,8 @@
         </p>
         <div class="composer-actions">
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock()"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -168,8 +166,8 @@
             <mat-icon>smart_toy</mat-icon> Add agent step
           </button>
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock('code')"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -178,8 +176,8 @@
             <mat-icon>code</mat-icon> Add code step
           </button>
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock('human')"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -431,11 +429,16 @@
                       }
                     </select>
                   </label>
-                  <button type="button" (click)="state.removeRoute(i)" [attr.aria-label]="'Remove route ' + (i + 1)">
+                  <button
+                    dsButton
+                    type="button"
+                    (click)="state.removeRoute(i)"
+                    [attr.aria-label]="'Remove route ' + (i + 1)"
+                  >
                     Remove route
                   </button>
                 }
-                <button type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
+                <button dsButton type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
                   Add route
                 </button>
               }
@@ -632,8 +635,8 @@
               <div class="dependency-chips" aria-label="Selected dependencies">
                 @for (id of step.dependsOn; track id) {
                   <button
-                    mat-stroked-button
-                    class="sf-secondary dependency-chip"
+                    dsButton
+                    class="dependency-chip"
                     type="button"
                     (click)="state.connect(id, false)"
                     [attr.data-remove-dependency]="id"
@@ -645,13 +648,7 @@
               </div>
             </div>
             @if (state.canRemoveSelected()) {
-              <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
-                type="button"
-                (click)="state.removeBlock()"
-                data-remove-block
-              >
+              <button dsButton class="composer-action" type="button" (click)="state.removeBlock()" data-remove-block>
                 <mat-icon>delete</mat-icon> Remove step and its connections
               </button>
             }
@@ -716,8 +713,8 @@
                     ></textarea>
                   </label>
                   <button
-                    mat-stroked-button
-                    class="sf-secondary composer-action"
+                    dsButton
+                    class="composer-action"
                     type="button"
                     (click)="removeAction('entry', i)"
                     [attr.aria-label]="'Remove pre-action ' + (i + 1)"
@@ -727,8 +724,8 @@
                 </div>
               }
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="addAction('entry')"
                 [disabled]="draft.entry.length >= 50"
@@ -766,8 +763,8 @@
                     ></textarea>
                   </label>
                   <button
-                    mat-stroked-button
-                    class="sf-secondary composer-action"
+                    dsButton
+                    class="composer-action"
                     type="button"
                     (click)="removeAction('exit', i)"
                     [attr.aria-label]="'Remove post-action ' + (i + 1)"
@@ -777,8 +774,8 @@
                 </div>
               }
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="addAction('exit')"
                 [disabled]="draft.exit.length >= 50"
@@ -804,8 +801,8 @@
             }
             @if (state.editing() && !state.isNewCodeStep(step.id)) {
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="state.addExistingCodeInstructions()"
                 [disabled]="state.saving()"
@@ -821,8 +818,8 @@
           </p>
           @if (state.editing()) {
             <button
-              mat-stroked-button
-              class="sf-secondary composer-action"
+              dsButton
+              class="composer-action"
               type="button"
               (click)="state.addHumanContract()"
               [disabled]="state.saving()"
@@ -852,7 +849,7 @@
                   protocol remain.
                 </p>
                 @if (state.editing()) {
-                  <button mat-stroked-button (click)="state.adopt()" [disabled]="state.saving()" data-adopt-contract>
+                  <button dsButton (click)="state.adopt()" [disabled]="state.saving()" data-adopt-contract>
                     Adopt explicit instructions
                   </button>
                 }
@@ -899,17 +896,15 @@
         </p>
         <div class="save-actions">
           <button
-            mat-flat-button
-            class="sf-primary"
+            dsButton
+            variant="primary"
             (click)="state.save()"
             [disabled]="!state.dirty() || !!state.validation() || state.saving()"
             data-save-contract
           >
             {{ state.saving() ? 'Saving…' : 'Save new version' }}
           </button>
-          <button mat-stroked-button (click)="cancel()" [disabled]="state.saving()" data-discard-contract>
-            Cancel
-          </button>
+          <button dsButton (click)="cancel()" [disabled]="state.saving()" data-discard-contract>Cancel</button>
         </div>
         <p class="sf-muted">
           Prose is not automatically verified. Result submission, authorization, approvals and configured validators

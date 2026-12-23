@@ -18,7 +18,14 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
-import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem, StatusComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ConfirmDialogComponent,
+  IconButtonDirective,
+  KebabMenuComponent,
+  KebabMenuItem,
+  StatusComponent,
+} from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
@@ -69,6 +76,8 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 @Component({
   selector: 'agentos-case-drawer',
   imports: [
+    ButtonDirective,
+    IconButtonDirective,
     NgTemplateOutlet,
     CaseStatusGlyphComponent,
     CaseGitBadgeComponent,

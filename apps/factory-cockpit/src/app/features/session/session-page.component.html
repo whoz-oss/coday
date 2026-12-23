@@ -21,44 +21,28 @@
               data-rename-input="true"
             />
             <button
-              mat-flat-button
-              class="sf-primary"
+              dsButton
+              variant="primary"
               type="submit"
               [disabled]="!renameDraft().trim() || renameDraft().trim() === s.goal.trim() || !!store.renamingRunId()"
               data-rename-save="true"
             >
               Save
             </button>
-            <button
-              mat-stroked-button
-              class="sf-secondary"
-              type="button"
-              (click)="cancelRename()"
-              data-rename-cancel="true"
-            >
-              Cancel
-            </button>
+            <button dsButton type="button" (click)="cancelRename()" data-rename-cancel="true">Cancel</button>
             @if (renameError(); as message) {
               <p class="rename-error" role="alert" data-rename-error="true">{{ message }}</p>
             }
           </form>
         } @else {
           <h1>{{ s.goal }}</h1>
-          <button
-            mat-icon-button
-            type="button"
-            aria-label="Rename run"
-            title="Rename run"
-            (click)="startRename(s.goal)"
-            data-rename-start="true"
-          >
+          <button dsIconButton label="Rename run" (click)="startRename(s.goal)" data-rename-start="true">
             <mat-icon aria-hidden="true">edit</mat-icon>
           </button>
         }
         @if (s.controllerCaseId) {
           <a
-            mat-stroked-button
-            class="sf-secondary"
+            dsButton
             [href]="caseLink(s.controllerCaseId)"
             target="_blank"
             rel="noopener"
@@ -68,8 +52,7 @@
           </a>
         } @else {
           <button
-            mat-stroked-button
-            class="sf-secondary"
+            dsButton
             disabled
             title="AgentOS controller case unavailable (no agent step executed for this workflow yet)"
           >
@@ -78,7 +61,7 @@
         }
         @if (run(); as r) {
           @if (r.governed && !r.parentRunId && !parentRun()) {
-            <button mat-stroked-button class="sf-secondary" (click)="openRelaunch(r)" data-session-relaunch>
+            <button dsButton (click)="openRelaunch(r)" data-session-relaunch>
               <mat-icon>replay</mat-icon>Relaunch
             </button>
           }
@@ -185,7 +168,7 @@
             </div>
             <div class="escalation-actions">
               @for (opt of esc.options; track opt) {
-                <button mat-stroked-button (click)="onReplyRunEscalation(opt)">
+                <button dsButton (click)="onReplyRunEscalation(opt)">
                   {{ opt }}
                 </button>
               }
@@ -197,8 +180,7 @@
           <span class="sf-muted">Fragments ({{ pRun.fragments.length }}):</span>
           @for (frag of pRun.fragments; track frag.fragmentId) {
             <a
-              mat-stroked-button
-              class="sf-secondary"
+              dsButton
               [routerLink]="['/sessions', frag.fragmentId]"
               [queryParams]="{ namespaceId: pRun.namespaceId || currentNamespaceId() }"
               [class.active-fragment]="frag.fragmentId === effectiveRunId()"
@@ -311,8 +293,8 @@
             <!-- Attempt-level case link (distinct from the controller Conversation link) -->
             @if (selectedAttemptCaseId(); as attemptCaseId) {
               <a
-                mat-stroked-button
-                class="sf-secondary phase-case-link"
+                dsButton
+                class="phase-case-link"
                 [href]="caseLink(attemptCaseId)"
                 target="_blank"
                 rel="noopener"

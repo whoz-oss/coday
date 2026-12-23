@@ -31,22 +31,6 @@
     background: var(--color-surface-muted);
     border-bottom: 1px solid var(--color-divider);
   }
-  &__icon {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    font: inherit;
-    color: var(--color-text);
-    background: var(--color-bg-hover);
-    border: none;
-    border-radius: var(--radius-sm, 0);
-    cursor: pointer;
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: default;
-    }
-  }
   &__path {
     flex: 1;
     min-width: 0;

@@ -21,6 +21,7 @@ import {
   ButtonDirective,
   ConfirmDialogComponent,
   CopyButtonComponent,
+  IconButtonDirective,
   PanelSectionComponent,
   SidePanelComponent,
 } from '@whoz-oss/design-system'
@@ -66,6 +67,7 @@ export const GUEST_RISK_TEXT =
     ButtonDirective,
     ConfirmDialogComponent,
     CopyButtonComponent,
+    IconButtonDirective,
     LowerCasePipe,
     PanelSectionComponent,
     SidePanelComponent,

@@ -17,7 +17,9 @@
           <span class="material-symbols-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.error }}</span>
           <span class="composer-status__text">{{ state.text }}</span>
           @if (state.retry) {
-            <button type="button" class="composer-status__retry" (click)="retry.emit()">Retry</button>
+            <button dsButton variant="ghost" type="button" class="composer-status__retry" (click)="retry.emit()">
+              Retry
+            </button>
           }
         </span>
       }

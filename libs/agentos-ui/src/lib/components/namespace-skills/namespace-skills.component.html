@@ -70,11 +70,25 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {
-                  <button type="button" [attr.aria-label]="'View ' + row.skill.name" (click)="inspect(row)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'View ' + row.skill.name"
+                    (click)="inspect(row)"
+                  >
                     View
                   </button>
                   @if (isMutable(row)) {
-                    <button type="button" [attr.aria-label]="'Edit ' + row.skill.name" (click)="edit(row)">Edit</button>
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.skill.name"
+                      (click)="edit(row)"
+                    >
+                      Edit
+                    </button>
                   }
                 }
                 @if (isMutable(row)) {
@@ -82,7 +96,6 @@
                     [rowKey]="row.key"
                     [rowLabel]="row.skill.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="requestDelete(row)"
                     (deleteConfirmed)="confirmDelete(row)"

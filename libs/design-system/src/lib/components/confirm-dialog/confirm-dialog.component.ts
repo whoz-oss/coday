@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, effect, ElementRef, input, output, viewChild } from '@angular/core'
+import { ButtonDirective } from '../button/button.directive'
 
 /**
  * DsConfirmDialog — an accessible confirmation dialog to replace native confirm()/alert().
@@ -12,9 +13,9 @@ import { ChangeDetectionStrategy, Component, effect, ElementRef, input, output, 
  *   - The confirm button receives focus when the dialog opens.
  *
  * CSS contract: --color-overlay, --color-modal-bg, --color-modal-border, --color-modal-shadow,
- * --color-border, --color-text, --color-text-secondary, --color-text-inverse, --color-primary,
- * --color-primary-hover, --color-bg-hover. A dialog uses the opaque `--color-modal-*` tokens,
- * never the translucent `--color-bg-secondary`.
+ * --color-text, --color-text-secondary. A dialog uses the opaque `--color-modal-*` tokens,
+ * never the translucent `--color-bg-secondary`. The buttons are `dsButton` (cancel: secondary, confirm: primary);
+ * the `ds-confirm-dialog__button--cancel|confirm` classes are hooks with no style of their own.
  *
  * @example
  * <ds-confirm-dialog
@@ -29,6 +30,7 @@ import { ChangeDetectionStrategy, Component, effect, ElementRef, input, output, 
 @Component({
   selector: 'ds-confirm-dialog',
   standalone: true,
+  imports: [ButtonDirective],
   templateUrl: './confirm-dialog.component.html',
   styleUrl: './confirm-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

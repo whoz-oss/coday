@@ -58,16 +58,20 @@
               [attr.title]="isDuplicateScalarItem($index) ? 'Duplicate value — items must be unique' : null"
             />
             <button
+              dsIconButton
+              variant="danger"
+              size="sm"
               class="ds-field__array-remove"
-              type="button"
+              [label]="'Remove ' + label + ' item ' + ($index + 1)"
               (click)="removeScalarItem($index)"
-              [attr.aria-label]="'Remove ' + label + ' item ' + ($index + 1)"
             >
-              &times;
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
           </div>
         }
-        <button class="ds-field__array-add" type="button" (click)="addScalarItem()">+ Add {{ label }}</button>
+        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addScalarItem()">
+          + Add {{ label }}
+        </button>
       </div>
     }
     @case ('multi-enum') {
@@ -93,12 +97,14 @@
             <div class="ds-field__array-object-header">
               <span class="ds-field__array-object-title">{{ itemObjectSchema?.title ?? label }} {{ $index + 1 }}</span>
               <button
+                dsIconButton
+                variant="danger"
+                size="sm"
                 class="ds-field__array-remove"
-                type="button"
+                [label]="'Remove ' + label + ' item ' + ($index + 1)"
                 (click)="removeObjectItem(item.uid)"
-                [attr.aria-label]="'Remove ' + label + ' item ' + ($index + 1)"
               >
-                &times;
+                <span class="material-symbols-outlined" aria-hidden="true">close</span>
               </button>
             </div>
             <ds-json-schema-form
@@ -108,7 +114,9 @@
             />
           </div>
         }
-        <button class="ds-field__array-add" type="button" (click)="addObjectItem()">+ Add {{ label }}</button>
+        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addObjectItem()">
+          + Add {{ label }}
+        </button>
       </div>
     }
     @case ('map') {
@@ -132,16 +140,20 @@
               [attr.aria-label]="label + ' value ' + ($index + 1)"
             />
             <button
+              dsIconButton
+              variant="danger"
+              size="sm"
               class="ds-field__array-remove"
-              type="button"
+              [label]="'Remove ' + label + ' entry ' + ($index + 1)"
               (click)="removeMapEntry(entry.uid)"
-              [attr.aria-label]="'Remove ' + label + ' entry ' + ($index + 1)"
             >
-              &times;
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
           </div>
         }
-        <button class="ds-field__array-add" type="button" (click)="addMapEntry()">+ Add entry</button>
+        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addMapEntry()">
+          + Add entry
+        </button>
       </div>
     }
     @case ('nested-object') {

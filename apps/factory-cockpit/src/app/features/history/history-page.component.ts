@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
@@ -10,7 +9,7 @@ import { MatPaginator, MatPaginatorIntl, MatPaginatorModule } from '@angular/mat
 import { MatSelectModule } from '@angular/material/select'
 import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
-import { DsStatusTone, StatusComponent } from '@whoz-oss/design-system'
+import { ButtonDirective, DsStatusTone, IconButtonDirective, StatusComponent } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
 import { FactoryRun } from '../../core/models'
@@ -58,7 +57,8 @@ interface Row extends FactoryRun {
   selector: 'sf-history-page',
   imports: [
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
+    IconButtonDirective,
     MatChipsModule,
     MatFormFieldModule,
     MatIconModule,

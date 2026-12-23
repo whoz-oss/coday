@@ -126,44 +126,4 @@
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
-
-.delete-project-dialog__button {
-  appearance: none;
-  cursor: pointer;
-  padding: 0.5rem 1rem;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1;
-
-  &:focus-visible {
-    outline: 2px solid var(--color-primary, #007aff);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-
-  &--cancel,
-  &--check {
-    background: transparent;
-    border-color: var(--color-border, rgba(0, 0, 0, 0.1));
-    color: var(--color-text, #1d1d1f);
-
-    &:hover:not(:disabled) {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-    }
-  }
-
-  &--danger {
-    background: var(--color-error, #d70015);
-    color: var(--color-text-inverse, #ffffff);
-
-    &:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--color-error, #d70015) 85%, black);
-    }
-  }
-}
+// The buttons are `dsButton` (secondary / danger-solid); the __button classes are hooks for the specs.

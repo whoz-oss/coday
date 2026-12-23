@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
-import { ButtonDirective } from '../button/button.directive'
+import { MatIcon } from '@angular/material/icon'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 
 export interface MemberRoleOption {
   value: string
@@ -13,7 +14,7 @@ export interface MemberRoleOption {
  */
 @Component({
   selector: 'ds-member-row',
-  imports: [ButtonDirective],
+  imports: [IconButtonDirective, MatIcon],
   template: `
     <div class="ds-member">
       <div class="ds-member__info">
@@ -31,15 +32,8 @@ export interface MemberRoleOption {
           <option [value]="option.value" [selected]="option.value === value()">{{ option.label }}</option>
         }
       </select>
-      <button
-        dsButton
-        variant="icon-danger"
-        type="button"
-        [title]="'Remove ' + label()"
-        [attr.aria-label]="'Remove ' + label()"
-        (click)="removed.emit()"
-      >
-        &times;
+      <button dsIconButton variant="danger" size="sm" [label]="'Remove ' + label()" (click)="removed.emit()">
+        <mat-icon aria-hidden="true">close</mat-icon>
       </button>
     </div>
   `,

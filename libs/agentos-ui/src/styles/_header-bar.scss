@@ -62,11 +62,6 @@
   pointer-events: none;
 }
 
-// Star active state: ds-icon-button has no built-in active variant, so the colour token it consumes is overridden.
-@mixin header-star-active {
-  --color-text-secondary: var(--color-accent);
-}
-
 // A row of overlapping avatars, like a document editor's. Each person has a colour of their own (--presence-hue, set per
 // person), on the border and, behind the initials, the background.
 @mixin header-avatars {

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -15,7 +15,7 @@
 ## Two kinds of primitive
 
 - **A component with its own markup** (`ds-page`, `ds-form-field`, `ds-card`…): its stylesheet is in the component, so it is encapsulated and ships once.
-- **A directive on a native element** (`dsButton`, `dsControl`, `dsTable`…): the element belongs to the consumer's template, so a component stylesheet cannot reach it (and `::ng-deep` is not allowed). Its look is a plain class (`.ds-button`, `.ds-control`, `.ds-table`…) in `src/styles/_primitives.scss`, which **the host app includes once** in its global styles (`@use 'libs/design-system/src/styles/primitives'`). It is not forwarded by the `styles` barrel, so a component never ships a copy.
+- **A directive on a native element** (`dsButton`, `dsIconButton`, `dsControl`, `dsTable`…): the element belongs to the consumer's template, so a component stylesheet cannot reach it (and `::ng-deep` is not allowed). Its look is a plain class (`.ds-button`, `.ds-control`, `.ds-table`…) in `src/styles/_primitives.scss`, which **the host app includes once** in its global styles (`@use 'libs/design-system/src/styles/primitives'`). It is not forwarded by the `styles` barrel, so a component never ships a copy.
 
 ## Type scale
 
@@ -37,7 +37,7 @@ One service, one table: `DsThemeService` (`src/lib/theme/theme.service.ts`) owns
 
 One partial, `src/styles/_material-adapter.scss`, is the only place where Angular Material meets the design system: it maps the Material M3 system roles (`mat.theme` second argument: primary, surfaces, text, outline, error, inverse) and the component tokens (`mat.<component>-overrides`, snack bar and strong focus indicators included) onto the contract tokens of `libs/agentos-ui/src/styles/_contract.scss`, with the skin fonts for typography and `--color-focus-ring` for the visible keyboard focus. The Coday client and the Factory cockpit each include it **once, inside `html`** of their global stylesheet (`@include ds-material.adapter($density: 0)`, cockpit `-1`): the skin tokens are declared on the root, so the Material tokens resolve with the active skin and mode everywhere, CDK overlays under `<body>` and pages outside `agentos-shell` included. It is not forwarded by the styles barrel (it loads `@angular/material`).
 
-- No `mat.theme` / `mat.*-overrides` anywhere else. A local deviation is a `--mat-*` token set on the host of the component that needs it (as `ds-icon-button` does) or a business variant of the app (the cockpit `sf-*` buttons).
+- No `mat.theme` / `mat.*-overrides` anywhere else. A local deviation is a `--mat-*` token set on the host of the component that needs it (as `ds-icon-button` does) or a business variant of the app.
 - Limit: the `ds-*` components own their look and win over the adapter with their own host-level `--mat-*`; the adapter only gives the defaults of raw Material components. No colour literal or colour fallback in the adapter.
 - Angular Material 22 reads only `--mat-*` names: a `--mdc-*` token has no reader and is reported by `design-tokens/no-undefined-token`.
 - Removal: delete the `@include` line of each app and the partial. No token source and no business rule lives in it.
@@ -50,6 +50,16 @@ One icon font: Material Symbols Outlined (class `material-symbols-outlined`), lo
 - Axes: `src/styles/_icons.scss` (outlined, weight 400, grade 0, optical size 20) is plain CSS, included **once at the top level** of each app's global stylesheet (not forwarded by the barrel).
 - Filled: `ds-icon--filled` (FILL 1) only where the filled glyph carries a state, such as a favourite (`ds-icon-button` `iconFilled`, `KebabMenuItem.iconFilled`). The glyph name stays the same in both states (`star`).
 - A new ligature name is checked against the Material Symbols Outlined codepoints file: a name absent from it (an old `*_outline` name) is painted as text.
+
+## Buttons
+
+Two roles, two reference implementations, both **directives on a native element** (so `type`, `disabled`, `click`, `routerLink`, `mat-dialog-close` and `matMenuTriggerFor` keep their native behaviour). Never a local button look (`.btn`, `__btn`, `__button`, a cockpit `sf-*` variant), never a `mat-*-button`: `tools/design-tokens/src/button-family.spec.ts` fails on it. Material still renders buttons internally (paginator, snack bar): the adapter keeps their defaults.
+
+- **Text button, `dsButton`** on `<button>` / `<a>` (`button.directive.ts`). `variant`: `primary`, `secondary` (default), `danger` (outlined), `danger-solid` (filled confirm), `ghost` (text action), `ghost-danger` (text destructive). `size`: `md` (default), `lg`. `loading`: `aria-busy` + spinner (bind `[disabled]` too when the action must not be repeated). `type`: `button` (default), `submit`, `reset`, set on a `<button>` only.
+- **Icon button, `dsIconButton`** on `<button>` / `<a>` (`icon-button.directive.ts`). `label` is **required** (`aria-label` + `title`). `variant`: `default`, `primary`, `danger`, `neutral`, `filled`, `outlined` (shell chrome). `size`: `sm` (32 px), `md` (40 px, default). `shape`: `square` (default), `round` (composer toolbar). `pressed`: `null` (not a toggle) or `true` / `false` for a toggle such as a favourite (`aria-pressed`). `type`: `button` or `submit`. The glyph is a child (`mat-icon`, `.material-symbols-outlined`, `svg`) with `aria-hidden="true"`. `<ds-icon-button>` is its thin component wrapper (`icon`, `title`, `variant`, `size`, `shape`, `pressed`, `(action)`).
+- **Target sizes** (`strategy/ux.md`): an icon button is at least 32 × 32 px on desktop and 44 × 44 px with `(pointer: coarse)`; a text button is at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px. There is no compact size. A layout that needs a bigger button sets `--ds-icon-button-size` / `--ds-icon-button-icon-size` (never a smaller one).
+- **Focus and states**: `:focus-visible` draws `--color-focus-ring`; hover, pressed and disabled use `--color-state-hover`, `--color-state-pressed` and `--opacity-disabled`.
+- **Components that add a responsibility keep it and delegate the look**: `ds-copy-button` (clipboard), `ds-kebab-menu` (menu, its trigger is a `dsIconButton`), `agentos-row-delete-action` (two-step confirmation, `dsButton`), `ds-icon-button` (component wrapper).
 
 ## Statuses and tags
 

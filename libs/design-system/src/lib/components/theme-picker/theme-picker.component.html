@@ -4,10 +4,12 @@
   }
 </select>
 <button
-  type="button"
+  dsIconButton
+  variant="outlined"
+  shape="round"
+  size="sm"
   class="ds-theme-picker__mode"
-  [title]="modeTitle()"
-  [attr.aria-label]="modeTitle()"
+  [label]="modeTitle()"
   (click)="themes.cycleMode()"
 >
   <mat-icon aria-hidden="true">{{ modeIcon() }}</mat-icon>

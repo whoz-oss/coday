@@ -243,8 +243,7 @@ describe('WorkflowDetailPageComponent', () => {
     edit(host, '[data-workflow-type]', 'approval')
     edit(host, '[data-workflow-name]', 'Approval')
     for (const selector of ['[data-add-block]', '[data-add-human-step]', '[data-refresh-namespaces]']) {
-      expect(query(host, selector).classList.contains('sf-secondary')).toBe(true)
-      expect(query(host, selector).hasAttribute('mat-stroked-button')).toBe(true)
+      expect(query(host, selector).classList.contains('ds-button--secondary')).toBe(true)
       expect(query(host, selector).querySelector('mat-icon')).not.toBeNull()
     }
     for (let i = 0; i < 3; i++) {
@@ -329,7 +328,7 @@ describe('WorkflowDetailPageComponent', () => {
     const editButton = query<HTMLButtonElement>(host, '[data-edit-workflow]')
     const deleteButton = query<HTMLButtonElement>(host, '[data-delete-workflow]')
     expect(editButton.nextElementSibling).toBe(deleteButton)
-    expect(deleteButton.classList.contains('sf-danger')).toBe(true)
+    expect(deleteButton.classList.contains('ds-button--danger')).toBe(true)
     expect(deleteButton.getAttribute('aria-label')).toContain('Simple SDLC adw_simple_sdlc@v1')
     editButton.click()
     fixture.detectChanges()

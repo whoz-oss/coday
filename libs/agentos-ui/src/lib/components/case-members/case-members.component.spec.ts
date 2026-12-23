@@ -185,12 +185,12 @@ describe('CaseMembersComponent', () => {
       expect(rowOf(fixture, 'colleague@example.com').querySelector('.case-members__you')).toBeNull()
     })
 
-    it('removes a person with an icon-danger button', () => {
+    it('removes a person with a danger icon button', () => {
       caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
       const fixture = render(false)
 
       const remove: HTMLButtonElement = rowOf(fixture, 'colleague@example.com').querySelector(
-        'button.ds-button--icon-danger'
+        'button.ds-icon-button--danger'
       )!
       expect(remove.getAttribute('aria-label')).toBe('Remove colleague@example.com')
       remove.click()

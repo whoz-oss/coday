@@ -20,6 +20,7 @@ import {
   Validators,
 } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { MatIcon } from '@angular/material/icon'
 import {
   AgentConfig,
   AgentConfigControllerService,
@@ -208,6 +209,7 @@ interface SkillRow {
     ReactiveFormsModule,
     RouterLink,
     DS_PAGE_KIT,
+    MatIcon,
     TagComponent,
   ],
   templateUrl: './agent-config-form.component.html',

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
+import { ButtonDirective } from '@whoz-oss/design-system'
 
 /**
  * The offer made right after "Continue in…": share the new case with the people of the namespace it lives in.
@@ -7,6 +8,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
  */
 @Component({
   selector: 'agentos-share-offer-banner',
+  imports: [ButtonDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './share-offer-banner.component.html',
   styleUrl: './share-offer-banner.component.scss',
