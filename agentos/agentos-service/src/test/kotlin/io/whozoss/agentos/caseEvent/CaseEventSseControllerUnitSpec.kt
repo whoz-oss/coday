@@ -10,7 +10,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.actor.Actor
@@ -86,14 +86,14 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
         registry: CaseHandRaiseRegistry,
     ): CaseEventSseController {
         val runtime =
-            mockk<CaseRuntime> {
+            mockk<CaseLiveView> {
                 every { events } returns MutableSharedFlow<CaseEvent>()
                 every { deliveryFailureCount } returns MutableStateFlow(0L)
             }
         val service =
             mockk<CaseService> {
                 every { findById(caseId, any()) } returns mockk<Case>()
-                every { getCaseRuntime(caseId) } returns runtime
+                every { getOrLoadLiveView(caseId) } returns runtime
             }
         val events = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
         return CaseEventSseController(
@@ -139,19 +139,19 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
         "collaborative subscription rehydrates an idle case for subsequent team messages" {
             val caseId = UUID.randomUUID()
-            val runtime = mockk<CaseRuntime> {
+            val runtime = mockk<CaseLiveView> {
                 every { events } returns MutableSharedFlow<CaseEvent>()
                 every { deliveryFailureCount } returns MutableStateFlow(0L)
             }
             val service = mockk<CaseService> {
                 every { findById(caseId, any()) } returns mockk<Case>()
-                every { findActiveRuntime(caseId) } returns null
-                every { getCaseRuntime(caseId) } returns runtime
+                every { findLiveView(caseId) } returns null
+                every { getOrLoadLiveView(caseId) } returns runtime
             }
             val events = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
             val controller = CaseEventSseController(service, events, CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE))
             controller.streamEvents(caseId, includePreviousEvents = true, collaborative = true)
-            verify(exactly = 1) { service.getCaseRuntime(caseId) }
+            verify(exactly = 1) { service.getOrLoadLiveView(caseId) }
         }
 
         "SSE protocol uses stable case-event channel" {
@@ -178,7 +178,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
             // Refused before any work: no history read, no runtime looked up.
             verify(exactly = 0) { caseEventService.findByParent(caseId) }
-            verify(exactly = 0) { caseService.findActiveRuntime(caseId) }
+            verify(exactly = 0) { caseService.findLiveView(caseId) }
         }
 
         // -------------------------------------------------------------------------
@@ -190,7 +190,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } returns null
+                    every { findLiveView(caseId) } returns null
                 }
             val caseEventService = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
             val controller = CaseEventSseController(caseService, caseEventService, CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE))
@@ -208,7 +208,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } returns null
+                    every { findLiveView(caseId) } returns null
                 }
             val caseEventService =
                 mockk<CaseEventService> {
@@ -228,7 +228,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
             latch.await(2, TimeUnit.SECONDS)
             verify(exactly = 1) { caseEventService.findByParent(caseId) }
-            verify(timeout = 2000, exactly = 1) { caseService.findActiveRuntime(caseId) }
+            verify(timeout = 2000, exactly = 1) { caseService.findLiveView(caseId) }
         }
 
         "past case with no events: completes the emitter without error" {
@@ -238,7 +238,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } returns null
+                    every { findLiveView(caseId) } returns null
                 }
             val caseEventService =
                 mockk<CaseEventService> {
@@ -271,14 +271,14 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val liveFlow = MutableSharedFlow<CaseEvent>()
 
             val activeCase =
-                mockk<CaseRuntime> {
+                mockk<CaseLiveView> {
                     every { events } returns liveFlow
                     every { deliveryFailureCount } returns MutableStateFlow(0L)
                 }
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } answers {
+                    every { findLiveView(caseId) } answers {
                         latch.countDown()
                         activeCase
                     }
@@ -298,7 +298,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
             latch.await(2, TimeUnit.SECONDS)
             verify(timeout = 2000, exactly = 1) { caseEventService.findByParent(caseId) }
-            verify(exactly = 1) { caseService.findActiveRuntime(caseId) }
+            verify(exactly = 1) { caseService.findLiveView(caseId) }
         }
 
         "active case with no history: subscribes to live flow without error" {
@@ -307,14 +307,14 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val liveFlow = MutableSharedFlow<CaseEvent>()
 
             val activeCase =
-                mockk<CaseRuntime> {
+                mockk<CaseLiveView> {
                     every { events } returns liveFlow
                     every { deliveryFailureCount } returns MutableStateFlow(0L)
                 }
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } answers {
+                    every { findLiveView(caseId) } answers {
                         latch.countDown()
                         activeCase
                     }
@@ -334,20 +334,20 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
             latch.await(2, TimeUnit.SECONDS)
             verify(timeout = 2000, exactly = 1) { caseEventService.findByParent(caseId) }
-            verify(exactly = 1) { caseService.findActiveRuntime(caseId) }
+            verify(exactly = 1) { caseService.findLiveView(caseId) }
         }
 
         "the stream writes a frame before the handler returns, so that its response headers leave at once" {
             val caseId = UUID.randomUUID()
             val activeCase =
-                mockk<CaseRuntime> {
+                mockk<CaseLiveView> {
                     every { events } returns MutableSharedFlow<CaseEvent>()
                     every { deliveryFailureCount } returns MutableStateFlow(0L)
                 }
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } returns activeCase
+                    every { findLiveView(caseId) } returns activeCase
                 }
             // An idle case with no history: without the open frame, nothing would be written before its next event.
             val caseEventService = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
@@ -384,14 +384,14 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             val subscriptionCount: StateFlow<Int> = liveFlow.subscriptionCount
 
             val activeCase =
-                mockk<CaseRuntime> {
+                mockk<CaseLiveView> {
                     every { events } returns liveFlow
                     every { deliveryFailureCount } returns MutableStateFlow(0L)
                 }
             val caseService =
                 mockk<CaseService> {
                     every { findById(caseId, any()) } returns mockk<Case>()
-                    every { findActiveRuntime(caseId) } returns activeCase
+                    every { findLiveView(caseId) } returns activeCase
                 }
             val caseEventService = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
 

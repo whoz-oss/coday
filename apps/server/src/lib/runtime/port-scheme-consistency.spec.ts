@@ -1,13 +1,13 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { execFileSync } from 'child_process'
-import { candidateBases, PORT_BASES, PORT_BLOCK_SIZE, portsFor } from './port-scheme'
+import { candidateBases, PORT_BASES, portsFor } from './port-scheme'
 
 /**
  * Guards the files that CANNOT compute their ports (Nx and Angular project.json, IDE run configurations): each repeats
  * a DEV value of the port scheme. They must equal portsFor(dev base) of port-scheme.json, the single source of truth;
  * a drift fails here with the file and the value expected. Files that CAN compute (server runtime, web-local.ts,
- * playwright.config.ts, proxy.conf.mjs, web-dev-tmux.sh) must not hold a port literal at all.
+ * playwright.config.ts, proxy.conf.mjs, dev-stack.ts) must not hold a port literal at all.
  */
 
 const root = path.resolve(__dirname, '../../../../..')
@@ -107,11 +107,37 @@ describe('port scheme consistency (files that cannot compute their ports)', () =
       expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
     })
 
+    it('server.xml: the dev AgentOS and Factory it points at, and no fixed PORT (BUILD_ENV=development is the dev base)', () => {
+      const file = '.idea/runConfigurations/server.xml'
+      const env = ideEnv(file)
+      expectPort(file, 'AGENTOS_URL', env['AGENTOS_URL'], url(dev.agentos))
+      expectPort(file, 'FACTORY_URL', env['FACTORY_URL'], url(dev.factory))
+      expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
+    })
+
     it('client_debug.xml: the browser opens the dev client', () => {
       const file = '.idea/runConfigurations/client_debug.xml'
       const match = read(file).match(/url="([^"]+)"/)
       expectPort(file, 'browser url', match?.[1], url(dev.client))
     })
+  })
+})
+
+/**
+ * The Node server of the IntelliJ compound `web` keeps its runtime in the clone (`<repo>/.coday-dev`, gitignored): never
+ * ~/.coday, whose runtime/state.json the packaged instance's proxy reads at every request.
+ */
+describe('IntelliJ compound `web`: the server runtime stays in the clone', () => {
+  const devRoot = '$PROJECT_DIR$/.coday-dev'
+  const expectValue = (file: string, what: string, actual: unknown, expected: string): void => {
+    if (actual !== expected)
+      throw new Error(`${file}: ${what} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}.`)
+  }
+
+  it('server.xml: --configDir is .coday-dev', () => {
+    const file = '.idea/runConfigurations/server.xml'
+    const args = read(file).match(/<arguments value="([^"]*)"/)?.[1]
+    expectValue(file, 'arguments', args, `--configDir=${devRoot}`)
   })
 })
 
@@ -139,43 +165,6 @@ describe('port scheme consistency (files that compute: they really derive from t
     expectPort(file, "CODAY_PORT_BASE '/api/agentos' target", moved['/api/agentos']?.target, url(second.agentos))
     expectPort(file, "CODAY_PORT_BASE '/api/setup' target", moved['/api/setup']?.target, url(second.server))
   })
-
-  it('scripts/web-dev-tmux.sh reads the same numbers as port-scheme.ts (its node reader, run in bash)', () => {
-    const script = read('scripts/web-dev-tmux.sh')
-    const start = script.indexOf('eval "$(node -e')
-    const end = script.indexOf('"${PORT_SCHEME_FILE}")"', start)
-    if (start < 0 || end < 0)
-      throw new Error('scripts/web-dev-tmux.sh: the `eval "$(node -e ...)"` port reader was not found')
-    const reader = script.slice(start, end + '"${PORT_SCHEME_FILE}")"'.length)
-    const out = execFileSync(
-      'bash',
-      [
-        '-c',
-        `${reader}\necho "$DEV_PORT_BASE $DEV_BLOCK_STEP $PORT_BLOCK_SIZE $MAX_BLOCKS $OFFSET_SERVER $OFFSET_CLIENT $OFFSET_COCKPIT $OFFSET_AGENTOS $OFFSET_FACTORY $OFFSET_BOLT"`,
-      ],
-      {
-        env: {
-          PATH: process.env['PATH'],
-          PORT_SCHEME_FILE: path.join(root, 'apps/server/src/lib/runtime/port-scheme.json'),
-        },
-        encoding: 'utf8',
-      }
-    )
-    const [base, step, size, count, ...offsets] = out.trim().split(' ').map(Number)
-    const blocks = candidateBases('dev')
-    const file = 'scripts/web-dev-tmux.sh'
-    expectPort(file, 'dev base read from the JSON', base, PORT_BASES.dev)
-    expectPort(file, 'dev block step read from the JSON', step, (blocks[1] as number) - (blocks[0] as number))
-    expectPort(file, 'block size read from the JSON', size, PORT_BLOCK_SIZE)
-    expectPort(file, 'number of candidate blocks (MAX_BLOCKS)', count, blocks.length)
-    const block = portsFor(0)
-    expectPort(
-      file,
-      'role offsets (server, client, cockpit, agentos, factory, bolt)',
-      offsets.join(','),
-      [block.server, block.client, block.factoryCockpit, block.agentos, block.factory, block.bolt].join(',')
-    )
-  })
 })
 
 describe('port scheme consistency (files that compute: no port literal)', () => {
@@ -189,14 +178,15 @@ describe('port scheme consistency (files that compute: no port literal)', () => 
   it.each([
     'apps/client/proxy.conf.mjs',
     'apps/client-e2e/playwright.config.ts',
-    'scripts/web-dev-tmux.sh',
+    'scripts/dev-stack.ts',
+    'scripts/utils/dev-stack-helpers.ts',
     'scripts/web-local.ts',
   ])('%s derives every port from port-scheme.json', (file) => {
     const literals = code(file).match(/\b[345]\d{3}\b/g) ?? []
     if (literals.length > 0) {
       throw new Error(
         `${file}: port-like literal(s) ${literals.join(', ')} in the code. Derive them from apps/server/src/lib/runtime/port-scheme.json ` +
-          `(port-scheme.ts, or the node -e reader of web-dev-tmux.sh).`
+          `(port-scheme.ts: portsFor, candidateBases, PORT_BLOCK_SIZE).`
       )
     }
   })

@@ -244,7 +244,7 @@ export function layoutDefinition(
       max-width: 100%;
       box-sizing: border-box;
       overflow: auto;
-      border: 1px solid var(--sf-outline);
+      border: 1px solid var(--color-divider);
       border-radius: 8px;
     }
     .diagram {
@@ -254,7 +254,7 @@ export function layoutDefinition(
       position: absolute;
       inset: 0;
       pointer-events: none;
-      fill: var(--sf-text-secondary, currentColor);
+      fill: var(--color-text-secondary);
     }
     svg text {
       paint-order: stroke;
@@ -263,33 +263,33 @@ export function layoutDefinition(
     }
     .edge {
       fill: none;
-      stroke: var(--sf-text-secondary, currentColor);
+      stroke: var(--color-text-secondary);
       stroke-width: 2;
     }
     .edge--fail-return {
-      stroke: var(--color-error, #b3261e);
+      stroke: var(--color-error);
       stroke-dasharray: 5 4;
     }
     .edge--research-return {
-      stroke: var(--color-warning, #b26a00);
+      stroke: var(--color-warning);
       stroke-dasharray: 2 4;
     }
     button {
       position: absolute;
       width: 216px;
       padding: 12px;
-      border: 1px solid var(--sf-outline);
+      border: 1px solid var(--color-divider);
       border-radius: 8px;
-      background: var(--sf-surface-2);
+      background: var(--color-surface-muted);
       color: inherit;
       cursor: pointer;
       text-align: left;
     }
     button[aria-pressed='true'] {
-      outline: 2px solid var(--sf-primary, #9fa8ff);
+      outline: 2px solid var(--color-accent);
     }
     button:focus-visible {
-      outline: 3px solid var(--sf-primary, #9fa8ff);
+      outline: 3px solid var(--color-focus-ring);
       outline-offset: 3px;
     }
     strong,

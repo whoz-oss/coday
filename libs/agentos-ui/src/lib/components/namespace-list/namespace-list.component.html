@@ -62,7 +62,9 @@
                       [title]="ns.favorite ? 'Remove from the namespace selector' : 'Add to the namespace selector'"
                       (click)="toggleStar(ns)"
                     >
-                      <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>
+                      <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true"
+                        >star</span
+                      >
                     </button>
                     <button type="button" [attr.aria-label]="'Open ' + ns.name" (click)="open(ns)">Open</button>
                     <button type="button" [attr.aria-label]="'Configure ' + ns.name" (click)="configure(ns)">

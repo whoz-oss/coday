@@ -4,6 +4,7 @@ name: FACTORY_WORKER
 integrationType: HTTP_API
 description: "Submit a result for a Factory step attempt."
 autoGrant: false
+authSettingName: "FACTORY_TOKEN"
 parameters:
   baseUrl: "{{FACTORY_URL}}"
   spec:

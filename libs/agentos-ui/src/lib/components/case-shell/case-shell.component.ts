@@ -34,14 +34,7 @@ import type { PlaceCaseAction, ProjectTreeAction } from './project-tree/project-
 import { isProjectExpanded, readStoredProjectNodes, storeProjectNodes } from './project-tree/project-order'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
-import {
-  isThemeVariant,
-  prefersDarkScheme,
-  resolveEffectiveMode,
-  supportsModeSwitch,
-  THEME_PORT,
-  ThemeMode,
-} from '../../services/theme.service'
+import { THEME_PORT } from '../../services/theme.service'
 import { UserStateService } from '../../services/user-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
@@ -51,7 +44,14 @@ import { GlobalStreamService } from '../../services/global-stream.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
-import { AvatarComponent } from '@whoz-oss/design-system'
+import {
+  AvatarComponent,
+  isThemeVariant,
+  prefersDarkScheme,
+  resolveEffectiveMode,
+  supportsModeSwitch,
+  ThemeMode,
+} from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
 import { CasePlace, placeKey, ProjectCasesStateService } from '../../services/project-cases-state.service'
 import { ProjectPanelRequestService } from '../../services/project-panel-request.service'

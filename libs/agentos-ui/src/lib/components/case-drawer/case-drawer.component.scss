@@ -191,31 +191,6 @@
   text-overflow: ellipsis;
 }
 
-.case-drawer-compact__tooltip-status {
-  font-size: 9px;
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--color-neutral-500);
-  border: 1px solid currentColor;
-  border-radius: var(--radius-sm, 0);
-  padding: 1px 5px;
-
-  &--running {
-    color: var(--color-accent-700);
-  }
-  &--error {
-    color: var(--red-deep);
-  }
-  &--pending {
-    color: var(--status-pending-text);
-  }
-  &--killed {
-    color: var(--status-killed-text);
-  }
-}
-
 .case-drawer-compact__tooltip-actions {
   display: flex;
   align-items: center;
@@ -441,6 +416,7 @@
     // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
     // mobile mode (32px buttons) can change it without a specificity fight.
+    /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
     margin-block: var(--case-actions-bleed, -12px);
   }
 

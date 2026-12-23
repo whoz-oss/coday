@@ -1,198 +1,86 @@
 /**
  * Coday Color Variables
  *
- * Two-layer system:
- *   - :root / [data-theme='dark'] : glass morphism palette (Apple) — legacy apps/client app
- *   - agentos-shell               : Industry palette (Barlow / steel blue) — agentos-ui
+ * Scope contract of the skins (the same wording is in libs/agentos-ui/src/styles/_contract.scss):
+ *   1. The theme is a property of the document: DsThemeService (libs/design-system) writes `<html data-theme>`,
+ *      nobody else.
+ *   2. Every skin token is declared on the root element only: `:root` (Industry light, no attribute) and
+ *      `:root[data-theme='<variant>-<mode>']`. Never on a component, on `agentos-shell` or on an overlay class.
+ *   3. Every element inherits them: the AgentOS shell, the pages outside the shell (/welcome), the CDK overlay
+ *      container under <body> and the cockpit. No copy of a palette for any of them.
+ *   4. Rules that depend on the skin without being tokens (Terminal tags, blueprint corners, CRT scanlines) key on
+ *      `:is([data-theme^='…'])` from any descendant.
  *
- * Industry tokens are scoped under agentos-shell to avoid polluting the legacy app.
- * Terminal and Whoz OSS themes are also scoped under agentos-shell (never on :root / html[data-theme]:
- * `data-theme` is shared with the legacy glass app, which would be restyled).
- *
- * Shared tokens (--glass-*, --color-overlay, etc.) remain in :root because
- * the legacy app consumes them directly.
+ * Revision (WZ-36921): until then the skins were scoped under `agentos-shell` and banned from `:root` /
+ * `html[data-theme]`, because `data-theme` was shared with the legacy glass app. That app is gone
+ * (apps/client/docs/architecture.md): the skins are now declared on the root. The selectors are `:root` and
+ * `:root[data-theme='…']`, never `html`. The legacy glass palette was deleted by WZ-36923 (DS 06).
  */
 
-/* ─── Legacy app apps/client — Glass morphism (Apple) ──────────────────────── */
+/* ─── agentos-ui — derived and alias tokens, written once ─────────────────────
+ * Same-element resolution: every skin block below targets the root element itself, so a token declared ONCE on the
+ * base `:root {}` block with a var() value is computed on that element with the palette of the active skin. The two
+ * mixins are therefore included only in the base block; descendants (shell, /welcome, CDK overlay container)
+ * inherit the computed values, no copy needed.
+ */
 
+/* Canonical tokens derived from the palette of the skin. */
+@mixin semantic-tokens {
+  /* Statuses: -color = glyph/border, -text = readable text, -bg = tinted background */
+  --status-running-color: var(--color-accent);
+  --status-running-text: var(--color-accent-700);
+  --status-running-bg: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --status-waiting-color: var(--color-warning); /* waiting for a human */
+  --status-waiting-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
+  --status-waiting-bg: var(--color-warning-bg);
+  --status-blocked-color: var(--color-warning);
+  --status-blocked-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
+  --status-blocked-bg: var(--color-warning-bg);
+  --status-failed-color: var(--color-error);
+  --status-failed-text: var(--color-error-strong);
+  --status-failed-bg: var(--color-error-bg);
+  --status-success-color: var(--color-success);
+  --status-success-text: color-mix(in srgb, var(--color-success) 50%, var(--color-text));
+  --status-success-bg: var(--color-success-bg);
+  --status-paused-color: var(--status-pending-color);
+  --status-paused-text: color-mix(in srgb, var(--status-pending-text) 75%, var(--color-text));
+  --status-paused-bg: var(--status-pending-bg);
+  --color-warning-bg: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  /* Readable text in the info hue (info is a fill: as text on the page it is too light). */
+  --color-info-text: color-mix(in srgb, var(--color-info) 50%, var(--color-text));
+
+  /* Interaction states */
+  --color-focus-ring: var(--color-accent);
+  --color-state-hover: var(--color-bg-hover);
+  --color-state-pressed: color-mix(in srgb, var(--color-text) 12%, transparent);
+  --color-state-selected: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --color-text-disabled: var(--color-text-tertiary);
+  --opacity-disabled: 0.4;
+
+  /* Text on a coloured fill: NOT here, it depends on the mode (--color-text-on-success/-warning/-error are declared
+   * in each skin block, ratios in _contract.scss). --color-text-on-accent is per skin too. */
+}
+
+/* Deprecated aliases: kept one version (removed in the lot after the next release), see _contract.scss.
+ * New code uses the canonical name. Defined here and nowhere else. */
+@mixin deprecated-aliases {
+  --red: var(--color-error);
+  --red-deep: var(--color-error-strong);
+  --red-bg: var(--color-error-bg);
+  --color-primary: var(--color-accent);
+  --color-primary-hover: var(--color-accent-hover);
+  --color-border: var(--color-divider);
+}
+
+/* ─── Industry palette (Barlow / steel blue) — the base block, Industry light ───────────────────────────
+ * Declared on the root: no `data-theme` attribute means Industry light. The other skins override this block with
+ * `:root[data-theme='…']`.
+ */
 :root {
-  /* Base Colors */
-  --color-bg: #f5f6f8;
-  --color-bg-solid: #f5f6f8;
-  --color-bg-secondary: rgba(255, 255, 255, 0.7);
-  --color-bg-secondary-rgb: 255 255 255;
-  --color-text: #1d1d1f;
-  --color-text-secondary: #6e6e73;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #a1a1a6;
+  /* ── Brand (logo) — skin-independent: keep in sync with public/manifest.json, src/index.html and branding/ ── */
+  --color-brand-navy: #182958;
+  --color-brand-cyan: #49d6ea;
 
-  /* Interactive Elements */
-  --color-primary: #007aff;
-  --color-primary-hover: #0051d5;
-  --color-accent: #8b5cf6;
-  --color-link: #007aff;
-  --color-border: rgba(0, 0, 0, 0.1);
-  --color-border-light: rgba(40, 40, 40, 0.08);
-  --color-input-bg: rgba(255, 255, 255, 0.8);
-  --color-bg-hover: rgba(0, 0, 0, 0.04);
-
-  /* Status Colors */
-  --color-success: #34c759;
-  --color-success-bg: #e3f5e1;
-  --color-error: #ff3b30;
-  --color-warning: #ff9500;
-  --color-info: #5ac8fa;
-
-  /* Application-Specific — Glass morphism */
-  --color-message-user: rgba(0, 122, 255, 0.1);
-  --color-message-ai: rgba(255, 255, 255, 0.8);
-  --color-code-bg: rgba(142, 142, 147, 0.12);
-  --color-code-text: #ff375f;
-
-  /* Glass Effect Variables */
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
-  --glass-backdrop-blur: blur(20px);
-
-  /* Modal / Dialog */
-  --color-modal-bg: #ffffff;
-  --color-surface: #ffffff;
-  --color-modal-border: rgba(0, 0, 0, 0.12);
-  --color-modal-shadow: 0 8px 40px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.1);
-
-  /* Utility Colors */
-  --color-shadow: rgba(0, 0, 0, 0.08);
-  --color-overlay: rgba(0, 0, 0, 0.4);
-
-  /* Surfaces — aliases for agentos-ui compatibility (read-only from legacy app) */
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(0, 0, 0, 0.03);
-  --color-surface-muted: rgba(0, 0, 0, 0.05);
-
-  /* Divider — alias for --color-border, for compatibility */
-  --color-divider: rgba(0, 0, 0, 0.1);
-}
-
-/* ─── Dark theme — legacy apps/client ──────────────────────────────────────── */
-/* data-theme='dark'          : set by legacy ThemeService                       */
-/* data-theme='industry-dark' : set by new ThemeService (variant + mode concat)  */
-[data-theme='dark'],
-[data-theme='industry-dark'] {
-  /* Base Colors */
-  --color-bg: #1c1c1e;
-  --color-bg-solid: #1c1c1e;
-  --color-bg-secondary: rgba(44, 44, 46, 0.72);
-  --color-bg-secondary-rgb: 44 44 46;
-  --color-text: #f5f5f7;
-  --color-text-secondary: #98989d;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #8e8e93;
-
-  /* Interactive Elements */
-  --color-primary: #0a84ff;
-  --color-primary-hover: #409cff;
-  --color-accent: #a78bfa;
-  --color-link: #0a84ff;
-  --color-border: rgba(255, 255, 255, 0.15);
-  --color-border-light: rgba(255, 255, 255, 0.05);
-  --color-input-bg: rgba(44, 44, 46, 0.8);
-  --color-bg-hover: rgba(255, 255, 255, 0.08);
-
-  /* Status Colors */
-  --color-success: #32d74b;
-  --color-success-bg: rgba(50, 215, 75, 0.15);
-  --color-error: #ff453a;
-  --color-warning: #ff9f0a;
-  --color-info: #64d2ff;
-
-  /* Application-Specific — Glass morphism */
-  --color-message-user: rgba(10, 132, 255, 0.15);
-  --color-message-ai: rgba(58, 58, 60, 0.72);
-  --color-code-bg: rgba(142, 142, 147, 0.24);
-  --color-code-text: #ff375f;
-
-  /* Glass Effect Variables */
-  --glass-bg: rgba(40, 42, 44, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
-
-  /* Modal / Dialog */
-  --color-modal-bg: #2c2c2e;
-  --color-modal-border: rgba(255, 255, 255, 0.12);
-  --color-modal-shadow: 0 8px 48px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35);
-
-  /* Utility Colors */
-  --color-shadow: rgba(0, 0, 0, 0.5);
-  --color-overlay: rgba(0, 0, 0, 0.8);
-
-  /* Surfaces */
-  --color-surface: #2c2c2e;
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(255, 255, 255, 0.04);
-  --color-surface-muted: rgba(255, 255, 255, 0.06);
-
-  /* Divider */
-  --color-divider: rgba(255, 255, 255, 0.15);
-}
-
-/* ─── Dark theme aliases — terminal and whoz-oss variants for legacy components ───────
- * When agentos-ui switches to a terminal or whoz-oss dark theme, data-theme='terminal-dark' / 'whoz-oss-dark' is set
- * on <html>.
- * Legacy components, dialogs and snackbars don't understand those themes — they take the dark glass palette below.
- * A new `<variant>-dark` must be listed here, or its dialogs/snackbars stay on the light :root palette.
- */
-[data-theme='terminal-dark'],
-[data-theme='whoz-oss-dark'] {
-  /* Reuse the same dark glass morphism tokens as [data-theme='dark'] */
-  --color-bg: #1c1c1e;
-  --color-bg-solid: #1c1c1e;
-  --color-bg-secondary: rgba(44, 44, 46, 0.72);
-  --color-bg-secondary-rgb: 44 44 46;
-  --color-text: #f5f5f7;
-  --color-text-secondary: #98989d;
-  --color-text-inverse: #ffffff;
-  --color-text-tertiary: #8e8e93;
-  --color-primary: #0a84ff;
-  --color-primary-hover: #409cff;
-  --color-accent: #a78bfa;
-  --color-link: #0a84ff;
-  --color-border: rgba(255, 255, 255, 0.15);
-  --color-border-light: rgba(255, 255, 255, 0.05);
-  --color-input-bg: rgba(44, 44, 46, 0.8);
-  --color-bg-hover: rgba(255, 255, 255, 0.08);
-  --color-success: #32d74b;
-  --color-success-bg: rgba(50, 215, 75, 0.15);
-  --color-error: #ff453a;
-  --color-warning: #ff9f0a;
-  --color-info: #64d2ff;
-  --color-message-user: rgba(10, 132, 255, 0.15);
-  --color-message-ai: rgba(58, 58, 60, 0.72);
-  --color-code-bg: rgba(142, 142, 147, 0.24);
-  --color-code-text: #ff375f;
-  --glass-bg: rgba(40, 42, 44, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
-  --color-modal-bg: #2c2c2e;
-  --color-modal-border: rgba(255, 255, 255, 0.12);
-  --color-modal-shadow: 0 8px 48px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35);
-  --color-shadow: rgba(0, 0, 0, 0.5);
-  --color-overlay: rgba(0, 0, 0, 0.8);
-  --color-surface: #2c2c2e;
-  --color-surface-hover: var(--color-bg-hover);
-  --color-surface-secondary: rgba(255, 255, 255, 0.04);
-  --color-surface-muted: rgba(255, 255, 255, 0.06);
-  --color-divider: rgba(255, 255, 255, 0.15);
-}
-
-/* ─── agentos-ui — Industry palette (Barlow / steel blue) ──────────────────────
- * Scoped under agentos-shell to avoid polluting the legacy app.
- * agentos-shell is the root element of libs/agentos-ui.
- * These tokens locally override the glass morphism palette defined in :root.
- */
-agentos-shell {
   /* ── Typography ── */
   --font-body: 'Barlow', system-ui, sans-serif;
   --font-heading: 'IBM Plex Mono', 'Fira Code', monospace;
@@ -223,10 +111,9 @@ agentos-shell {
   --color-neutral-700: #5c5c5f;
   --color-neutral-900: #111827;
 
-  /* ── Semantic red (Modernist) — light ── */
-  --red: #ec3013;
-  --red-deep: #ae1800;
-  --red-bg: #ffe0d9;
+  /* ── Error (canonical; --red* are aliases) — light ── */
+  --color-error-strong: #ae1800;
+  --color-error-bg: #ffe0d9;
 
   /* ── Light mode — Surface / background ── */
   --color-bg: #f2f2f3;
@@ -240,10 +127,13 @@ agentos-shell {
   --color-text-tertiary: #98989b;
   --color-text-inverse: #ffffff;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  /* Below AA on the error fill (see _contract.scss): large text or icon only; normal text uses --color-error-strong as fill. */
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Light mode — Interactive ── */
-  --color-primary: #5980a6;
-  --color-primary-hover: #416180;
+  --color-accent-hover: #416180;
   --color-link: #416180;
   --color-bg-hover: rgba(29, 31, 32, 0.06);
   --color-surface-hover: var(--color-bg-hover);
@@ -252,7 +142,6 @@ agentos-shell {
 
   /* ── Light mode — Borders / Dividers ── */
   --color-divider: rgba(29, 31, 32, 0.16);
-  --color-border: var(--color-divider);
   --color-border-light: rgba(29, 31, 32, 0.08);
 
   /* ── Light mode — Shadows ── */
@@ -296,17 +185,13 @@ agentos-shell {
   --color-bubble-system-bg: #1d1f20;
   --color-bubble-system-text: #f2f2f3;
 
-  /* ── Glass morphism — legacy (apps/client only) ── */
-  --glass-bg: rgba(242, 242, 243, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.15);
-  --glass-backdrop-blur: blur(20px);
+  @include semantic-tokens;
+  @include deprecated-aliases;
 }
 
 /* ─── Industry Dark ─────────────────────────────────────────────────────────── */
-agentos-shell[data-theme='dark'],
-agentos-shell[data-theme='industry-dark'],
-:is([data-theme='dark'], [data-theme='industry-dark']) agentos-shell {
+:root[data-theme='dark'],
+:root[data-theme='industry-dark'] {
   /* ── Accent steel — dark ── */
   --color-accent: #749dc4;
   --color-accent-100: #1d2d3d;
@@ -325,10 +210,9 @@ agentos-shell[data-theme='industry-dark'],
   --color-neutral-700: #c4c4c7;
   --color-neutral-900: #f2f2f3;
 
-  /* ── Semantic red — dark ── */
-  --red: #ff563c;
-  --red-deep: #ff9783;
-  --red-bg: #4d170e;
+  /* ── Error (canonical; --red* are aliases) — dark ── */
+  --color-error-strong: #ff9783;
+  --color-error-bg: #4d170e;
 
   /* ── Dark mode — Surface / background ── */
   --color-bg: #191b1d;
@@ -342,10 +226,12 @@ agentos-shell[data-theme='industry-dark'],
   --color-text-tertiary: #98989b;
   --color-text-inverse: #1d1f20;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Dark mode — Interactive ── */
-  --color-primary: #749dc4;
-  --color-primary-hover: #94bce3;
+  --color-accent-hover: #94bce3;
   --color-link: #b5d9fd;
   --color-bg-hover: rgba(242, 242, 243, 0.08);
   --color-surface-hover: var(--color-bg-hover);
@@ -354,7 +240,6 @@ agentos-shell[data-theme='industry-dark'],
 
   /* ── Dark mode — Borders / Dividers ── */
   --color-divider: rgba(242, 242, 243, 0.14);
-  --color-border: var(--color-divider);
   --color-border-light: rgba(242, 242, 243, 0.07);
 
   /* ── Dark mode — Shadows ── */
@@ -397,17 +282,10 @@ agentos-shell[data-theme='industry-dark'],
   --color-bubble-user-bg: #2c455d;
   --color-bubble-system-bg: #191b1d;
   --color-bubble-system-text: #f2f2f3;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(35, 37, 39, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Terminal Light ────────────────────────────────────────────────────────── */
-agentos-shell[data-theme='terminal-light'],
-:is([data-theme='terminal-light']) agentos-shell {
+:root[data-theme='terminal-light'] {
   --font-body: 'JetBrains Mono', ui-monospace, monospace;
   --font-heading: 'JetBrains Mono', ui-monospace, monospace;
   --font-code: 'JetBrains Mono', ui-monospace, monospace;
@@ -428,9 +306,8 @@ agentos-shell[data-theme='terminal-light'],
   --color-neutral-700: #4a4433;
   --color-neutral-900: #1c1a12;
 
-  --red: #ec3013;
-  --red-deep: #ae1800;
-  --red-bg: #ffe0d9;
+  --color-error-strong: #ae1800;
+  --color-error-bg: #ffe0d9;
 
   --color-bg: #f4f1e8;
   --color-bg-solid: #f4f1e8;
@@ -443,9 +320,12 @@ agentos-shell[data-theme='terminal-light'],
   --color-text-tertiary: #8f8567;
   --color-text-inverse: #f4f1e8;
   --color-text-on-accent: #f4f1e8;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  /* Below AA on the error fill (see _contract.scss): large text or icon only; normal text uses --color-error-strong as fill. */
+  --color-text-on-error: var(--color-text-inverse);
 
-  --color-primary: #a35a00;
-  --color-primary-hover: #7a4400;
+  --color-accent-hover: #7a4400;
   --color-link: #7a4400;
   --color-bg-hover: rgba(28, 26, 18, 0.06);
   --color-surface-hover: var(--color-bg-hover);
@@ -453,7 +333,6 @@ agentos-shell[data-theme='terminal-light'],
   --color-input-bg: #ece7d8;
 
   --color-divider: #1c1a12;
-  --color-border: var(--color-divider);
   --color-border-light: rgba(28, 26, 18, 0.3);
 
   --shadow-sm: 0 1px 3px rgba(28, 26, 18, 0.15), 0 1px 2px rgba(28, 26, 18, 0.1);
@@ -490,16 +369,10 @@ agentos-shell[data-theme='terminal-light'],
   --color-bubble-user-bg: #ece0c8;
   --color-bubble-system-bg: #1c1a12;
   --color-bubble-system-text: #f4f1e8;
-
-  --glass-bg: rgba(244, 241, 232, 0.72);
-  --glass-border: rgba(28, 26, 18, 0.15);
-  --glass-shadow: 0 8px 32px 0 rgba(28, 26, 18, 0.15);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Terminal Dark (CRT) ───────────────────────────────────────────────────── */
-agentos-shell[data-theme='terminal-dark'],
-:is([data-theme='terminal-dark']) agentos-shell {
+:root[data-theme='terminal-dark'] {
   --font-body: 'JetBrains Mono', ui-monospace, monospace;
   --font-heading: 'JetBrains Mono', ui-monospace, monospace;
   --font-code: 'JetBrains Mono', ui-monospace, monospace;
@@ -520,9 +393,8 @@ agentos-shell[data-theme='terminal-dark'],
   --color-neutral-700: #c4cab8;
   --color-neutral-900: #d8dcd0;
 
-  --red: #ff563c;
-  --red-deep: #ff9783;
-  --red-bg: #4d170e;
+  --color-error-strong: #ff9783;
+  --color-error-bg: #4d170e;
 
   --color-bg: #0b0d0a;
   --color-bg-solid: #0b0d0a;
@@ -535,9 +407,11 @@ agentos-shell[data-theme='terminal-dark'],
   --color-text-tertiary: #7a8272;
   --color-text-inverse: #0b0d0a;
   --color-text-on-accent: #0b0d0a;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
-  --color-primary: #ffb000;
-  --color-primary-hover: #ffc84d;
+  --color-accent-hover: #ffc84d;
   --color-link: #ffc84d;
   --color-bg-hover: rgba(216, 220, 208, 0.08);
   --color-surface-hover: var(--color-bg-hover);
@@ -545,7 +419,6 @@ agentos-shell[data-theme='terminal-dark'],
   --color-input-bg: #14170f;
 
   --color-divider: #3a3f30;
-  --color-border: var(--color-divider);
   --color-border-light: rgba(58, 63, 48, 0.6);
 
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -582,21 +455,12 @@ agentos-shell[data-theme='terminal-dark'],
   --color-bubble-user-bg: #3d2d00;
   --color-bubble-system-bg: #0b0d0a;
   --color-bubble-system-text: #d8dcd0;
-
-  --glass-bg: rgba(20, 23, 15, 0.92);
-  --glass-border: rgba(216, 220, 208, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6);
-  --glass-backdrop-blur: blur(20px);
 }
 
 /* ─── Whoz OSS Light ───────────────────────────────────────────────────────────── */
 /* Light and dark (see THEME_VARIANT_DEFINITIONS). Colors are eyeballed from mockups, not Figma-exact.
- * The whole token set is written ONCE, in a mixin, because it is applied to two scopes:
- *   1. agentos-shell      — the app itself
- *   2. .ds-kebab-panel    — the CDK overlay panels, which live under body, OUTSIDE agentos-shell, and so
- *                           cannot inherit tokens defined on it (see styles.scss).
- * Legacy: whoz-oss-light needs no alias (it matches none of the legacy dark selectors, so the light :root palette
- * applies to the legacy app); whoz-oss-dark is listed in the legacy dark alias block above. */
+ * The token set is written once, in a mixin per mode, applied on `:root[data-theme='whoz-oss-<mode>']`. The CDK
+ * overlay panels live under <body>, outside agentos-shell: they inherit the tokens from the root, no copy. */
 
 /* Shared by whoz-oss-light and whoz-oss-dark: font and shape do not change with the mode. */
 @mixin whoz-oss-base {
@@ -633,10 +497,9 @@ agentos-shell[data-theme='terminal-dark'],
   --color-neutral-700: #4b5262;
   --color-neutral-900: #111827;
 
-  /* ── Semantic red ── */
-  --red: #d92d20;
-  --red-deep: #a61b12;
-  --red-bg: #fde4e1;
+  /* ── Error (canonical; --red* are aliases) ── */
+  --color-error-strong: #a61b12;
+  --color-error-bg: #fde4e1;
 
   /* ── Surface / background (surface is lighter than the background, unlike Industry) ── */
   --color-bg: #f6f7fa;
@@ -650,10 +513,12 @@ agentos-shell[data-theme='terminal-dark'],
   --color-text-tertiary: #8b91a0;
   --color-text-inverse: #ffffff;
   --color-text-on-accent: #ffffff;
+  --color-text-on-success: var(--color-neutral-900);
+  --color-text-on-warning: var(--color-neutral-900);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Interactive ── */
-  --color-primary: var(--color-accent);
-  --color-primary-hover: var(--color-accent-700);
+  --color-accent-hover: var(--color-accent-700);
   --color-link: var(--color-accent-700);
   --color-bg-hover: rgba(31, 36, 48, 0.06);
   --color-surface-hover: var(--color-bg-hover);
@@ -662,7 +527,6 @@ agentos-shell[data-theme='terminal-dark'],
 
   /* ── Borders / Dividers ── */
   --color-divider: rgba(31, 36, 48, 0.14);
-  --color-border: var(--color-divider);
   --color-border-light: rgba(31, 36, 48, 0.08);
 
   /* ── Shadows (soft) ── */
@@ -705,22 +569,9 @@ agentos-shell[data-theme='terminal-dark'],
   --color-bubble-user-bg: #e4ecff;
   --color-bubble-system-bg: #1f2430;
   --color-bubble-system-text: #f6f7fa;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(246, 247, 250, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 8px 32px 0 rgba(16, 24, 40, 0.12);
-  --glass-backdrop-blur: blur(20px);
 }
 
-agentos-shell[data-theme='whoz-oss-light'],
-:is([data-theme='whoz-oss-light']) agentos-shell {
-  @include whoz-oss-light;
-}
-
-/* CDK overlay panels of agentos-ui (kebab menus): rendered under body, so they get the tokens directly. The class
- * is exclusive to agentos-ui, which keeps the legacy app untouched. Industry and Terminal panels are unchanged. */
-[data-theme='whoz-oss-light'] .ds-kebab-panel {
+:root[data-theme='whoz-oss-light'] {
   @include whoz-oss-light;
 }
 
@@ -747,10 +598,9 @@ agentos-shell[data-theme='whoz-oss-light'],
   --color-neutral-700: #c3c8d4;
   --color-neutral-900: #eceef4;
 
-  /* ── Semantic red ── */
-  --red: #ff6b5b;
-  --red-deep: #ff9d92;
-  --red-bg: #4a1a15;
+  /* ── Error (canonical; --red* are aliases) ── */
+  --color-error-strong: #ff9d92;
+  --color-error-bg: #4a1a15;
 
   /* ── Surface / background ── */
   --color-bg: #12141a;
@@ -764,10 +614,12 @@ agentos-shell[data-theme='whoz-oss-light'],
   --color-text-tertiary: #7c8394;
   --color-text-inverse: #12141a;
   --color-text-on-accent: #0b1020;
+  --color-text-on-success: var(--color-text-inverse);
+  --color-text-on-warning: var(--color-text-inverse);
+  --color-text-on-error: var(--color-text-inverse);
 
   /* ── Interactive ── */
-  --color-primary: var(--color-accent);
-  --color-primary-hover: var(--color-accent-600);
+  --color-accent-hover: var(--color-accent-600);
   --color-link: var(--color-accent-700);
   --color-bg-hover: rgba(236, 238, 244, 0.08);
   --color-surface-hover: var(--color-bg-hover);
@@ -776,7 +628,6 @@ agentos-shell[data-theme='whoz-oss-light'],
 
   /* ── Borders / Dividers ── */
   --color-divider: rgba(236, 238, 244, 0.14);
-  --color-border: var(--color-divider);
   --color-border-light: rgba(236, 238, 244, 0.07);
 
   /* ── Shadows (stronger on dark) ── */
@@ -819,20 +670,8 @@ agentos-shell[data-theme='whoz-oss-light'],
   --color-bubble-user-bg: #233463;
   --color-bubble-system-bg: #12141a;
   --color-bubble-system-text: #eceef4;
-
-  /* ── Glass morphism — legacy ── */
-  --glass-bg: rgba(27, 30, 39, 0.9);
-  --glass-border: rgba(236, 238, 244, 0.1);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
-  --glass-backdrop-blur: blur(20px);
 }
 
-agentos-shell[data-theme='whoz-oss-dark'],
-:is([data-theme='whoz-oss-dark']) agentos-shell {
-  @include whoz-oss-dark;
-}
-
-/* Same overlay-scope reason as whoz-oss-light (kebab menu panels live under body, outside agentos-shell). */
-[data-theme='whoz-oss-dark'] .ds-kebab-panel {
+:root[data-theme='whoz-oss-dark'] {
   @include whoz-oss-dark;
 }

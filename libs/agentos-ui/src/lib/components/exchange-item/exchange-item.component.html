@@ -26,13 +26,13 @@
     [attr.aria-label]="(row().missing ? 'View deletion diff for ' : 'View ') + row().filename"
     (click)="viewRequested.emit()"
   >
-    <span class="exchange-item__icon material-icons" aria-hidden="true">{{ row().icon }}</span>
+    <span class="exchange-item__icon material-symbols-outlined" aria-hidden="true">{{ row().icon }}</span>
     <span class="exchange-item__text">
       <span class="exchange-item__name">{{ row().filename }}</span>
       <span class="exchange-item__meta">
         {{ row().meta }}
         @for (badge of row().badges; track badge.label) {
-          <span class="exchange-item__badge exchange-item__badge--{{ badge.variant }}">{{ badge.label }}</span>
+          <ds-status size="sm" [tone]="badge.tone">{{ badge.label }}</ds-status>
         }
         @if (copyState() !== 'idle') {
           <span class="exchange-item__copy-feedback" aria-hidden="true">{{ copyFeedbackLabel() }}</span>

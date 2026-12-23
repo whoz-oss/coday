@@ -1,0 +1,16 @@
+{
+  "name": "design-tokens",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/design-tokens/src",
+  "projectType": "library",
+  "tags": ["type:tool"],
+  "targets": {
+    "report": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node tools/design-tokens/src/report.cjs",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}

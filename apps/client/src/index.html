@@ -2,10 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <!-- Material Icons -->
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet" />
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined" rel="stylesheet" />
-
     <!-- Coday UI Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -25,17 +21,22 @@
       rel="stylesheet"
     />
     <!-- Roboto — Whoz OSS theme font -->
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+    <!-- Icons: Material Symbols Outlined, the only icon font (mat-icon: provideDsIcons, libs/design-system) -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
       rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&display=block"
     />
 
     <title>Coday</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" type="image/x-icon" href="CODAY-Logo.png" />
-    <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#1976d2" />
+    <!-- use-credentials: a manifest is fetched without cookies by default, so an auth gateway (oauth2-proxy,
+         Cloudflare Access) would redirect it to its login page, which fails on CORS. -->
+    <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
+    <!-- Brand navy: keep equal to theme_color / background_color in public/manifest.json -->
+    <meta name="theme-color" content="#182958" />
 
     <!-- iOS PWA -->
     <meta name="apple-mobile-web-app-capable" content="yes" />

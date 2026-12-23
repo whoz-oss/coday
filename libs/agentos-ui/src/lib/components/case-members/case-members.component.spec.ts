@@ -140,7 +140,7 @@ describe('CaseMembersComponent', () => {
 
       const title = fixture.nativeElement.querySelector('.ds-side-panel__title')
       expect(title.textContent).toContain('Participants')
-      expect(title.querySelector('.material-icons').textContent.trim()).toBe('group')
+      expect(title.querySelector('.material-symbols-outlined').textContent.trim()).toBe('group')
       expect(fixture.nativeElement.textContent).not.toContain('Share case')
     })
 
@@ -169,7 +169,9 @@ describe('CaseMembersComponent', () => {
       expect(rowOf(fixture, 'colleague@example.com').querySelector('ds-avatar')).not.toBeNull()
       const agentRow = rowOf(fixture, '@Architect')
       expect(agentRow.querySelector('ds-avatar')).toBeNull()
-      expect(agentRow.querySelector('.case-members__agent-avatar .material-icons')?.textContent).toBe('smart_toy')
+      expect(agentRow.querySelector('.case-members__agent-avatar .material-symbols-outlined')?.textContent).toBe(
+        'smart_toy'
+      )
     })
 
     it('says (you) on the row of the current user, who has neither a role select nor a remove button', () => {

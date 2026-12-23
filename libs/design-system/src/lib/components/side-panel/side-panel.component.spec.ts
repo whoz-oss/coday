@@ -40,14 +40,14 @@ describe('SidePanelComponent', () => {
     const { el } = setup()
     const title = el.querySelector('h2.ds-side-panel__title')!
     expect(title.textContent).toContain('Participants')
-    expect(title.querySelector('.material-icons')?.textContent?.trim()).toBe('group')
+    expect(title.querySelector('.material-symbols-outlined')?.textContent?.trim()).toBe('group')
   })
 
   it('renders no icon when none is given', () => {
     const { fixture, host, el } = setup()
     host.icon.set('')
     fixture.detectChanges()
-    expect(el.querySelector('.ds-side-panel__title .material-icons')).toBeNull()
+    expect(el.querySelector('.ds-side-panel__title .material-symbols-outlined')).toBeNull()
   })
 
   it('emits closed when the close button is clicked', () => {

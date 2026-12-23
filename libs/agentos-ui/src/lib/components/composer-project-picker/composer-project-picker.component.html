@@ -29,7 +29,7 @@
       [disabled]="disabled()"
       (click)="toggle()"
     >
-      <span class="material-icons project-picker__icon" aria-hidden="true">folder</span>
+      <span class="material-symbols-outlined project-picker__icon" aria-hidden="true">folder</span>
       <span class="project-picker__text">{{ chipText() }}</span>
     </button>
     @if (selectedId() !== null) {
@@ -41,7 +41,7 @@
         [disabled]="disabled()"
         (click)="remove()"
       >
-        <span class="material-icons" aria-hidden="true">close</span>
+        <span class="material-symbols-outlined" aria-hidden="true">close</span>
       </button>
     }
   </span>

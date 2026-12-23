@@ -266,6 +266,17 @@ describe('NamespaceMenuComponent', () => {
       expect(el.querySelector('.namespace-menu__star')!.getAttribute('aria-pressed')).toBe('true')
     })
 
+    it('fills the star of a starred namespace, and only that one', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
+      const starOf = (label: string) =>
+        el.querySelector(`button[aria-label="${label}"] .material-symbols-outlined`) as HTMLElement
+
+      expect(starOf('Unstar Alpha').textContent?.trim()).toBe('star')
+      expect(starOf('Unstar Alpha').classList).toContain('ds-icon--filled')
+      expect(starOf('Star Bravo').textContent?.trim()).toBe('star')
+      expect(starOf('Star Bravo').classList).not.toContain('ds-icon--filled')
+    })
+
     it('stays open: nothing asks to close the menu', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })])
       let closed = 0

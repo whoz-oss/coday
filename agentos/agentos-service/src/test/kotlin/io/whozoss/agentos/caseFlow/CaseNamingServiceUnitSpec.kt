@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldHaveMaxLength
@@ -22,6 +23,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.CancellationException
 import org.springframework.ai.chat.client.ChatClient
 import java.util.UUID
 
@@ -204,6 +206,22 @@ class CaseNamingServiceUnitSpec :
             service.nameCase(case, events) { emitted.add(it) }
 
             saved.single().title shouldBe "Review my pull request"
+        }
+
+        "a cancellation of the title call propagates and nothing is saved" {
+            val chatClientProvider = mockk<ChatClientProvider>()
+            chatClientProvider.stub(stubbedChatClientThrows(CancellationException("cancelled")))
+            val saved = mutableListOf<Case>()
+            val service = buildService(chatClientProvider = chatClientProvider, savedCases = saved)
+
+            val case = makeCase()
+            val events: List<CaseEvent> = listOf(messageEvent("Review my pull request", case.id))
+            val emitted = mutableListOf<CaseEvent>()
+
+            shouldThrow<CancellationException> { service.nameCase(case, events) { emitted.add(it) } }
+
+            saved shouldBe emptyList()
+            emitted shouldBe emptyList()
         }
 
         "uses first-message fallback when LLM returns null" {
