@@ -125,7 +125,9 @@
                 @case ('error') {
                   <div class="exchange-drawer__error" role="alert">
                     <span>Couldn't load case files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
+                    <button dsButton type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">
+                      Retry
+                    </button>
                   </div>
                 }
                 @default {
@@ -237,6 +239,7 @@
                       />
                       @if (caseHasMore()) {
                         <button
+                          dsButton
                           type="button"
                           class="exchange-drawer__retry"
                           [disabled]="caseLoadingMore()"
@@ -303,7 +306,9 @@
                 @case ('error') {
                   <div class="exchange-drawer__error" role="alert">
                     <span>Couldn't load project files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
+                    <button dsButton type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">
+                      Retry
+                    </button>
                   </div>
                 }
                 @default {
@@ -392,6 +397,7 @@
                     />
                     @if (projectHasMore()) {
                       <button
+                        dsButton
                         type="button"
                         class="exchange-drawer__retry"
                         [disabled]="projectLoadingMore()"
@@ -456,7 +462,9 @@
                 @case ('error') {
                   <div class="exchange-drawer__error" role="alert">
                     <span>Couldn't load namespace files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
+                    <button dsButton type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">
+                      Retry
+                    </button>
                   </div>
                 }
                 @default {
@@ -566,6 +574,7 @@
                       />
                       @if (namespaceHasMore()) {
                         <button
+                          dsButton
                           type="button"
                           class="exchange-drawer__retry"
                           [disabled]="namespaceLoadingMore()"
@@ -589,7 +598,7 @@
       @if (selectable() && referencedCount() > 0) {
         <div panelFooter class="exchange-drawer__selection-bar" role="region" aria-label="Files in the message">
           <span class="exchange-drawer__selection-count" aria-live="polite">{{ referencedCount() }} in message</span>
-          <button type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
+          <button dsButton type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
         </div>
       }
     </ds-side-panel>
@@ -629,10 +638,17 @@
           (input)="onNameInput($event)"
           (keydown)="onNameKeydown($event)"
         />
-        <button type="submit" class="exchange-drawer__retry" data-track="ExchangeDrawer-nameSave">
+        <button
+          dsButton
+          variant="primary"
+          type="submit"
+          class="exchange-drawer__retry"
+          data-track="ExchangeDrawer-nameSave"
+        >
           {{ form.mode === 'create' ? 'Create' : form.mode === 'move' ? 'Move' : 'Rename' }}
         </button>
         <button
+          dsButton
           type="button"
           class="exchange-drawer__retry"
           data-track="ExchangeDrawer-nameCancel"
@@ -666,10 +682,10 @@
       />
       @if (value) {
         <button
-          type="button"
+          dsIconButton
+          size="sm"
           class="exchange-drawer__filter-clear"
-          title="Clear filter"
-          aria-label="Clear filter"
+          label="Clear filter"
           [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseClearFilter' : 'ExchangeDrawer-namespaceClearFilter'"
           (click)="clearFilterAndFocus(scope, filterInput)"
         >
@@ -685,7 +701,7 @@
       @case ('error') {
         <div class="exchange-drawer__error" role="alert">
           <span>Couldn't search {{ scope === CASE ? 'case' : 'namespace' }} files.</span>
-          <button type="button" class="exchange-drawer__retry" (click)="filterRetry.emit(scope)">Retry</button>
+          <button dsButton type="button" class="exchange-drawer__retry" (click)="filterRetry.emit(scope)">Retry</button>
         </div>
       }
       @case ('ready') {

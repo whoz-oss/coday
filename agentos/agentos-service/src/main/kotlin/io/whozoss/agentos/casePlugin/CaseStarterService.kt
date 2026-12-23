@@ -5,6 +5,7 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.context.UserSessionContextResolver
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
@@ -327,7 +328,7 @@ class CaseStarterService(
             // The failure itself is logged by whoever handles it; this only records the compensation.
             logger.warn { "[CaseStarter] starting case ${case.id} for user ${targetUser.id} failed, deleting it" }
             runCatching { caseService.delete(case.id) }
-                .onFailure { logger.warn(it) { "[CaseStarter] could not delete the half-started case ${case.id}" } }
+                .onFailure { logger.warnSafe(it) { "[CaseStarter] could not delete the half-started case ${case.id}" } }
             throw e
         }
     }

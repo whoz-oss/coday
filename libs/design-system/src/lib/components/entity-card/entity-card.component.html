@@ -13,7 +13,7 @@
     @if (badges.length > 0) {
       <div class="entity-card__badges">
         @for (badge of badges; track badge.label) {
-          <span class="entity-card__badge badge-{{ badge.variant }}">{{ badge.label }}</span>
+          <ds-status size="sm" [tone]="badge.tone">{{ badge.label }}</ds-status>
         }
       </div>
     }

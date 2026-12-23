@@ -13,16 +13,16 @@
   <div class="browser">
     <div class="browser__bar">
       <button
-        type="button"
-        class="browser__icon"
-        aria-label="Parent folder"
+        dsIconButton
+        size="sm"
+        label="Parent folder"
         [disabled]="!listing()?.parent"
         (click)="navigate(listing()?.parent ?? undefined)"
       >
-        ↑
+        <mat-icon aria-hidden="true">arrow_upward</mat-icon>
       </button>
-      <button type="button" class="browser__icon" aria-label="Home folder" (click)="navigate(listing()?.home)">
-        ⌂
+      <button dsIconButton size="sm" label="Home folder" (click)="navigate(listing()?.home)">
+        <mat-icon aria-hidden="true">home</mat-icon>
       </button>
       <code class="browser__path" [title]="listing()?.path ?? ''">{{ listing()?.path }}</code>
     </div>
@@ -57,11 +57,11 @@
             [value]="newName()"
             (input)="onName($event)"
           />
-          <button type="submit" class="btn" [disabled]="!newName().trim()">Create</button>
-          <button type="button" class="btn btn--ghost" (click)="creating.set(false)">Cancel</button>
+          <button dsButton type="submit" [disabled]="!newName().trim()">Create</button>
+          <button dsButton variant="ghost" type="button" (click)="creating.set(false)">Cancel</button>
         </form>
       } @else {
-        <button type="button" class="btn btn--ghost" data-testid="new-folder" (click)="startCreate()">
+        <button dsButton variant="ghost" type="button" data-testid="new-folder" (click)="startCreate()">
           + New folder
         </button>
         <label class="browser__hidden">
@@ -83,9 +83,10 @@
   }
 
   <div class="step__actions">
-    <button class="btn btn--ghost" type="button" (click)="state.back()">Back</button>
+    <button dsButton variant="ghost" type="button" (click)="state.back()">Back</button>
     <button
-      class="btn btn--primary"
+      dsButton
+      variant="primary"
       type="button"
       data-testid="folder-next"
       [disabled]="!state.folderValid() || state.busy()"

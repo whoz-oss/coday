@@ -5,6 +5,7 @@ import io.whozoss.agentos.generation.StructuredLlmClient
 import io.whozoss.agentos.sdk.api.scheduledPrompt.PlanningDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.RecurrenceDto
 import kotlinx.coroutines.CancellationException
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
@@ -97,7 +98,8 @@ class ScheduledPromptSummaryService(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.warn(e) { "[ScheduledPromptSummary] Summary generation failed for namespace=$namespaceId" }
+                    // The facts of the schedule go to the model: its error can echo them.
+                    logger.warnSafe(e) { "[ScheduledPromptSummary] Summary generation failed for namespace=$namespaceId" }
                     SummaryOutcome(summary = null, warning = FAILED_WARNING)
                 }
             }

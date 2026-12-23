@@ -6,6 +6,7 @@ import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
@@ -144,8 +145,8 @@ class VoiceMessageService(
                 } catch (e: TranscriptionUnavailableException) {
                     throw ConflictException("Voice messages are not available on this instance", e)
                 } catch (e: Exception) {
-                    // The provider's message can carry request details: log it, answer with a generic one.
-                    logger.warn(e) { "Transcription failed for case $caseId" }
+                    // The provider's message can carry request details: status and class above DEBUG, answer with a generic one.
+                    logger.warnSafe(e) { "Transcription failed for case $caseId" }
                     throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "The recording could not be transcribed")
                 }
             }
@@ -180,8 +181,8 @@ class VoiceMessageService(
             } catch (e: InvalidExchangePathException) {
                 throw BadRequestException(e.message ?: "Invalid path")
             } catch (e: IOException) {
-                // Generic message on purpose: the raw one carries the absolute server path.
-                logger.warn(e) { "Could not store a voice message for case $caseId" }
+                // Generic message on purpose: the raw one carries the absolute server path, so does the throwable.
+                logger.warnSafe(e) { "Could not store a voice message for case $caseId" }
                 throw ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The voice message could not be stored")
             }
         }

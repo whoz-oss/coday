@@ -22,6 +22,7 @@ import {
   type ExchangeLocation,
   type ProjectListItem,
 } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective } from '@whoz-oss/design-system'
 
 /** Where a file lives, or can go: the namespace files, or the files of one project. */
 export interface FilePlace {
@@ -105,6 +106,7 @@ export function fileMoveErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'agentos-move-file-dialog',
+  imports: [ButtonDirective],
   templateUrl: './move-file-dialog.component.html',
   styleUrl: './move-file-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

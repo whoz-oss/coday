@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.messages.AssistantMessage
@@ -113,7 +114,8 @@ class ConfirmationManager(
             }
             !hasAlreadyConfirmed
         } catch (e: Exception) {
-            logger.warn(e) { "[ConfirmationManager] shouldConfirm failed, falling back to requiring confirmation" }
+            // An LLM call on the history and the proposed data: the provider's message can echo them.
+            logger.warnSafe(e) { "[ConfirmationManager] shouldConfirm failed, falling back to requiring confirmation" }
             true
         }
     }
@@ -178,7 +180,7 @@ class ConfirmationManager(
             try {
                 callDecision(chatClient = chatClient, prompt = prompt)
             } catch (e: Exception) {
-                logger.warn(e) {
+                logger.warnSafe(e) {
                     "[ConfirmationManager] analyzeConfirmation LLM call failed — treating as AMBIGUOUS"
                 }
                 return ConfirmationDecision.AMBIGUOUS
@@ -261,7 +263,7 @@ class ConfirmationManager(
                 extracted
             }
         } catch (e: Exception) {
-            logger.warn(e) { "[ConfirmationManager] formulateQuestion failed, falling back to label" }
+            logger.warnSafe(e) { "[ConfirmationManager] formulateQuestion failed, falling back to label" }
             fallbackLabel
         }
 
@@ -299,7 +301,8 @@ class ConfirmationManager(
         try {
             objectMapper.writeValueAsString(data)
         } catch (e: Exception) {
-            logger.warn { "[ConfirmationManager] data ${data.javaClass.name} not serializable: ${e.message}" }
+            // The Jackson message quotes the value it could not serialize.
+            logger.warnSafe(e) { "[ConfirmationManager] data ${data.javaClass.name} not serializable" }
             "Data available but not serializable"
         }
 

@@ -1,0 +1,4 @@
+@if (icon(); as name) {
+  <mat-icon class="ds-status__icon" [class.ds-status__icon--spin]="spin()" aria-hidden="true">{{ name }}</mat-icon>
+}
+<span class="ds-status__label"><ng-content /></span>

@@ -8,6 +8,7 @@ import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.forUtilityCall
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.stereotype.Service
@@ -162,11 +163,16 @@ class PromptTranslationServiceImpl(
                     ?.trim()
                     ?.takeUnless { it.isBlank() }
                     ?: run {
-                        logger.warn { "[PromptTranslation] LLM returned blank for text: ${text.take(80)}" }
+                        // The text is the user's prompt: 80 characters of it never go above DEBUG.
+                        logger.warn { "[PromptTranslation] LLM returned blank for a text of ${text.length} chars" }
+                        logger.debug { "[PromptTranslation] LLM returned blank for text: ${text.take(80)}" }
                         text
                     }
             }.onFailure { e ->
-                logger.error(e) { "[PromptTranslation] LLM call failed translating text: ${text.take(80)}" }
+                logger.errorSafe(
+                    e,
+                    detail = { "text: ${text.take(80)}" },
+                ) { "[PromptTranslation] LLM call failed translating a text of ${text.length} chars" }
             }.getOrElse { text }
         }
     }

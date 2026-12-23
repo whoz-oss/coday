@@ -4,6 +4,7 @@ import { CaseGitChangesStateService } from '../../services/case-git-changes-stat
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { BreakpointObserver } from '@angular/cdk/layout'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
+import { MatIcon } from '@angular/material/icon'
 import { firstValueFrom, from, map, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
@@ -64,10 +65,12 @@ import {
 import {
   AvatarComponent,
   BlueprintDirective,
+  ButtonDirective,
   ConfirmDialogComponent,
   CopyButtonComponent,
   DrawerComponent,
   IconButtonComponent,
+  IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
 } from '@whoz-oss/design-system'
@@ -258,6 +261,7 @@ function hasActiveSelection(): boolean {
     AudioMessageComponent,
     AvatarComponent,
     BlueprintDirective,
+    ButtonDirective,
     CaseMembersComponent,
     CaseStatusGlyphComponent,
     CaseUsageComponent,
@@ -273,8 +277,10 @@ function hasActiveSelection(): boolean {
     FileChipComponent,
     MessageImageComponent,
     IconButtonComponent,
+    IconButtonDirective,
     JsonPipe,
     KebabMenuComponent,
+    MatIcon,
     MessageActionsComponent,
     MessageEditorComponent,
     NgTemplateOutlet,

@@ -8,6 +8,8 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateSseController
 import io.whozoss.agentos.notification.NotificationBroadcaster
@@ -212,7 +214,7 @@ class GlobalCaseEventSseController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reconciling active case set for user $userId" }
+                    logger.errorSafe(e) { "Error reconciling active case set for user $userId" }
                 }
                 // Work runs before the delay so the initial set is live immediately on connect.
                 delay(pollIntervalMs)
@@ -287,7 +289,7 @@ class GlobalCaseEventSseController(
                 )
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
+            logger.warnSafe(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
             false
         }
 

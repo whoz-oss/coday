@@ -2,7 +2,8 @@
 /// Coday Design System — Global primitives
 ///
 /// Plain CSS for the primitives that wrap a NATIVE element and so cannot carry component styles:
-///   dsButton          button[dsButton], a[dsButton]            -> .ds-button  (+ --primary --danger --ghost --icon --icon-danger)
+///   dsButton          button[dsButton], a[dsButton]            -> .ds-button  (+ --primary --danger --danger-solid --ghost --ghost-danger, --md --lg)
+///   dsIconButton      button[dsIconButton], a[dsIconButton]    -> .ds-icon-button  (+ --primary --danger --neutral --filled --outlined, --sm --md, --round, --pressed)
 ///   dsControl         input / select / textarea [dsControl]    -> .ds-control
 ///   dsCheck           label[dsCheck]                           -> .ds-check
 ///   dsDefinitionList  dl[dsDefinitionList]                     -> .ds-dl
@@ -21,17 +22,20 @@
 
 // ── Button ────────────────────────────────────────────────────────────────────────────────
 
+// Text button. Colours are tokens only (no fallback). At least 32px high on desktop, 44px on a coarse pointer or below
+// 760px (strategy/ux.md, target sizes).
 .ds-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
   box-sizing: border-box;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  min-height: 32px;
+  padding: 0.375rem 1rem;
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-pill, 0);
   background: transparent;
-  color: var(--color-text, #1d1f20);
+  color: var(--color-text);
   cursor: pointer;
   font-family: var(--font-heading, monospace);
   font-size: t.$text-body;
@@ -45,84 +49,288 @@
     color 0.15s ease;
 
   &:hover:not(:disabled) {
-    border-color: var(--color-neutral-500, #98989b);
-    background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
+    border-color: var(--color-neutral-500);
+    background: var(--color-state-hover);
+  }
+
+  &:active:not(:disabled) {
+    background: var(--color-state-pressed);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-accent, #5980a6);
+    outline: 2px solid var(--color-focus-ring);
     outline-offset: 2px;
   }
 
   &:disabled {
-    opacity: 0.45;
+    opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
+
+  .mat-icon,
+  .material-symbols-outlined {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
+
+.ds-button--lg {
+  padding: 1rem 2rem;
+  font-size: 17px;
 }
 
 .ds-button--primary {
-  border-color: var(--color-accent, #5980a6);
-  background: var(--color-accent, #5980a6);
-  color: var(--color-text-on-accent, var(--color-bg, #fff));
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
 
   &:hover:not(:disabled) {
-    border-color: var(--color-accent-700, #416180);
-    background: var(--color-accent-700, #416180);
+    border-color: var(--color-accent-hover);
+    background: var(--color-accent-hover);
+  }
+
+  &:active:not(:disabled) {
+    background: var(--color-accent-700);
   }
 }
 
+// Outlined destructive.
 .ds-button--danger {
-  border-color: var(--red, #ec3013);
-  color: var(--red, #ec3013);
+  border-color: var(--color-error);
+  color: var(--color-error);
 
   &:hover:not(:disabled) {
-    border-color: var(--red, #ec3013);
-    background: color-mix(in srgb, var(--red, #ec3013) 10%, transparent);
+    border-color: var(--color-error);
+    background: color-mix(in srgb, var(--color-error) 10%, transparent);
   }
 }
 
-// A text button: back links, "Add…" actions.
-.ds-button--ghost {
+// Filled destructive confirm (dialogs, "Reject the plan", "Delete").
+.ds-button--danger-solid {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: var(--color-text-on-error);
+
+  &:hover:not(:disabled) {
+    border-color: var(--color-error-strong);
+    background: var(--color-error-strong);
+  }
+
+  &:active:not(:disabled) {
+    background: var(--color-error-strong);
+  }
+}
+
+// A text button: back links, "Add…" actions, row Edit.
+.ds-button--ghost,
+.ds-button--ghost-danger {
   padding: 0.25rem 0.5rem;
   border-color: transparent;
-  color: var(--color-accent-700, var(--color-accent, #416180));
+  color: var(--color-accent-700);
   font-family: var(--font-body, sans-serif);
   font-weight: 500;
 
   &:hover:not(:disabled) {
     border-color: transparent;
-    background: var(--color-accent-100, rgba(89, 128, 166, 0.1));
+    background: var(--color-accent-100);
   }
 }
 
-// A square icon button: remove, add a row.
-.ds-button--icon,
-.ds-button--icon-danger {
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border-color: transparent;
-  border-radius: var(--radius-sm, 0);
-  color: var(--color-neutral-500, #98989b);
-  font-family: var(--font-body, sans-serif);
-  font-size: 1.125rem;
-  font-weight: 400;
-  line-height: 1;
+// A text destructive action: row Delete / Confirm.
+.ds-button--ghost-danger {
+  color: var(--color-error);
 
   &:hover:not(:disabled) {
-    border-color: transparent;
-    color: var(--color-text, #1d1f20);
+    background: color-mix(in srgb, var(--color-error) 10%, transparent);
   }
 }
 
-.ds-button--icon-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red, #ec3013) 10%, transparent);
-  color: var(--red, #ec3013);
+// In progress: the consumer binds [disabled] when the action must not be repeated.
+.ds-button--loading {
+  cursor: progress;
+  pointer-events: none;
+
+  &::before {
+    content: '';
+    width: 1em;
+    height: 1em;
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: ds-button-spin 0.8s linear infinite;
+  }
 }
 
-// Touch target on small screens (text buttons only: icon and ghost buttons are laid out inline).
-@media (max-width: 760px) {
-  .ds-button:not(.ds-button--ghost):not(.ds-button--icon):not(.ds-button--icon-danger) {
+@keyframes ds-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-button--loading::before {
+    animation: none;
+  }
+}
+
+// Touch target: every text button, ghost included.
+@media (pointer: coarse), (max-width: 760px) {
+  .ds-button {
+    min-height: 44px;
+  }
+}
+
+// ── Icon button ─────────────────────────────────────────────────────────────────────────
+//
+// A native element whose only content is a glyph. 32px (`--sm`) or 40px (`--md`) on desktop, at least 44px with a
+// coarse pointer (strategy/ux.md). The only sizing hooks are --ds-icon-button-size and --ds-icon-button-icon-size,
+// set by a layout (mobile rows, drawer actions) on the button or on its class; nothing smaller than 32px exists.
+
+.ds-icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--ds-icon-button-size, 40px);
+  height: var(--ds-icon-button-size, 40px);
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 0);
+  appearance: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+
+  .mat-icon,
+  .material-symbols-outlined,
+  svg {
+    width: var(--ds-icon-button-icon-size, 20px);
+    height: var(--ds-icon-button-icon-size, 20px);
+    font-size: var(--ds-icon-button-icon-size, 20px);
+    line-height: 1;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--color-state-hover);
+    color: var(--color-text);
+  }
+
+  &:active:not(:disabled) {
+    background: var(--color-state-pressed);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
+  }
+}
+
+.ds-icon-button--sm {
+  width: var(--ds-icon-button-size, 32px);
+  height: var(--ds-icon-button-size, 32px);
+
+  .mat-icon,
+  .material-symbols-outlined,
+  svg {
+    width: var(--ds-icon-button-icon-size, 18px);
+    height: var(--ds-icon-button-icon-size, 18px);
+    font-size: var(--ds-icon-button-icon-size, 18px);
+  }
+}
+
+.ds-icon-button--round {
+  border-radius: var(--radius-pill, 999px);
+}
+
+.ds-icon-button--primary {
+  color: var(--color-accent);
+
+  &:hover:not(:disabled) {
+    background: var(--color-accent-100);
+    color: var(--color-accent-700);
+  }
+}
+
+.ds-icon-button--danger {
+  color: var(--color-error);
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-error) 10%, transparent);
+    color: var(--color-error);
+  }
+}
+
+// Composer toolbar: a quiet tinted tile, and the single accent-filled action.
+.ds-icon-button--neutral {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+}
+
+.ds-icon-button--filled {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+
+  &:hover:not(:disabled) {
+    background: var(--color-accent-hover);
+    color: var(--color-text-on-accent);
+  }
+
+  // Disabled: the neutral look, not a pale accent.
+  &:disabled {
+    background: color-mix(in srgb, var(--color-text-secondary) 10%, transparent);
+    color: var(--color-text-secondary);
+  }
+}
+
+// Shell chrome: a 1px divider border, accent on hover.
+.ds-icon-button--outlined {
+  border-color: var(--color-divider);
+  color: var(--color-neutral-600);
+
+  &:hover:not(:disabled) {
+    border-color: var(--color-accent);
+    background: transparent;
+    color: var(--color-accent);
+  }
+}
+
+// A toggle that is on (favourite), or a menu trigger while its menu is open (matMenuTrigger sets aria-expanded).
+.ds-icon-button--pressed,
+.ds-icon-button[aria-expanded='true'],
+.ds-icon-button--pressed:hover:not(:disabled),
+.ds-icon-button[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--color-state-selected);
+  color: var(--color-accent);
+}
+
+.ds-icon-button--outlined.ds-icon-button--pressed,
+.ds-icon-button--outlined[aria-expanded='true'] {
+  border-color: var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  .ds-icon-button {
+    min-width: 44px;
     min-height: 44px;
   }
 }
@@ -406,34 +614,6 @@ table.ds-table {
   justify-content: flex-end;
   gap: 4px;
   white-space: nowrap;
-
-  button {
-    padding: 4px 7px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--color-accent, #5980a6);
-    cursor: pointer;
-    font-family: var(--font-body, sans-serif);
-    font-size: t.$text-body;
-
-    &:hover:not(:disabled) {
-      background: var(--color-accent-100, rgba(89, 128, 166, 0.1));
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent, #5980a6);
-      outline-offset: 1px;
-    }
-
-    &:disabled {
-      color: var(--color-neutral-600, #7a7a7d);
-      cursor: default;
-    }
-  }
-
-  .settings-table__delete {
-    color: var(--color-error, #ec3013);
-  }
 }
 
 // Toolbar of a list that sits under a section header (namespace picker + filter + create button).
@@ -554,12 +734,6 @@ table.ds-table {
         flex-wrap: wrap;
         width: 100%;
         white-space: normal;
-      }
-
-      button {
-        min-width: 44px;
-        min-height: 44px;
-        padding: 0 12px;
       }
     }
   }

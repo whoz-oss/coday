@@ -2,6 +2,7 @@ package io.whozoss.agentos.git
 
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Service
@@ -30,7 +31,7 @@ class GitWorkspaceChangesService(
     private fun inspect(view: ExchangeEnvironment, target: ExchangeGitTarget): ExchangeEnvironment = try {
         view.copy(branch = diffs.branch(target), changes = diffs.changes(target))
     } catch (e: Exception) {
-        logger.warn(e) { "Cannot inspect the Git changes of ${target.path}" }
+        logger.warnSafe(e, detail = { "path: ${target.path}" }) { "Cannot inspect the Git changes of a workspace" }
         view.copy(error = "Cannot inspect Git changes. Retry shortly.")
     }
 

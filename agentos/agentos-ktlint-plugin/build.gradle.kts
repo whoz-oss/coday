@@ -97,6 +97,9 @@ dependencies {
     testImplementation(libs.bundles.jackson)
     testImplementation(libs.bundles.testing.common)
     testImplementation(libs.pf4j)
+    // SLF4J binding for tests: lets specs attach a Logback ListAppender and assert that an invalid config never
+    // reaches a log line above DEBUG.
+    testImplementation(libs.logback.classic)
     testRuntimeOnly(libs.junit.platform.launcher)
     kaptTest(libs.pf4j)
 }

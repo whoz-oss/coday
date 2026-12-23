@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
@@ -10,32 +9,33 @@ import { MatPaginator, MatPaginatorIntl, MatPaginatorModule } from '@angular/mat
 import { MatSelectModule } from '@angular/material/select'
 import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
+import { ButtonDirective, DsStatusTone, IconButtonDirective, StatusComponent } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
-import { FactoryRun, Tone } from '../../core/models'
+import { FactoryRun } from '../../core/models'
 import { FrPaginatorIntl } from '../../core/paginator-intl.fr'
 import { ShellState } from '../../core/shell-state'
 import { UsdPipe } from '../../shared/pipes/format.pipes'
 import { PhaseBarComponent } from '../../shared/ui/phase-bar.component'
-import { StatusChipComponent } from '../../shared/ui/status-chip.component'
 import { RUN_STATUS_LABELS, RUN_STATUS_OPTIONS, RunStatusKey, runStatusKey } from '../workstreams/run-status-filter'
 
 type StatusFilter = 'all' | RunStatusKey
 
-/** Chip look of one effective status; only `running` spins. */
+/** Status pill look of one effective status; only `running` spins. */
 interface StatusChipPresentation {
-  tone: Tone
+  tone: DsStatusTone
   icon: string
   spin: boolean
 }
 
-const STATUS_CHIP: Record<RunStatusKey, StatusChipPresentation> = {
-  running: { tone: 'blue', icon: 'progress_activity', spin: true },
+/** Run status -> `ds-status` tone, icon and spin (the business mapping stays on this page). */
+export const STATUS_CHIP: Record<RunStatusKey, StatusChipPresentation> = {
+  running: { tone: 'running', icon: 'progress_activity', spin: true },
   pending: { tone: 'neutral', icon: 'schedule', spin: false },
-  waiting_human: { tone: 'amber', icon: 'person_alert', spin: false },
-  blocked: { tone: 'amber', icon: 'block', spin: false },
-  failed: { tone: 'red', icon: 'close', spin: false },
-  succeeded: { tone: 'green', icon: 'check', spin: false },
+  waiting_human: { tone: 'waiting', icon: 'person_alert', spin: false },
+  blocked: { tone: 'blocked', icon: 'block', spin: false },
+  failed: { tone: 'failed', icon: 'close', spin: false },
+  succeeded: { tone: 'success', icon: 'check', spin: false },
   destroyed: { tone: 'neutral', icon: 'delete', spin: false },
 }
 
@@ -57,7 +57,8 @@ interface Row extends FactoryRun {
   selector: 'sf-history-page',
   imports: [
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
+    IconButtonDirective,
     MatChipsModule,
     MatFormFieldModule,
     MatIconModule,
@@ -67,7 +68,7 @@ interface Row extends FactoryRun {
     MatSelectModule,
     MatSortModule,
     MatTableModule,
-    StatusChipComponent,
+    StatusComponent,
     PhaseBarComponent,
     UsdPipe,
   ],

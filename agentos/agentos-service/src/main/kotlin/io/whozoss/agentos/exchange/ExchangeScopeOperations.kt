@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
 import io.whozoss.agentos.sdk.api.exchange.ExchangeManifest
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.api.exchange.ExchangeDeleteResponse
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
@@ -206,21 +207,23 @@ internal class ExchangeScopeOperations(
             logger.debug(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
             throw ConflictException("File already exists", e)
         } catch (e: NoSuchFileException) {
-            // Generic message on purpose: NoSuchFileException.message is the absolute server path.
-            logger.warn(e) { "Exchange file not found (NoSuchFileException): ${e.message}" }
+            // Generic message on purpose: NoSuchFileException.message is the absolute server path (OS user name), so
+            // it and the throwable stay at DEBUG.
+            logger.warnSafe(e) { "Exchange file not found" }
             throw ResourceNotFoundException("File not found")
         } catch (e: CharacterCodingException) {
-            logger.warn(e) { "Exchange file encoding error (CharacterCodingException)" }
+            logger.warnSafe(e) { "Exchange file encoding error" }
             throw BadRequestException("File is not valid UTF-8 text and cannot be displayed")
         } catch (e: ExchangeFileTooLargeException) {
-            logger.warn(e) { "Exchange file too large: ${e.message}" }
+            logger.warnSafe(e) { "Exchange file too large" }
             throw UnprocessableEntityException(e.message ?: "File is too large to read")
         } catch (e: IOException) {
             // Generic message on purpose: a raw FileSystemException carries the absolute server path.
-            logger.warn(e) { "Exchange I/O error (${e::class.simpleName}): ${e.message}" }
+            logger.warnSafe(e) { "Exchange I/O error" }
             throw BadRequestException("Invalid file operation")
         } catch (e: InvalidExchangePathException) {
-            logger.warn(e) { "Exchange invalid path: ${e.message}" }
+            // The message carries the relative path the caller asked for: it is the caller's own input, DEBUG only.
+            logger.warnSafe(e) { "Exchange invalid path" }
             throw BadRequestException(e.message ?: "Invalid path")
         }
 

@@ -14,6 +14,7 @@ import {
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { Project, ProjectVisibility } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ProjectVisibilityToggleComponent } from '../project-visibility-toggle/project-visibility-toggle.component'
 
@@ -52,7 +53,7 @@ export function projectCreateErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'agentos-new-project-dialog',
-  imports: [ProjectVisibilityToggleComponent],
+  imports: [ButtonDirective, ProjectVisibilityToggleComponent],
   templateUrl: './new-project-dialog.component.html',
   styleUrl: './new-project-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

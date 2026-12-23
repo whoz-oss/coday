@@ -63,6 +63,7 @@
 
       <div class="move-file-dialog__actions">
         <button
+          dsButton
           type="button"
           class="move-file-dialog__button move-file-dialog__button--cancel"
           [disabled]="moving()"
@@ -71,6 +72,8 @@
           Cancel
         </button>
         <button
+          dsButton
+          variant="primary"
           type="button"
           class="move-file-dialog__button move-file-dialog__button--confirm"
           [disabled]="!canMove()"

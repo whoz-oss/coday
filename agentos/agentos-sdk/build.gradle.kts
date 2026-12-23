@@ -28,6 +28,11 @@ dependencies {
     // clean schema names. Must stay aligned with the springdoc version in agentos-service.
     compileOnly(libs.swagger.annotations)
 
+    // SLF4J API — the safe-logging helpers (io.whozoss.agentos.sdk.logging) are extensions on org.slf4j.Logger. Declared
+    // explicitly rather than relying on the version pf4j brings; compileOnly, so the SDK adds no runtime dependency:
+    // the service and its plugin classloaders already provide it.
+    compileOnly(libs.slf4j.api)
+
     // Jackson annotations for JSON polymorphism on CaseEvent
     api(libs.jackson.annotations)
 
@@ -48,6 +53,8 @@ dependencies {
 
     // Test dependencies
     testImplementation(libs.bundles.testing.common)
+    // SLF4J binding for tests: SafeLoggingSpec attaches a Logback ListAppender to check what each level receives.
+    testImplementation(libs.logback.classic)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

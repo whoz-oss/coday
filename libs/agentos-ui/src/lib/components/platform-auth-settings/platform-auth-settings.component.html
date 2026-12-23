@@ -36,7 +36,13 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== setting.id) {
-                  <button type="button" [attr.aria-label]="'Edit ' + setting.name" (click)="onEdit(setting)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Edit ' + setting.name"
+                    (click)="onEdit(setting)"
+                  >
                     Edit
                   </button>
                 }
@@ -45,7 +51,6 @@
                     [rowKey]="setting.id"
                     [rowLabel]="setting.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(setting.id)"
                     (deleteConfirmed)="onDelete(setting)"

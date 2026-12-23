@@ -2,6 +2,7 @@ package io.whozoss.agentos.scheduledPrompt
 
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.scheduling.annotation.Scheduled
@@ -190,14 +191,14 @@ class SchedulerScanner(
         // normally completes in seconds. Marking it FAILED unblocks the hasActive() overlap
         // guard so subsequent slots are not stuck in SKIPPED.
         runCatching { recoverOrphanedClaimedRuns(now) }.onFailure { e ->
-            logger.error(e) { "[SchedulerScanner] recoverOrphanedClaimedRuns failed — continuing tick" }
+            logger.errorSafe(e) { "[SchedulerScanner] recoverOrphanedClaimedRuns failed — continuing tick" }
         }
 
         // Sweep: close RUNNING runs whose UserRuns are all settled but whose completion
         // check was missed. This handles the crash window between markTerminal() and
         // checkCompletion() in ScheduledPromptExecutor.
         runCatching { recoverOrphanedRunningRuns(now) }.onFailure { e ->
-            logger.error(e) { "[SchedulerScanner] recoverOrphanedRunningRuns failed — continuing tick" }
+            logger.errorSafe(e) { "[SchedulerScanner] recoverOrphanedRunningRuns failed — continuing tick" }
         }
 
         scheduledPromptRepository.findDue(now)
@@ -207,7 +208,7 @@ class SchedulerScanner(
             }
             .forEach { sp ->
                 runCatching { claim(sp) }.onFailure { e ->
-                    logger.error(e) { "[SchedulerScanner] claim failed for sp=${sp.id} — skipping this prompt in this tick" }
+                    logger.errorSafe(e) { "[SchedulerScanner] claim failed for sp=${sp.id} — skipping this prompt in this tick" }
                 }
             }
     }
@@ -366,7 +367,7 @@ class SchedulerScanner(
         if (status == RunStatus.CLAIMED && insertedRun != null) {
             runCatching { executor.materialize(insertedRun, scheduledPrompt, agentConfig) }
                 .onFailure { e ->
-                    logger.error(e) {
+                    logger.errorSafe(e) {
                         "[SchedulerScanner] materialize failed for run=${insertedRun.id} sp=${scheduledPrompt.id} — marking FAILED"
                     }
                     runCatching {
@@ -377,7 +378,7 @@ class SchedulerScanner(
                             error = e.message?.takeIf { it.isNotBlank() } ?: "materialize failed: ${e::class.simpleName}",
                         )
                     }.onFailure { updateError ->
-                        logger.error(updateError) {
+                        logger.errorSafe(updateError) {
                             "[SchedulerScanner] Could not mark run=${insertedRun.id} as FAILED — will be swept by recoverOrphanedClaimedRuns"
                         }
                     }

@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.tmux
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.util.UUID
@@ -46,6 +47,43 @@ class TmuxToolUnitSpec :
             // window must NOT appear in the required array
             val requiredSection = tool.inputSchema.substringAfter("\"required\"").substringBefore("]")
             requiredSection.contains("\"window\"") shouldBe false
+        }
+
+        "inputSchema should declare lines as an optional integer" {
+            val tool = TmuxTool()
+            tool.inputSchema shouldContain "\"lines\""
+            val requiredSection = tool.inputSchema.substringAfter("\"required\"").substringBefore("]")
+            requiredSection.contains("\"lines\"") shouldBe false
+        }
+
+        // ── lines parameter of logs ─────────────────────────────────────────────────────────────
+
+        "logs should reject lines below 1" {
+            val result = TmuxTool().execute(TmuxTool.Input(action = "logs", session = "backend", lines = 0), ctx)
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_INPUT"
+            result.output shouldContain "between 1 and 2000"
+        }
+
+        "logs should reject lines above 2000" {
+            val result = TmuxTool().execute(TmuxTool.Input(action = "logs", session = "backend", lines = 2001), ctx)
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_INPUT"
+        }
+
+        "logs should accept the bounds of lines without validation error" {
+            listOf(1, 2000).forEach { lines ->
+                val result = TmuxTool().execute(TmuxTool.Input(action = "logs", session = "backend", lines = lines), ctx)
+                result.errorType shouldNotBe "INVALID_INPUT"
+            }
+        }
+
+        "logsArgs should read the last 200 lines by default" {
+            TmuxTool().logsArgs("backend", null) shouldBe listOf("capture-pane", "-t", "backend", "-p", "-S", "-200")
+        }
+
+        "logsArgs should read the requested number of lines" {
+            TmuxTool().logsArgs("backend:1", 500) shouldBe listOf("capture-pane", "-t", "backend:1", "-p", "-S", "-500")
         }
 
         // ── Input validation ──────────────────────────────────────────────────────────────

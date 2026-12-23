@@ -20,8 +20,21 @@ class LogCapture private constructor() {
         get() = appender.list.map { it.formattedMessage }
 
     /** Formatted messages of captured events at [level]. */
-    fun messagesAt(level: Level): List<String> =
-        appender.list.filter { it.level == level }.map { it.formattedMessage }
+    fun messagesAt(level: Level): List<String> = appender.list.filter { it.level == level }.map { it.formattedMessage }
+
+    /**
+     * Everything a captured event can show of itself: its message plus the message and the cause chain messages of its
+     * throwable, which is what a stack trace prints. Use it to assert that a secret appears nowhere in an event.
+     */
+    fun renderedAt(level: Level): List<String> = appender.list.filter { it.level == level }.map { it.rendered() }
+
+    /** [renderedAt] for every level at or above [level]. */
+    fun renderedFrom(level: Level): List<String> = appender.list.filter { it.level.isGreaterOrEqual(level) }.map { it.rendered() }
+
+    private fun ILoggingEvent.rendered(): String {
+        val chain = generateSequence(throwableProxy) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+        return "$formattedMessage | $chain"
+    }
 
     private fun start() {
         appender.start()

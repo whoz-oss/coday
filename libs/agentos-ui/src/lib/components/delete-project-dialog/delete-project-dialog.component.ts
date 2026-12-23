@@ -15,6 +15,7 @@ import {
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { ProjectDeletionPreview } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
 import {
   confirmsProjectName,
@@ -40,6 +41,7 @@ import {
  */
 @Component({
   selector: 'agentos-delete-project-dialog',
+  imports: [ButtonDirective],
   templateUrl: './delete-project-dialog.component.html',
   styleUrl: './delete-project-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

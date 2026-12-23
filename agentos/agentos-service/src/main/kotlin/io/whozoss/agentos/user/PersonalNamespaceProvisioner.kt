@@ -11,6 +11,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.searcherAgent.SearcherAgentSeeder
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
@@ -178,7 +179,10 @@ class PersonalNamespaceProvisioner(
                             (transaction.execute { provision(userId, externalId) } == true).also { if (it) provisioned.add(userId) }
                         }
                     }
-                }.onFailure { logger.warn(it) { "[PersonalNamespace] Provisioning failed for user $userId, retried on its next request" } }
+                }.onFailure {
+                    // A store constraint violation quotes the property values it refused (a name, an external id).
+                    logger.warnSafe(it) { "[PersonalNamespace] Provisioning failed for user $userId, retried on its next request" }
+                }
                     .getOrDefault(false)
         }
 

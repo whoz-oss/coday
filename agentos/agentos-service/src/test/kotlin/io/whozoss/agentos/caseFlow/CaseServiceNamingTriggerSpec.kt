@@ -48,7 +48,8 @@ import org.slf4j.LoggerFactory
 import java.util.UUID
 
 /**
- * How [CaseServiceImpl] treats a naming coroutine that fails: a failure is logged as an error, but a cancellation
+ * How [CaseServiceImpl] treats a naming coroutine that fails: a failure is logged as an error (class only, see
+ * `errorSafe`), but a cancellation
  * (service shutdown) is propagated, never logged as a failure, and does not stop the next turns of the case.
  */
 class CaseServiceNamingTriggerSpec :
@@ -79,7 +80,10 @@ class CaseServiceNamingTriggerSpec :
                 withTimeout(5_000) { while (fixture.namingErrors().isEmpty()) delay(10) }
 
                 fixture.namingErrors().shouldNotBeEmpty()
-                fixture.namingErrors().all { it.throwableProxy?.message == "title model unavailable" } shouldBe true
+                // Logged through errorSafe: the exception class above DEBUG, never its message nor the throwable.
+                fixture.namingErrors().all { it.formattedMessage.contains("RuntimeException") } shouldBe true
+                fixture.namingErrors().none { it.formattedMessage.contains("title model unavailable") } shouldBe true
+                fixture.namingErrors().all { it.throwableProxy == null } shouldBe true
             } finally {
                 fixture.close()
             }

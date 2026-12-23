@@ -316,8 +316,9 @@ $_system-roles: (
   );
 
   /*
-   * Buttons: the box of `.btn-primary` of agentos-ui (34px, heading font 600, pill radius, accent). The cockpit `sf-*`
-   * variants (its styles.scss) only change the tones.
+   * Buttons: the buttons of the apps are `dsButton` / `dsIconButton` (styles/_primitives.scss), not Material buttons. These
+   * overrides only give the defaults of the buttons Material still renders internally (paginator, snack bar action,
+   * datepicker): the box of a text button (34px, heading font 600, pill radius, accent).
    */
   @include mat.button-overrides(
     (

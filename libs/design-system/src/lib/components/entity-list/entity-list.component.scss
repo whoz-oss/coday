@@ -101,40 +101,13 @@
   }
 }
 
+// The clear and create buttons are `dsIconButton` (sm): the classes are hooks.
 .entity-list__search-clear {
   flex-shrink: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 0.75rem;
-  color: var(--color-neutral-500);
-  padding: 0;
-  line-height: 1;
-
-  &:hover {
-    color: var(--color-text);
-  }
 }
 
 .entity-list__create-btn {
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 0;
-  border: none;
-  background: var(--color-accent);
-  color: #fff;
-  font-size: 1.25rem;
-  font-weight: 300;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 150ms;
-
-  &:hover {
-    background: var(--color-accent-700);
-  }
 }
 
 // ── Content (max-width constrained) ────────────────────────────────────────────

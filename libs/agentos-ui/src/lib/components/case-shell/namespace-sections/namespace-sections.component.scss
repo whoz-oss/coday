@@ -249,69 +249,18 @@
     opacity: 1;
   }
 
+  // Star and settings are `dsIconButton` (sm, 32px, the star is pressed while favourite): the class is a hook.
   &__action {
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm, 0);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-
-    .material-symbols-outlined {
-      font-size: 16px;
-    }
-
-    &:hover {
-      color: var(--color-accent);
-    }
-
-    &--on {
-      color: var(--color-accent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
+    flex: none;
   }
 
   // New case: shown on hover and keyboard focus of the header, like star and settings, but in its own place outside
   // their group, filled so that it reads as the main action of the section. It is only transparent at rest (not
   // display: none): it stays in the Tab order, and it keeps its width, so showing it moves nothing in the header.
   &__new {
-    width: 24px;
-    height: 24px;
-    flex: none;
     margin-left: 2px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm, 0);
-    background: var(--color-accent);
-    color: var(--color-text-inverse, #ffffff);
-    cursor: pointer;
     opacity: 0;
-    transition:
-      filter 120ms,
-      opacity 120ms;
-
-    .material-symbols-outlined {
-      font-size: 18px;
-    }
-
-    &:hover {
-      filter: brightness(1.12);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
+    transition: opacity 120ms;
   }
 
   // The case list fills what is left of the row; agentos-case-drawer is itself the scroller (flex: 1, min-height: 0,
@@ -400,42 +349,16 @@
     }
   }
 
-  // A 44px target around a 28px filled square, always visible.
-  .namespace-section__new--mobile {
-    width: 44px;
-    height: 44px;
-    margin-left: 0;
-    padding: 8px;
-    background: var(--color-accent);
-    background-clip: content-box;
-    opacity: 1;
-    border-radius: 0;
-
-    .material-symbols-outlined {
-      font-size: 20px;
-    }
+  // The mobile + and ... are `dsIconButton` (44px here, the target of a phone row), always visible.
+  .namespace-section__new--mobile,
+  .namespace-section__more-btn {
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
   }
 
-  .namespace-section__more-btn {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-
-    .material-symbols-outlined {
-      font-size: 22px;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
+  .namespace-section__new--mobile {
+    margin-left: 0;
+    opacity: 1;
   }
 
   .namespace-sections__more {

@@ -71,24 +71,6 @@
     display: inline-flex;
     gap: 4px;
   }
-  &__arrow {
-    width: 28px;
-    height: 28px;
-    font: inherit;
-    color: var(--color-text);
-    background: var(--color-bg-hover);
-    border: none;
-    border-radius: var(--radius-sm, 0);
-    cursor: pointer;
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: default;
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-focus-ring);
-    }
-  }
   &__desc {
     margin: 0;
     font-size: 13px;

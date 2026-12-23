@@ -1,5 +1,7 @@
 package io.whozoss.agentos.plugins.mcp
 
+import io.whozoss.agentos.sdk.logging.urlForLog
+
 /**
  * Configuration for a single MCP server, supporting two mutually exclusive transports:
  *
@@ -56,10 +58,34 @@ data class McpServerConfig(
             else -> throw IllegalStateException("McpServerConfig has neither 'command' nor 'url' set")
         }
 
-    /** Human-readable identifier for logging — command for stdio, url for HTTP. */
+    /**
+     * Human-readable identifier for logs and exception messages: the file name of the command for stdio (not its path,
+     * which holds the OS user name), the URL through [urlForLog] for HTTP (`scheme://host[:port]`, then the path, query and
+     * fragment with letters and digits masked as `x`, no userinfo: the path can name a tenant or an account, the rest carries
+     * credentials).
+     * Use it everywhere instead of [url] and [command]; only the connection itself uses the raw values.
+     */
     val label: String
-        get() = command ?: url ?: "(unconfigured)"
+        get() = command?.let(::commandFileName) ?: url?.urlForLog() ?: "(unconfigured)"
+
+    /**
+     * Safe to log: this config holds secrets ([env] values, [args] that may carry credentials, [authToken]) and paths
+     * ([command], [cwd]: the OS user name), so only their shape is shown, in the style of [AuthorizationHeader.toString].
+     * Not used by [configHash], which reads the fields explicitly.
+     */
+    override fun toString(): String =
+        "McpServerConfig(command=${command?.let(::commandFileName)}, args=<${args.size}>, env=${env.keys.sorted()}, " +
+            "cwd=${if (cwd != null) "<set>" else "null"}, " +
+            "url=${url?.urlForLog()}, authToken=${if (authToken != null) "***" else "null"}, " +
+            "timeoutSeconds=$timeoutSeconds, toolCallTimeoutSeconds=$toolCallTimeoutSeconds, " +
+            "idleTimeoutMinutes=$idleTimeoutMinutes)"
 }
+
+/**
+ * The file name of [command], whatever the separator: `/Users/jane.doe/bin/npx` and `C:\\Users\\jane\\npx.cmd` give `npx`
+ * and `npx.cmd`. A bare command (`npx`, `docker`) is unchanged. The directory holds the OS user name.
+ */
+internal fun commandFileName(command: String): String = command.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { command }
 
 enum class McpTransport { STDIO, HTTP }
 

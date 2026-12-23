@@ -15,7 +15,14 @@ import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-clien
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
-import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import {
+  AvatarComponent,
+  BlueprintDirective,
+  ButtonDirective,
+  IconButtonDirective,
+  SegmentedComponent,
+  SegmentedOption,
+} from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
@@ -26,6 +33,7 @@ import {
   NamespaceSectionView,
 } from '../namespace-sections/namespace-sections.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { AppVersionComponent } from '../../app-version/app-version.component'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
 let nextSearchInputId = 0
@@ -54,12 +62,15 @@ let nextSearchInputId = 0
     ProjectTreeComponent,
     ShellUserMenuComponent,
     BlueprintDirective,
+    ButtonDirective,
+    IconButtonDirective,
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
     NamespaceBadgesComponent,
     NamespaceSectionsComponent,
     NotificationBellComponent,
+    AppVersionComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',

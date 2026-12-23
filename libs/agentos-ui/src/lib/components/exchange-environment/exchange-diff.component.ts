@@ -10,6 +10,8 @@ import {
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
 import { FormsModule } from '@angular/forms'
 import { forkJoin, from, map, Subscription } from 'rxjs'
+import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
+import { MatIcon } from '@angular/material/icon'
 import {
   DiffFile,
   EnvironmentScope,
@@ -19,7 +21,7 @@ import {
 
 @Component({
   selector: 'agentos-exchange-diff',
-  imports: [FormsModule],
+  imports: [ButtonDirective, FormsModule, IconButtonDirective, MatIcon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './exchange-diff.component.scss',
@@ -32,7 +34,9 @@ import {
           <span class="removed"> −{{ data.environment.changes?.deletions }}</span>
           <small>Branch changes + local changes · {{ data.environment.changes?.base?.slice(0, 8) }}</small>
         </div>
-        <button type="button" (click)="dialog.close()" aria-label="Close diff">✕</button>
+        <button dsIconButton size="sm" label="Close diff" (click)="dialog.close()">
+          <mat-icon aria-hidden="true">close</mat-icon>
+        </button>
       </header>
       <div class="diff-layout">
         <nav aria-label="Changed files">
@@ -76,7 +80,7 @@ import {
             <p role="status">{{ message() }}</p>
           }
           @if (error()) {
-            <p role="alert">Couldn't load this diff. <button type="button" (click)="retry()">Retry</button></p>
+            <p role="alert">Couldn't load this diff. <button dsButton type="button" (click)="retry()">Retry</button></p>
           }
           <div class="diff-content" [innerHTML]="html()"></div>
         </main>

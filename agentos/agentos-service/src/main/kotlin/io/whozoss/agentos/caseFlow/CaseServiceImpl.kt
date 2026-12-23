@@ -26,6 +26,8 @@ import io.whozoss.agentos.exception.PromptResolutionException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.logging.withLogContext
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -880,7 +882,9 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         error: PromptResolutionException,
     ) {
-        logger.warn(error) { "Prompt resolution failed for case $caseId: ${error.message}" }
+        // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
+        // DEBUG. It reaches the case through the WarnEvent below.
+        logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
         runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
         runtime.emitEvent(
             storeEvent(
@@ -1108,7 +1112,9 @@ class CaseServiceImpl(
                     }
 
                     else -> {
-                        logger.warn { "Agent '@$mentionedName' not found or not accessible, falling back to default" }
+                        // The mention is text typed by the user: its length above DEBUG, the name at DEBUG.
+                        logger.warn { "Unknown agent mention (${mentionedName.length} chars) for case $caseId, falling back to default" }
+                        logger.debug { "Agent '@$mentionedName' not found or not accessible" }
                         listOf(
                             WarnEvent(
                                 namespaceId = namespaceId,
@@ -1282,8 +1288,9 @@ class CaseServiceImpl(
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,
-                // a delegation reports a failed sub-case rather than an empty success).
-                logger.warn { "Case $caseId: ${e.message}" }
+                // a delegation reports a failed sub-case rather than an empty success). The message names our agent
+                // and model; it is the WarnEvent below that shows it.
+                logger.warn { "Case $caseId: agent $agentName cannot run in ADVANCED execution mode on its model" }
                 storeEvent(
                     WarnEvent(
                         namespaceId = runtime.namespaceId,
@@ -1319,7 +1326,9 @@ class CaseServiceImpl(
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
-                    logger.error(error) { "Error in agent $agentName for case $caseId" }
+                    // The agent's failure can carry a provider body, a tool payload or a template value: status and
+                    // class above DEBUG. The WarnEvent below shows the message to the case.
+                    logger.errorSafe(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(
                             namespaceId = runtime.namespaceId,
@@ -1411,7 +1420,7 @@ class CaseServiceImpl(
                             )
                         }
                     }.onFailure { e ->
-                        logger.error(
+                        logger.errorSafe(
                             e,
                         ) { "[UsageRecord] Failed to write usage record for agent $agentName, case $caseId — run outcome unaffected" }
                     }
@@ -1814,10 +1823,10 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
+            logger.errorSafe(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
+                    logger.warnSafe(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1880,7 +1889,7 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                logger.warn(e) { "Error killing case $caseId during shutdown" }
+                logger.warnSafe(e) { "Error killing case $caseId during shutdown" }
             }
         }
         activeRuntimes.clear()
@@ -1947,7 +1956,7 @@ class CaseServiceImpl(
             shouldTrigger ->
                 scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                     coRunCatching { caseNamingService.nameCase(case, events, emitEvent) }
-                        .onFailure { e -> logger.error(e) { "[CaseNaming] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseNaming] Failed for case ${case.id}" } }
                 }
         }
     }
@@ -1970,7 +1979,7 @@ class CaseServiceImpl(
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                 try {
                     coRunCatching { summaryService.summarizeCase(case, events) }
-                        .onFailure { e -> logger.error(e) { "[CaseSummary] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseSummary] Failed for case ${case.id}" } }
                 } finally {
                     summariesInFlight.remove(case.id)
                 }

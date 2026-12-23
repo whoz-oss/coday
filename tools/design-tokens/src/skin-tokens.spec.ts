@@ -64,6 +64,20 @@ const COCKPIT_TEXT_TONES = [
   '--color-info-text',
 ]
 
+/**
+ * The seven tones of `ds-status` (WZ-36926): the token of the fill (border and 12 % tint) and the token of the text,
+ * as written in status.component.scss.
+ */
+const STATUS_TONES: Record<string, { fill: string; text: string }> = {
+  running: { fill: '--status-running-color', text: '--status-running-text' },
+  waiting: { fill: '--status-waiting-color', text: '--status-waiting-text' },
+  blocked: { fill: '--status-blocked-color', text: '--status-blocked-text' },
+  failed: { fill: '--status-failed-color', text: '--status-failed-text' },
+  success: { fill: '--status-success-color', text: '--status-success-text' },
+  paused: { fill: '--status-paused-color', text: '--status-paused-text' },
+  neutral: { fill: '--color-neutral-500', text: '--color-text-secondary' },
+}
+
 const NEUTRAL = 'var(--color-neutral-900)'
 const INVERSE = 'var(--color-text-inverse)'
 
@@ -179,6 +193,17 @@ function resolve(token: string, own: Declarations, base: Declarations, depth = 0
   return value.trim()
 }
 
+/**
+ * `weight` of `foreground` painted over `background`, per sRGB channel: the same as `color-mix(in srgb, C <weight>%,
+ * transparent)` laid on that background.
+ */
+function tint(foreground: string, background: string, weight: number): string {
+  const fg = channels(foreground)
+  const bg = channels(background)
+  const mixed = fg.map((channel, index) => Math.round(channel * weight + (bg[index] ?? 0) * (1 - weight)))
+  return `#${mixed.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+}
+
 /** WCAG 2 relative luminance of an sRGB hex colour (#rgb or #rrggbb). */
 function luminance(hex: string): number {
   let digits = hex.replace('#', '')
@@ -256,6 +281,32 @@ describe('skin token resolution (colors.scss)', () => {
 
       it.each(COCKPIT_TEXT_TONES)('%s is at least 4.5:1 on --color-bg (text tone read by the cockpit)', (tone) => {
         expect(ratio(tone, '--color-bg')).toBeGreaterThanOrEqual(4.5)
+      })
+
+      describe('status tones (ds-status)', () => {
+        const page = (): string => {
+          const base = declarationsOf(rules, BASE_SELECTOR)
+          return resolve('--color-bg', own(), base)
+        }
+        const colour = (token: string): string => resolve(token, own(), declarationsOf(rules, BASE_SELECTOR))
+
+        it.each(Object.entries(STATUS_TONES))('%s text is at least 4.5:1 on the page background', (_tone, tokens) => {
+          expect(contrast(colour(tokens.text), page())).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it.each(Object.entries(STATUS_TONES))('%s text is at least 4.5:1 on its own 12 % tint', (_tone, tokens) => {
+          const background = tint(colour(tokens.fill), page(), 0.12)
+          expect(contrast(colour(tokens.text), background)).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it('the ds-tag warning text (waiting text) is at least 4.5:1 on the 14 % warning tint', () => {
+          const background = tint(colour('--color-warning'), page(), 0.14)
+          expect(contrast(colour('--status-waiting-text'), background)).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it('the ds-tag outline text (--color-accent-700) is at least 4.5:1 on the page background', () => {
+          expect(contrast(colour('--color-accent-700'), page())).toBeGreaterThanOrEqual(4.5)
+        })
       })
 
       it('text on success is at least 4.5:1 on --color-success', () => {

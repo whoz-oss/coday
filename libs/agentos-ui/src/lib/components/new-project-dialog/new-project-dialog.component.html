@@ -65,6 +65,7 @@
 
       <div class="new-project-dialog__actions">
         <button
+          dsButton
           type="button"
           class="new-project-dialog__button new-project-dialog__button--cancel"
           [disabled]="submitting()"
@@ -73,6 +74,8 @@
           Cancel
         </button>
         <button
+          dsButton
+          variant="primary"
           type="submit"
           class="new-project-dialog__button new-project-dialog__button--confirm"
           [disabled]="submitting() || !name().trim()"

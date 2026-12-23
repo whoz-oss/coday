@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { MatIcon } from '@angular/material/icon'
 import { ConfigFileKindEnum, Skill } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT, TagComponent } from '@whoz-oss/design-system'
 import { SkillStateService } from '../../services/skill-state.service'
@@ -35,6 +36,7 @@ interface ResourceRow {
     ReactiveFormsModule,
     RouterLink,
     DS_PAGE_KIT,
+    MatIcon,
     TagComponent,
   ],
   templateUrl: './skill-form.component.html',

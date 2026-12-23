@@ -92,29 +92,9 @@
     gap: 6px;
   }
 
+  // The remove button is a `dsIconButton` (sm, danger): the class is a hook.
   &__array-remove {
     flex-shrink: 0;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--color-border, #d1d1d6);
-    border-radius: 6px;
-    background: transparent;
-    color: var(--color-text-secondary, #6e6e73);
-    font-size: 1rem;
-    line-height: 1;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition:
-      border-color 0.15s ease,
-      color 0.15s ease;
-
-    &:hover {
-      border-color: var(--color-error, #d32f2f);
-      color: var(--color-error, #d32f2f);
-    }
   }
 
   &__array-object-card {
@@ -139,21 +119,9 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
+  // "Add" is a `dsButton` (ghost): only its place is local.
   &__array-add {
     align-self: flex-start;
-    padding: 4px 10px;
-    border: 1px dashed var(--color-border, #d1d1d6);
-    border-radius: 6px;
-    background: transparent;
-    color: var(--color-primary, #007aff);
-    font-size: 0.8125rem;
-    font-family: inherit;
-    cursor: pointer;
-    transition: border-color 0.15s ease;
-
-    &:hover {
-      border-color: var(--color-primary, #007aff);
-    }
   }
 
   &__map {

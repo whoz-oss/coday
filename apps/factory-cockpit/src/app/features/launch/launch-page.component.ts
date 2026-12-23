@@ -20,11 +20,11 @@ import {
   Validators,
 } from '@angular/forms'
 import { Router, RouterLink } from '@angular/router'
-import { MatButtonModule } from '@angular/material/button'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
 import { MatSelectModule } from '@angular/material/select'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { FactoryApiError, WorkflowInputDefinition } from '../../core/factory-api.service'
 import { LaunchStateService } from '../../core/launch-state.service'
 import { FactoryStore } from '../../core/factory.store'
@@ -87,7 +87,7 @@ function inputValidators(input: WorkflowInputDefinition, legacy: boolean): Valid
   imports: [
     ReactiveFormsModule,
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,

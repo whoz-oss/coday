@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.file.tools
 import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
@@ -152,15 +153,15 @@ class ReadSpreadsheetTool(
             )
         } catch (e: FileSystemException) {
             // NoSuchFileException/AccessDeniedException messages are the bare absolute
-            // server path, which must not reach the model.
-            logger.warn(e) { "readSpreadsheet failed to read '${params.filePath}'" }
+            // server path, which must not reach the model, nor a log above DEBUG.
+            logger.warnSafe(e, detail = { params.filePath }) { "readSpreadsheet failed to read the file" }
             ToolExecutionResult.error(
                 "File could not be read: ${params.filePath}",
                 errorType = "READ_ERROR",
                 errorMessage = e.javaClass.simpleName,
             )
         } catch (e: Exception) {
-            logger.warn(e) { "readSpreadsheet failed to read '${params.filePath}'" }
+            logger.warnSafe(e, detail = { params.filePath }) { "readSpreadsheet failed to read the file" }
             ToolExecutionResult.error(
                 "Error reading spreadsheet: ${e.message}",
                 errorType = "READ_ERROR",
@@ -223,7 +224,7 @@ class ReadSpreadsheetTool(
         } catch (e: InvalidOperationException) {
             // POI wraps open failures (e.g. permission denied) with the absolute server
             // path in the message; rethrow with the relative path only.
-            logger.warn(e) { "readSpreadsheet could not open '${params.filePath}'" }
+            logger.warnSafe(e, detail = { params.filePath }) { "readSpreadsheet could not open the file" }
             throw IllegalArgumentException("File could not be opened: ${params.filePath}")
         }
     }
