@@ -67,4 +67,31 @@ parameters:
       Run this once after cloning or creating a new worktree.
     command: "bash setup.sh"
     timeoutSeconds: 300
+  - name: "dev-stack"
+    description: |
+      Start or stop a dev stack: a full development Coday (AgentOS, Factory and the Express server serving the built
+      client and Factory cockpit) in ONE tmux session `dev-<prefix>`, built from the clone this tool runs in.
+      Reference: docs/dev-stack.md (prefix rule, JSON fields, TTL, known benign log lines).
+
+      - "up --prefix <prefix>" builds, starts the stack, prints ONE JSON line (url, cockpitUrl, ports, session,
+        expiresAt, stop) and exits; the stack keeps running. A cold build takes about 2 minutes, then about 1 more
+        minute for the services to start. The JSON is the only source of the ports.
+      - "down --prefix <prefix>" stops the stack (up to 30 s) and answers {"status":"stopped"} or {"status":"absent"}.
+
+      The prefix is the identity of the stack: the same prefix takes over the previous stack of that prefix, another
+      prefix runs in parallel. Without --prefix the current git branch is used.
+
+      Never stop a stack with a bare `tmux kill-session`: use "down".
+      ⚠️ Do not run interactive commands!
+    command: "pnpm dev:stack PARAMETERS"
+    parametersDescription: |
+      "up" or "down" with its options. Examples:
+      - "up --prefix issue-2236"
+      - "up --prefix issue-2236 --no-build" (reuse the JARs and front apps already built)
+      - "up --prefix issue-2236 --fresh --ttl 0" (reset the data of the prefix, never expire)
+      - "up --prefix issue-2236 --agentos-data-dir ../copy-of-db" (existing AgentOS database, not open elsewhere)
+      - "down --prefix issue-2236"
+      Options of up: --no-build, --fresh, --ttl <dur> (default 1h, 0 = never), --start-timeout <dur> (default 3m),
+      --agentos-data-dir <dir>.
+    timeoutSeconds: 600
 

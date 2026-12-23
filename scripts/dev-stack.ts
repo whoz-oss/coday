@@ -344,16 +344,19 @@ async function supervisorReserved(session: string): Promise<boolean> {
  */
 async function reserveBlock(session: string, ttlSeconds: number, stop: string[]): Promise<number> {
   for (const base of agentBlocks()) {
-    const command = shellCommand({
-      cwd: repo,
-      env: {
-        MARKER_PORT: String(markerPort(base)),
-        TTL_SECONDS: String(ttlSeconds),
-        STOP_COMMAND_JSON: JSON.stringify(stop),
-        STOP_CWD: repo,
+    const command = shellCommand(
+      {
+        cwd: repo,
+        env: {
+          MARKER_PORT: String(markerPort(base)),
+          TTL_SECONDS: String(ttlSeconds),
+          STOP_COMMAND_JSON: JSON.stringify(stop),
+          STOP_CWD: repo,
+        },
+        argv: [process.execPath, '-e', supervisorScript()],
       },
-      argv: [process.execPath, '-e', supervisorScript()],
-    })
+      process.env
+    )
     const created = tmux(['new-session', '-d', '-s', session, '-n', 'supervisor', '-x', '200', '-y', '50', command])
     if (!created.ok) failWith(`could not create the tmux session ${session}.`)
     if (!(await supervisorReserved(session))) {
@@ -461,7 +464,7 @@ async function up(options: CliOptions): Promise<void> {
     fs.writeFileSync(file, '')
     // One tmux call creates the window, keeps its pane on exit and pipes its output to the log: a service that dies
     // at once still leaves its window, with its last output, for diagnosis.
-    tmux(serviceWindowArgs(session, command, file))
+    tmux(serviceWindowArgs(session, command, file, process.env))
     log(`${command.window} started`)
   }
 
