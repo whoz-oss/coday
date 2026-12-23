@@ -45,6 +45,9 @@ Thumbs.db
 **/dist
 /static/
 
+# Dev stack of this clone (IntelliJ compound `web`): configDir of the Node server
+.coday-dev/
+
 # Ignore Nx
 .nx/cache
 .nx/workspace-data

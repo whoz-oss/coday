@@ -107,11 +107,37 @@ describe('port scheme consistency (files that cannot compute their ports)', () =
       expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
     })
 
+    it('server.xml: the dev AgentOS and Factory it points at, and no fixed PORT (BUILD_ENV=development is the dev base)', () => {
+      const file = '.idea/runConfigurations/server.xml'
+      const env = ideEnv(file)
+      expectPort(file, 'AGENTOS_URL', env['AGENTOS_URL'], url(dev.agentos))
+      expectPort(file, 'FACTORY_URL', env['FACTORY_URL'], url(dev.factory))
+      expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
+    })
+
     it('client_debug.xml: the browser opens the dev client', () => {
       const file = '.idea/runConfigurations/client_debug.xml'
       const match = read(file).match(/url="([^"]+)"/)
       expectPort(file, 'browser url', match?.[1], url(dev.client))
     })
+  })
+})
+
+/**
+ * The Node server of the IntelliJ compound `web` keeps its runtime in the clone (`<repo>/.coday-dev`, gitignored): never
+ * ~/.coday, whose runtime/state.json the packaged instance's proxy reads at every request.
+ */
+describe('IntelliJ compound `web`: the server runtime stays in the clone', () => {
+  const devRoot = '$PROJECT_DIR$/.coday-dev'
+  const expectValue = (file: string, what: string, actual: unknown, expected: string): void => {
+    if (actual !== expected)
+      throw new Error(`${file}: ${what} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}.`)
+  }
+
+  it('server.xml: --configDir is .coday-dev', () => {
+    const file = '.idea/runConfigurations/server.xml'
+    const args = read(file).match(/<arguments value="([^"]*)"/)?.[1]
+    expectValue(file, 'arguments', args, `--configDir=${devRoot}`)
   })
 })
 
