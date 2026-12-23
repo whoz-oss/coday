@@ -77,6 +77,10 @@
  * `:root[data-theme='…']`.
  */
 :root {
+  /* ── Brand (logo) — skin-independent: keep in sync with public/manifest.json, src/index.html and branding/ ── */
+  --color-brand-navy: #182958;
+  --color-brand-cyan: #49d6ea;
+
   /* ── Typography ── */
   --font-body: 'Barlow', system-ui, sans-serif;
   --font-heading: 'IBM Plex Mono', 'Fira Code', monospace;
