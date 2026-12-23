@@ -1,0 +1,317 @@
+.project-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 8px;
+}
+
+.project-tree__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+
+.project-tree__title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary, #6e6e73);
+}
+
+// "New project" is a `dsIconButton` (sm): the class is a hook.
+.project-tree__new {
+  flex: none;
+}
+
+// The fold chevron: the first column of the row box (the row carries the hover and selected backgrounds).
+.project-tree__chevron {
+  position: relative; // anchor of the enlarged hit area
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary, #6e6e73);
+  cursor: pointer;
+
+  .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  // Hit area about 27 x 32, never over the name button which starts 6px after.
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -8px -3px -8px -8px;
+  }
+
+  &:hover:not(:disabled) {
+    color: var(--color-text, #1d1d1f);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+// The width of the fold chevron, kept when the tree is browse only so that the names stay aligned.
+.project-tree__chevron-spacer {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.project-tree__nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// The row is the box of a project (same geometry as a case row): chevron, name and menu are all inside it.
+.project-tree__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px;
+  min-height: 32px;
+  padding: 4px 9px 4px 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md, 0);
+  box-sizing: border-box;
+  transition: background 100ms;
+
+  &:hover:not(.project-tree__row--locked) {
+    background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  }
+
+  // The project in view keeps a neutral fill: the accent fill stays the mark of the case in view.
+  &--active,
+  &--active:hover:not(.project-tree__row--locked) {
+    background: var(--color-bg-hover, rgba(0, 0, 0, 0.06));
+  }
+}
+
+.project-tree__item {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text, #1d1d1f);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  &--active {
+    font-weight: 600;
+  }
+
+  &--locked,
+  &:disabled {
+    cursor: default;
+    color: var(--color-text-secondary, #6e6e73);
+    opacity: 0.7;
+  }
+}
+
+.project-tree__icon {
+  flex: 0 0 auto;
+  font-size: 16px;
+}
+
+.project-tree__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-tree__private {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--color-text-secondary, #6e6e73);
+}
+
+// A starred project: a small filled star after its name.
+.project-tree__star {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--color-accent);
+}
+
+// The 3-dot menu of a project: out of the way until the row is hovered, focused, the project in view, or its menu is open.
+.project-tree__menu {
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.project-tree__row:hover .project-tree__menu,
+.project-tree__row:focus-within .project-tree__menu,
+.project-tree__row:has(.project-tree__item--active) .project-tree__menu,
+.project-tree__row:has(.project-tree__menu [aria-expanded='true']) .project-tree__menu {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+// The Archives folder: a folded row at the bottom of the group, with the number of projects it holds.
+.project-tree__archives {
+  margin-top: 4px;
+  padding: 0;
+}
+
+// Same box as a project row: the chevron glyph is the first column, the label sits on the project name column.
+.project-tree__archives-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 16px);
+  min-height: 32px;
+  margin: 0 8px;
+  padding: 4px 9px 4px 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md, 0);
+  background: transparent;
+  color: var(--color-text-secondary, #6e6e73);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+
+  &:hover {
+    background: color-mix(in srgb, var(--color-text) 6%, transparent);
+    color: var(--color-text, #1d1d1f);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.project-tree__archives-toggle > .project-tree__icon:first-child {
+  width: 16px;
+  text-align: center;
+}
+
+.project-tree__count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+// Archived projects sit one level in, under their folder.
+.project-tree__nodes--archived {
+  padding: 0 0 0 8px;
+}
+
+// The cases of an unfolded node: their titles start on the column of the project name (45px in the row box).
+.project-tree__cases {
+  --case-tree-offset: 31px;
+}
+
+// "No cases yet." / "Loading…" of an unfolded node: on the case title column (8 margin + 45).
+.project-tree__cases .project-tree__empty {
+  padding-left: 53px;
+}
+
+.project-tree__empty {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #6e6e73);
+
+  &--none {
+    padding-left: 12px;
+  }
+}
+
+.project-tree__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.project-tree--compact {
+  .project-tree__row {
+    min-height: 44px;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .project-tree__item {
+    gap: 8px;
+    min-height: 44px;
+  }
+
+  .project-tree__new {
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
+  }
+
+  // The button is the 44px target: no extra hit area.
+  .project-tree__chevron,
+  .project-tree__chevron-spacer {
+    width: 44px;
+    height: 44px;
+  }
+
+  .project-tree__chevron::before {
+    content: none;
+  }
+
+  // Titles on the project name column: 1 + 24 (mobile row start) + offset = 77.
+  .project-tree__cases {
+    --case-tree-offset: 52px;
+  }
+
+  .project-tree__cases .project-tree__empty {
+    padding-left: 85px;
+  }
+
+  .project-tree__menu {
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
+    // No hover on a phone: the menu is always there.
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .project-tree__archives-toggle {
+    min-height: 44px;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .project-tree__archives-toggle > .project-tree__icon:first-child {
+    width: 44px;
+  }
+}

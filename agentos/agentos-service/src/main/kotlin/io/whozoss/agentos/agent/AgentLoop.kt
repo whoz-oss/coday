@@ -1,7 +1,9 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import io.whozoss.agentos.caseFlow.SessionContextKeys
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
@@ -30,33 +32,35 @@ import java.util.UUID
  * Unlike [AgentSimple] or [AgentAdvanced], [AgentLoop] never calls an AI provider. It is a thin
  * adapter between the case and [LoopWorkflowRunnerService]:
  *
- * 1. Resolve the [AgentLoopPayload] from [loopConfig] stored on the [AgentConfig].
+ * 1. Resolve the [AgentLoopPayload] to run (see below).
  * 2. Delegate the workflow to [LoopWorkflowRunnerService].
  * 3. Report the outcome in the case: a summary [MessageEvent] on completion, a [WarnEvent]
  *    when the run could not proceed. Always ends with [AgentFinishedEvent].
  *
- * The triggering message content is not read — configuration lives entirely in [loopConfig].
+ * ## Which payload runs
  *
- * ## Expected loopConfig format
+ * The triggering message *content* is never read. The payload is, in this order:
+ * 1. the `flowConfiguration` of the session context of the last user message
+ *    ([SessionContextKeys.FLOW_CONFIGURATION]), set by whoever starts the run: the scheduler, the UI launch page,
+ *    any API client. The loop does not know who started it;
+ * 2. else [loopConfig], the default persisted on the agent;
+ * 3. else the run is aborted with a [WarnEvent].
  *
- * ```json
- * {
- *   "search": {
- *     "tool": "SearchTalents",
- *     "params": { "endDatePeriod": ["THIS_WEEK"], "resolveTargets": ["OWNER"] }
- *   },
- *   "act": { "agentName": "talent-analyzer", "prompt": "Analyse this entity: {entityId}" }
- * }
- * ```
+ * An invalid `flowConfiguration` aborts the run, it never falls back to [loopConfig] (that would run something the
+ * caller did not ask for). A blank `search.tool` or `act.agentName` is invalid. Providing a `flowConfiguration`
+ * grants nothing: the run is bounded by the integrations of the loop agent, not by where its payload comes from.
+ *
+ * ## Payload format
+ *
+ * See [AgentLoopPayload].
  *
  * @param metadata      Agent identity, inherited from [Entity].
  * @param name          Display name of this agent instance.
- * @param objectMapper  Used to parse [loopConfig].
+ * @param objectMapper  Used to parse the payload.
  * @param runner        Executes the workflow.
  * @param resolvedTools Tools available to this agent — the Search tool is looked up here.
  * @param triggerUser   The user who triggered the run.
- * @param loopConfig    The [AgentLoopPayload] persisted on [AgentConfig]. Must be non-null
- *                      and parseable for the run to proceed.
+ * @param loopConfig    The default [AgentLoopPayload] persisted on [AgentConfig].
  */
 class AgentLoop(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -107,7 +111,7 @@ class AgentLoop(
 
             val outcome =
                 try {
-                    val payload = resolvePayload()
+                    val payload = resolvePayload(events)
                     logger.info {
                         "[AgentLoop] '$name' starting — tool=${payload.search.tool}, actAgent=${payload.act.agentName} (caseId=$caseId)"
                     }
@@ -125,13 +129,19 @@ class AgentLoop(
                         shouldContinue = shouldContinue,
                     )
                 } catch (e: InvalidLoopPayloadException) {
-                    logger.error(e) { "[AgentLoop] '$name' invalid loopConfig (caseId=$caseId): ${e.message}" }
-                    LoopRunOutcome.Aborted(e.message ?: "Invalid AgentLoop payload")
+                    // e.message may quote payload values (prompt, search params) through a Jackson error: it goes to the
+                    // user only. The logs get logMessage (metadata), and the full throwable at DEBUG.
+                    logger.errorSafe(e) { "[AgentLoop] '$name' invalid payload (caseId=$caseId): ${e.logMessage}" }
+                    LoopRunOutcome.Aborted(
+                        reason = e.message ?: "Invalid AgentLoop payload",
+                        logReason = e.logMessage,
+                    )
                 }
 
             when (outcome) {
                 is LoopRunOutcome.Aborted -> {
-                    logger.warn { "[AgentLoop] '$name' aborted: ${outcome.reason} (caseId=$caseId)" }
+                    // logReason, never reason: reason may carry tool output (shown to the user in the WarnEvent below).
+                    logger.warn { "[AgentLoop] '$name' aborted: ${outcome.logReason} (caseId=$caseId)" }
                     emit(
                         WarnEvent(
                             namespaceId = namespaceId,
@@ -179,36 +189,61 @@ class AgentLoop(
         llmModel = null,
     )
 
-    /**
-     * Resolves the [AgentLoopPayload] from [loopConfig].
-     *
-     * @throws InvalidLoopPayloadException when [loopConfig] is null or cannot be parsed.
-     */
-    private fun resolvePayload(): AgentLoopPayload {
-        if (loopConfig == null) {
-            throw InvalidLoopPayloadException("No loopConfig is configured on this agent.")
-        }
+    /** Resolves the payload to run, see the class KDoc; throws [InvalidLoopPayloadException] when there is none or it is invalid. */
+    private fun resolvePayload(events: List<CaseEvent>): AgentLoopPayload {
+        val fromContext =
+            events
+                .filterIsInstance<MessageEvent>()
+                .lastOrNull { it.actor.role == ActorRole.USER }
+                ?.sessionContext
+                ?.get(SessionContextKeys.FLOW_CONFIGURATION)
+        val (source, node) =
+            when {
+                fromContext != null -> "flowConfiguration of the triggering message" to objectMapper.valueToTree<JsonNode>(fromContext)
+                loopConfig != null -> "loopConfig" to loopConfig
+                else -> throw InvalidLoopPayloadException.ours(NO_PAYLOAD_MESSAGE)
+            }
         return try {
-            val payload = objectMapper.treeToValue(loopConfig, AgentLoopPayload::class.java)
-            if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("loopConfig has a blank 'search.tool' field.")
-            logger.info { "[AgentLoop] '$name': payload resolved from loopConfig (tool=${payload.search.tool})" }
+            val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
+            if (payload.search.tool.isBlank()) {
+                throw InvalidLoopPayloadException.ours("The $source has a blank 'search.tool' field.")
+            }
+            if (payload.act.agentName.isBlank()) {
+                throw InvalidLoopPayloadException.ours("The $source has a blank 'act.agentName' field.")
+            }
+            logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${payload.search.tool})" }
             payload
         } catch (e: InvalidLoopPayloadException) {
             throw e
         } catch (e: Exception) {
+            // The Jackson message can quote values of the payload: user only, the log line gets the class name.
             throw InvalidLoopPayloadException(
-                "loopConfig could not be parsed as a valid AgentLoopPayload: ${e.message}",
-                e,
+                message = "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
+                logMessage = "The $source could not be parsed as a valid AgentLoopPayload (${e::class.simpleName})",
+                cause = e,
             )
         }
     }
 
+    /**
+     * An unusable payload. [message] is shown to the user and may quote payload values; [logMessage] is what the
+     * logs say (above DEBUG) and must never carry a payload value or an exception message.
+     */
     private class InvalidLoopPayloadException(
         message: String,
+        val logMessage: String,
         cause: Exception? = null,
-    ) : IllegalArgumentException(message, cause)
+    ) : IllegalArgumentException(message, cause) {
+        companion object {
+            /** A fixed text of ours, safe for the user and the logs. */
+            fun ours(message: String) = InvalidLoopPayloadException(message, logMessage = message)
+        }
+    }
 
     companion object : KLogging() {
+        private const val NO_PAYLOAD_MESSAGE =
+            "No flowConfiguration in the context of the triggering message and no loopConfig on this agent."
+
         /**
          * Sentinel values satisfying the [Agent.llmProvider] and [Agent.llmModel] contract.
          * AgentLoop never calls an LLM — these values identify the implementation, not a provider.

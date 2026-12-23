@@ -33,7 +33,6 @@ class UnknownToolCallbackUnitSpec :
                 listOf(UserMessage("Open the PR")),
                 ToolCallingChatOptions
                     .builder()
-                    .internalToolExecutionEnabled(false)
                     .toolContext(toolContext)
                     .build(),
             )

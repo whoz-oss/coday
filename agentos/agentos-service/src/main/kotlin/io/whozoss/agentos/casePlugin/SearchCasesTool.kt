@@ -45,7 +45,7 @@ class SearchCasesTool(
     override val inputSchema: String = INPUT_SCHEMA
 
     override val description: String =
-        "Search the text of your past conversations in the current namespace: the messages of users and agents, " +
+        "Search the text of your past conversations in the current namespace (and its project, when the case belongs to one): the messages of users and agents, " +
             "and the titles and summaries of the cases (never tool outputs). Step 2 of ls -> grep -> sed. The match " +
             "is literal and case-insensitive: if nothing is found, rephrase (a synonym, singular or plural, " +
             "another language). Each hit gives the case id and an event id to pass to ReadCase as aroundEventId. " +

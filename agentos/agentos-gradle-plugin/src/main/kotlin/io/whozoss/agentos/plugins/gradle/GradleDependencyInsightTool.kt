@@ -6,6 +6,7 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolSchema
 import io.whozoss.agentos.sdk.tool.ToolTimeout
 import io.whozoss.agentos.sdk.tool.prefixedToolName
+import io.whozoss.agentos.sdk.logging.errorSafe
 import mu.KLogging
 import kotlin.time.Duration.Companion.seconds
 
@@ -28,6 +29,7 @@ class GradleDependencyInsightTool(
         val subproject: String? = null,
         val configuration: String? = null,
         val timeoutSeconds: Int? = null,
+        val worktree: String? = null,
     )
 
     override val name: String = prefixedToolName(configName, TOOL_NAME)
@@ -43,7 +45,8 @@ Targeting:
   - 'configuration' defaults to '$DEFAULT_CONFIGURATION' (e.g. 'compileClasspath', 'testRuntimeClasspath').
 'timeoutSeconds' is mandatory (1 to ${ToolTimeout.MAX_SECONDS}): the run is killed when it is exceeded.
 
-Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) followed by the condensed Gradle output."""
+Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) followed by the condensed Gradle output.""" +
+            runner.worktreeDescription()
 
     override val version: String = "1.0.0"
 
@@ -72,7 +75,7 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
                             TIMEOUT_PARAM_DESCRIPTION +
                                 "Size it to the scope: about 60 for one module.",
                         ),
-                ),
+                ) + runner.worktreeSchemaProperty(),
         )
 
     override fun executeBlocking(
@@ -87,21 +90,29 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
             subproject = params.subproject,
             configuration = params.configuration,
             timeoutSeconds = timeoutSeconds,
+            worktree = params.worktree,
         ).toToolExecutionResult()
     }
 
+    /**
+     * @param worktree name of a Git worktree to inspect instead of the project, only when the integration enables
+     * worktrees (see [GradleRunner.forWorktree]).
+     */
     fun dependencyInsight(
         dependency: String,
         subproject: String? = null,
         configuration: String? = null,
         timeoutSeconds: Int,
+        worktree: String? = null,
     ): GradleToolResult {
         ToolTimeout.validate(timeoutSeconds)?.let { return GradleToolResult.Error(it) }
         if (dependency.isBlank()) return GradleToolResult.Error(BLANK_DEPENDENCY)
+        val buildRunner =
+            runner.selectFor(worktree = worktree).getOrElse { return GradleToolResult.Error("${it.message}") }
 
         val gradlew =
             try {
-                runner.resolveGradlew()
+                buildRunner.resolveGradlew()
             } catch (e: GradlewNotFoundException) {
                 return GradleToolResult.Error("${e.message}")
             }
@@ -112,10 +123,13 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
                 subproject = subproject?.takeIf { it.isNotBlank() },
                 configuration = configuration?.takeIf { it.isNotBlank() } ?: DEFAULT_CONFIGURATION,
             )
-        logger.info { "[GradleDependencyInsightTool] dir='${runner.projectDir}' command='${command.joinToString(" ")}'" }
+        logger.info {
+            "[GradleDependencyInsightTool] dir='${buildRunner.projectDir}' gradleDir='${buildRunner.gradleDir}' " +
+                "worktree='${worktree ?: "<none>"}' command='${command.joinToString(" ")}'"
+        }
 
         return try {
-            val result = runner.run(command, workDir = runner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
+            val result = buildRunner.run(command, workDir = buildRunner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
             if (result.timedOut) {
                 return GradleToolResult.Error(
                     "dependencyInsight timed out after $timeoutSeconds seconds. " +
@@ -126,7 +140,7 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
             if (result.exitCode == 0) {
                 GradleToolResult.Success(report)
             } else {
-                val hint = runner.compositeBuildHint(result.exitCode, !subproject.isNullOrBlank(), gradlew, result.rawOutput)
+                val hint = buildRunner.compositeBuildHint(result.exitCode, !subproject.isNullOrBlank(), gradlew, result.rawOutput)
                 GradleToolResult.Failure("FAILURE (exit ${result.exitCode})\n$report" + (hint?.let { "\n\n$it" } ?: ""))
             }
         } catch (e: InterruptedException) {
@@ -134,7 +148,7 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
             logger.warn { "[GradleDependencyInsightTool] interrupted" }
             GradleToolResult.Error("dependencyInsight interrupted.")
         } catch (e: Exception) {
-            logger.error(e) { "Failed to run dependencyInsight" }
+            logger.errorSafe(e) { "Failed to run dependencyInsight" }
             GradleToolResult.Error("${e.message}")
         }
     }

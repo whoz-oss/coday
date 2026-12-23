@@ -75,7 +75,8 @@ class RunConcurrencySettingsService(
         ).fetch().one().orElseThrow()
         val updated = snapshot(value, now, actorId)
         current = updated
-        logger.info { "Max parallel workflow runs changed $previous -> $value by $actorId" }
+        // The actor (an email) is persisted in updatedBy, not logged.
+        logger.info { "Max parallel workflow runs changed $previous -> $value" }
         return updated
     }
 

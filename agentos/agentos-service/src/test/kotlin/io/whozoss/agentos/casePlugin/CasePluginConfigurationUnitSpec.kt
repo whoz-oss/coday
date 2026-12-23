@@ -30,15 +30,20 @@ class CasePluginConfigurationUnitSpec :
         fun context(user: UUID?) =
             ToolContext(namespaceId = namespaceId, userId = user, userExternalId = null, caseEvents = emptyList())
 
-        fun configuration(caseToolService: CaseToolService) =
-            CasePluginConfiguration(
-                caseToolService,
-                mockk<CaseStarterService>(),
-                mockk<CaseSharingService>(),
-                mockk<CaseHistoryService>(),
-                mockk<CaseContinuationService>(),
-                mockk<UserService>(),
-            )
+        fun configuration(
+            caseToolService: CaseToolService,
+            properties: CasePluginConfigProperties = CasePluginConfigProperties(forUserEnabled = true),
+            caseContinuationService: CaseContinuationService = mockk(),
+            userService: UserService = mockk(),
+        ) = CasePluginConfiguration(
+            caseToolService,
+            mockk<CaseStarterService>(),
+            mockk<CaseSharingService>(),
+            mockk<CaseHistoryService>(),
+            caseContinuationService,
+            userService,
+            properties,
+        )
 
         "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
             val caseId = UUID.randomUUID()
@@ -93,6 +98,7 @@ class CasePluginConfigurationUnitSpec :
                     mockk<CaseHistoryService>(),
                     mockk<CaseContinuationService>(),
                     mockk<UserService>(),
+                    CasePluginConfigProperties(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val shareCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ShareCaseTool>().single()
@@ -118,6 +124,7 @@ class CasePluginConfigurationUnitSpec :
                     caseHistoryService,
                     mockk<CaseContinuationService>(),
                     mockk<UserService>(),
+                    CasePluginConfigProperties(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val listCases = plugin.provideTools(config = null, context = ctx).filterIsInstance<ListCasesTool>().single()
@@ -153,13 +160,10 @@ class CasePluginConfigurationUnitSpec :
                 ContinuedCase(newCase, created = true)
             every { continuationService.readableNamespaces(caller) } returns emptyList()
             val plugin =
-                CasePluginConfiguration(
+                configuration(
                     mockk<CaseToolService>(),
-                    mockk<CaseStarterService>(),
-                    mockk<CaseSharingService>(),
-                    mockk<CaseHistoryService>(),
-                    continuationService,
-                    userService,
+                    caseContinuationService = continuationService,
+                    userService = userService,
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId).copy(runCaseId = currentCaseId)
             val continueInNewCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ContinueInNewCaseTool>().single()
@@ -170,7 +174,7 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { continuationService.continueCase(currentCaseId, namespaceId, null, false, caller) }
         }
 
-        "the plugin it produces is the CASE integration, with its eleven tools" {
+        "the plugin it produces is the CASE integration, with its eleven tools when starting for another user is enabled" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -179,6 +183,25 @@ class CasePluginConfigurationUnitSpec :
                     "ReadCase",
                     "FreeCaseStarter",
                     "FreeCaseStarterForUser",
+                    "ShareCase",
+                    "ClearContext",
+                    "CompactContext",
+                    "CurrentCase",
+                    "GetCase",
+                    "ListCases",
+                    "SearchCases",
+                    "ContinueInNewCase",
+                )
+        }
+
+        "FreeCaseStarterForUser is off by default: the properties as shipped give a plugin without it" {
+            CasePluginConfigProperties().forUserEnabled shouldBe false
+            val plugin = configuration(mockk<CaseToolService>(), CasePluginConfigProperties()).caseToolPlugin()
+
+            plugin.provideTools(config = null, context = context(userId)).map { it.name } shouldBe
+                listOf(
+                    "ReadCase",
+                    "FreeCaseStarter",
                     "ShareCase",
                     "ClearContext",
                     "CompactContext",

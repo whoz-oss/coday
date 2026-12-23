@@ -94,6 +94,18 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun findConcerningUserInNamespace(userId: UUID, namespaceId: UUID): List<Case>
 
+    /**
+     * List every non-removed case of the project [projectId], sub-cases included. No permission logic here: the caller
+     * checks that the user reads the project.
+     */
+    fun findByProject(projectId: UUID): List<Case>
+
+    /**
+     * The most recent modification of a case of each of [projectIds]; a project with no case is absent. No permission
+     * logic here: the caller passes only the projects the user may read.
+     */
+    fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant>
+
     // ========================================
     // Runtime Instance Management
     // ========================================
@@ -115,6 +127,19 @@ interface CaseService : EntityService<Case, UUID> {
      * (e.g. SSE streaming) without creating unintended side effects.
      */
     fun findActiveRuntime(caseId: UUID): CaseRuntime?
+
+    /** The live view of [caseId] if its runtime is in memory, or null. Never rehydrates: safe for pure observation. */
+    fun findLiveView(caseId: UUID): CaseLiveView?
+
+    /**
+     * The live view of [caseId], rehydrating its runtime from persistence if needed.
+     *
+     * @throws ResourceNotFoundException if no persisted [Case] exists for [caseId]
+     */
+    fun getOrLoadLiveView(caseId: UUID): CaseLiveView
+
+    /** The live views of every case whose runtime is in memory. */
+    fun getAllLiveViews(): List<CaseLiveView>
 
     /** Whether any of [caseIds] has a run in progress or admitted and about to start. */
     fun hasRunningExecutions(caseIds: Collection<UUID>): Boolean = caseIds.any { findActiveRuntime(it)?.isRunning() == true }

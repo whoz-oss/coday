@@ -109,32 +109,16 @@
 }
 
 // ---------------------------------------------------------------------------
-// Close button (group-level and card-level)
+// Close button (group-level and card-level): `dsIconButton` (32px); only the layout is local.
 // ---------------------------------------------------------------------------
 
 .companion__close-btn {
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--color-text-tertiary, #aaa);
-  cursor: pointer;
-  line-height: 1;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-text) 8%, transparent);
-    color: var(--color-text, #111);
-  }
+  margin: -4px;
 }
 
 // ---------------------------------------------------------------------------
-// Action buttons (approve / deny / options)
+// Action buttons (approve / deny / options): `dsButton`; only the layout is local.
 // ---------------------------------------------------------------------------
 
 .companion__actions {
@@ -144,50 +128,15 @@
   margin-top: 6px;
 }
 
-.companion__btn {
-  padding: 4px 10px;
-  border: 1px solid var(--color-divider, #e5e7eb);
-  border-radius: 6px;
-  background: var(--color-surface-secondary, #f3f4f6);
-  color: var(--color-text, #111);
-  font-size: 12px;
-  cursor: pointer;
+// ---------------------------------------------------------------------------
+// Jump-to-case footer button: `dsButton` ghost, laid out as a full-width footer.
+// ---------------------------------------------------------------------------
 
-  &:hover {
-    background: var(--color-surface-hover, #e5e7eb);
-  }
-
-  &--approve {
-    border-color: var(--color-success, #16a34a);
-    background: var(--color-success-bg, #dcfce7);
-  }
-
-  &--deny {
-    border-color: var(--red, #dc2626);
-    background: var(--red-bg, #fee2e2);
-  }
+.companion__footer {
+  border-top: 1px solid var(--color-divider, #e5e7eb);
 }
 
-// ---------------------------------------------------------------------------
-// Jump-to-case footer button
-// ---------------------------------------------------------------------------
-
 .companion__jump-btn {
-  display: flex;
-  align-items: center;
-  gap: 5px;
   width: 100%;
-  padding: 6px 10px;
-  border: none;
-  border-top: 1px solid var(--color-divider, #e5e7eb);
-  background: transparent;
-  color: var(--color-text-tertiary, #aaa);
-  font-size: 11px;
-  cursor: pointer;
-  text-align: left;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-text) 4%, transparent);
-    color: var(--color-accent, #5980a6);
-  }
+  justify-content: flex-start;
 }

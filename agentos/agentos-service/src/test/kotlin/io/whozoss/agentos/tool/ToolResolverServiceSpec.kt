@@ -1,11 +1,16 @@
 package io.whozoss.agentos.tool
 
-import com.fasterxml.jackson.databind.JsonNode
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import tools.jackson.databind.JsonNode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
@@ -19,6 +24,7 @@ import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolPlugin
 import org.pf4j.PluginManager
+import org.slf4j.LoggerFactory
 import java.util.UUID
 
 class ToolResolverServiceSpec :
@@ -610,6 +616,58 @@ class ToolResolverServiceSpec :
             resolution.failedIntegrations shouldBe listOf("ATLASSIAN")
             resolution.failedIntegrations.forEach { it shouldNotContain "XYZ" }
             resolution.tools.map { it.name } shouldBe listOf("MY_DATETIME__GetCurrentDateTime")
+        }
+
+        "a plugin failure is logged above DEBUG by integration, type and exception class only, its message and causes at DEBUG" {
+            val nsId = UUID.randomUUID()
+            val throwingPlugin =
+                object : ToolPlugin {
+                    override val integrationType = "ATLASSIAN_TYPE"
+                    override val configSchema: JsonNode? = null
+
+                    override fun provideTools(
+                        config: JsonNode?,
+                        configName: String?,
+                        context: ToolContext?,
+                    ): List<StandardTool<*>> =
+                        throw IllegalStateException("boom secret=XYZ", RuntimeException("cause token=ABC"))
+                }
+            val service = buildService(plugins = listOf(throwingPlugin))
+            val configs = listOf(integrationConfig(namespaceId = nsId, name = "ATLASSIAN", integrationType = "ATLASSIAN_TYPE"))
+
+            val logger = LoggerFactory.getLogger(ToolResolverService::class.java) as Logger
+            val previousLevel = logger.level
+            logger.level = Level.DEBUG
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                service.resolveToolsForRun(
+                    agentIntegrations = mapOf("ATLASSIAN" to null),
+                    context = ctx(nsId),
+                    allIntegrationConfigs = configs,
+                )
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
+
+            fun ILoggingEvent.rendered(): String =
+                formattedMessage + " | " + generateSequence(throwableProxy) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+
+            val error = appender.list.single { it.level == Level.ERROR }
+            error.formattedMessage shouldContain "'ATLASSIAN'"
+            error.formattedMessage shouldContain "'ATLASSIAN_TYPE'"
+            error.formattedMessage shouldContain "IllegalStateException"
+            error.throwableProxy shouldBe null
+            appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }.forEach {
+                it.rendered() shouldNotContain "XYZ"
+                it.rendered() shouldNotContain "ABC"
+            }
+            // the detail is still available for a diagnosis
+            appender.list
+                .filter { it.level == Level.DEBUG }
+                .any { it.rendered().contains("secret=XYZ") && it.rendered().contains("token=ABC") } shouldBe true
         }
 
         "resolveToolsForRun reports no failed integration when every plugin provides its tools, even none" {

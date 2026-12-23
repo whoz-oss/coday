@@ -1,7 +1,7 @@
 package io.whozoss.agentos.exchange
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -13,6 +13,7 @@ import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,8 +34,9 @@ class ExchangePathRunIntegrationSpec : StringSpec() {
     private val exchangeRootResolver: ExchangeRootResolver = mockk()
     private val exchangeStorageService: ExchangeStorageService = mockk()
     private val exchangeCapabilityService: ExchangeCapabilityService = mockk()
+    private val permissionService: PermissionService = mockk()
     private val customizer =
-        ExchangePathRunIntegration(exchangeRootResolver, exchangeStorageService, exchangeCapabilityService)
+        ExchangePathRunIntegration(exchangeRootResolver, exchangeStorageService, exchangeCapabilityService, permissionService)
 
     private val namespaceId = UUID.randomUUID()
     private val caseId = UUID.randomUUID()
@@ -79,7 +81,7 @@ class ExchangePathRunIntegrationSpec : StringSpec() {
 
     private fun givenNamespaceWrite(allowed: Boolean = true) {
         every {
-            exchangeCapabilityService.canWrite(userId.toString(), EntityType.NAMESPACE, namespaceId.toString())
+            permissionService.hasPermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
         } returns allowed
         if (allowed) {
             every { exchangeStorageService.namespaceRoot(namespaceId) } returns namespacePath
@@ -131,11 +133,25 @@ class ExchangePathRunIntegrationSpec : StringSpec() {
             verify(exactly = 0) { exchangeStorageService.namespaceRoot(any()) }
         }
 
+        "the namespace token is refused to a Maintainer, who may write the shared files but not hold the token" {
+            // The capability service answers MAINTAIN for the namespace scope: reusing it here would hand
+            // a Maintainer a shell rooted at the shared folder. The token asks Namespace WRITE directly.
+            givenNamespaceWrite(allowed = false)
+            every {
+                exchangeCapabilityService.canWrite(userId.toString(), EntityType.NAMESPACE, namespaceId.toString())
+            } returns true
+            val configs = listOf(config("index", """{"workingDirectory": "{{NAMESPACE_EXCHANGE}}"}"""))
+
+            customizer.customize(configs, context.copy(userId = userId)).shouldBeEmpty()
+            verify(exactly = 0) { exchangeCapabilityService.canWrite(any(), any(), any()) }
+            verify(exactly = 0) { exchangeStorageService.namespaceRoot(any()) }
+        }
+
         "the namespace token is denied to a run with no identified user" {
             val configs = listOf(config("index", """{"workingDirectory": "{{NAMESPACE_EXCHANGE}}"}"""))
 
             customizer.customize(configs, context).shouldBeEmpty()
-            verify(exactly = 0) { exchangeCapabilityService.canWrite(any(), any(), any()) }
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
         }
 
         "tokens are substituted anywhere in the tree, not only at the top level" {

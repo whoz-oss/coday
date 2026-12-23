@@ -16,5 +16,5 @@ class ProxyConfiguration {
 
     @Bean
     fun agentOsProxyClient(builder: RestClient.Builder, properties: ProxyProperties): AgentOsProxyClient =
-        HttpAgentOsProxyClient(builder.clone(), properties.agentosUrl)
+        HttpAgentOsProxyClient(properties.withGatewayToken(builder.clone()), properties.agentosUrl)
 }

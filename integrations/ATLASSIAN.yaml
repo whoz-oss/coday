@@ -1,0 +1,13 @@
+# Jira and Confluence Cloud through the Atlassian remote MCP server (v2), replacing the former
+# ATLASSIAN_JIRA, ATLASSIAN_CONFLUENCE and ATLASSIAN_CONFLUENCE_SEARCH HTTP_API integrations.
+# Auth: ATLASSIAN auth setting, per user.
+# Tools are exposed as ATLASSIAN__<tool>; restrict them per agent with a tool allowlist when needed
+# (the server includes write tools: create/edit issues and pages, comments, transitions).
+name: ATLASSIAN
+integrationType: MCP_HTTP
+authSettingName: ATLASSIAN
+description: "Atlassian remote MCP server (v2): Jira and Confluence Cloud on whoz.atlassian.net (JQL and CQL search, issues, pages, comments, transitions)"
+parameters:
+  url: https://mcp.atlassian.com/v2/mcp
+  timeoutSeconds: 30
+  toolCallTimeoutSeconds: 60

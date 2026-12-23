@@ -1,13 +1,13 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { summarizeRuns } from '../../core/cost-aggregation'
-import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
+import { ButtonDirective, dsDialogSize, EmptyStateComponent, NoticeComponent } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
@@ -29,11 +29,13 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
   selector: 'sf-workstreams-page',
   imports: [
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
+    EmptyStateComponent,
     MatChipsModule,
     MatIconModule,
     MatFormFieldModule,
     MatSelectModule,
+    NoticeComponent,
     WorkstreamCardComponent,
     UsdPipe,
     TokensPipe,
@@ -113,9 +115,6 @@ export class WorkstreamsPageComponent {
       const namespaceId = params.get('namespaceId')?.trim()
       if (namespaceId && namespaceId !== this.store.selectedNamespaceId()) this.store.selectNamespace(namespaceId)
     })
-    effect(() => {
-      if (this.store.showDestroyed() && this.store.destroyedRuns().length > 0) this.store.enrichRemovedRunsUsage()
-    })
   }
 
   /** Persist user changes and always re-synchronise the listbox. */
@@ -144,7 +143,7 @@ export class WorkstreamsPageComponent {
         const run = this.store.runs().find((r) => r.id === runId)
         if (run)
           this.dialog.open(RelaunchRunDialogComponent, {
-            width: '560px',
+            ...dsDialogSize('md'),
             data: { workflowId: run.id, namespaceId: run.namespaceId },
           })
         return
@@ -173,7 +172,10 @@ export class WorkstreamsPageComponent {
       destructive: true,
     }
     this.dialog
-      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, { data, width: '440px' })
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        ...dsDialogSize('sm'),
+        data,
+      })
       .afterClosed()
       .subscribe((confirmed) => {
         if (confirmed === true) this.store.remove(runId)

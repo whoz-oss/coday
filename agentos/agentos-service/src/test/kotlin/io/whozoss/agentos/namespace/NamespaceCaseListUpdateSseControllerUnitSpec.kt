@@ -2,9 +2,12 @@ package io.whozoss.agentos.namespace
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -63,6 +66,23 @@ class NamespaceCaseListUpdateSseControllerUnitSpec : StringSpec({
 
         withTimeout(2_000) {
             broadcaster.events(namespaceId).subscriptionCount.first { it == 1 }
+        }
+    }
+
+    "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+        val connections = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val emitter =
+                NamespaceCaseListUpdateSseController(
+                    NamespaceCaseListUpdateBroadcaster(),
+                    CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE),
+                    connections,
+                ).streamCaseListUpdates(UUID.randomUUID())
+
+            emitter.bufferedFrames() shouldStartWith ":open"
+            emitter.complete()
+        } finally {
+            connections.cancel()
         }
     }
 })

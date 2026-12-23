@@ -36,14 +36,21 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== prompt.id) {
-                  <button type="button" [attr.aria-label]="'Edit ' + prompt.name" (click)="edit(prompt)">Edit</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Edit ' + prompt.name"
+                    (click)="edit(prompt)"
+                  >
+                    Edit
+                  </button>
                 }
                 @if (prompt.id) {
                   <agentos-row-delete-action
                     [rowKey]="prompt.id"
                     [rowLabel]="prompt.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(prompt.id)"
                     (deleteConfirmed)="confirmDelete(prompt)"

@@ -115,9 +115,11 @@ class WorktreeSetupRunnerSpec :
             WorktreeSetupRunner.redactSecrets(text) shouldBe text
         }
 
-        "setup logs the end of an output larger than the limit, and still keeps it out of the exception" {
+        "setup logs the end of an output larger than the limit at DEBUG only, and keeps it out of the exception" {
             val directory = directory()
             val logger = org.slf4j.LoggerFactory.getLogger(WorktreeSetupRunner::class.java) as ch.qos.logback.classic.Logger
+            val previousLevel = logger.level
+            logger.level = ch.qos.logback.classic.Level.DEBUG
             val logs = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
             logger.addAppender(logs)
             try {
@@ -130,14 +132,25 @@ class WorktreeSetupRunnerSpec :
                     )
                 }
                 error.message shouldBe "Setup command failed (exit 1)"
+                // above DEBUG: the exit code and the sizes, no output, no worktree path (OS user name)
                 val failure = logs.list.single { it.level == ch.qos.logback.classic.Level.ERROR }.formattedMessage
                 failure shouldContain "exit 1"
-                failure shouldContain "--- stderr (truncated: beginning dropped, last 128 chars kept) ---"
-                failure shouldContain "ERR_PNPM_FINAL boom token=***"
-                failure shouldNotContain "hunter2"
+                failure shouldContain "stderr"
+                failure shouldNotContain "ERR_PNPM_FINAL"
+                failure shouldNotContain directory.toString()
+                logs.list.filter { it.level.isGreaterOrEqual(ch.qos.logback.classic.Level.INFO) }.forEach {
+                    it.formattedMessage shouldNotContain "ERR_PNPM_FINAL"
+                    it.formattedMessage shouldNotContain directory.toString()
+                }
+                // the diagnosis of a failed setup stays at DEBUG, redacted
+                val debug = logs.list.single { it.level == ch.qos.logback.classic.Level.DEBUG && it.formattedMessage.startsWith("Setup command failed") }.formattedMessage
+                debug shouldContain "--- stderr (truncated: beginning dropped, last 128 chars kept) ---"
+                debug shouldContain "ERR_PNPM_FINAL boom token=***"
+                debug shouldNotContain "hunter2"
             } finally {
                 logger.detachAppender(logs)
                 logs.stop()
+                logger.level = previousLevel
             }
         }
 

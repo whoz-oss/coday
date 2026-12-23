@@ -19,10 +19,6 @@
         type="button"
         class="case-drawer-compact__badge"
         [class.case-drawer-compact__badge--active]="item.id === activeCaseId()"
-        [class.case-drawer-compact__badge--running]="item.status === Status.RUNNING"
-        [class.case-drawer-compact__badge--error]="item.status === Status.ERROR"
-        [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
-        [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
         [class.case-drawer-compact__badge--unread]="item.unread"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
@@ -45,22 +41,16 @@
       (mouseenter)="onTooltipEnter()"
     >
       <span class="case-drawer-compact__tooltip-name">{{ hovered.name }}</span>
-      <span
-        class="case-drawer-compact__tooltip-status"
-        [class.case-drawer-compact__tooltip-status--running]="hovered.status === Status.RUNNING"
-        [class.case-drawer-compact__tooltip-status--error]="hovered.status === Status.ERROR"
-        [class.case-drawer-compact__tooltip-status--pending]="hovered.status === Status.PENDING"
-        [class.case-drawer-compact__tooltip-status--killed]="hovered.status === Status.KILLED"
-        >{{ hovered.status.toLowerCase() }}</span
-      >
+      <ds-status size="sm" [tone]="caseStatusTone(hovered.status)">{{ hovered.status.toLowerCase() }}</ds-status>
       <agentos-case-git-badge [view]="workspaces()[hovered.id]" />
       <span class="case-drawer-compact__tooltip-actions">
         @if (compactConfirmingDeleteId() !== hovered.id) {
           @if (hovered.canCreateSubCase) {
             <button
-              type="button"
+              dsIconButton
+              size="sm"
               class="case-drawer-compact__tooltip-btn"
-              title="Create sub-case"
+              label="Create sub-case"
               (click)="subCaseCreateRequested.emit(hovered.id); $event.stopPropagation()"
             >
               <svg
@@ -81,10 +71,11 @@
           <!-- Actions normales : star + delete -->
           @if (hovered.canStar) {
             <button
-              type="button"
+              dsIconButton
+              size="sm"
               class="case-drawer-compact__tooltip-btn"
-              [class.case-drawer-compact__tooltip-btn--active]="hovered.favorite"
-              [title]="hovered.favorite ? 'Remove from favorites' : 'Add to favorites'"
+              [pressed]="hovered.favorite"
+              [label]="hovered.favorite ? 'Remove from favorites' : 'Add to favorites'"
               (click)="onStarToggled(hovered)"
             >
               <svg
@@ -106,9 +97,11 @@
           }
           @if (hovered.canDelete) {
             <button
-              type="button"
+              dsIconButton
+              variant="danger"
+              size="sm"
               class="case-drawer-compact__tooltip-btn case-drawer-compact__tooltip-btn--danger"
-              title="Delete case"
+              label="Delete case"
               (click)="compactConfirmingDeleteId.set(hovered.id)"
             >
               <svg
@@ -131,6 +124,8 @@
         } @else {
           <!-- Confirmation inline -->
           <button
+            dsButton
+            variant="danger-solid"
             type="button"
             class="case-drawer-compact__tooltip-confirm-yes"
             title="Confirm delete"
@@ -152,9 +147,10 @@
             Delete
           </button>
           <button
-            type="button"
+            dsIconButton
+            size="sm"
             class="case-drawer-compact__tooltip-btn"
-            title="Cancel"
+            label="Cancel"
             (click)="compactConfirmingDeleteId.set(null)"
           >
             <svg
@@ -179,7 +175,7 @@
   <!-- ===== EXPANDED LIST ===== -->
   <div class="case-drawer-list">
     @if (displayItems().length === 0 && hiddenCount() === 0) {
-      <p class="case-drawer-list__empty">No cases yet. Start one with the + button above.</p>
+      <p class="case-drawer-list__empty">No cases yet.</p>
     } @else {
       @for (item of displayItems(); track item.id) {
         <!-- Group label -->
@@ -313,6 +309,8 @@
         @if (expandedConfirmingKillId() === node.id) {
           <!-- Confirmation inline : fermer (stop) le case -->
           <button
+            dsButton
+            variant="danger-solid"
             type="button"
             class="case-tree-node__action-btn case-tree-node__action-btn--confirm-yes"
             title="Confirm stop"
@@ -334,9 +332,10 @@
             Stop
           </button>
           <button
-            type="button"
+            dsIconButton
+            size="sm"
             class="case-tree-node__action-btn"
-            title="Cancel"
+            label="Cancel"
             (click)="expandedConfirmingKillId.set(null); $event.stopPropagation()"
           >
             <svg
@@ -357,10 +356,11 @@
           @let actions = rowActions(node);
           @if (actions.bar.includes('star')) {
             <button
-              type="button"
+              dsIconButton
+              size="sm"
               class="case-tree-node__action-btn"
-              [class.case-tree-node__action-btn--active]="node.favorite"
-              [title]="node.favorite ? 'Remove from favorites' : 'Add to favorites'"
+              [pressed]="node.favorite"
+              [label]="node.favorite ? 'Remove from favorites' : 'Add to favorites'"
               (click)="onStarToggled(node); $event.stopPropagation()"
             >
               <svg
@@ -382,9 +382,11 @@
           }
           @if (actions.bar.includes('stop')) {
             <button
-              type="button"
+              dsIconButton
+              variant="danger"
+              size="sm"
               class="case-tree-node__action-btn case-tree-node__action-btn--danger"
-              title="Stop case — terminates the agent and all running sub-cases"
+              label="Stop case — terminates the agent and all running sub-cases"
               (click)="askKill(node.id); $event.stopPropagation()"
             >
               <svg
@@ -406,9 +408,11 @@
           }
           @if (actions.bar.includes('delete')) {
             <button
-              type="button"
+              dsIconButton
+              variant="danger"
+              size="sm"
               class="case-tree-node__action-btn case-tree-node__action-btn--danger"
-              title="Delete case"
+              label="Delete case"
               (click)="askDelete(node.id); $event.stopPropagation()"
             >
               <svg
@@ -442,6 +446,8 @@
         } @else {
           <!-- Confirmation inline -->
           <button
+            dsButton
+            variant="danger-solid"
             type="button"
             class="case-tree-node__action-btn case-tree-node__action-btn--confirm-yes"
             title="Confirm delete"
@@ -463,9 +469,10 @@
             Delete
           </button>
           <button
-            type="button"
+            dsIconButton
+            size="sm"
             class="case-tree-node__action-btn"
-            title="Cancel"
+            label="Cancel"
             (click)="expandedConfirmingDeleteId.set(null); $event.stopPropagation()"
           >
             <svg
@@ -508,6 +515,7 @@
     [message]="pendingConfirmMessage()"
     [confirmLabel]="pendingConfirmLabel()"
     cancelLabel="Cancel"
+    [destructive]="true"
     (confirmed)="onConfirmPending()"
     (cancelled)="onCancelPending()"
   />

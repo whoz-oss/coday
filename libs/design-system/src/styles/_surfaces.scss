@@ -104,18 +104,6 @@
   padding: 5px;
 }
 
-// ── Glass surface (legacy — apps/client only, not used in agentos-ui) ────────
-
-/// @deprecated Use surface-blueprint for new agentos-ui components.
-/// Apple Glass / glassmorphism surface — kept for apps/client legacy components.
-@mixin surface-glass {
-  background: var(--glass-bg, rgba(255, 255, 255, 0.72));
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.18));
-  box-shadow: var(--glass-shadow, 0 8px 32px 0 rgba(31, 38, 135, 0.15));
-  backdrop-filter: var(--glass-backdrop-blur, blur(20px));
-  -webkit-backdrop-filter: var(--glass-backdrop-blur, blur(20px));
-}
-
 // ── Mark / avatar ─────────────────────────────────────────────────────────────
 
 /// Mark / initials avatar — 32x32, radius 8px.

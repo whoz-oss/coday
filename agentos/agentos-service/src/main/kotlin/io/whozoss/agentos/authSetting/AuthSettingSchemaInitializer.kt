@@ -63,7 +63,7 @@ class AuthSettingSchemaInitializer(
                 "CREATE CONSTRAINT auth_setting_id_unique IF NOT EXISTS " +
                     "FOR (n:AuthSetting) REQUIRE n.id IS UNIQUE",
             ).run()
-        logger.info { "[AuthSettingSchema] constraint 'auth_setting_id_unique' ensured" }
+        logger.debug { "[AuthSettingSchema] constraint 'auth_setting_id_unique' ensured" }
     }
 
     private fun ensureTripleKeyUniqueConstraint() {
@@ -73,7 +73,7 @@ class AuthSettingSchemaInitializer(
             FOR (c:AuthSetting) REQUIRE c.tripleKey IS UNIQUE
             """.trimIndent()
         neo4jClient.query(cypher).run()
-        logger.info { "[AuthSettingSchema] constraint 'auth_setting_triple_key_unique' ensured" }
+        logger.debug { "[AuthSettingSchema] constraint 'auth_setting_triple_key_unique' ensured" }
     }
 
     private fun ensureReconciliationIndexes() {
@@ -83,7 +83,7 @@ class AuthSettingSchemaInitializer(
         neo4jClient.query(
             "CREATE INDEX authSetting_userId IF NOT EXISTS FOR (n:AuthSetting) ON (n.userId)",
         ).run()
-        logger.info { "[AuthSettingSchema] reconciliation indexes ensured" }
+        logger.debug { "[AuthSettingSchema] reconciliation indexes ensured" }
     }
 
     companion object : KLogging()

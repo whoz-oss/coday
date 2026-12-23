@@ -5,12 +5,18 @@ import { map } from 'rxjs'
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
 import { MatToolbarModule } from '@angular/material/toolbar'
 import { MatSidenav, MatSidenavModule } from '@angular/material/sidenav'
-import { MatButtonModule } from '@angular/material/button'
 import { MatDividerModule } from '@angular/material/divider'
 import { MatIconModule } from '@angular/material/icon'
 import { MatMenuModule } from '@angular/material/menu'
 import { MatSlideToggleModule } from '@angular/material/slide-toggle'
-import { AvatarComponent, DS_THEME_VARIANTS, DsThemeService, ThemeMode, ThemeVariant } from '@whoz-oss/design-system'
+import {
+  AvatarComponent,
+  DsThemeService,
+  IconButtonDirective,
+  THEME_VARIANT_DEFINITIONS,
+  ThemeMode,
+  ThemeVariant,
+} from '@whoz-oss/design-system'
 import { CurrentUserState } from '../core/current-user-state.service'
 import { FactoryStore } from '../core/factory.store'
 import { ShellState } from '../core/shell-state'
@@ -39,7 +45,7 @@ interface ModeItem {
     RouterLinkActive,
     MatToolbarModule,
     MatSidenavModule,
-    MatButtonModule,
+    IconButtonDirective,
     MatDividerModule,
     MatIconModule,
     MatMenuModule,
@@ -70,7 +76,7 @@ export class ShellComponent {
     { label: 'Admin', icon: 'tune', link: '/admin' },
   ]
 
-  protected readonly variants = DS_THEME_VARIANTS
+  protected readonly variants = THEME_VARIANT_DEFINITIONS
   protected readonly modes: ReadonlyArray<ModeItem> = [
     { id: 'light', label: 'Light', icon: 'light_mode' },
     { id: 'dark', label: 'Dark', icon: 'dark_mode' },

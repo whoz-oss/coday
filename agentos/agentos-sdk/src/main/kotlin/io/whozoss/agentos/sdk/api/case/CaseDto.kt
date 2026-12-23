@@ -33,10 +33,16 @@ import java.util.UUID
  *   caller has no direct edge (e.g. transitive namespace-admin access). Same population rules as `favorite`.
  * @property readAt Timestamp of the caller's last read of this case, or null when the case has never
  *   been opened by this user (meaning it is unread). Same population rules as `favorite`.
- * @property scheduledPromptId Id of the ScheduledPrompt that triggered this case, or null when the
- *   case was started by a human user or a delegation tool.
  * @property invitedAgentNames Names of the agents invited into the case as silent observers. Read-only: ignored on
  *   create and update, changed through `PUT /api/cases/{caseId}/agents` only.
+ * @property scheduledPromptId Id of the ScheduledPrompt this case is attributed to, or null when the
+ *   case was started by a human user or a delegation tool. Set on the case of the scheduled run itself,
+ *   and inherited by any case started from it via a `FreeCaseStarter` tool (one level only: the direct
+ *   caller's value is copied). This covers the AgentLoop pattern — scheduler → loop case → one case per
+ *   entity — where each leaf case is correctly attributed to the scheduled prompt. There is no risk of
+ *   unintended multi-level propagation: the start depth rule prevents a started case from starting
+ *   another one, so only a top-level case can carry a non-null `scheduledPromptId` when calling the
+ *   service.
  * @property runCostThreshold Per-case override of the run cost threshold, in the platform currency
  *   unit. On a root case, null means "inherit from the namespace or platform default", never "no limit" or
  *   "zero". A sub-case does not inherit: its root case's threshold covers the whole tree, and null means it
@@ -47,6 +53,9 @@ import java.util.UUID
  *   namespace creates for every case: null leaves it to the namespace's settings, false creates an ordinary
  *   case, true requires it and refuses the creation when the namespace does not create one or cannot. Must be
  *   null for a sub-case, which shares its root case's worktree.
+ * @property delegation Whether the agents of the case may delegate to sub-agents. Accepted on create only; null on
+ *   create means true. With false, no agent of the case gets the delegation tool, whatever its `subAgents`; true
+ *   grants nothing beyond each agent's own `subAgents`. Always present in responses. Sub-cases do not inherit it.
  */
 @Schema(name = "Case")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -142,10 +151,24 @@ data class CaseDto(
     val worktree: Boolean? = null,
     @field:Schema(
         description =
+            "Whether the agents of the case may delegate to sub-agents. Accepted on create only (null means true); " +
+                "ignored on update. With false, no agent of the case gets the delegation tool, whatever its " +
+                "subAgents; true grants nothing beyond each agent's own subAgents. Sub-cases do not inherit it.",
+    )
+    val delegation: Boolean? = null,
+    @field:Schema(
+        description =
             "Names of the agents invited into the case as silent observers, who raise their hand when they spot " +
                 "a risk. Empty when nobody is invited. Read-only: ignored on create and update, changed through " +
                 "PUT /api/cases/{caseId}/agents only.",
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val invitedAgentNames: List<String> = emptyList(),
+    @field:Schema(
+        description =
+            "Project the case belongs to, null for a namespace-level case. Accepted on create only (a sub-case " +
+                "takes its parent's); changed afterwards through POST /api/cases/{id}/move only.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val projectId: UUID? = null,
 )

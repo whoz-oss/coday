@@ -37,7 +37,7 @@ class PromptSchemaInitializer(
                 "CREATE CONSTRAINT prompt_triple_key_unique IF NOT EXISTS " +
                     "FOR (p:Prompt) REQUIRE p.tripleKey IS UNIQUE",
             ).run()
-        logger.info { "[PromptSchema] constraint 'prompt_triple_key_unique' ensured" }
+        logger.debug { "[PromptSchema] constraint 'prompt_triple_key_unique' ensured" }
     }
 
     private fun ensureNamespaceIdIndex() {
@@ -45,7 +45,7 @@ class PromptSchemaInitializer(
             .query(
                 "CREATE INDEX prompt_namespace_id IF NOT EXISTS FOR (p:Prompt) ON (p.namespaceId)",
             ).run()
-        logger.info { "[PromptSchema] index 'prompt_namespace_id' ensured" }
+        logger.debug { "[PromptSchema] index 'prompt_namespace_id' ensured" }
     }
 
     private fun ensureUserIdIndex() {
@@ -53,7 +53,7 @@ class PromptSchemaInitializer(
             .query(
                 "CREATE INDEX prompt_user_id IF NOT EXISTS FOR (p:Prompt) ON (p.userId)",
             ).run()
-        logger.info { "[PromptSchema] index 'prompt_user_id' ensured" }
+        logger.debug { "[PromptSchema] index 'prompt_user_id' ensured" }
     }
 
     private fun ensureAgentConfigIdIndex() {
@@ -61,7 +61,7 @@ class PromptSchemaInitializer(
             .query(
                 "CREATE INDEX prompt_agent_config_id IF NOT EXISTS FOR (p:Prompt) ON (p.agentConfigId)",
             ).run()
-        logger.info { "[PromptSchema] index 'prompt_agent_config_id' ensured" }
+        logger.debug { "[PromptSchema] index 'prompt_agent_config_id' ensured" }
     }
 
     companion object : KLogging()

@@ -185,8 +185,8 @@ class KtlintToolCancellationUnitSpec :
                         )
                     }
 
-                result.success shouldBe false
-                result.errorType shouldBe "KTLINT_FAILURE"
+                result.success shouldBe true
+                result.errorType shouldBe null
                 result.output shouldContain "no-wildcard-imports"
             }
         }

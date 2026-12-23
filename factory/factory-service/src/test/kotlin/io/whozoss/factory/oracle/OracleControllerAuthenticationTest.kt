@@ -46,6 +46,12 @@ class OracleControllerAuthenticationTest : Neo4jIntegrationTest() {
         assertThat(errorCode(response.body)).isEqualTo("UNAUTHENTICATED")
     }
 
+    @Test
+    fun `usage summary is authenticated`() {
+        val response = restTemplate.getForEntity("/api/factory/usage/summary?namespaceId=invalid", String::class.java)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.UNAUTHORIZED)
+    }
+
     /**
      * The 401 of an unauthenticated SSE open must be a regular `application/json` error envelope,
      * not an event stream: the filter answers it before the `produces = text/event-stream`

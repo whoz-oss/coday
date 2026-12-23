@@ -25,8 +25,7 @@ export class CaseAgentAutocompleteDataSource implements AutocompleteDataSource {
     const matching = this.candidates()
       .filter((agent) => !!agent.name && !excluded.has(agent.name))
       .filter(
-        (agent) =>
-          agent.name.toLowerCase().includes(wanted) || (agent.description ?? '').toLowerCase().includes(wanted)
+        (agent) => agent.name.toLowerCase().includes(wanted) || (agent.description ?? '').toLowerCase().includes(wanted)
       )
     const byNamePrefix = (agent: AgentConfig): number => (agent.name.toLowerCase().startsWith(wanted) ? 0 : 1)
     const items = [...matching]

@@ -23,11 +23,11 @@
 
 .title {
   margin: 0;
-  font-family: var(--sf-font);
+  font-family: var(--font-body);
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--sf-text-primary);
+  color: var(--color-text);
   min-width: 0;
 }
 
@@ -47,17 +47,17 @@
 
 .count {
   font-size: 13px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .tokens {
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 13px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .cost {
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 15px;
   font-weight: 700;
   color: var(--color-accent-700);
@@ -71,11 +71,6 @@
 
 .run-item {
   display: block;
-}
-
-.empty {
-  margin: 0;
-  padding: 12px;
 }
 
 @media (max-width: 620px) {

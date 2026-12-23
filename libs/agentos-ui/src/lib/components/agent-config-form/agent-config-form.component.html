@@ -32,7 +32,9 @@
           [error]="
             nameControl.hasError('agentName') && (nameControl.dirty || nameControl.touched)
               ? 'Invalid name: use only letters (A-Z, a-z), digits (0-9), hyphen (-) and underscore (_).'
-              : null
+              : nameControl.hasError('agentNameReserved') && (nameControl.dirty || nameControl.touched)
+                ? 'Invalid name: \'all\' is reserved for mentioning every member of a case.'
+                : null
           "
         >
           <input
@@ -52,7 +54,16 @@
             <input type="checkbox" [formControl]="enabledControl" />
             Enabled
           </label>
-          <p class="ds-hint ds-indent">Disabled agents are excluded from namespace resolution.</p>
+          <p class="ds-hint ds-indent">
+            Disabled agents are excluded from namespace resolution meaning they cannot be used in the namespace
+            regardless of user group configuration.
+          </p>
+          @if (!isPlatformMode) {
+            <label dsCheck>
+              <input type="checkbox" [formControl]="deployedOnNamespaceControl" />
+              Deployed at namespace-level (bypass all user groups)
+            </label>
+          }
         </div>
 
         <ds-form-field label="Description" controlId="agent-config-description">
@@ -308,9 +319,12 @@
             spellcheck="false"
             autocomplete="off"
           ></textarea>
-          <p class="ds-hint">
-            Default payload for this loop agent. Overridden at launch time if the first message contains a valid
-            <code>AgentLoopPayload</code>. Leave empty if you always provide the payload at launch.
+          @if (loopConfigControl.invalid && loopConfigControl.touched) {
+            <p class="agent-config-form__field-error" role="alert">Invalid JSON — please fix the syntax.</p>
+          }
+          <p class="agent-config-form__field-hint">
+            Default payload for this loop agent. A configuration sent with the start message (launch page, scheduled
+            prompt) takes precedence over it.
           </p>
         </ds-form-field>
       }
@@ -381,14 +395,13 @@
                    of the checkbox's accessible name. -->
               @if (row.unresolved) {
                 <button
-                  dsButton
-                  variant="icon-danger"
-                  type="button"
-                  title="Remove"
-                  [attr.aria-label]="'Remove ' + row.selector"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  [label]="'Remove ' + row.selector"
                   (click)="removeSubAgent(row)"
                 >
-                  &times;
+                  <mat-icon aria-hidden="true">close</mat-icon>
                 </button>
               }
             </div>
@@ -410,15 +423,13 @@
             (keydown.enter)="addSubAgent()"
           />
           <button
-            dsButton
-            variant="icon"
-            type="button"
-            title="Add pattern"
-            aria-label="Add pattern"
+            dsIconButton
+            size="sm"
+            label="Add pattern"
             [disabled]="!newSubAgentControl.value.trim()"
             (click)="addSubAgent()"
           >
-            +
+            <mat-icon aria-hidden="true">add</mat-icon>
           </button>
         </div>
 

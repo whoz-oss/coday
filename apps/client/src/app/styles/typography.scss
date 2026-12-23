@@ -1,12 +1,14 @@
 /**
  * Typography tokens — agentos-ui design system
  *
- * --font-body    : Barlow (UI text, labels, paragraphs)
- * --font-heading : IBM Plex Mono (headings, monospace, code, tags)
+ * --font-body / --font-heading / --font-code, per skin:
+ *   Industry : Barlow / IBM Plex Mono / IBM Plex Mono
+ *   Terminal : JetBrains Mono (the three)
+ *   Whoz OSS : Roboto / Roboto / ui-monospace stack
  *
- * These tokens are scoped under agentos-shell to avoid overriding the legacy
- * apps/client font stack (SF Pro via Angular Material).
+ * These tokens are declared on the root, per skin (`:root` and `:root[data-theme='<variant>-<mode>']`), so every
+ * element inherits them: the AgentOS shell, /welcome and the CDK overlay container.
  *
- * The actual token definitions live in colors.scss under the agentos-shell selector.
+ * The actual token definitions live in colors.scss (scope contract in its header).
  * This file is kept for documentation purposes.
  */

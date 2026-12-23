@@ -4,9 +4,7 @@
       <h1>Run history</h1>
       <p class="sf-muted">Every Factory run with its cost, status, duration and phases</p>
     </div>
-    <button mat-stroked-button class="sf-secondary" (click)="exportCsv()">
-      <mat-icon>download</mat-icon>Export CSV
-    </button>
+    <button dsButton type="button" (click)="exportCsv()"><mat-icon>download</mat-icon>Export CSV</button>
   </header>
 
   <!-- Filters -->
@@ -24,25 +22,32 @@
 
     <mat-chip-listbox aria-label="Filter by status" [value]="status()" (change)="status.set($event.value ?? 'all')">
       <mat-chip-option value="all">All · {{ counts().all }}</mat-chip-option>
-      <mat-chip-option value="working">In progress · {{ counts().working }}</mat-chip-option>
-      <mat-chip-option value="destroyed">Completed / Stopped · {{ counts().destroyed }}</mat-chip-option>
+      @for (option of statusOptions; track option.value) {
+        <mat-chip-option [value]="option.value">{{ option.label }} · {{ counts()[option.value] }}</mat-chip-option>
+      }
     </mat-chip-listbox>
 
     <span class="sf-spacer"></span>
 
     <mat-form-field appearance="outline" class="project" subscriptSizing="dynamic">
-      <mat-label>Namespace</mat-label>
-      <mat-select [value]="namespaceId()" (selectionChange)="namespaceId.set($event.value)">
-        <mat-option value="">All</mat-option>
-        @for (ns of namespaces(); track ns.id) {
-          <mat-option [value]="ns.id">{{ ns.name }}</mat-option>
+      <mat-label>Workstream</mat-label>
+      <mat-select
+        [value]="store.selectedNamespaceId() ?? ''"
+        (selectionChange)="store.selectNamespace($event.value || null, { remember: true })"
+        data-history-namespace="true"
+      >
+        <mat-option value="">All workstreams</mat-option>
+        @for (namespace of store.namespaceOptions(); track namespace.namespaceId ?? namespace.id) {
+          @let id = namespace.namespaceId ?? namespace.id ?? '';
+          @if (id) {
+            <mat-option [value]="id">{{ namespace.name ?? id }}</mat-option>
+          }
         }
       </mat-select>
-      @if (namespacesLoading()) {
-        <mat-hint>Loading…</mat-hint>
-      }
-      @if (namespacesError()) {
-        <mat-hint class="hint--error">{{ namespacesError() }}</mat-hint>
+      @if (store.namespaceOptionsLoading()) {
+        <mat-hint>Loading namespaces…</mat-hint>
+      } @else if (store.namespaceOptionsError()) {
+        <mat-hint>Namespaces unavailable.</mat-hint>
       }
     </mat-form-field>
   </div>
@@ -81,11 +86,9 @@
       <ng-container matColumnDef="status">
         <th mat-header-cell *matHeaderCellDef mat-sort-header>Status</th>
         <td mat-cell *matCellDef="let r">
-          @if (r.status === 'destroyed') {
-            <sf-status-chip tone="neutral" size="sm" dot>completed / stopped</sf-status-chip>
-          } @else {
-            <sf-status-chip tone="blue" size="sm" icon="progress_activity" spin>in progress</sf-status-chip>
-          }
+          <ds-status [tone]="r.statusChip.tone" size="sm" [icon]="r.statusChip.icon" [spin]="r.statusChip.spin">{{
+            r.statusLabel
+          }}</ds-status>
         </td>
       </ng-container>
 
@@ -110,8 +113,8 @@
       <ng-container matColumnDef="actions">
         <th mat-header-cell *matHeaderCellDef><span class="cdk-visually-hidden">Actions</span></th>
         <td mat-cell *matCellDef="let r">
-          <button mat-icon-button [matMenuTriggerFor]="menu" aria-label="Actions">
-            <mat-icon>more_vert</mat-icon>
+          <button dsIconButton label="Actions" [matMenuTriggerFor]="menu">
+            <mat-icon aria-hidden="true">more_vert</mat-icon>
           </button>
           <mat-menu #menu="matMenu">
             <a mat-menu-item [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }"
@@ -123,7 +126,7 @@
       </ng-container>
 
       <tr mat-header-row *matHeaderRowDef="columns"></tr>
-      <tr mat-row *matRowDef="let r; columns: columns" [class.row--active]="r.status !== 'destroyed'"></tr>
+      <tr mat-row *matRowDef="let r; columns: columns" [class.row--active]="r.statusKey === 'running'"></tr>
       <tr class="mat-row" *matNoDataRow>
         <td class="mat-cell empty" [attr.colspan]="columns.length">No run matches these filters.</td>
       </tr>
@@ -144,12 +147,12 @@
     <header class="costs-head">
       <h2 id="costs-title" class="sf-overline">Cost per run</h2>
       <span class="sf-spacer"></span>
-      <span class="legend"><i class="sw sw--active"></i>active</span>
-      <span class="legend"><i class="sw"></i>destroyed</span>
+      <span class="legend"><i class="sw sw--running"></i>running</span>
+      <span class="legend"><i class="sw"></i>not running</span>
     </header>
     <ul class="bars">
       @for (b of costBars(); track b.name) {
-        <li class="bar-row" [class.active]="b.active">
+        <li class="bar-row" [class.running]="b.running">
           <span class="bar-name sf-ellipsis">{{ b.name }}</span>
           <span class="bar-track"><span class="bar-fill" [style.width.%]="b.pct"></span></span>
           <span class="bar-val">{{ b.cost | usd: 2 : b.unknownCostCount }}</span>

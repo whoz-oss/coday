@@ -192,14 +192,14 @@ describe('MessageActionsComponent', () => {
 
       expect(menu).toHaveLength(1)
       expect(host(ref).querySelector('ds-copy-button')).toBeNull()
-      const iconButtons = Array.from(host(ref).querySelectorAll('ds-icon-button'))
+      const iconButtons = Array.from(host(ref).querySelectorAll('.ds-icon-button'))
       expect(iconButtons.every((button) => menu[0]!.contains(button))).toBe(true)
       expect(iconButtons).toHaveLength(1)
     })
 
     it('names its trigger "Message actions"', () => {
       const ref = makeComponent(false, false, false, true)
-      const trigger = host(ref).querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!
+      const trigger = host(ref).querySelector<HTMLButtonElement>('ds-kebab-menu button.ds-icon-button')!
 
       expect(trigger.title).toBe('Message actions')
     })
@@ -286,7 +286,7 @@ describe('MessageActionsComponent', () => {
       ref.instance.deleteRequested.subscribe(() => deletes++)
       ref.instance.rewindRequested.subscribe(() => rewinds++)
 
-      host(ref).querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+      host(ref).querySelector<HTMLButtonElement>('ds-kebab-menu button.ds-icon-button')!.click()
       ref.changeDetectorRef.detectChanges()
       document.querySelector<HTMLButtonElement>('[data-track="CaseChat-deleteMessage"]')!.click()
 

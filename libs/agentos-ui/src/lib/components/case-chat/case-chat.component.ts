@@ -4,6 +4,7 @@ import { CaseGitChangesStateService } from '../../services/case-git-changes-stat
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { BreakpointObserver } from '@angular/cdk/layout'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
+import { MatIcon } from '@angular/material/icon'
 import { firstValueFrom, from, map, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
@@ -59,24 +60,34 @@ import {
   ToolResponseEvent,
   ToolSelectedEvent,
   WarnEvent,
+  type CaseWithProject,
 } from '@whoz-oss/agentos-api-client'
 import {
   AvatarComponent,
   BlueprintDirective,
+  ButtonDirective,
   ConfirmDialogComponent,
   CopyButtonComponent,
   DrawerComponent,
   IconButtonComponent,
+  IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
 } from '@whoz-oss/design-system'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.models'
 import { leadingMentionOf, yieldFloorErrorMessage } from '../../services/case-agent-room.utils'
-import { MemberMention, memberMentions } from '../composer-autocomplete/member-mention'
+import {
+  everyoneMention,
+  isReservedAgentName,
+  MemberMention,
+  memberMentions,
+  mentionsEveryone,
+} from '../composer-autocomplete/member-mention'
 import { memberLabel } from '../namespace-members/namespace-members.util'
 import { avatarUrlsOf, hueOf, initialsOf, PresentMember, presentMembers } from './case-presence'
 import { gravatarUrl } from '../../services/gravatar.utils'
@@ -159,6 +170,7 @@ import {
   joinMentionLines,
   MentionedFile,
   mentionScopeWord,
+  scopeDisplayWord,
   resolveUploadScope,
   splitAttachmentMentions,
 } from '../composer-attachments/composer-attachments.utils'
@@ -249,6 +261,7 @@ function hasActiveSelection(): boolean {
     AudioMessageComponent,
     AvatarComponent,
     BlueprintDirective,
+    ButtonDirective,
     CaseMembersComponent,
     CaseStatusGlyphComponent,
     CaseUsageComponent,
@@ -264,8 +277,10 @@ function hasActiveSelection(): boolean {
     FileChipComponent,
     MessageImageComponent,
     IconButtonComponent,
+    IconButtonDirective,
     JsonPipe,
     KebabMenuComponent,
+    MatIcon,
     MessageActionsComponent,
     MessageEditorComponent,
     NgTemplateOutlet,
@@ -326,6 +341,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     { initialValue: false }
   )
   private readonly caseState = inject(CaseStateService)
+  private readonly projectState = inject(ProjectStateService)
   private readonly oauthService = inject(OAuthAgentosService)
   private readonly aiModels = inject(AiModelStateService)
   private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
@@ -602,6 +618,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     { initialValue: new Map<string, string>() }
   )
 
+  /**
+   * Everyone `@all` notifies: the other members of a shared case, with their avatars. Null outside a shared case and
+   * below two people, where the `@all` row is not offered. A member whose handle is `all` stays in it.
+   */
+  protected readonly everyone = computed(() => everyoneMention(this.mentionableMembers(), this.memberAvatars()))
+
   /** Tooltip of the avatars: who is here. */
   protected readonly presenceTitle = computed(
     () =>
@@ -630,10 +652,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (this.isGuest()) return null
     const text = this.inputValue().trimStart()
     const name = this.selectedTeamAgent()
-    if (name && (text === `@${name}` || text.startsWith(`@${name} `) || text.startsWith(`@${name}\n`))) return name
+    // In a shared case `@all` always means every member: a legacy agent named `all` is never the one addressed.
+    const addressable = (agent: string): boolean => !(this.teamChat() && isReservedAgentName(agent))
+    const picked = name && addressable(name) ? name : null
+    if (picked && (text === `@${picked}` || text.startsWith(`@${picked} `) || text.startsWith(`@${picked}\n`))) {
+      return picked
+    }
     // An invited agent typed by hand (`@Architect hello`) is addressed as well as one picked in the suggestions.
     const typed = leadingMentionOf(text)
-    return typed && this.invitedAgents().some((agent) => agent.name === typed) ? typed : null
+    return typed && addressable(typed) && this.invitedAgents().some((agent) => agent.name === typed) ? typed : null
   })
 
   /**
@@ -685,6 +712,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly activeCase = computed(
     () => this.caseState.cases().find((c) => c.id === this._activeCaseId()) ?? null
   )
+
+  /**
+   * Name of the project the open case belongs to, for the chip of the header (#2121); null at namespace level, and while
+   * the list of projects has not arrived (the chip then says nothing rather than a placeholder).
+   */
+  protected readonly projectName = computed(() => {
+    const projectId = (this.activeCase() as CaseWithProject | null)?.projectId
+    if (!projectId) return null
+    return this.projectState.projects().find((project) => project.id === projectId)?.name ?? null
+  })
 
   /**
    * Raw SSE status — empty string until a CaseStatusEvent arrives for this case.
@@ -740,15 +777,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly deleteFileMessage = computed(() => {
     const file = this.deleteFileTarget()
     return file
-      ? `"${file.name}" will be permanently deleted from the ${mentionScopeWord(file.scope)} files. ` +
+      ? `"${file.name}" will be permanently deleted from the ${scopeDisplayWord(file.scope)} files. ` +
           'The message stays. This cannot be undone.'
       : ''
   })
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Participants (with the member count once shared) and favorite, which the compact header no
-   *   longer shows as buttons;
+   * - phones only: Participants (with the member count once shared), Files and favorite, which the compact header no
+   *   longer shows as buttons, in the order of the bar: participants, files, then favorite;
    * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
@@ -763,9 +800,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       const changed = this.changedFileCount() ?? 0
       const favorite = !!this.activeCase()?.favorite
       const members = this.memberCount()
-      const phone: KebabMenuItem[] = [
-        { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
-      ]
+      const phone: KebabMenuItem[] = []
       if (!guest) {
         phone.push({
           key: 'share',
@@ -773,10 +808,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           icon: 'group_add',
         })
       }
+      phone.push({ key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'file_copy' })
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
-        icon: favorite ? 'star' : 'star_border',
+        icon: 'star',
+        iconFilled: favorite,
       })
       sections.push(phone)
     }
@@ -1110,7 +1147,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected openFileTitle(ref: ExchangeFileRef): string {
-    return `Open ${mentionScopeWord(ref.scope)}:${ref.path} in the files panel`
+    return `Open ${scopeDisplayWord(ref.scope)}:${ref.path} in the files panel`
   }
 
   // Header action outputs — handled by CaseShellComponent
@@ -1280,6 +1317,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.autocomplete.enableFileMentions(() => ({ namespaceId: this.namespaceId, caseId: this.caseId }))
     // `@` also lists the people of a shared case: mentioning one is text for the team, not a call to an agent.
     this.autocomplete.enableMemberMentions(() => this.mentionableMembers())
+    // `@all` heads the people of that list: it notifies every other member of the case.
+    this.autocomplete.enableEveryoneMention(() => this.everyone())
 
     // Restore focus to the composer whenever we return to an interactive state,
     // but only when the user has no active text selection (avoid clearing copy intent)
@@ -1384,8 +1423,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private readonly turnMetrics = computed(() => buildTurnMetrics(this.events()))
 
-  /** How full the model's context window is after the latest turn that reported it, for the usage strip. */
-  protected readonly contextUsage = computed(() => latestContextUsage(this.events()))
+  /** How full the model's context window is: the live figure of the running case, else the latest turn that reported it. */
+  protected readonly contextUsage = computed(() => this.runCost.liveContext() ?? latestContextUsage(this.events()))
 
   /**
    * What the agent is doing right now — shown in place of a spinner while the turn runs.
@@ -1896,10 +1935,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const hands = this.handRaises()
     const firstHand = hands[0]
     const running = this.isRunning()
+    const everyone = this.everyone()
     return resolveComposerStatus({
       error: error ? { text: error, retryable: error === this.retryableError() } : null,
       warning: this.roomChat() && this.addressedAgent() && running ? 'Wait for the agent to finish' : null,
       recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      // Informative only: the notice never blocks the send.
+      broadcast: everyone && mentionsEveryone(this.inputValue()) ? { count: everyone.people.length } : null,
       activity: running ? this.activity() : null,
       raisedHand: firstHand ? { agentName: firstHand.agentName, count: hands.length } : null,
       guest: this.isGuest(),
@@ -2232,6 +2274,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.exchangeState.refreshCase()
             } else if (mutatedScope === 'namespace') {
               this.exchangeState.refreshNamespace()
+            } else if (mutatedScope === 'project') {
+              this.exchangeState.refreshProject()
             } else if (mutatedScope === 'both') {
               this.exchangeState.refreshManifest()
             }
@@ -2613,8 +2657,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected closeAtAutocomplete(): void {
-    this.autocomplete.atSuggestions.set([])
-    this.autocomplete.memberSuggestions.set([])
+    this.autocomplete.closeAtSuggestions()
   }
 
   /**
@@ -3239,7 +3282,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.composerClosed() &&
       (file.scope === ExchangeFileEntryScopeEnum.CASE
         ? this.exchangeState.canWriteCase()
-        : this.exchangeState.canWriteNamespace())
+        : file.scope === ExchangeFileEntryScopeEnum.NAMESPACE
+          ? this.exchangeState.canWriteNamespace()
+          : this.exchangeState.canWriteIn(file.scope))
     )
   }
 

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.ninjasquad.springmockk.MockkBean
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -23,8 +22,8 @@ import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserRepository
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
@@ -35,6 +34,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.node.JsonNodeFactory
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.io.path.createDirectories
@@ -42,7 +42,8 @@ import kotlin.io.path.writeText
 
 /**
  * [ConfigFileController] through the real permission chain (embedded Neo4j): the list is open to the
- * namespace's members, a diff requires WRITE on the config, like its YAML export.
+ * namespace's members, a diff requires MAINTAIN on an agent, skill or prompt and WRITE on an integration, like their
+ * YAML exports. The per-role matrix is in `NamespaceRoleMatrixIntegrationSpec`.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc

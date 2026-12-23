@@ -37,12 +37,13 @@ function createApi(overrides: Partial<ApiStub> = {}): ApiStub {
   }
 }
 
-function createRoute(type = 'adw_simple_sdlc', version = 'v1'): Partial<ActivatedRoute> {
+function createRoute(type = 'adw_simple_sdlc', version = 'v1', namespaceId?: string): Partial<ActivatedRoute> {
   return {
     snapshot: {
       paramMap: {
         get: (key: string) => (key === 'type' ? type : key === 'version' ? version : null),
       },
+      queryParamMap: { get: (key: string) => (key === 'namespaceId' ? (namespaceId ?? null) : null) },
     } as unknown as ActivatedRoute['snapshot'],
   }
 }
@@ -107,6 +108,20 @@ describe('WorkflowDetailPageComponent', () => {
     fixture.detectChanges()
     expect(api.getAgents).toHaveBeenCalledWith('ns')
     expect(fixture.componentInstance.state.selected()?.responsibility?.name).toBe('Dev')
+    const delegation = (): HTMLInputElement =>
+      query<HTMLElement>(host, '[data-block-delegation]').querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(delegation().checked).toBe(false)
+    delegation().click()
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.responsibility).toEqual({
+      kind: 'agent',
+      name: 'Dev',
+      delegation: true,
+    })
+    expect(delegation().checked).toBe(true)
+    delegation().click()
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.responsibility).not.toHaveProperty('delegation')
     query<HTMLButtonElement>(host, '[data-add-block]').click()
     fixture.detectChanges()
     const dependency = query<HTMLSelectElement>(host, '[data-dependency-select]')
@@ -228,8 +243,7 @@ describe('WorkflowDetailPageComponent', () => {
     edit(host, '[data-workflow-type]', 'approval')
     edit(host, '[data-workflow-name]', 'Approval')
     for (const selector of ['[data-add-block]', '[data-add-human-step]', '[data-refresh-namespaces]']) {
-      expect(query(host, selector).classList.contains('sf-secondary')).toBe(true)
-      expect(query(host, selector).hasAttribute('mat-stroked-button')).toBe(true)
+      expect(query(host, selector).classList.contains('ds-button--secondary')).toBe(true)
       expect(query(host, selector).querySelector('mat-icon')).not.toBeNull()
     }
     for (let i = 0; i < 3; i++) {
@@ -314,7 +328,7 @@ describe('WorkflowDetailPageComponent', () => {
     const editButton = query<HTMLButtonElement>(host, '[data-edit-workflow]')
     const deleteButton = query<HTMLButtonElement>(host, '[data-delete-workflow]')
     expect(editButton.nextElementSibling).toBe(deleteButton)
-    expect(deleteButton.classList.contains('sf-danger')).toBe(true)
+    expect(deleteButton.classList.contains('ds-button--danger')).toBe(true)
     expect(deleteButton.getAttribute('aria-label')).toContain('Simple SDLC adw_simple_sdlc@v1')
     editButton.click()
     fixture.detectChanges()
@@ -472,6 +486,102 @@ describe('WorkflowDetailPageComponent', () => {
     expect(host.querySelector('[data-delete-workflow]')).toBeNull()
     expect(query<HTMLButtonElement>(host, '[data-edit-workflow]').disabled).toBe(false)
     expect(query(host, '[data-workflow-detail-json]').textContent).not.toContain('registryStatus')
+  })
+
+  describe('provenance', () => {
+    const NS = '0d4bd471-df37-43d8-a8f7-c989f95e71d7'
+
+    it('forwards the destination of a repository definition to the backend', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest
+          .fn()
+          .mockReturnValue(of({ ...FULL_DEF, registryStatus: 'ACTIVE', registrySources: ['REPO'] })),
+      })
+      await setup(api, createRoute('adw_simple_sdlc', 'v1', NS))
+      expect(api.getWorkflowDefinition).toHaveBeenCalledWith('adw_simple_sdlc', 'v1', NS)
+    })
+
+    it('keeps the historical call without destination when the route has none', async () => {
+      const api = createApi()
+      await setup(api)
+      expect(api.getWorkflowDefinition).toHaveBeenCalledWith('adw_simple_sdlc', 'v1')
+    })
+
+    it('hides the archive action of a repository-only definition and explains why', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources: ['REPO'] })),
+      })
+      const { host } = await setup(api, createRoute('adw_simple_sdlc', 'v1', NS))
+      expect(host.querySelector('[data-delete-workflow]')).toBeNull()
+      expect(host.querySelector('[data-workflow-repo-only]')).not.toBeNull()
+      expect(query(host, '[data-workflow-detail-provenance]').textContent).toContain('Repo')
+      // Editing still saves a new registry version.
+      expect(query<HTMLButtonElement>(host, '[data-edit-workflow]').disabled).toBe(false)
+    })
+
+    it('keeps the archive action when the definition is in the registry, with or without a repository copy', async () => {
+      for (const registrySources of [['REGISTRY', 'REPO'], ['REGISTRY'], undefined]) {
+        TestBed.resetTestingModule()
+        const api = createApi({
+          getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources })),
+        })
+        const { host } = await setup(api)
+        expect(host.querySelector('[data-delete-workflow]')).not.toBeNull()
+        expect(host.querySelector('[data-workflow-repo-only]')).toBeNull()
+      }
+    })
+
+    it('says the archive only concerns the registry copy when a repository file also holds the version', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources: ['REGISTRY', 'REPO'] })),
+      })
+      const { host, fixture } = await setup(api)
+      const button = query<HTMLButtonElement>(host, '[data-delete-workflow]')
+      expect(button.textContent).toContain('Archive registry copy')
+      expect(button.textContent).not.toContain('Delete workflow')
+      expect(button.getAttribute('aria-label')).toContain('Archive registry copy')
+      button.click()
+      fixture.detectChanges()
+      const config = (TestBed.inject(MatDialog).open as jest.Mock).mock.calls[0][1]
+      expect(config.data.title).toBe('Archive registry copy')
+      expect(config.data.confirmLabel).toBe('Archive registry copy')
+      expect(config.data.message).toContain('repository file is not changed')
+      expect(config.data.message).toContain('publish it under a new version')
+      expect(config.data.message).toContain('Archive this registered version')
+    })
+
+    it('keeps the historical archive wording without a repository copy', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources: ['REGISTRY'] })),
+      })
+      const { host, fixture } = await setup(api)
+      const button = query<HTMLButtonElement>(host, '[data-delete-workflow]')
+      expect(button.textContent).toContain('Delete workflow')
+      button.click()
+      fixture.detectChanges()
+      const config = (TestBed.inject(MatDialog).open as jest.Mock).mock.calls[0][1]
+      expect(config.data.title).toBe('Delete workflow')
+      expect(config.data.confirmLabel).toBe('Archive workflow')
+      expect(config.data.message).not.toContain('repository file')
+    })
+
+    it('labels the source and keeps the provenance out of the definition JSON and the saved payload', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest
+          .fn()
+          .mockReturnValue(of({ ...FULL_DEF, version: '1.0.0', registrySources: ['REGISTRY', 'REPO'] })),
+      })
+      const { host, fixture } = await setup(api)
+      expect(query(host, '[data-workflow-detail-provenance]').textContent).toContain('Registry + Repo')
+      expect(query(host, '[data-workflow-detail-json]').textContent).not.toContain('registrySources')
+      query<HTMLButtonElement>(host, '[data-edit-workflow]').click()
+      fixture.detectChanges()
+      edit(host, '[data-target-version]', '2.0.0')
+      fixture.detectChanges()
+      query<HTMLButtonElement>(host, '[data-save-contract]').click()
+      fixture.detectChanges()
+      expect(api.createWorkflowDefinition.mock.calls[0][0]).not.toHaveProperty('registrySources')
+    })
   })
 
   it('saving a new version from an archived definition never sends registryStatus', async () => {

@@ -1,0 +1,98 @@
+# Dev stack
+
+A **dev stack** is a full development Coday, started from the repository you are in: AgentOS, Factory and the Express
+server, which serves the built Angular client and Factory cockpit, in ONE tmux session. It is what an agent (Playwrighty, Chromay, PM)
+or a human uses to test a change in a real browser. It is started and stopped with `pnpm dev:stack` (`scripts/dev-stack.ts`).
+The code that runs is the clone that holds the script: there is no option to point it at another repository, run the
+command from the clone you want to test.
+
+## The prefix is the identity
+
+A stack is identified by its **prefix** and by nothing else.
+
+- Give the prefix of your context: your branch or the issue you work on (`issue-2236`). Without `--prefix`, the current
+  git branch is used (slashes become `-`); on a detached HEAD or outside git the command fails and asks for `--prefix`.
+  The prefix actually used, and why, is printed on stderr.
+- The session is `dev-<prefix>`; the prefix is lower-cased and reduced to `a-z 0-9 _ -`, 40 characters at most.
+- **The same prefix takes over**: `up` for a prefix that already runs stops the previous stack of that prefix (the whole
+  process tree), whatever clone it ran, then starts again with the code and the data of the clone you run it from. Only a session started by `dev:stack` is ever stopped;
+  a `dev-<prefix>` tmux session made by hand is left untouched and the command fails.
+- **A different prefix runs in parallel**, on its own block of ports.
+- Data (database, files, plugins, logs) are kept **per prefix** in `<clone>/.coday-dev/stacks/<prefix>` (gitignored,
+  removed with the clone): two prefixes never share a database. Relaunching a prefix from another clone takes over its
+  session and uses that clone's data, not the previous clone's.
+  `--fresh` deletes the data and the logs of the prefix before starting.
+
+## Launch
+
+```bash
+pnpm dev:stack up --prefix <prefix> [--no-build] [--ttl 1h] [--fresh] [--agentos-data-dir <dir>]
+```
+
+It builds the JARs and the two front apps (`--no-build` reuses what is already built, useful to restart; it fails
+clearly if a front build is missing), picks the first free port block,
+starts the three services, waits until each answers (Express must also serve `/` and `/factory/`), prints ONE JSON line on stdout and exits; the stack keeps running.
+Progress goes to stderr (`[dev-stack] ...`). With a cold build it takes about 2 minutes, a few seconds with the Nx
+cache, then about 1 more minute for the services to start.
+
+**Running on a specific AgentOS database.** By default each prefix has its own empty database. To test against an
+existing one, for instance a copy of a real database, pass `--agentos-data-dir <dir>` (resolved against the current
+directory): AgentOS then uses it as its database (`AGENTOS_PERSISTENCE_DATA_DIR`), while its files and everything else stay in
+the stack root. The database must not be open by another AgentOS, because Neo4j locks its store: use a copy, or stop
+the AgentOS that holds it. `--fresh` never deletes that directory (it only resets the files of the stack), and the JSON
+reports the database in use as `agentosData`.
+
+The first dev block (4000) is never taken: it stays for the IntelliJ compound and `pnpm web:serve:dev`, run by a human.
+Other stacks start at 4010.
+
+**No hot reload.** A stack runs no Angular dev server: Express serves the apps built by `up`, like a packaged
+coday-web. (Nx tracks a running continuous task such as `client:serve` per clone, so two stacks of the same clone
+could not both run one: the second only printed `Waiting for client:serve:development in another nx process` and
+nothing listened.) After a change to the client or the cockpit, relaunch `up` with the same prefix: it takes the stack
+over and the Nx cache keeps the build fast. Humans who need hot reload use the IntelliJ compound or `pnpm web:serve:dev`
+on block 4000.
+
+## The JSON line
+
+```
+{ "status": "ready" | "failed",
+  "url": "http://localhost:<server>/",              the address to open (Express)
+  "cockpitUrl": "http://localhost:<server>/factory/",
+  "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
+  "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
+  "agentosData": "<AgentOS database dir>",
+  "windows": ["agentos","factory","server"],
+  "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,
+  "stop": "pnpm dev:stack down --prefix '<prefix>'" }
+```
+
+On `failed` the JSON also has `failedService`, `log` and `error`; the session is left running for diagnosis (the ttl, or
+`down`, cleans it). The JSON is the only source of the ports: open `url`, do not guess a port.
+
+## Inspect
+
+- tmux windows of the session `dev-<prefix>`: `agentos`, `factory`, `server` (plus `supervisor`).
+  A crashed service keeps its window, so its last output stays readable: `tmux capture-pane -p -t dev-<prefix>:<window>`.
+- Log files: `<clone>/.coday-dev/stacks/<prefix>/logs/<service>.log`.
+- Ready signals: AgentOS `Started AgentOSApplication`, Express `Server is running on http://localhost:<port>`. If
+  `failedService` is `server` while Express answers, the error names `client` or `cockpit`: that front build is
+  missing or broken, rebuild without `--no-build`.
+
+## Stop
+
+```bash
+pnpm dev:stack down --prefix <prefix>
+```
+
+`down` stops the whole process tree (up to 30 s: the embedded Neo4j needs time to close its store), then the session. It
+answers `{"status":"stopped"}`, or `{"status":"absent"}` when there is no such stack. **Never use a bare
+`tmux kill-session`**: it hangs up the terminals but leaves the JVMs running, with their ports and the database lock.
+
+A stack stops by itself after its **TTL: 1 hour by default** (`--ttl 90m`, `--ttl 0` for never), which is enough for a
+Playwright run. The TTL runs the same `down`.
+
+## Known benign log lines
+
+Do not report these as problems: encryption not configured, SpringDoc enabled, `jdk.incubator.vector`, `sun.misc.Unsafe` /
+JNA warnings, Nx `invalid name (// ...)` extension warnings, `Platform models catch-up waiting for an identity` (a dev
+stack has no first-run identity yet).

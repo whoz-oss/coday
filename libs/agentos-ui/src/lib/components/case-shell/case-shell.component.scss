@@ -113,30 +113,11 @@
 
 // ── Sidebar expand button (visible only when sidebar is collapsed) ──
 .case-shell__expand-btn {
+  // A `dsIconButton` (sm, 32px): only the fixed position is local.
   position: fixed;
   top: 14px;
   left: 14px;
   z-index: 200;
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-sm, 8px);
-  background: transparent;
-  cursor: pointer;
-  color: var(--color-text-secondary);
-  transition: background 140ms;
-
-  .material-icons {
-    font-size: 22px;
-  }
-
-  &:hover {
-    background: var(--color-surface-hover);
-    color: var(--color-text);
-  }
 
   // Hidden on mobile — the mobile topbar handles navigation there
   @media #{bp.$mobile-shell-query} {

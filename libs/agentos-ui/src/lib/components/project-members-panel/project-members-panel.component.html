@@ -1,0 +1,152 @@
+<ds-side-panel icon="group" heading="Participants" closeLabel="Close participants panel" (closed)="cancel()">
+  <div class="project-members__sections">
+    <ds-panel-section class="project-members__section" heading="Members" hint="ADMIN or MEMBER">
+      @if (people().length === 0) {
+        <p class="project-members__empty">No members yet.</p>
+      } @else {
+        <ul class="project-members__list">
+          @for (member of people(); track member.userId) {
+            <li class="project-members__row">
+              <span class="project-members__avatar" [style.--participant-hue]="hue(member.userId)" aria-hidden="true">
+                <ds-avatar [src]="avatarOf(member.userId)" [initials]="initials(member.label)" />
+              </span>
+              <div class="project-members__info">
+                <span class="project-members__name"
+                  >{{ member.label }}
+                  @if (member.userId === currentUser()?.id) {
+                    <span class="project-members__you">(you)</span>
+                  }
+                </span>
+                @if (member.email && member.email !== member.label) {
+                  <span class="project-members__email">{{ member.email }}</span>
+                }
+              </div>
+              @if (!canManage() || member.userId === currentUser()?.id) {
+                <span class="project-members__role">{{ member.role | lowercase }}</span>
+              } @else {
+                <select
+                  class="ds-control ds-control--auto project-members__role-select"
+                  [value]="member.role"
+                  [attr.aria-label]="'Role of ' + member.label"
+                  (change)="setMemberRole(member.userId, $event)"
+                >
+                  <option value="MEMBER">Member</option>
+                  <option value="ADMIN">Admin</option>
+                </select>
+                <button
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  class="project-members__remove"
+                  [label]="'Remove ' + member.label"
+                  (click)="removeMember(member.userId)"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+              }
+            </li>
+          }
+        </ul>
+      }
+
+      @if (canManage()) {
+        @if (wouldLockOutAdmins()) {
+          <p class="project-members__warning">At least one ADMIN must remain on the project.</p>
+        }
+
+        <ds-autocomplete-input
+          appearance="compact"
+          [dataSource]="memberDataSource"
+          placeholder="Add a member…"
+          (itemSelected)="onMemberSelected($event)"
+        />
+      }
+    </ds-panel-section>
+
+    <ds-panel-section class="project-members__section" heading="Guests" hint="outside the namespace">
+      @if (guests().length === 0) {
+        <p class="project-members__empty">No guests.</p>
+      } @else {
+        <ul class="project-members__list">
+          @for (guest of guests(); track guest.userId) {
+            <li class="project-members__row">
+              <span class="project-members__avatar" [style.--participant-hue]="hue(guest.userId)" aria-hidden="true">
+                <ds-avatar [src]="avatarOf(guest.userId)" [initials]="initials(guest.label)" />
+              </span>
+              <div class="project-members__info">
+                <span class="project-members__name">{{ guest.label }}</span>
+                @if (guest.email && guest.email !== guest.label) {
+                  <span class="project-members__email">{{ guest.email }}</span>
+                }
+              </div>
+              <span class="project-members__role">guest</span>
+              @if (canManage()) {
+                <button
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  class="project-members__remove"
+                  [label]="'Remove ' + guest.label"
+                  (click)="removeMember(guest.userId)"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+              }
+            </li>
+          }
+        </ul>
+      }
+
+      @if (hasGuests()) {
+        <p class="project-members__hint">{{ guestRiskText }}</p>
+      }
+
+      @if (canManage()) {
+        <ds-autocomplete-input
+          appearance="compact"
+          [dataSource]="guestDataSource"
+          placeholder="Invite someone outside the namespace…"
+          (itemSelected)="onGuestPicked($event)"
+        />
+        @if (invitedGuest(); as invited) {
+          <p class="project-members__hint" role="status">
+            {{ invited }} was added as a guest. Send them the link to this project:
+            <ds-copy-button [text]="projectLink()" title="Copy the link to this project" />
+          </p>
+        }
+      }
+    </ds-panel-section>
+  </div>
+
+  @if (errorMessage()) {
+    <p class="project-members__error" role="alert">{{ errorMessage() }}</p>
+  }
+
+  @if (canManage()) {
+    <div panelFooter class="project-members__actions">
+      <button
+        dsButton
+        variant="primary"
+        type="button"
+        data-track="ProjectMembers-save"
+        [disabled]="isSubmitting() || wouldLockOutAdmins()"
+        (click)="submit()"
+      >
+        Save
+      </button>
+      <button dsButton type="button" (click)="cancel()">Cancel</button>
+    </div>
+  }
+</ds-side-panel>
+
+@if (canManage()) {
+  <ds-confirm-dialog
+    [open]="confirmingGuest()"
+    title="Share outside the namespace?"
+    [message]="guestRiskText"
+    confirmLabel="Invite as guest"
+    cancelLabel="Cancel"
+    (confirmed)="confirmGuest()"
+    (cancelled)="cancelGuest()"
+  />
+}

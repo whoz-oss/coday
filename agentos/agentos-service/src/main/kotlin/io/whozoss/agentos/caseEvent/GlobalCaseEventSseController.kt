@@ -6,8 +6,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateSseController
 import io.whozoss.agentos.notification.NotificationBroadcaster
@@ -18,6 +20,8 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
+import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -68,6 +72,23 @@ class GlobalCaseEventSseController(
     private val pollIntervalMs get() = caseConfig.globalEventsPollIntervalMs
 
     /**
+     * Parent of every connection's scope, owned by this controller.
+     *
+     * A connection's scope is otherwise cancelled only by the emitter callbacks (onCompletion, onTimeout,
+     * onError), and Spring fires those only for an emitter bound to a live async request. An emitter that
+     * never reached one (an aborted dispatch, a unit test calling [streamMyEvents] directly) would leave its
+     * reconciliation loop polling forever. Parenting the scopes here gives them an owner that always ends:
+     * [shutdown], on context close.
+     */
+    private val streamsJob = SupervisorJob()
+
+    /** Stops every stream this controller started, whatever state their emitter is in. */
+    @PreDestroy
+    fun shutdown() {
+        streamsJob.cancel()
+    }
+
+    /**
      * Stream notifiable events across all of the current user's active cases via SSE.
      *
      * GET /api/cases/events/mine
@@ -111,11 +132,19 @@ class GlobalCaseEventSseController(
         logger.debug { "Client connecting to global event stream for user: $userId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
-        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // Nothing else is sent before an event or the first heartbeat: the headers would wait as long (sendOpenFrame).
+        emitter.sendOpenFrame()
+        // Child of streamsJob: cancelling this scope ends only this connection, cancelling streamsJob ends them all.
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(streamsJob))
         val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine
 
         // While this connection is open the user is counted as connected: the presence count stays accurate.
+        // Counted out when the scope ends, once, however it ends: an emitter callback, a failed write or a shutdown.
+        // The emitter callbacks alone do not cover every end: Spring wires them only after it has flushed the open
+        // frame, so a client already gone by then leaves none of them registered. And onError is followed by
+        // onCompletion, which would count the same connection out twice.
         activeCompanionSessionRegistry.markConnected(userId)
+        scope.coroutineContext[Job]?.invokeOnCompletion { activeCompanionSessionRegistry.markDisconnected(userId) }
 
         startCaseListUpdateJob(scope, userId, authentication, emitter)
         startNotificationJob(scope, userId, emitter)
@@ -124,19 +153,16 @@ class GlobalCaseEventSseController(
 
         emitter.onCompletion {
             logger.debug { "Global SSE emitter completed for user $userId" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
         emitter.onTimeout {
             logger.debug { "Global SSE emitter timed out for user $userId" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
         emitter.onError { throwable ->
             logger.debug { "Global SSE emitter error for user $userId: ${throwable.message}" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
@@ -167,12 +193,12 @@ class GlobalCaseEventSseController(
                         withAuthentication(authentication) {
                             caseService.findConcerningUser(userId)
                         }
-                    val visibleRuntimes =
-                        resolveVisibleActiveRuntimes(
+                    val visibleCases =
+                        resolveVisibleActiveCases(
                             concerningCases,
-                            caseService.getAllActiveCases(),
+                            caseService.getAllLiveViews(),
                         )
-                    val visibleIds = visibleRuntimes.map { it.id }.toSet()
+                    val visibleIds = visibleCases.map { it.id }.toSet()
 
                     // Dropped out: cancel only that case's collector, nothing else.
                     (childJobs.keys - visibleIds).forEach { staleId ->
@@ -180,15 +206,15 @@ class GlobalCaseEventSseController(
                     }
 
                     // Newly appeared: launch a collector. Already-tracked ids are untouched.
-                    visibleRuntimes.forEach { runtime ->
-                        if (runtime.id !in childJobs) {
-                            childJobs[runtime.id] = startCaseCollectorJob(scope, runtime, emitter)
+                    visibleCases.forEach { liveView ->
+                        if (liveView.id !in childJobs) {
+                            childJobs[liveView.id] = startCaseCollectorJob(scope, liveView, emitter)
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reconciling active case set for user $userId" }
+                    logger.errorSafe(e) { "Error reconciling active case set for user $userId" }
                 }
                 // Work runs before the delay so the initial set is live immediately on connect.
                 delay(pollIntervalMs)
@@ -234,9 +260,9 @@ class GlobalCaseEventSseController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Completing the emitter is what lets Spring fire onCompletion, and with it
-                // markDisconnected: cancelling the scope alone kills the heartbeat too, so nothing
-                // would ever write to the socket again and the user would stay marked connected.
+                // Completing the emitter is what ends the response: cancelling the scope alone kills
+                // the heartbeat too, so nothing would ever write to the socket again and the request
+                // would stay open. Cancelling the scope stops the other writers and counts the user out.
                 logger.debug { "Failed to send a case-list update for user $userId: ${e.message}" }
                 emitter.completeWithError(e)
                 scope.cancel()
@@ -263,7 +289,7 @@ class GlobalCaseEventSseController(
                 )
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
+            logger.warnSafe(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
             false
         }
 
@@ -312,12 +338,12 @@ class GlobalCaseEventSseController(
 
     private fun startCaseCollectorJob(
         scope: CoroutineScope,
-        runtime: CaseRuntime,
+        liveView: CaseLiveView,
         emitter: SseEmitter,
     ): Job =
         scope.launch {
             try {
-                runtime.events.collect { event ->
+                liveView.events.collect { event ->
                     if (event.isNotifiable()) sendEvent(event, emitter)
                 }
             } catch (e: CancellationException) {
@@ -327,10 +353,10 @@ class GlobalCaseEventSseController(
                 // per-case cancel would tear down the whole multi-case stream.
                 throw e
             } catch (e: Exception) {
-                // Write failed — socket is dead. Complete the emitter so that onCompletion runs
-                // markDisconnected, then tear down the whole connection (all collectors + poll loop
-                // + heartbeat share this scope).
-                logger.debug { "Failed to send event for case ${runtime.id}: ${e.message}" }
+                // Write failed — socket is dead. Complete the emitter so that the response ends, then
+                // tear down the whole connection (all collectors + poll loop + heartbeat share this
+                // scope), which also counts the user out.
+                logger.debug { "Failed to send event for case ${liveView.id}: ${e.message}" }
                 emitter.completeWithError(e)
                 scope.cancel()
             }
@@ -363,9 +389,9 @@ class GlobalCaseEventSseController(
                             .comment("keep-alive"),
                     )
                 } catch (e: Exception) {
-                    // Same as the collectors: without completing the emitter, onCompletion and its
-                    // markDisconnected never run, and an idle user, whose only writer is this
-                    // heartbeat, would stay counted as connected.
+                    // Same as the collectors: the emitter is completed so that the response ends, and
+                    // the scope cancelled so that an idle user, whose only writer is this heartbeat,
+                    // is counted out.
                     logger.debug { "Heartbeat write failed for user $userId — client likely disconnected" }
                     emitter.completeWithError(e)
                     scope.cancel()
@@ -407,11 +433,11 @@ internal inline fun <T> withAuthentication(
     }
 }
 
-/** Cases that are both concerning [concerningCases]'s owner and currently live in [activeRuntimes]. */
-internal fun resolveVisibleActiveRuntimes(
+/** Cases that both concern the owner of [concerningCases] and have a live view in memory. */
+internal fun resolveVisibleActiveCases(
     concerningCases: List<Case>,
-    activeRuntimes: List<CaseRuntime>,
-): List<CaseRuntime> {
+    liveViews: List<CaseLiveView>,
+): List<CaseLiveView> {
     val concerningIds = concerningCases.map { it.id }.toSet()
-    return activeRuntimes.filter { it.id in concerningIds }
+    return liveViews.filter { it.id in concerningIds }
 }

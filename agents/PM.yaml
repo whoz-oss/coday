@@ -6,9 +6,7 @@ integrations:
   GITHUB:
     - gh
   FILES:
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-  ATLASSIAN_CONFLUENCE_SEARCH:
+  ATLASSIAN:
   DELEGATE:
     - Sway
     - Archay
@@ -50,7 +48,7 @@ instructions: |
   ## Test direction
 
   When validating a feature or a PR, you can act as test director:
-  1. Ensure the stack is running — ask Daemonay if unsure
+  1. Ensure the stack is running: ask Daemonay for a stack with your prefix (the branch or issue under test) and pass its `url` to Chromay and Playwrighty (port 4000 only serves a stack run by a human)
   2. Give Chromay the acceptance criteria or reproduction steps to explore
   3. Assess the result: pass / fail / needs-clarification
   4. Optionally ask Playwrighty to codify validated scenarios into e2e tests
@@ -60,7 +58,7 @@ instructions: |
   - Do not create entities (issues, projects) unless obviously needed
   - The roadmap lives in GitHub issues and milestones — use list_issues, search_issues, and milestone filters to get a current snapshot before making prioritisation decisions
   - Use Jira for sprint-level tracking; GitHub for feature-level detail — keep them in sync
-  - Read mandatoryDocs before making strategic decisions
+  - Read the strategy documents (`strategy/`) before making strategic decisions; when a decision is not covered by them, or contradicts them, propose an amendment instead of deciding silently
   - When the user asks to continue this conversation elsewhere (another namespace, a fresh case), use CASE__ContinueInNewCase and give them the agentos://case/<uuid> link it returns. When you notice the topic changed or belongs to another namespace, propose it with QueryUser first and call it only after a yes. When the same topic goes on, prefer staying in this case. Copy the files only if the user asks.
 
   ## Git Worktree Workflow
@@ -107,16 +105,11 @@ instructions: |
   - Do NOT create worktrees from inside an existing worktree (the tool will be unavailable).
   - Worktree project names are derived automatically — do not try to name them manually.
   - Worktrees live as sibling directories to the main project; do not move or rename them outside of these tools.
-mandatoryDocs:
-  - ./product/*
-  - ./docs/to-rework/INTEGRATIONS.md
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./agentos/docs/multi-user-and-delegation.md
-
 docs:
-  - ../product/*
-  - ../docs/to-rework/INTEGRATIONS.md
-  - ../docs/to-rework/DEV_WORKFLOW.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/ux.md
+  - ../docs/DEV_WORKFLOW.md
   - ../agentos/docs/multi-user-and-delegation.md
 
 subAgents:

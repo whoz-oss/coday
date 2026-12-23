@@ -38,15 +38,14 @@
         }
       </button>
       <button
+        dsIconButton
+        size="sm"
         class="namespace-menu__star"
-        type="button"
-        [class.namespace-menu__star--on]="ns.favorite"
-        [attr.aria-pressed]="ns.favorite"
-        [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-        [title]="ns.favorite ? 'Remove from favorites' : 'Add to favorites'"
+        [pressed]="ns.favorite"
+        [label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
         (click)="onStarClick($event, ns)"
       >
-        <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>
+        <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true">star</span>
       </button>
     </div>
   }
@@ -58,20 +57,38 @@
 
 @if (!model().filtering && model().hidden.length > 0) {
   <button class="namespace-menu__more" type="button" aria-expanded="false" (click)="toggleShowAll($event)">
-    <span class="material-icons" aria-hidden="true">expand_more</span>
+    <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
     <span>Show {{ model().hidden.length }} more</span>
   </button>
 } @else if (!model().filtering && model().collapsible && showAll()) {
   <button class="namespace-menu__more" type="button" aria-expanded="true" (click)="toggleShowAll($event)">
-    <span class="material-icons" aria-hidden="true">expand_less</span>
+    <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
     <span>Show less</span>
   </button>
 }
 
-@if (showConfigureEntry() && canConfigure() && selectedId()) {
+@if (sharedProjects().length > 0 && !model().filtering) {
+  <div class="namespace-menu__separator" role="separator"></div>
+  <p class="namespace-menu__group-title">Shared projects</p>
+  @for (project of sharedProjects(); track project.id) {
+    <button
+      class="namespace-menu__item"
+      type="button"
+      [title]="project.namespaceName"
+      data-track="NamespaceMenu-sharedProject"
+      (click)="projectSelected.emit(project)"
+    >
+      <span class="namespace-menu__item-mark material-symbols-outlined" aria-hidden="true">folder</span>
+      <span class="namespace-menu__item-name">{{ project.name }}</span>
+      <span class="namespace-menu__item-hint">{{ project.namespaceName }}</span>
+    </button>
+  }
+}
+
+@if (showConfigureEntry() && selectedId()) {
   <div class="namespace-menu__separator" role="separator"></div>
   <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
-    <span class="material-icons namespace-menu__config-icon" aria-hidden="true">settings</span>
+    <span class="material-symbols-outlined namespace-menu__config-icon" aria-hidden="true">settings</span>
     <span class="namespace-menu__item-name">Configure {{ selectedName() }}</span>
   </button>
 }

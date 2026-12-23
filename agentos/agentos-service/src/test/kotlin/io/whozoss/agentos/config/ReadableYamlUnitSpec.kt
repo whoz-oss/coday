@@ -1,14 +1,13 @@
 package io.whozoss.agentos.config
 
-import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import tools.jackson.core.type.TypeReference
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.module.kotlin.KotlinModule
 
 /**
  * Unit tests for [yamlExportObjectMapper]: readable output and exact round-trip.
@@ -19,7 +18,7 @@ class ReadableYamlUnitSpec :
         val writer = yamlExportObjectMapper()
 
         // Same reader as the filesystem importers.
-        val reader = ObjectMapper(YAMLFactory()).registerModule(KotlinModule.Builder().build())
+        val reader = YAMLMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
         fun write(value: Any?): String = writer.writeValueAsString(value)
 
@@ -190,11 +189,11 @@ class ReadableYamlUnitSpec :
         }
 
         // -------------------------------------------------------------------------
-        // copy()
+        // rebuild() (Jackson 3 has no ObjectMapper.copy())
         // -------------------------------------------------------------------------
 
-        "copy of the mapper keeps the readable behaviour" {
-            val copy = yamlExportObjectMapper().copy()
+        "a mapper rebuilt from the export mapper keeps the readable behaviour" {
+            val copy = yamlExportObjectMapper().rebuild().build()
 
             copy.writeValueAsString(mapOf("m" to mapOf("A" to null))) shouldBe "m:\n  A:\n"
             copy.writeValueAsString(mapOf("v" to "a\nb")) shouldContain "|-"

@@ -1,7 +1,7 @@
 package io.whozoss.agentos.exchange
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -197,6 +197,18 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             grantService.resolveNamespaceGrant(null).shouldNotBeNull()
         }
 
+        "the project exchange is granted by default, an empty list opts out, and the operator can switch the default off" {
+            val on = service()
+            on.resolveProjectGrant(null).shouldNotBeNull().allowedTools shouldBe null
+            on.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to emptyList())) shouldBe null
+            on.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to listOf("readFile"))).shouldNotBeNull().allowedTools shouldBe
+                listOf("readFile")
+
+            val off = service(ExchangeToolsConfigProperties(projectEnabledByDefault = false))
+            off.resolveProjectGrant(null) shouldBe null
+            off.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to null)).shouldNotBeNull()
+        }
+
         "no grant on any path when the FILE_ACCESS plugin is not loaded" {
             // The plugin check sits in the resolution on purpose: a resolved grant is what makes
             // AgentServiceImpl pay the namespace permission queries, and on a plugin-less instance
@@ -249,7 +261,7 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             val patterns = captureConfig(service(properties)).get("extraDenyPatterns")
 
             patterns.isArray shouldBe true
-            patterns.map { it.asText() } shouldBe listOf(".git", "*.bak", "internal-*")
+            patterns.values().map { it.asText() } shouldBe listOf(".git", "*.bak", "internal-*")
         }
 
         "extraDenyPatterns denies git metadata by default" {
@@ -260,14 +272,14 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             val patterns = captureConfig(service()).get("extraDenyPatterns")
 
             patterns.isArray shouldBe true
-            patterns.map { it.asText() } shouldBe listOf(".git")
+            patterns.values().map { it.asText() } shouldBe listOf(".git")
         }
 
         "a configured deny-list adds to the built-in git protection rather than replacing it" {
             // An instance hardening the list for its own conventions must not silently reopen `.git`.
             val properties = ExchangeToolsConfigProperties(extraDenyPatterns = listOf("*.bak"))
 
-            val patterns = captureConfig(service(properties)).get("extraDenyPatterns").map { it.asText() }
+            val patterns = captureConfig(service(properties)).get("extraDenyPatterns").values().map { it.asText() }
 
             patterns shouldContain ".git"
         }
@@ -277,7 +289,7 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             val properties = ExchangeToolsConfigProperties(extraDenyPatterns = listOf(".git", "*.bak"))
 
             val patterns =
-                captureConfig(service(properties, reservedEntries = reserved)).get("extraDenyPatterns").map { it.asText() }
+                captureConfig(service(properties, reservedEntries = reserved)).get("extraDenyPatterns").values().map { it.asText() }
 
             patterns shouldBe listOf(".cache-owned", ".git", "*.bak")
         }

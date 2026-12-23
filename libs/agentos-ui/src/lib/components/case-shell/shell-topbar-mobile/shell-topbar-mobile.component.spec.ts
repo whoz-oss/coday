@@ -35,11 +35,11 @@ const namespaces = [
 
 function makeComponentRef(
   options: {
-    canConfigureNamespace?: boolean
     selected?: boolean
     nsMenuOpen?: boolean
     allNamespaces?: boolean
     navUnread?: boolean
+    projectOnly?: boolean
   } = {}
 ): ComponentRef<ShellTopbarMobileComponent> {
   provideInboxStub()
@@ -53,9 +53,9 @@ function makeComponentRef(
   ref.setInput('selectedNamespace', options.selected === false ? null : namespaces[0])
   ref.setInput('namespaces', namespaces)
   ref.setInput('nsMenuOpen', options.nsMenuOpen ?? false)
-  ref.setInput('canConfigureNamespace', options.canConfigureNamespace ?? false)
   if (options.allNamespaces !== undefined) ref.setInput('allNamespaces', options.allNamespaces)
   if (options.navUnread !== undefined) ref.setInput('navUnread', options.navUnread)
+  if (options.projectOnly !== undefined) ref.setInput('projectOnly', options.projectOnly)
   ref.changeDetectorRef.detectChanges()
 
   return ref
@@ -81,8 +81,8 @@ describe('ShellTopbarMobileComponent', () => {
   })
 
   describe('configure gear', () => {
-    it('is rendered for a namespace administrator with a selected namespace', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true })
+    it('is rendered, whatever the role, with a selected namespace', () => {
+      const ref = makeComponentRef()
 
       const gear = query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-gear')!
       expect(gear).not.toBeNull()
@@ -93,22 +93,23 @@ describe('ShellTopbarMobileComponent', () => {
       expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).not.toBeNull()
     })
 
-    it('is not rendered, nor its slot, without the right to configure', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: false })
+    it('is not rendered, nor its slot, without a selected namespace', () => {
+      const ref = makeComponentRef({ selected: false })
 
       expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).toBeNull()
     })
 
-    it('is not rendered, nor its slot, without a selected namespace', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true, selected: false })
+    it('renders neither the gear nor its slot in project-only mode', () => {
+      const ref = makeComponentRef({ projectOnly: true })
 
+      expect(query(ref, '.shell-topbar-mobile__ns-btn')).not.toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).toBeNull()
     })
 
     it('emits configureNamespaceRequested, and does not toggle the menu, on click', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true })
+      const ref = makeComponentRef()
       const counts = spyOutputs(ref)
 
       query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-gear')!.click()
@@ -117,7 +118,7 @@ describe('ShellTopbarMobileComponent', () => {
     })
 
     it('emits configureNamespaceRequested once, and neither toggles nor closes the menu, when it is open', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true, nsMenuOpen: true })
+      const ref = makeComponentRef({ nsMenuOpen: true })
       const counts = spyOutputs(ref)
 
       query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-gear')!.click()
@@ -126,7 +127,7 @@ describe('ShellTopbarMobileComponent', () => {
     })
 
     it('leaves a click on the trigger toggling the menu, without configuring', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true })
+      const ref = makeComponentRef()
       const counts = spyOutputs(ref)
 
       query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-btn')!.click()
@@ -136,8 +137,8 @@ describe('ShellTopbarMobileComponent', () => {
   })
 
   describe('namespace menu', () => {
-    it('has no Configure row in the open dropdown, even for an administrator', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true, nsMenuOpen: true })
+    it('has no Configure row in the open dropdown: the gear carries it', () => {
+      const ref = makeComponentRef({ nsMenuOpen: true })
 
       expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
       expect(query(ref, '.namespace-menu__item--config')).toBeNull()
@@ -146,7 +147,7 @@ describe('ShellTopbarMobileComponent', () => {
 
   describe('All at once', () => {
     it('shows the active namespace as a label, with no picker, no gear and no logo', () => {
-      const ref = makeComponentRef({ allNamespaces: true, canConfigureNamespace: true })
+      const ref = makeComponentRef({ allNamespaces: true })
 
       expect(query(ref, '.shell-topbar-mobile__ns-btn')).toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
@@ -205,9 +206,34 @@ describe('ShellTopbarMobileComponent', () => {
     })
   })
 
+  describe('New case button', () => {
+    it('is offered by default', () => {
+      const ref = makeComponentRef()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).not.toBeNull()
+    })
+
+    // One component per test: makeComponentRef configures the testing module, which cannot be done twice in a test.
+    it('is not rendered when canCreateCase is false, in menu mode', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+
+    it('is not rendered when canCreateCase is false, in "All at once"', () => {
+      const ref = makeComponentRef({ allNamespaces: true })
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+  })
+
   describe('Menu mode', () => {
     it('keeps the picker, the gear and the logo, and never shows the unread dot or the label', () => {
-      const ref = makeComponentRef({ canConfigureNamespace: true, navUnread: true })
+      const ref = makeComponentRef({ navUnread: true })
 
       expect(query(ref, '.shell-topbar-mobile__ns-btn')).not.toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear')).not.toBeNull()

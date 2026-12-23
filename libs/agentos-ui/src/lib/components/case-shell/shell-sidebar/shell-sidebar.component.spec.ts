@@ -1,18 +1,23 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
 import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
+import { AppVersionStateService } from '../../../services/app-version-state.service'
 import { ShellSidebarComponent } from './shell-sidebar.component'
 
 /**
  * The sidebar hosts the notification bell, which reads the inbox state: a stub of it, since these specs are about the
- * New case buttons and must not open the global stream.
+ * New case buttons and must not open the global stream. The release version line reads AgentOS: stubbed too.
  */
 function provideInboxStub(): void {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
+      {
+        provide: AppVersionStateService,
+        useValue: { label: signal('v1.0.0'), fullVersion: signal('1.0.0'), load: jest.fn() },
+      },
       {
         provide: NotificationInboxStateService,
         useValue: {
@@ -66,9 +71,11 @@ function host(ref: ComponentRef<ShellSidebarComponent>): HTMLElement {
   return ref.location.nativeElement as HTMLElement
 }
 
-/** The expanded sidebar button, then (once compact) the rail button: both are the first `.btn-primary` of the host. */
+/** The expanded sidebar button, then (once compact) the rail button. */
 function newCaseButton(ref: ComponentRef<ShellSidebarComponent>): HTMLButtonElement {
-  return host(ref).querySelector<HTMLButtonElement>('button.btn-primary')!
+  return host(ref).querySelector<HTMLButtonElement>(
+    'button.shell-sidebar__new-case-btn, button.shell-sidebar__new-case-icon'
+  )!
 }
 
 /** Counts the createRequested emissions of the sidebar. */
@@ -149,9 +156,8 @@ describe('ShellSidebarComponent', () => {
       ref.changeDetectorRef.detectChanges()
     }
 
-    it('renders the configure gear for a namespace administrator with a selected namespace', () => {
+    it('renders the configure gear, whatever the role, with a selected namespace', () => {
       const ref = makeComponentRef()
-      ref.setInput('canConfigureNamespace', true)
       ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
       ref.changeDetectorRef.detectChanges()
 
@@ -164,23 +170,26 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.shell-sidebar__ns-gear-slot')).not.toBeNull()
     })
 
-    it('renders neither the gear nor its slot without the right to configure', () => {
-      const ref = makeComponentRef()
-      ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
-      ref.changeDetectorRef.detectChanges()
-
-      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
-      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
-    })
-
     it('renders neither the gear nor its slot without a selected namespace', () => {
       const ref = makeComponentRef()
-      ref.setInput('canConfigureNamespace', true)
       ref.changeDetectorRef.detectChanges()
 
       expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
       expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
     })
+
+    it.each(Object.values(NamespaceListItemRoleEnum))(
+      'renders neither the gear nor its slot in project-only mode (role %s)',
+      (role) => {
+        const ref = makeComponentRef()
+        ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint', role } as NamespaceListItem)
+        ref.setInput('projectOnly', true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+        expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
+      }
+    )
 
     it('shows the logo in menu mode, and none in "All at once"', () => {
       const ref = makeComponentRef()
@@ -354,14 +363,6 @@ describe('ShellSidebarComponent', () => {
     })
 
     describe('configure gear', () => {
-      /** Same as makeRef, for a namespace administrator. */
-      function makeAdminRef(nsMenuOpen: boolean): ComponentRef<ShellSidebarComponent> {
-        const ref = makeRef(nsMenuOpen)
-        ref.setInput('canConfigureNamespace', true)
-        ref.changeDetectorRef.detectChanges()
-        return ref
-      }
-
       /** Counts the configure requests, on top of the namespace menu outputs. */
       function spyConfigure(ref: ComponentRef<ShellSidebarComponent>) {
         const counts = { configure: 0 }
@@ -370,7 +371,7 @@ describe('ShellSidebarComponent', () => {
       }
 
       it('emits configureNamespaceRequested, and does not toggle the menu, when it is closed', () => {
-        const ref = makeAdminRef(false)
+        const ref = makeRef(false)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -381,7 +382,7 @@ describe('ShellSidebarComponent', () => {
       })
 
       it('emits configureNamespaceRequested once, and neither toggles nor closes the menu, when it is open', () => {
-        const ref = makeAdminRef(true)
+        const ref = makeRef(true)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -392,7 +393,7 @@ describe('ShellSidebarComponent', () => {
       })
 
       it('leaves a click on the trigger toggling the menu, without configuring', () => {
-        const ref = makeAdminRef(false)
+        const ref = makeRef(false)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -402,8 +403,8 @@ describe('ShellSidebarComponent', () => {
         expect(configure.configure).toBe(0)
       })
 
-      it('has no Configure row in the open dropdown, even for an administrator', () => {
-        const ref = makeAdminRef(true)
+      it('has no Configure row in the open dropdown: the gear carries it', () => {
+        const ref = makeRef(true)
 
         expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
         expect(query(ref, '.namespace-menu__item--config')).toBeNull()
@@ -418,7 +419,6 @@ describe('ShellSidebarComponent', () => {
       ref.setInput('namespaces', namespaces)
       ref.setInput('selectedNamespace', namespaces[0])
       ref.setInput('showNsPicker', true)
-      ref.setInput('canConfigureNamespace', true)
       ref.instance['toggleCompact']()
       ref.changeDetectorRef.detectChanges()
 
@@ -427,6 +427,25 @@ describe('ShellSidebarComponent', () => {
 
       expect(host(ref).querySelector('.namespace-menu__item--config')).not.toBeNull()
       expect(host(ref).querySelector('.shell-sidebar__ns-gear')).toBeNull()
+    })
+  })
+
+  describe('Namespace menu, compact rail, project-only', () => {
+    it('keeps the Configure row out of the dropdown', () => {
+      const namespaces = [{ id: 'ns-1', name: 'whoz-sprint', favorite: true }] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('projectOnly', true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-namespace-menu')).not.toBeNull()
+      expect(host(ref).querySelector('.namespace-menu__item--config')).toBeNull()
     })
   })
 
@@ -454,7 +473,6 @@ describe('ShellSidebarComponent', () => {
           active: index === 0,
           cases: [],
           workspaces: {},
-          canConfigure: false,
           canSwitchListMode: false,
           listMode: 'mine',
         }))
@@ -504,11 +522,33 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.namespace-sections__more')?.textContent).toContain('Show less')
     })
 
-    it('has no New case button in the header: each section has its own +', () => {
+    it('has the New case button in the header, titled with the namespace, next to the + of each section', () => {
       const ref = makeRef(true)
 
-      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(newCaseButton(ref).title).toBe('New case in whoz-sprint')
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).not.toBeNull()
       expect(host(ref).querySelector('button[aria-label="New case in whoz-sprint"]')).not.toBeNull()
+    })
+
+    it('hides the New case button, expanded and compact, when canCreateCase is false', () => {
+      const ref = makeRef(true)
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.shell-sidebar__new-case-icon')).toBeNull()
+    })
+
+    it('hides the New case button in menu mode too, and keeps the filter row', () => {
+      const ref = makeRef(false)
+      ref.setInput('canCreateCase', false)
+      ref.instance['searchOpen'].set(true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
     })
 
     it('keeps the New case button in menu mode, titled New case', () => {
@@ -534,12 +574,13 @@ describe('ShellSidebarComponent', () => {
       expect(newCaseButton(ref).title).toBe('Already on a new case')
     })
 
-    it('shows the search input at all times, with no toggle and no second row', () => {
+    it('shows the search input at all times, with no toggle and no filter row', () => {
       const ref = makeRef(true)
 
       expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
       expect(query(ref, 'button.shell-sidebar__search-toggle')).toBeNull()
-      expect(query(ref, '.shell-sidebar__bottom-row')).toBeNull()
+      // The row holds the New case button only: the search is in the first row.
+      expect(query(ref, '.shell-sidebar__bottom-row .shell-sidebar__search-row')).toBeNull()
       expect(query<HTMLInputElement>(ref, 'input.shell-sidebar__search')!.getAttribute('aria-label')).toBe(
         'Search cases in every namespace'
       )
@@ -668,13 +709,186 @@ describe('ShellSidebarComponent', () => {
       const emissions = countCreateRequests(ref)
 
       const button = newCaseButton(ref)
-      expect(button.classList).toContain('btn-icon')
+      expect(button.classList).toContain('shell-sidebar__new-case-icon')
+      expect(button.classList).toContain('ds-icon-button--filled')
       expect(button.disabled).toBe(disabled)
       expect(button.title).toBe(title)
 
       button.click()
 
       expect(emissions()).toBe(disabled ? 0 : 1)
+    })
+  })
+
+  describe('Release version', () => {
+    const versionLines = (ref: ComponentRef<ShellSidebarComponent>) =>
+      host(ref).querySelectorAll<HTMLElement>('agentos-app-version')
+
+    it('is shown under the user block when expanded, in the bottom bar column and not inside it', () => {
+      const ref = makeComponentRef()
+
+      expect(versionLines(ref)).toHaveLength(1)
+      const line = versionLines(ref)[0]
+      expect(line.textContent?.trim()).toBe('v1.0.0')
+      expect(line.classList).toContain('shell-sidebar__version')
+      expect(line.closest('.shell-sidebar__bottom')).toBeNull()
+      expect(line.previousElementSibling?.classList).toContain('shell-sidebar__bottom')
+      expect(line.querySelector('p')!.classList).not.toContain('app-version--center')
+    })
+
+    it('is centred under the avatar button of the compact rail', () => {
+      const ref = makeComponentRef()
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(versionLines(ref)).toHaveLength(1)
+      const line = versionLines(ref)[0]
+      expect(line.classList).toContain('shell-sidebar__version--rail')
+      expect(line.previousElementSibling?.classList).toContain('shell-sidebar__user-avatar-btn')
+      expect(line.querySelector('p')!.classList).toContain('app-version--center')
+    })
+
+    it('is not shown in "All at once" mode, expanded or compact', () => {
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(versionLines(ref)).toHaveLength(0)
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(versionLines(ref)).toHaveLength(0)
+    })
+  })
+
+  describe('Projects tree and Recent (#2121)', () => {
+    const projects = [
+      { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
+      { id: 'p-2', namespaceId: 'ns-1', name: 'Secret', accessible: false, role: null },
+    ]
+
+    it('is not shown by default: a guest has no namespace and so no list', () => {
+      const ref = makeComponentRef()
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
+    })
+
+    it('is shown above Recent when asked, and relays what is clicked', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.projectAction.subscribe((action) => actions.push(action))
+
+      const rows = host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')
+      expect(Array.from(rows).map((row) => row.disabled)).toEqual([false, true])
+      rows[0].click()
+
+      expect(actions).toEqual([{ kind: 'open-project', projectId: 'p-1' }])
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).not.toBeNull()
+    })
+
+    it('has a Recent title and no + any more', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__recent-title')?.textContent?.trim()).toBe('Recent')
+      expect(host(ref).querySelector('.shell-sidebar__recent-header button')).toBeNull()
+    })
+
+    it('lists the namespace-level cases it is given in Recent, not the cases of the place in view', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('cases', [{ id: 'in-view', namespaceId: 'ns-1', title: 'In the project' }])
+      ref.setInput('recentCases', [{ id: 'recent', namespaceId: 'ns-1', title: 'At namespace level' }])
+      ref.changeDetectorRef.detectChanges()
+
+      const titles = Array.from(host(ref).querySelectorAll('.case-tree-node__name')).map((n) => n.textContent?.trim())
+      expect(titles).toEqual(['At namespace level'])
+    })
+
+    it('says Recent is loading while its list has not arrived', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('recentCases', null)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__recent-loading')).not.toBeNull()
+    })
+
+    it('shows no Recent section to a guest, who reads no namespace level', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projectOnly', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
+      expect(host(ref).querySelector('agentos-case-drawer')).toBeNull()
+    })
+
+    it('is not drawn above the sections in "All at once" mode (it sits in the active section)', () => {
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
+    })
+
+    it('is drawn in the active section only, in "All at once" mode, and relays what is clicked', () => {
+      const namespaces = [
+        { id: 'ns-1', name: 'whoz-sprint', favorite: false, personal: false },
+        { id: 'ns-2', name: 'whoz-core', favorite: false, personal: false },
+      ] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.setInput(
+        'sections',
+        namespaces.map((namespace, index) => ({
+          namespace,
+          separatorBefore: index > 0,
+          expanded: true,
+          active: index === 0,
+          cases: [],
+          workspaces: {},
+          canSwitchListMode: false,
+          listMode: 'mine',
+          // Only the active section has projects here: the other namespace's are not loaded.
+          projects: index === 0 ? projects.filter((project) => project.accessible) : null,
+        }))
+      )
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.sectionAction.subscribe((action) => actions.push(action))
+
+      expect(host(ref).querySelectorAll('agentos-project-tree')).toHaveLength(1)
+      expect(host(ref).querySelector('.namespace-section--active agentos-project-tree')).not.toBeNull()
+
+      host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')[0].click()
+
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'ns-1', action: { kind: 'open-project', projectId: 'p-1' } },
+      ])
+    })
+
+    it('keeps the Mine / All switch with Recent, also while a project is in view', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canSwitchListMode', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
+
+      ref.setInput('selectedProjectId', 'p-1')
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
     })
   })
 })

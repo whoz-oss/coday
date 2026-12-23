@@ -3,6 +3,7 @@ package io.whozoss.agentos.casePlugin
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
+import io.whozoss.agentos.logging.infoSafe
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
 import org.springframework.boot.ApplicationArguments
@@ -94,7 +95,7 @@ class CaseIntegrationConfigSeeder(
             }
         } catch (e: ConflictException) {
             // Another instance won the startup race; the constraint did its job.
-            logger.info(e) {
+            logger.infoSafe(e) {
                 "[CaseSeeder] Platform '$DEFAULT_CONFIG_NAME' configuration created concurrently, skipping."
             }
         }

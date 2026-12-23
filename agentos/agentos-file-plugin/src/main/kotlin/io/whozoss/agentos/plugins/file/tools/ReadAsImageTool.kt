@@ -4,6 +4,7 @@ import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.plugins.file.image.ImageProcessor
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -139,8 +140,8 @@ class ReadAsImageTool(
                 }
             ToolExecutionResult.successWithImages(summary, images)
         } catch (e: TimeoutCancellationException) {
-            logger.warn {
-                "readAsImage timed out after ${ioTimeoutSeconds}s on '${params.filePath}'; " +
+            logger.warnSafe(detail = { params.filePath }) {
+                "readAsImage timed out after ${ioTimeoutSeconds}s; " +
                     "the abandoned render keeps its pool slot until it completes"
             }
             ToolExecutionResult.error(
@@ -166,7 +167,8 @@ class ReadAsImageTool(
                 errorMessage = e.message,
             )
         } catch (e: Exception) {
-            logger.warn(e) { "readAsImage failed to render '${params.filePath}'" }
+            // The message of a PDFBox / POI / ImageIO failure quotes the path and the content of the document.
+            logger.warnSafe(e, detail = { params.filePath }) { "readAsImage failed to render the file" }
             ToolExecutionResult.error(
                 "Error rendering file: ${e.message}",
                 errorType = "READ_ERROR",

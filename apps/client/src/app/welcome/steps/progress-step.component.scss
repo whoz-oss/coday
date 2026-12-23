@@ -12,7 +12,7 @@
   align-items: flex-start;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-md, 0);
   color: var(--color-text-tertiary);
   transition:
     color 200ms,
@@ -20,7 +20,7 @@
 
   &--running {
     color: var(--color-text);
-    background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
   &--done {
     color: var(--color-text);
@@ -46,17 +46,17 @@
     border: 1.5px solid currentColor;
   }
   &--done &__icon {
-    color: var(--color-text-inverse);
+    color: var(--color-text-on-success);
     background: var(--color-success);
     border-color: var(--color-success);
   }
   &--error &__icon {
-    color: var(--color-text-inverse);
+    color: var(--color-text-on-error);
     background: var(--color-error);
     border-color: var(--color-error);
   }
   &--blocked &__icon {
-    color: var(--color-text-inverse);
+    color: var(--color-text-on-warning);
     background: var(--color-warning);
     border-color: var(--color-warning);
   }
@@ -88,55 +88,25 @@
   }
 }
 
-.spinner {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--color-primary) 25%, transparent);
-  border-top-color: var(--color-primary);
-  animation: spin 800ms linear infinite;
-}
-
 .bar {
   display: block;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 0);
   overflow: hidden;
-  background: var(--color-border);
+  background: var(--color-divider);
 
   &__fill {
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+    background: var(--color-accent);
     transition: width 400ms ease;
   }
 }
 
-.callout {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  font-size: 13px;
-  line-height: 1.5;
-  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-
-  code,
-  span {
-    word-break: break-word;
-  }
-  &--error {
-    background: color-mix(in srgb, var(--color-error) 12%, transparent);
-  }
-  &__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 4px;
-  }
+.progress-step__line {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .ready {
@@ -154,7 +124,7 @@
     width: 64px;
     height: 64px;
     font-size: 32px;
-    color: var(--color-text-inverse);
+    color: var(--color-text-on-success);
     border-radius: 50%;
     background: var(--color-success);
     box-shadow: 0 8px 24px color-mix(in srgb, var(--color-success) 40%, transparent);
@@ -162,9 +132,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.4s;
-  }
   .ready {
     animation: none;
   }
@@ -173,11 +140,6 @@
   }
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @keyframes pop {
   from {
     opacity: 0;

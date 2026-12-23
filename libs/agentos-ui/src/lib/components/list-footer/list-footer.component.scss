@@ -1,0 +1,41 @@
+.agentos-list-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.75rem 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+
+  &__status {
+    margin: 0;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-focus-ring);
+    }
+  }
+
+  &__error {
+    color: var(--color-error);
+  }
+
+  // The look and the glyph size are `dsButton` (secondary); only the spacing is local.
+  &__button {
+    margin-top: 0.5rem;
+  }
+
+  &__spin {
+    animation: agentos-list-footer-spin 0.7s linear infinite;
+  }
+}
+
+@keyframes agentos-list-footer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agentos-list-footer__spin {
+    animation-duration: 1.6s;
+  }
+}

@@ -11,9 +11,11 @@ describe('KebabMenuComponent', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [KebabMenuComponent] }))
   afterEach(() => TestBed.resetTestingModule())
 
-  function setup(inputs: { label?: string; trackId?: string; appearance?: KebabMenuAppearance } = {}) {
+  function setup(
+    inputs: { label?: string; trackId?: string; appearance?: KebabMenuAppearance; items?: KebabMenuItem[] } = {}
+  ) {
     const fixture = TestBed.createComponent(KebabMenuComponent)
-    fixture.componentRef.setInput('items', ITEMS)
+    fixture.componentRef.setInput('items', inputs.items ?? ITEMS)
     if (inputs.label) fixture.componentRef.setInput('label', inputs.label)
     if (inputs.trackId) fixture.componentRef.setInput('trackId', inputs.trackId)
     if (inputs.appearance) fixture.componentRef.setInput('appearance', inputs.appearance)
@@ -23,9 +25,7 @@ describe('KebabMenuComponent', () => {
     fixture.componentInstance.closed.subscribe(() => closes.push('closed'))
     fixture.detectChanges()
     const trigger = () =>
-      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-        inputs.appearance === 'inline' ? 'button.ds-kebab__inline' : 'ds-icon-button button'
-      )!
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.ds-icon-button')!
     return { fixture, trigger, selected, closes }
   }
 
@@ -58,6 +58,20 @@ describe('KebabMenuComponent', () => {
     expect(del?.getAttribute('data-variant')).toBe('danger')
   })
 
+  it('fills the icon of an item flagged iconFilled, and only that one', () => {
+    const { fixture, trigger } = setup({
+      items: [
+        { key: 'unstar', label: 'Remove from favorites', icon: 'star', iconFilled: true, track: 'Menu-unstar' },
+        { key: 'rename', label: 'Rename', icon: 'edit', track: 'Menu-rename' },
+      ],
+    })
+    trigger().click()
+    fixture.detectChanges()
+    const iconOf = (track: string) => document.querySelector(`[data-track="${track}"] mat-icon`)!
+    expect(iconOf('Menu-unstar').classList).toContain('ds-icon--filled')
+    expect(iconOf('Menu-rename').classList).not.toContain('ds-icon--filled')
+  })
+
   it('emits the key of the clicked item', () => {
     const { fixture, trigger, selected } = setup()
     trigger().click()
@@ -79,11 +93,20 @@ describe('KebabMenuComponent', () => {
     expect(closes).toEqual(['closed'])
   })
 
+  it('renders a medium native icon button by default', () => {
+    const { fixture, trigger } = setup()
+    const host = fixture.nativeElement as HTMLElement
+    expect(trigger().classList).toContain('ds-icon-button--md')
+    expect(host.querySelector('ds-icon-button')).toBeNull()
+    expect(host.querySelector('[mat-icon-button]')).toBeNull()
+  })
+
   describe('inline appearance', () => {
-    it('renders a native button and no Material icon button', () => {
+    it('renders a small native icon button and no Material icon button', () => {
       const { fixture, trigger } = setup({ appearance: 'inline' })
       const host = fixture.nativeElement as HTMLElement
       expect(trigger()).not.toBeNull()
+      expect(trigger().classList).toContain('ds-icon-button--sm')
       expect(host.querySelector('ds-icon-button')).toBeNull()
       expect(host.querySelector('[mat-icon-button]')).toBeNull()
       expect(host.querySelector('.mat-mdc-icon-button')).toBeNull()

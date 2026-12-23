@@ -15,3 +15,6 @@ dependencyResolutionManagement {
         mavenLocal()
     }
 }
+
+// Include the SDK as composite build: safe logging helpers (io.whozoss.agentos.sdk.logging)
+includeBuild("../agentos-sdk")

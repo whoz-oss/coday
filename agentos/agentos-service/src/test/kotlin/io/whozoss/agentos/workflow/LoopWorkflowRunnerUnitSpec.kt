@@ -1,11 +1,13 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -13,8 +15,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.logging.LogRuleAssertions.assertMarkerOnlyAtDebug
+import io.whozoss.agentos.logging.LogRuleAssertions.rendered
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -23,6 +28,10 @@ import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import org.slf4j.LoggerFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -37,7 +46,7 @@ import java.util.UUID
 class LoopWorkflowRunnerUnitSpec :
     StringSpec({
 
-        val objectMapper = ObjectMapper().registerKotlinModule()
+        val objectMapper = jacksonObjectMapper()
         val namespaceId: UUID = UUID.randomUUID()
         val caseId: UUID = UUID.randomUUID()
         val prompt = "This talent has not completed their profile. As their manager, I need you to help me review and improve it."
@@ -77,6 +86,7 @@ class LoopWorkflowRunnerUnitSpec :
         class Fixture(
             objectMapper: ObjectMapper,
             maxItems: Int = 50,
+            forUserEnabled: Boolean = true,
         ) {
             val userService = mockk<UserService>()
             val calls = mutableListOf<Call>()
@@ -101,6 +111,7 @@ class LoopWorkflowRunnerUnitSpec :
                     objectMapper = objectMapper,
                     userService = userService,
                     limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems),
+                    casePluginConfig = CasePluginConfigProperties(forUserEnabled = forUserEnabled),
                 )
 
             fun success(id: UUID): ToolExecutionResult =
@@ -181,6 +192,31 @@ class LoopWorkflowRunnerUnitSpec :
 
         fun LoopRunOutcome.reason(): String = shouldBeInstanceOf<LoopRunOutcome.Aborted>().reason
 
+        fun LoopRunOutcome.logReason(): String = shouldBeInstanceOf<LoopRunOutcome.Aborted>().logReason
+
+        /**
+         * Runs [block] and returns every event the runner wrote, at DEBUG and above: DEBUG is enabled explicitly, so that
+         * a DEBUG-only line is seen and an assertion on "nothing above DEBUG" cannot pass because the line was never written.
+         */
+        suspend fun capturingLogs(block: suspend () -> Unit): List<ILoggingEvent> {
+            val logger = LoggerFactory.getLogger(LoopWorkflowRunnerService::class.java) as Logger
+            val previousLevel = logger.level
+            logger.level = Level.DEBUG
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                block()
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
+            return appender.list.toList()
+        }
+
+        /** The events at INFO or above: what an operator sees with the default configuration. */
+        fun List<ILoggingEvent>.aboveDebug(): List<ILoggingEvent> = filter { it.level.isGreaterOrEqual(Level.INFO) }
+
         // -------------------------------------------------------------------------
         // Guards
         // -------------------------------------------------------------------------
@@ -191,6 +227,18 @@ class LoopWorkflowRunnerUnitSpec :
             f.runner
                 .run(payload, context(listOf(searchTool(listOf("a")), f.starterTool), user = null)) { true }
                 .reason() shouldContain "identified user"
+        }
+
+        "aborts, naming the setting, when the instance does not enable starting cases for other users: nothing is searched nor started" {
+            val f = Fixture(objectMapper, forUserEnabled = false)
+            val search = searchTool(listOf("alice"))
+
+            val reason = f.run(search).reason()
+
+            reason shouldContain "agentos.case-plugin.for-user-enabled"
+            reason shouldContain "AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
         }
 
         "aborts when FreeCaseStarter is not among the agent tools, before searching" {
@@ -222,6 +270,24 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.started shouldBe 1
         }
 
+        "aborts, without executing any tool, when FreeCaseStarterForUser is ambiguous" {
+            val f = Fixture(objectMapper)
+            val search = searchTool(listOf("a"))
+
+            fun starter(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = starter("CASE_A__FreeCaseStarterForUser")
+            val second = starter("CASE_B__FreeCaseStarterForUser")
+
+            val reason = f.runner.run(payload, context(listOf(search, first, second))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "CASE_A__FreeCaseStarterForUser"
+            reason shouldContain "CASE_B__FreeCaseStarterForUser"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+        }
+
         // -------------------------------------------------------------------------
         // SEARCH phase failures
         // -------------------------------------------------------------------------
@@ -233,12 +299,135 @@ class LoopWorkflowRunnerUnitSpec :
                 "Search tool 'SearchTalents' is not available"
         }
 
+        "finds the search tool under its integration prefix" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            val prefixed =
+                mockk<StandardTool<*>>().also { tool ->
+                    every { tool.name } returns "USER_GROUP__SearchTalents"
+                    coEvery { tool.executeWithJson(any(), any()) } returns
+                        ToolExecutionResult(
+                            output = "ok",
+                            success = true,
+                            structuredOutput =
+                                objectMapper.readTree(
+                                    """{"data": [{"entityType": "TALENT", "entityId": "t", "targets": [{"entityType": "User", "entityId": "alice"}]}], "metadata": {"totalCount": 1, "next": null}}""",
+                                ),
+                        )
+                }
+
+            val outcome =
+                f.runner
+                    .run(payload, context(listOf(prefixed, f.starterTool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            outcome.started shouldBe 1
+        }
+
+        "aborts, without executing any tool, when the search tool is ambiguous" {
+            val f = Fixture(objectMapper)
+
+            fun prefixed(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = prefixed("USER_GROUP_A__SearchTalents")
+            val second = prefixed("USER_GROUP_B__SearchTalents")
+
+            val reason = f.runner.run(payload, context(listOf(first, second, f.starterTool))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "USER_GROUP_A__SearchTalents"
+            reason shouldContain "USER_GROUP_B__SearchTalents"
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
+        }
+
         "aborts when the search tool throws" {
             val tool = mockk<StandardTool<*>>()
             every { tool.name } returns "SearchTalents"
             coEvery { tool.executeWithJson(any(), any()) } throws IllegalStateException("backend down")
 
             Fixture(objectMapper).run(tool).reason() shouldContain "backend down"
+        }
+
+        "the log reason of a search that throws carries the exception class, never its message" {
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "SearchTalents"
+            coEvery { tool.executeWithJson(any(), any()) } throws IllegalStateException("backend down for Jane Doe")
+
+            val logged =
+                capturingLogs {
+                    val outcome = Fixture(objectMapper).run(tool)
+
+                    outcome.reason() shouldContain "Jane Doe"
+                    outcome.logReason() shouldContain "IllegalStateException"
+                    outcome.logReason() shouldNotContain "Jane Doe"
+                }
+
+            // not vacuous: the ERROR line with the exception class exists, then the marker is only at DEBUG
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("IllegalStateException") } shouldBe true
+            logged.assertMarkerOnlyAtDebug("Jane Doe")
+        }
+
+        "the log reason of a failed search carries the error type and the output length, never the output" {
+            val marker = "HR-OUTPUT-MARKER-salary-91000"
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "SearchTalents"
+            coEvery { tool.executeWithJson(any(), any()) } returns
+                ToolExecutionResult.error(marker, errorType = "BACKEND_ERROR")
+
+            val outcome = Fixture(objectMapper).run(tool)
+
+            outcome.reason() shouldContain marker
+            outcome.logReason() shouldNotContain marker
+            outcome.logReason() shouldContain "BACKEND_ERROR"
+            outcome.logReason() shouldContain "${marker.length} chars"
+        }
+
+        "a search without structured output logs the output length only" {
+            val marker = "HR-OUTPUT-MARKER-no-structure"
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "SearchTalents"
+            coEvery { tool.executeWithJson(any(), any()) } returns ToolExecutionResult(output = marker, success = true)
+
+            val logged =
+                capturingLogs {
+                    val outcome = Fixture(objectMapper).run(tool)
+
+                    outcome.reason() shouldContain marker
+                    outcome.logReason() shouldNotContain marker
+                }
+
+            logged.aboveDebug().forEach { it.rendered() shouldNotContain marker }
+            logged.aboveDebug().any { it.formattedMessage.contains("${marker.length} chars") } shouldBe true
+        }
+
+        "a search output that does not parse logs the class of the error, never the quoted values" {
+            val marker = "QUOTED-VALUE-MARKER-4242"
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "SearchTalents"
+            // `data` must be a list: Jackson quotes the offending value in its error message
+            coEvery { tool.executeWithJson(any(), any()) } returns
+                ToolExecutionResult(
+                    output = "x",
+                    success = true,
+                    structuredOutput = objectMapper.readTree("""{"data": "$marker"}"""),
+                )
+
+            val logged =
+                capturingLogs {
+                    val outcome = Fixture(objectMapper).run(tool)
+
+                    outcome.logReason() shouldNotContain marker
+                }
+
+            // not vacuous: the ERROR line exists, and so does the DEBUG line that carries the throwable
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("Unparseable SearchResult") } shouldBe true
+            logged.any { it.level == Level.DEBUG && it.formattedMessage.contains("Unparseable SearchResult") && it.throwableProxy != null } shouldBe true
+            // message and whole cause chain, and no throwable at all above DEBUG (Jackson may quote the value in its message)
+            logged.aboveDebug().forEach {
+                it.rendered() shouldNotContain marker
+                it.throwableProxy shouldBe null
+            }
         }
 
         "aborts when the search tool reports a failure" {
@@ -326,7 +515,10 @@ class LoopWorkflowRunnerUnitSpec :
 
             f.run(searchTool(listOf("ext-trigger")))
 
-            f.calls.single().input["userId"].asText() shouldBe triggerUser.metadata.id.toString()
+            f.calls
+                .single()
+                .input["userId"]
+                .asText() shouldBe triggerUser.metadata.id.toString()
         }
 
         "rows without entityType and with unknown fields are still processed" {
@@ -405,6 +597,52 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.unknownUser shouldBe 1
             outcome.started shouldBe 0
             f.calls shouldBe emptyList()
+        }
+
+        "no log line above DEBUG names a Whoz entityId, the target user id, or a tool output; items are identified by position" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            every { f.userService.findByExternalId("ghost") } returns null
+            f.knownUser("carol")
+            f.knownUser("dave")
+            val answers =
+                ArrayDeque(
+                    listOf(
+                        f.success(UUID.randomUUID()),
+                        ToolExecutionResult.error("OUTPUT-MARKER-agent-not-deployed", errorType = "AGENT_NOT_AVAILABLE"),
+                        ToolExecutionResult.error("OUTPUT-MARKER-refused", errorType = "FORBIDDEN"),
+                    ),
+                )
+            f.answer = { answers.removeFirst().also { if (it.success) f.startedIds += UUID.fromString(it.metadata["caseId"] as String) } }
+
+            val logged =
+                capturingLogs {
+                    // alice: started, ghost: unknown user, carol: agent not available, dave: refused
+                    f.run(searchTool(listOf("alice", "ghost", "carol", "dave")))
+                }
+
+            logged.aboveDebug().isNotEmpty() shouldBe true
+            logged.aboveDebug().forEach {
+                val text = it.rendered()
+                listOf("task-alice", "task-ghost", "task-carol", "task-dave", "alice", "ghost", "carol", "dave", "OUTPUT-MARKER")
+                    .forEach { secret -> text shouldNotContain secret }
+            }
+            // the position and our own ids make the lines traceable
+            logged.aboveDebug().any { it.formattedMessage.contains("item #2/4") } shouldBe true
+            logged.aboveDebug().any { it.formattedMessage.contains("loopCase=$caseId") } shouldBe true
+            logged.aboveDebug().any { it.formattedMessage.contains("Started case ${f.startedIds.single()} for item #1/4") } shouldBe true
+        }
+
+        "a FreeCaseStarter that throws logs the class of the exception, never its message" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            f.answer = { error("context lookup failed for Jane Doe") }
+
+            val logged = capturingLogs { f.run(searchTool(listOf("alice"))) }
+
+            // not vacuous: the ERROR line with the exception class exists, then the marker is only at DEBUG
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("IllegalStateException") } shouldBe true
+            logged.assertMarkerOnlyAtDebug("Jane Doe")
         }
 
         // -------------------------------------------------------------------------
@@ -553,7 +791,7 @@ class LoopWorkflowRunnerUnitSpec :
 
             outcome.started shouldBe 1
             val ctx = f.calls.single().context
-            ctx.fieldNames().asSequence().toList() shouldBe listOf("activeContext")
+            ctx.propertyNames().toList() shouldBe listOf("activeContext")
             ctx["activeContext"].single()["type"].asText() shouldBe "TALENT"
             ctx["activeContext"].single()["data"]["id"].asText() shouldBe "task-alice"
         }

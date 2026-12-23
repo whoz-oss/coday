@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.mcp
 
 import ch.qos.logback.classic.Level
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -43,6 +43,20 @@ class McpHttpToolProviderUnitSpec : StringSpec({
         val stdioConfig = mapper.readTree("""{ "command": "docker" }""")
         // McpConfigParser.parse will succeed (it's a valid STDIO config), but transport != HTTP
         provider.provideTools(stdioConfig, "test", ctx) shouldBe emptyList()
+    }
+
+    "an invalid config is logged by integration and exception class only, the config value stays at DEBUG" {
+        // the parser refuses a local host and quotes it in its message: 'url' host '127.0.0.1' is local or private
+        val config = mapper.readTree("""{ "url": "https://127.0.0.1/CONFIG-VALUE-MARKER" }""")
+
+        val logs = LogCapture.capturing { provider.provideTools(config, "MY_HTTP_MCP", ctx) shouldBe emptyList() }
+
+        val error = logs.messagesAt(Level.ERROR).single()
+        error shouldContain "MY_HTTP_MCP"
+        error shouldContain "IllegalArgumentException"
+        logs.renderedFrom(Level.INFO).forEach { it shouldNotContain "127.0.0.1" }
+        // the detail is still there for a diagnosis, at DEBUG
+        logs.renderedAt(Level.DEBUG).any { it.contains("127.0.0.1") } shouldBe true
     }
 
     // ── resolveAuthorization priority chain ──────────────────────────────────

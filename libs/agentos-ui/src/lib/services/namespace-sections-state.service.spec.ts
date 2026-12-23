@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { Case, CaseControllerService, CaseStatusEnum } from '@whoz-oss/agentos-api-client'
+import { Case, CaseControllerService, CaseStatusEnum, ProjectApiService } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
 import { GlobalStreamService } from './global-stream.service'
 import { NAMESPACE_SECTIONS_STORAGE_KEY, NamespaceSectionsStateService } from './namespace-sections-state.service'
@@ -19,6 +19,15 @@ describe('NamespaceSectionsStateService', () => {
   }
   let invalidations$: Subject<string>
   let connected$: Subject<void>
+  let projectApiMock: { listByNamespace: jest.Mock }
+
+  const projectWith = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    namespaceId: 'a',
+    name: `project ${id}`,
+    accessible: true,
+    ...extra,
+  })
 
   function makeService(listMine?: jest.Mock): NamespaceSectionsStateService {
     controllerMock = {
@@ -32,10 +41,12 @@ describe('NamespaceSectionsStateService', () => {
     }
     invalidations$ = new Subject<string>()
     connected$ = new Subject<void>()
+    projectApiMock = { listByNamespace: jest.fn().mockReturnValue(of([])) }
     TestBed.configureTestingModule({
       providers: [
         NamespaceSectionsStateService,
         { provide: CaseControllerService, useValue: controllerMock },
+        { provide: ProjectApiService, useValue: projectApiMock },
         { provide: GlobalStreamService, useValue: { caseListInvalidations$: invalidations$, connected$ } },
       ],
     })
@@ -132,6 +143,155 @@ describe('NamespaceSectionsStateService', () => {
       invalidations$.next('a')
 
       expect(errorSpy).toHaveBeenCalled()
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-1'])
+    })
+  })
+
+  describe('projects of the held namespaces (#2158)', () => {
+    it('has no projects before a namespace is held', () => {
+      const service = makeService()
+
+      expect(service.projectsOf('a')).toBeNull()
+      expect(projectApiMock.listByNamespace).not.toHaveBeenCalled()
+    })
+
+    it('loads the projects of a namespace once when it is held, however many times', () => {
+      const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
+
+      service.hold('a', null)
+      service.hold('a', null)
+
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(1)
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledWith('a')
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-1'])
+    })
+
+    it('loads them also when the hold changes the list mode of the namespace', () => {
+      const service = makeService()
+
+      service.hold('a', 'all')
+
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the projects of the namespaces apart', () => {
+      const service = makeService()
+      projectApiMock.listByNamespace.mockImplementation((id: string) => of([projectWith(`p-${id}`)]))
+
+      service.hold('a', null)
+      service.hold('b', null)
+
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-a'])
+      expect(service.projectsOf('b')?.map((p) => p.id)).toEqual(['p-b'])
+    })
+
+    it('reloads them on the invalidation of the namespace, not on another one', () => {
+      const service = makeService()
+      service.hold('a', null)
+      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-new')]))
+
+      invalidations$.next('other')
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(1)
+      invalidations$.next('a')
+
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(2)
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-new'])
+    })
+
+    it('reloads them for every held namespace when the stream reconnects', () => {
+      const service = makeService()
+      service.hold('a', null)
+      service.hold('b', null)
+      projectApiMock.listByNamespace.mockClear()
+
+      connected$.next()
+
+      expect(projectApiMock.listByNamespace.mock.calls.map(([id]) => id).sort()).toEqual(['a', 'b'])
+    })
+
+    it('coalesces the signals that come while a request is in flight into one trailing reload', () => {
+      const first = new Subject<unknown[]>()
+      const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValueOnce(first).mockReturnValue(of([projectWith('p-2')]))
+      service.hold('a', null)
+
+      invalidations$.next('a')
+      invalidations$.next('a')
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(1)
+      first.next([projectWith('p-1')])
+      first.complete()
+
+      expect(projectApiMock.listByNamespace).toHaveBeenCalledTimes(2)
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-2'])
+    })
+
+    it('drops an answer that arrives after the release, and keeps what was cached', () => {
+      const late = new Subject<unknown[]>()
+      const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(late)
+      service.hold('a', null)
+
+      service.release('a')
+      late.next([projectWith('p-late')])
+
+      expect(service.projectsOf('a')).toBeNull()
+    })
+
+    it('keeps the cached projects after the release', () => {
+      const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
+      service.hold('a', null)
+
+      service.release('a')
+
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-1'])
+    })
+
+    it('does not reload the projects of a namespace that is no longer held', () => {
+      const service = makeService()
+      service.hold('a', null)
+      service.release('a')
+      projectApiMock.listByNamespace.mockClear()
+
+      invalidations$.next('a')
+      connected$.next()
+
+      expect(projectApiMock.listByNamespace).not.toHaveBeenCalled()
+    })
+
+    it('gives an empty list when the first request fails, so that the section is not left waiting', () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(throwError(() => new Error('404')))
+
+      service.hold('a', null)
+
+      expect(errorSpy).toHaveBeenCalled()
+      expect(service.projectsOf('a')).toEqual([])
+    })
+
+    it('keeps the cached list when a later request fails', () => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const service = makeService()
+      projectApiMock.listByNamespace
+        .mockReturnValueOnce(of([projectWith('p-1')]))
+        .mockReturnValueOnce(throwError(() => new Error('boom')))
+      service.hold('a', null)
+
+      invalidations$.next('a')
+
+      expect(errorSpy).toHaveBeenCalled()
+      expect(service.projectsOf('a')?.map((p) => p.id)).toEqual(['p-1'])
+    })
+
+    it('does not let a failed projects request touch the cases', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const service = makeService(jest.fn().mockReturnValue(of([caseWith('c-1')])))
+      projectApiMock.listByNamespace.mockReturnValue(throwError(() => new Error('boom')))
+
+      service.hold('a', null)
+
       expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-1'])
     })
   })

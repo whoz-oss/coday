@@ -140,7 +140,7 @@ describe('CaseMembersComponent', () => {
 
       const title = fixture.nativeElement.querySelector('.ds-side-panel__title')
       expect(title.textContent).toContain('Participants')
-      expect(title.querySelector('.material-icons').textContent.trim()).toBe('group')
+      expect(title.querySelector('.material-symbols-outlined').textContent.trim()).toBe('group')
       expect(fixture.nativeElement.textContent).not.toContain('Share case')
     })
 
@@ -169,7 +169,9 @@ describe('CaseMembersComponent', () => {
       expect(rowOf(fixture, 'colleague@example.com').querySelector('ds-avatar')).not.toBeNull()
       const agentRow = rowOf(fixture, '@Architect')
       expect(agentRow.querySelector('ds-avatar')).toBeNull()
-      expect(agentRow.querySelector('.case-members__agent-avatar .material-icons')?.textContent).toBe('smart_toy')
+      expect(agentRow.querySelector('.case-members__agent-avatar .material-symbols-outlined')?.textContent).toBe(
+        'smart_toy'
+      )
     })
 
     it('says (you) on the row of the current user, who has neither a role select nor a remove button', () => {
@@ -183,12 +185,12 @@ describe('CaseMembersComponent', () => {
       expect(rowOf(fixture, 'colleague@example.com').querySelector('.case-members__you')).toBeNull()
     })
 
-    it('removes a person with an icon-danger button', () => {
+    it('removes a person with a danger icon button', () => {
       caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
       const fixture = render(false)
 
       const remove: HTMLButtonElement = rowOf(fixture, 'colleague@example.com').querySelector(
-        'button.ds-button--icon-danger'
+        'button.ds-icon-button--danger'
       )!
       expect(remove.getAttribute('aria-label')).toBe('Remove colleague@example.com')
       remove.click()

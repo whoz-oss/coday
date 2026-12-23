@@ -1,7 +1,8 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -39,7 +40,8 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConfigParser.parse(config)
             } catch (e: IllegalArgumentException) {
-                logger.error { "MCP_STDIO integration '$configName': invalid config — ${e.message}" }
+                // The parser messages quote config values.
+                logger.errorSafe(e) { "MCP_STDIO integration '$configName': invalid config" }
                 return emptyList()
             }
 
@@ -47,7 +49,12 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConnectionPoolHolder.pool.acquire(serverConfig)
             } catch (e: Exception) {
-                logger.error { "MCP_STDIO integration '$configName': could not connect — ${e.message}" }
+                // The message of a connection failure carries the stderr tail of the server (see StderrTail), the server's
+                // own words: DEBUG only.
+                logger.errorSafe(e) {
+                    "MCP_STDIO integration '$configName': could not connect; " +
+                        "enable DEBUG on io.whozoss.agentos.plugins.mcp to see the server output"
+                }
                 return emptyList()
             }
 
@@ -56,7 +63,7 @@ class McpToolProvider : ToolPlugin {
             return emptyList()
         }
 
-        logger.info { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
+        logger.debug { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
         return connection.tools.map { McpTool(it, connection, configName) }
     }
 

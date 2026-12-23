@@ -164,6 +164,11 @@ sealed interface CapabilityOutcome {
         val summary: String,
         val retryAfterSeconds: Int? = null,
         val facts: Map<String, Any?> = emptyMap(),
+        /**
+         * Machine-readable wait category read by the cockpit: `ci_running`, `approval_required`, `github_computing`,
+         * `github_unavailable`. Null when the wait has no category (the cockpit then shows the raw reason).
+         */
+        val category: String? = null,
     ) : CapabilityOutcome
 
     /**
@@ -179,6 +184,13 @@ sealed interface CapabilityOutcome {
         val branch: String,
         val checks: List<Map<String, Any?>>,
         val failedChecks: List<Map<String, Any?>>,
+        /**
+         * Set (with `passed=false`) when the pull request has a confirmed merge conflict with its base branch:
+         * repository, PR, branches and observed SHAs the architect needs to merge the base into the PR branch.
+         */
+        val conflict: Map<String, Any?>? = null,
+        /** Observed `mergeable`, `mergeableState` and `reviewDecision`, when read; recorded as diagnosis. */
+        val pullRequestState: Map<String, Any?> = emptyMap(),
     ) : CapabilityOutcome
 
     /**

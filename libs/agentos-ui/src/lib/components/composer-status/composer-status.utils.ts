@@ -14,6 +14,13 @@ export const MENTION_AGENT_KEY = '@agent'
 
 export const GUEST_STATE_TEXT = 'Guest · people only'
 
+/** `@all` is announced as a broadcast when it notifies more people than this. */
+export const BROADCAST_THRESHOLD = 10
+
+export function broadcastText(count: number): string {
+  return `@all will notify a large number of people (${count})`
+}
+
 export interface ComposerStatusContext {
   /** A failure to show (row 1). `retryable`: a failed send that Retry can resubmit. */
   error?: { text: string; retryable: boolean } | null
@@ -21,22 +28,27 @@ export interface ComposerStatusContext {
   warning?: string | null
   /** A voice message is being recorded (row 3). */
   recording?: { elapsedMs: number } | null
-  /** What the running agent is doing; set only while a turn runs (row 4). */
+  /**
+   * The draft mentions `@all` (row 4): `count` is the number of people it notifies. Only announced above
+   * [BROADCAST_THRESHOLD]; informative, it never blocks the send.
+   */
+  broadcast?: { count: number } | null
+  /** What the running agent is doing; set only while a turn runs (row 5). */
   activity?: AgentActivity | null
-  /** Name of the first agent with a raised hand (row 5), and how many hands are up. */
+  /** Name of the first agent with a raised hand (row 6), and how many hands are up. */
   raisedHand?: { agentName: string; count: number } | null
-  /** The user is a guest: people only (row 6). */
+  /** The user is a guest: people only (row 7). */
   guest?: boolean
-  /** Invited agents listen, and the case is NOT shared with people (row 7). */
+  /** Invited agents listen, and the case is NOT shared with people (row 8). */
   room?: boolean
-  /** The case is shared with other people (row 8). */
+  /** The case is shared with other people (row 9). */
   team?: boolean
   /** `(pointer: coarse)`: no key hints. */
   touch?: boolean
   enterKeyBehavior: EnterKeyBehavior
 }
 
-export type ComposerStateKind = 'error' | 'warning' | 'recording' | 'activity' | 'hand' | 'guest'
+export type ComposerStateKind = 'error' | 'warning' | 'recording' | 'broadcast' | 'activity' | 'hand' | 'guest'
 
 export interface ComposerState {
   kind: ComposerStateKind
@@ -68,19 +80,20 @@ function hint(...parts: ComposerHintPart[]): ComposerHint {
 /**
  * The single state and the single hint of the status line above a composer.
  *
- * One ordered list: the first matching row wins. Rows 1–6 give a state and its hint, rows 7–9 give only a hint.
+ * One ordered list: the first matching row wins. Rows 1–7 give a state and its hint, rows 8–10 give only a hint.
  *
- * | # | Condition       | State                        | Hint                                  |
- * |---|-----------------|------------------------------|---------------------------------------|
- * | 1 | error           | error (+ Retry if retryable) | none                                  |
- * | 2 | warning         | warning                      | none                                  |
- * | 3 | recording       | recording + elapsed          | send key, Esc (not on touch)          |
- * | 4 | activity        | agent activity               | /btw (not for a guest)                |
- * | 5 | raisedHand      | hand raised                  | @agent give the floor (not for guest) |
- * | 6 | guest           | guest                        | none                                  |
- * | 7 | room            | none                         | @agent to get a reply                 |
- * | 8 | team            | none                         | @ agent or teammate                   |
- * | 9 | not touch       | none                         | send and new line keys                |
+ * | #  | Condition       | State                        | Hint                                  |
+ * |----|-----------------|------------------------------|---------------------------------------|
+ * | 1  | error           | error (+ Retry if retryable) | none                                  |
+ * | 2  | warning         | warning                      | none                                  |
+ * | 3  | recording       | recording + elapsed          | send key, Esc (not on touch)          |
+ * | 4  | broadcast       | @all notifies many people    | @ agent or teammate (not for guest)   |
+ * | 5  | activity        | agent activity               | /btw (not for a guest)                |
+ * | 6  | raisedHand      | hand raised                  | @agent give the floor (not for guest) |
+ * | 7  | guest           | guest                        | none                                  |
+ * | 8  | room            | none                         | @agent to get a reply                 |
+ * | 9  | team            | none                         | @ agent or teammate                   |
+ * | 10 | not touch       | none                         | send and new line keys                |
  *
  * Adding a state or a hint is one row here, not a new element in a template.
  *
@@ -92,7 +105,8 @@ export function resolveComposerStatus(context: ComposerStatusContext): ComposerS
 }
 
 function resolveRows(context: ComposerStatusContext): ComposerStatus {
-  const { error, warning, recording, activity, raisedHand, guest, room, team, touch, enterKeyBehavior } = context
+  const { error, warning, recording, broadcast, activity, raisedHand, guest, room, team, touch, enterKeyBehavior } =
+    context
   const newlineMode = enterKeyBehavior === 'newline'
 
   if (error?.text) {
@@ -110,6 +124,12 @@ function resolveRows(context: ComposerStatusContext): ComposerStatus {
             { key: newlineMode ? SEND_KEY_NEWLINE_MODE : SEND_KEY, label: 'send' },
             { key: CANCEL_KEY, label: 'cancel' }
           ),
+    }
+  }
+  if (broadcast && broadcast.count > BROADCAST_THRESHOLD) {
+    return {
+      state: { kind: 'broadcast', text: broadcastText(broadcast.count) },
+      hint: guest ? null : team ? hint({ key: MENTION_KEY, label: 'agent or teammate' }) : null,
     }
   }
   if (activity) {

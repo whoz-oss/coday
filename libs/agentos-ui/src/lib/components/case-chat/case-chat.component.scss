@@ -1,5 +1,6 @@
 @use 'libs/design-system/src/styles' as ds;
 @use '../../layout/breakpoints' as bp;
+@use '../../../styles/header-bar' as bar;
 
 :host {
   display: flex;
@@ -32,30 +33,7 @@
 // ── Case header ──────────────────────────────────────────────
 
 .case-chat__header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 54px;
-  flex: none;
-  padding: 0 12px;
-  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
-  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
-  border-bottom: 1px solid var(--color-divider);
-  background: var(--color-bg);
-  min-width: 0;
-  overflow: hidden;
-
-  @media (min-width: 600px) {
-    padding: 0 20px;
-    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
-  }
-
-  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
-  @media #{bp.$mobile-shell-query} {
-    height: 52px;
-    gap: 8px;
-    padding: 0 10px;
-  }
+  @include bar.header-bar;
 }
 
 // ☰ of the phone bar, with the dot of the unread notifications.
@@ -93,20 +71,31 @@
   border: 0;
 }
 
-// Star active state — ds-icon-button doesn't have a built-in active variant.
-// We override the color token consumed by variant-default directly on the host tag.
-.case-chat__header-star--active {
-  --color-text-secondary: var(--color-accent);
-}
-
 // Title + badge wrapper — flex:1 pushes actions to the right
 .case-chat__header-title-group {
-  flex: 1;
+  @include bar.header-title-group;
+}
+
+.case-chat__header-project {
+  flex: 0 1 auto;
   min-width: 0;
-  display: flex;
+  max-width: 40%;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+
+  .material-symbols-outlined {
+    font-size: 14px;
+  }
+
+  @media (max-width: 600px) {
+    display: none;
+  }
 }
 
 .case-chat__header-title {
@@ -157,7 +146,7 @@
   white-space: nowrap;
   cursor: pointer;
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 14px;
   }
 
@@ -294,70 +283,10 @@
 
 .case-chat__hand-action {
   flex: none;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md, 0);
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-heading);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    background: var(--color-bg-hover);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  &--primary {
-    background: var(--color-accent);
-    border-color: var(--color-accent);
-    color: var(--color-text-inverse);
-
-    &:hover:not(:disabled) {
-      background: var(--color-accent);
-      opacity: 0.9;
-    }
-  }
 }
 
 .case-chat__hand-dismiss {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: var(--radius-md, 0);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-
-  .material-icons {
-    font-size: 16px;
-  }
-
-  &:hover {
-    background: var(--color-bg-hover);
-    color: var(--color-text);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -411,83 +340,21 @@
   }
 }
 
-%header-edit-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  background: transparent;
-  border: 1px solid var(--color-divider);
-  cursor: pointer;
-  color: var(--color-text-secondary);
-
-  .material-icons {
-    font-size: 16px;
-  }
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-}
-
-.case-chat__header-edit-save {
-  @extend %header-edit-btn;
-
-  color: var(--color-success, #34c759);
-  border-color: var(--color-success, #34c759);
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-success, #34c759) 10%, transparent);
-  }
-}
-
-.case-chat__header-edit-cancel {
-  @extend %header-edit-btn;
-}
+// The save / cancel buttons are `dsIconButton` (32px): the classes are hooks.
 
 // Exchange toggle and Participants — inline in header, each carrying its badge
 .case-chat__header-exchange,
 .case-chat__header-share {
-  position: relative;
-  flex: none;
+  @include bar.header-tool;
 }
 
-// The people of a shared case who have it open: a row of overlapping avatars, like a document editor's. Each person
-// has a colour of their own (--presence-hue, set per person), on the border and, behind the initials, the background.
+// The people of a shared case who have it open: a row of overlapping avatars, like a document editor's.
 .case-chat__presence {
-  display: flex;
-  align-items: center;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  @include bar.header-avatars;
 }
 
 .case-chat__presence-person {
-  --presence-hue: 210;
-
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 32px;
-  height: 32px;
-  margin-left: -8px;
-  border: 2px solid hsl(var(--presence-hue) 60% 45%);
-  border-radius: var(--radius-pill, 50%);
-  background: hsl(var(--presence-hue) 60% 88%);
-  color: hsl(var(--presence-hue) 60% 25%);
-  // A ring of the page colour keeps two overlapping avatars apart.
-  box-shadow: 0 0 0 2px var(--color-bg);
-  font-family: var(--font-heading);
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-
-  &:first-child {
-    margin-left: 0;
-  }
+  @include bar.header-avatar;
 
   @media (max-width: 600px) {
     // Room is short in the header: the first person stays, the others are in the tooltip.
@@ -497,29 +364,14 @@
   }
 }
 
-// Vertical separator between exchange toggle and case actions
+// Vertical separator between the tools and the case actions
 .case-chat__header-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--color-divider);
-  flex: none;
+  @include bar.header-separator;
 }
 
 .case-chat__exchange-badge,
 .case-chat__share-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  background: var(--color-accent);
-  color: var(--color-text-inverse);
-  font-size: 0.625rem;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  pointer-events: none;
+  @include bar.header-badge;
 }
 
 .case-chat {
@@ -729,7 +581,7 @@
     background: var(--color-accent-200);
     color: var(--color-accent-800);
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 14px;
     }
   }
@@ -1102,7 +954,7 @@
     display: inline-flex;
     align-items: center;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 14px;
     }
 
@@ -1143,7 +995,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-code, monospace);
     font-size: 0.65rem;
     color: var(--color-text-tertiary);
   }
@@ -1281,7 +1133,7 @@
     font-size: 11px;
     cursor: pointer;
 
-    .material-icons {
+    .material-symbols-outlined {
       flex: none;
       font-size: 13px;
     }
@@ -1454,13 +1306,6 @@
   &__execution-notice-action {
     align-self: flex-start;
     margin-top: 0.3rem;
-    padding: 0.3rem 0.75rem;
-    font: inherit;
-    color: inherit;
-    background: transparent;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-pill, 0.4rem);
-    cursor: pointer;
   }
 
   &__log {
@@ -1794,26 +1639,7 @@
     font-family: var(--font-body);
   }
 
-  &__notice-btn {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 30px;
-    padding: 0 14px;
-    background: var(--color-accent);
-    color: var(--color-text-inverse);
-    border: none;
-    font-size: 12px;
-    font-family: var(--font-heading);
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-
-    &:hover {
-      background: color-mix(in srgb, var(--color-accent) 85%, black);
-    }
-  }
+  // The notice buttons are `dsButton` (primary); the class is a hook.
 
   // ── Floating scroll-to-bottom button ───────────────────────────────────────────
 

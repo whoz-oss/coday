@@ -22,9 +22,9 @@ input {
   box-sizing: border-box;
   width: 100%;
   padding: 10px;
-  background: var(--sf-surface-2);
+  background: var(--color-surface-muted);
   color: inherit;
-  border: 1px solid var(--sf-outline);
+  border: 1px solid var(--color-divider);
   border-radius: 6px;
   font: inherit;
 }
@@ -42,16 +42,13 @@ label {
   gap: 10px;
   margin: 12px 0;
 }
+// Material-free: the buttons are `dsButton`; only the layout classes stay local.
 .composer-action {
   margin-block: 4px;
 }
 .composer-action,
 .dependency-chip {
-  min-height: 40px;
-}
-button:focus-visible {
-  outline: 2px solid var(--sf-primary, #9fa8ff);
-  outline-offset: 3px;
+  flex: none;
 }
 .dependencies {
   margin-block: 20px;
@@ -62,7 +59,7 @@ button:focus-visible {
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--sf-primary, #9fa8ff);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 .action-row {
@@ -91,12 +88,6 @@ textarea:focus-visible {
   flex: 1 1 180px;
   min-width: 0;
 }
-button {
-  cursor: pointer;
-}
-button:disabled {
-  cursor: default;
-}
 h2 {
   font-size: 18px;
 }
@@ -114,20 +105,13 @@ p {
 .step-contract {
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--sf-outline);
+  border: 1px solid var(--color-divider);
   border-radius: 8px;
 }
 
-/* Read-only marker of an archived (DEPRECATED) definition. */
-.wf-archived-badge {
-  display: inline-block;
+/* Read-only marker of an archived (DEPRECATED) definition: a `ds-tag`, kept apart from the sentence that follows. */
+.wf-archived {
   margin-right: 6px;
-  padding: 2px 10px;
-  font-size: 12px;
-  color: var(--sf-text-muted);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: var(--color-surface-muted);
 }
 
 .page {
@@ -174,19 +158,13 @@ h1 {
   font-size: 14px;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .json-block {
   margin: 0;
   padding: 20px 24px;
   border-radius: var(--radius-md, 0);
   border: 1px solid var(--color-divider);
   background: var(--color-surface-muted);
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;

@@ -7,7 +7,7 @@ import { Directive } from '@angular/core'
  * ```html
  * <ds-entity-card ...>
  *   <ng-container dsCardActions>
- *     <button mat-icon-button (click)="edit()">...</button>
+ *     <button dsIconButton label="Edit" (click)="edit()">...</button>
  *   </ng-container>
  * </ds-entity-card>
  * ```

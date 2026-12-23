@@ -3,8 +3,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 12px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  border-radius: var(--radius-md, 0);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
 
   &__label {
     font-size: 12px;
@@ -19,8 +19,8 @@
 .browser {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
   overflow: hidden;
 
   &__bar {
@@ -29,23 +29,7 @@
     gap: 8px;
     padding: 8px;
     background: var(--color-surface-muted);
-    border-bottom: 1px solid var(--color-border);
-  }
-  &__icon {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    font: inherit;
-    color: var(--color-text);
-    background: var(--color-bg-hover);
-    border: none;
-    border-radius: 8px;
-    cursor: pointer;
-
-    &:disabled {
-      opacity: 0.3;
-      cursor: default;
-    }
+    border-bottom: 1px solid var(--color-divider);
   }
   &__path {
     flex: 1;
@@ -76,7 +60,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 6px 8px;
-    border-top: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-divider);
   }
   &__new {
     display: flex;
@@ -107,14 +91,14 @@
   text-align: left;
   background: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm, 0);
   cursor: pointer;
 
   &:hover {
     background: var(--color-bg-hover);
   }
   &:focus-visible {
-    outline: 2px solid var(--color-primary);
+    outline: 2px solid var(--color-focus-ring);
   }
   &__name {
     flex: 1;

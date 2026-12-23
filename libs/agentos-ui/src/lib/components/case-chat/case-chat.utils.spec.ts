@@ -357,7 +357,12 @@ describe('handRaiseContextOf', () => {
 
   it('reads who gave the floor, to whom and for what', () => {
     const event = withContext({
-      handRaise: { agentName: 'QA-Architect', reason: 'The retry is untested', invitedBy: 'Benjamin', instructions: 'x' },
+      handRaise: {
+        agentName: 'QA-Architect',
+        reason: 'The retry is untested',
+        invitedBy: 'Benjamin',
+        instructions: 'x',
+      },
     })
 
     expect(handRaiseContextOf(event)).toEqual({

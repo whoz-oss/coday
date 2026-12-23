@@ -1,7 +1,7 @@
 package io.whozoss.agentos.delegation
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -18,8 +18,8 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -27,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -291,22 +292,39 @@ class DelegationTool(
         val delegationId = UUID.randomUUID()
         val agentName = delegation.agentName
         val resumed = delegation.subCaseId != null
-        val subRuntime = runCatching {
-            delegation.subCaseId?.let { subCaseId ->
-                subCaseManager.resumeSubCase(subCaseId, parentCaseId, agentName, delegation.task, userId, allowedAgents)
-            } ?: subCaseManager.startSubCase(
+        val subCase =
+            runCatching {
+                delegation.subCaseId?.let { subCaseId ->
+                    subCaseManager.resumeSubCase(subCaseId, parentCaseId, agentName, delegation.task, userId, allowedAgents)
+                } ?: subCaseManager.startSubCase(
                 parentCaseId, namespaceId, agentName, delegation.task, userId,
                 delegation.model?.let { requested -> models.firstOrNull { it.equals(requested.trim(), ignoreCase = true) } },
             )
-        }.getOrElse { error ->
-            logger.warn(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
-            return DelegationResult(agentName, delegation.subCaseId, delegationId, toolRequestId, false,
-                error = "Failed to start sub-case: ${error.message}", errorType = "START_FAILED")
-        }
-        val subCaseId = subRuntime.id
+            }.getOrElse { error ->
+                // Starting a sub-case builds an agent, a context and a model call: its failure can carry their content.
+                logger.warnSafe(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
+                return DelegationResult(
+                    agentName,
+                    delegation.subCaseId,
+                    delegationId,
+                    toolRequestId,
+                    false,
+                    error = "Failed to start sub-case: ${error.message}",
+                    errorType = "START_FAILED",
+                )
+            }
+        val subCaseId = subCase.id
         subCaseManager.emitParentEvent(
-            SubCaseStartedEvent(namespaceId = namespaceId, caseId = parentCaseId, delegationId = delegationId,
-                toolRequestId = toolRequestId, subCaseId = subCaseId, agentName = agentName, task = delegation.task, resumed = resumed),
+            SubCaseStartedEvent(
+                namespaceId = namespaceId,
+                caseId = parentCaseId,
+                delegationId = delegationId,
+                toolRequestId = toolRequestId,
+                subCaseId = subCaseId,
+                agentName = agentName,
+                task = delegation.task,
+                resumed = resumed,
+            ),
         )
 
         var outcome = SubCaseOutcome.ERROR
@@ -314,58 +332,109 @@ class DelegationTool(
         return try {
             val finalStatus =
                 awaitDelegationStatus(
-                    runtime = subRuntime,
+                    liveView = subCase,
                     timeoutMs = timeoutMs,
                     onActivity = { subCaseManager.recordActivity(parentCaseId) },
-                ) { subCaseManager.isCostPaused(subCaseId) || subRuntime.isToolRunning }
+                ) { subCaseManager.isCostPaused(subCaseId) || subCase.isToolRunning }
             if (finalStatus == null) {
-                val error = stopSilentSubCase(subRuntime)
+                val error = stopSilentSubCase(subCase)
                 outcome = SubCaseOutcome.TIMEOUT
                 finishErrorType = "TIMEOUT"
-                return DelegationResult(agentName, subCaseId, delegationId, toolRequestId, false,
-                    error = error, errorType = finishErrorType)
+                return DelegationResult(
+                    agentName,
+                    subCaseId,
+                    delegationId,
+                    toolRequestId,
+                    false,
+                    error = error,
+                    errorType = finishErrorType,
+                )
             }
             if (finalStatus.isTerminal()) {
                 outcome = if (finalStatus == CaseStatus.KILLED) SubCaseOutcome.KILLED else SubCaseOutcome.ERROR
                 finishErrorType = if (outcome == SubCaseOutcome.KILLED) null else "TERMINAL_STATUS"
-                return DelegationResult(agentName, subCaseId, delegationId, toolRequestId, false,
-                    error = "Sub-case ended with status $finalStatus without producing a result.", errorType = finishErrorType)
+                return DelegationResult(
+                    agentName,
+                    subCaseId,
+                    delegationId,
+                    toolRequestId,
+                    false,
+                    error = "Sub-case ended with status $finalStatus without producing a result.",
+                    errorType = finishErrorType,
+                )
             }
-            val events = try {
-                withTimeout(eventLoadTimeoutMs) { loadCaseEvents(subCaseId) }
-            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-                outcome = SubCaseOutcome.ERROR
-                finishErrorType = "EVENT_LOAD_TIMEOUT"
-                return DelegationResult(agentName, subCaseId, delegationId, toolRequestId, false,
-                    error = "Sub-case completed but its event history could not be loaded in time.", errorType = finishErrorType)
-            }
+            val events =
+                try {
+                    withTimeout(eventLoadTimeoutMs) { loadCaseEvents(subCaseId) }
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    outcome = SubCaseOutcome.ERROR
+                    finishErrorType = "EVENT_LOAD_TIMEOUT"
+                    return DelegationResult(
+                        agentName,
+                        subCaseId,
+                        delegationId,
+                        toolRequestId,
+                        false,
+                        error = "Sub-case completed but its event history could not be loaded in time.",
+                        errorType = finishErrorType,
+                    )
+                }
             val lastQuestion = events.filterIsInstance<QuestionEvent>().lastOrNull()
             val lastAgentMessage = events.filterIsInstance<MessageEvent>().lastOrNull { it.actor.role == ActorRole.AGENT }
-            val waiting = lastQuestion != null && (lastAgentMessage == null || events.indexOf(lastQuestion) > events.indexOf(lastAgentMessage))
+            val waiting =
+                lastQuestion != null && (lastAgentMessage == null || events.indexOf(lastQuestion) > events.indexOf(lastAgentMessage))
             if (waiting) {
                 outcome = SubCaseOutcome.WAITING_USER
                 finishErrorType = null
-                DelegationResult(agentName, subCaseId, delegationId, toolRequestId, true,
-                    pendingQuestion = lastQuestion.question, options = lastQuestion.options)
+                DelegationResult(
+                    agentName,
+                    subCaseId,
+                    delegationId,
+                    toolRequestId,
+                    true,
+                    pendingQuestion = lastQuestion.question,
+                    options = lastQuestion.options,
+                )
             } else {
                 outcome = SubCaseOutcome.SUCCESS
                 finishErrorType = null
                 val lastRun = events.filterIsInstance<AgentFinishedEvent>().lastOrNull()
-                DelegationResult(agentName, subCaseId, delegationId, toolRequestId, true,
-                    result = extractLastAgentMessage(events), maxIterationsReached = lastRun?.maxIterationsReached)
+                DelegationResult(
+                    agentName,
+                    subCaseId,
+                    delegationId,
+                    toolRequestId,
+                    true,
+                    result = extractLastAgentMessage(events),
+                    maxIterationsReached = lastRun?.maxIterationsReached,
+                )
             }
         } catch (error: Exception) {
             outcome = SubCaseOutcome.ERROR
             // The parent run was stopped while waiting: not a delegation failure, keep unwinding.
             finishErrorType = if (currentCoroutineContext().isActive) "DELEGATION_ERROR" else "INTERRUPTED"
             currentCoroutineContext().ensureActive()
-            DelegationResult(agentName, subCaseId, delegationId, toolRequestId, false,
-                error = "Delegation failed: ${error.message}", errorType = finishErrorType)
+            DelegationResult(
+                agentName,
+                subCaseId,
+                delegationId,
+                toolRequestId,
+                false,
+                error = "Delegation failed: ${error.message}",
+                errorType = finishErrorType,
+            )
         } finally {
             subCaseManager.emitParentEvent(
-                SubCaseFinishedEvent(namespaceId = namespaceId, caseId = parentCaseId, delegationId = delegationId,
-                    toolRequestId = toolRequestId, subCaseId = subCaseId, agentName = agentName,
-                    outcome = outcome, errorType = finishErrorType),
+                SubCaseFinishedEvent(
+                    namespaceId = namespaceId,
+                    caseId = parentCaseId,
+                    delegationId = delegationId,
+                    toolRequestId = toolRequestId,
+                    subCaseId = subCaseId,
+                    agentName = agentName,
+                    outcome = outcome,
+                    errorType = finishErrorType,
+                ),
             )
         }
     }
@@ -375,32 +444,39 @@ class DelegationTool(
      * button does, and returns the error to report. A sub-case is reported resumable only once its turn
      * has fully ended (see [awaitStopped]), so that it already accepts the resume.
      */
-    private suspend fun stopSilentSubCase(subRuntime: CaseRuntime): String {
-        val subCaseId = subRuntime.id
+    private suspend fun stopSilentSubCase(subCase: CaseLiveView): String {
+        val subCaseId = subCase.id
         logger.warn { "[DelegationTool] Sub-case $subCaseId showed no activity for ${timeoutMs}ms, stopping" }
         val stopFailure = runCatching { subCaseManager.interruptCase(subCaseId) }.exceptionOrNull()
         stopFailure?.let { err ->
-            logger.warn(err) { "[DelegationTool] Failed to stop sub-case $subCaseId after timeout" }
+            logger.warnSafe(err) { "[DelegationTool] Failed to stop sub-case $subCaseId after timeout" }
         }
-        val stoppedStatus = if (stopFailure == null) awaitStopped(subRuntime) else null
+        val stoppedStatus = if (stopFailure == null) awaitStopped(subCase) else null
         val silent = "Sub-case showed no activity for ${timeoutMs / 1000}s"
         return when {
-            stopFailure != null -> "$silent and could not be stopped."
-            stoppedStatus == CaseStatus.IDLE ->
+            stopFailure != null -> {
+                "$silent and could not be stopped."
+            }
+
+            stoppedStatus == CaseStatus.IDLE -> {
                 "$silent and was stopped. It is idle: delegate again with its subCaseId to resume it."
-            else -> "$silent and was stopped."
+            }
+
+            else -> {
+                "$silent and was stopped."
+            }
         }
     }
 
     /**
      * Waits, at most [STOP_SETTLE_TIMEOUT_MS], for a stopped sub-case's turn to end, and returns its status.
-     * [CaseRuntime.statusFlow] turns IDLE before the status is persisted and before the runtime releases its
-     * turn: until [CaseRuntime.isRunning] is false, a resume could be refused or left unprocessed.
+     * [CaseLiveView.status] turns IDLE before the status is persisted and before the turn releases the case:
+     * until [CaseLiveView.isRunning] is false, a resume could be refused or left unprocessed.
      */
-    private suspend fun awaitStopped(subRuntime: CaseRuntime): CaseStatus? =
+    private suspend fun awaitStopped(subCase: CaseLiveView): CaseStatus? =
         withTimeoutOrNull(STOP_SETTLE_TIMEOUT_MS) {
-            val status = subRuntime.statusFlow.first { it == CaseStatus.IDLE || it.isTerminal() }
-            while (subRuntime.isRunning()) delay(TURN_RELEASE_POLL_MS)
+            val status = subCase.status.first { it == CaseStatus.IDLE || it.isTerminal() }
+            while (subCase.isRunning) delay(TURN_RELEASE_POLL_MS)
             status
         }
 
@@ -468,29 +544,29 @@ class DelegationTool(
 }
 
 /**
- * Waits until [runtime] hands back ([CaseStatus.IDLE]) or ends, and returns that status, or null once it
+ * Waits until [liveView] hands back ([CaseStatus.IDLE]) or ends, and returns that status, or null once it
  * has shown no activity for [timeoutMs]. Any activity restarts the budget and is reported to [onActivity];
  * the time [isPaused] holds (a human confirmation, a tool call in progress) is not inactivity. Samples activity
  * and pauses at most once a second.
  */
 internal suspend fun awaitDelegationStatus(
-    runtime: CaseRuntime,
+    liveView: CaseLiveView,
     timeoutMs: Long,
     onActivity: () -> Unit = {},
     isPaused: () -> Boolean,
 ): CaseStatus? {
     val handedBack = { status: CaseStatus -> status == CaseStatus.IDLE || status.isTerminal() }
     var remaining = timeoutMs
-    var lastActivity = runtime.activityCount
+    var lastActivity = liveView.activityCount
     while (remaining > 0) {
         val pausedBefore = isPaused()
         val slice = minOf(remaining, 1000L)
         val status =
             withTimeoutOrNull(slice) {
-                runtime.statusFlow.filter(handedBack).first()
+                liveView.status.filter(handedBack).first()
             }
         if (status != null) return status
-        val activity = runtime.activityCount
+        val activity = liveView.activityCount
         if (activity != lastActivity) {
             lastActivity = activity
             remaining = timeoutMs
@@ -500,5 +576,5 @@ internal suspend fun awaitDelegationStatus(
         }
     }
     // A sub-case that hands back right after the last sample has answered: report it rather than stop it.
-    return runtime.statusFlow.value.takeIf(handedBack)
+    return liveView.status.value.takeIf(handedBack)
 }

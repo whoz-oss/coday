@@ -85,7 +85,7 @@
   background: var(--color-accent-200);
   color: var(--color-accent-800);
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 14px;
   }
 }
@@ -162,12 +162,6 @@
 
 .case-members__member-remove {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-
-  .material-icons {
-    font-size: 16px;
-  }
 }
 
 .case-members__empty-hint {

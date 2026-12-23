@@ -1,5 +1,10 @@
 package io.whozoss.agentos.plugins.ktlint
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -9,6 +14,7 @@ import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolTimeout
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.UUID
 
@@ -17,12 +23,12 @@ class KtlintCheckToolUnitSpec :
 
         val ctx = ToolContext(UUID.randomUUID(), null, null, emptyList())
 
-        "check reports a violation with its location, message and rule id as a Failure" {
+        "check reports a violation with its location, message and rule id as a Success" {
             withProject { projectDir ->
                 projectDir.writeFile(relativePath = "Sample.kt", content = WILDCARD_IMPORT_SOURCE)
                 val tool = KtlintCheckTool(projectRoot = projectDir)
 
-                val report = tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "Sample.kt:1:"
                 report shouldContain "no-wildcard-imports"
@@ -43,7 +49,7 @@ class KtlintCheckToolUnitSpec :
                 projectDir.writeFile(relativePath = "Sample.kt", content = TRAILING_SPACE_SOURCE)
                 val tool = KtlintCheckTool(projectRoot = projectDir)
 
-                val report = tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "no-trailing-spaces"
                 report shouldContain "auto-correctable"
@@ -68,7 +74,7 @@ class KtlintCheckToolUnitSpec :
                 val tool = KtlintCheckTool(projectRoot = projectDir)
 
                 val report =
-                    tool.check(files = listOf("src/A.kt", "src/nested/B.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                    tool.check(files = listOf("src/A.kt", "src/nested/B.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "src/A.kt:1:"
                 report shouldContain "src/nested/B.kt:1:"
@@ -136,6 +142,39 @@ class KtlintCheckToolUnitSpec :
             }
         }
 
+        "check logs the number of files above DEBUG, never their names, which stay at DEBUG" {
+            val marker = "CustomerSecretModule"
+            withProject { projectDir ->
+                listOf("$marker.kt", "Other.kt").forEach { projectDir.writeFile(relativePath = it) }
+                val tool =
+                    KtlintCheckTool(
+                        bounded = BoundedKtlintRun(projectRoot = projectDir, runner = FailingRunner(failingOn = setOf("$marker.kt"))),
+                    )
+                val logger = LoggerFactory.getLogger(BoundedKtlintRun::class.java) as Logger
+                val previousLevel = logger.level
+                logger.level = Level.DEBUG
+                val appender = ListAppender<ILoggingEvent>().also { it.start() }
+                logger.addAppender(appender)
+                try {
+                    tool.check(files = listOf("$marker.kt", "Other.kt"), timeoutSeconds = TIMEOUT_SECONDS).errorText()
+                } finally {
+                    logger.detachAppender(appender)
+                    appender.stop()
+                    logger.level = previousLevel
+                }
+
+                val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+                // not vacuous: the INFO line with the count and the WARN of the failure exist
+                aboveDebug.any { it.level == Level.INFO && it.formattedMessage.contains("2 file(s)") } shouldBe true
+                aboveDebug.any { it.level == Level.WARN && it.formattedMessage.contains("ktlint failed") && it.formattedMessage.contains("2 file(s)") } shouldBe true
+                aboveDebug.forEach {
+                    it.formattedMessage shouldNotContain marker
+                    it.formattedMessage shouldNotContain "(null)"
+                }
+                appender.list.any { it.level == Level.DEBUG && it.formattedMessage.contains(marker) } shouldBe true
+            }
+        }
+
         listOf(0, -5, ToolTimeout.MAX_SECONDS + 1).forEach { invalid ->
             "check refuses timeoutSeconds=$invalid before looking at the files" {
                 withProject { projectDir ->
@@ -166,7 +205,7 @@ class KtlintCheckToolUnitSpec :
                 val total = MAX_REPORTED_VIOLATIONS + 50
                 val tool = KtlintCheckTool(bounded = isolatedRun(projectRoot = projectDir, runner = ManyViolationsRunner(perFile = total)))
 
-                val report = tool.check(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.check(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "Checked 1 file(s): $total violation(s)"
                 report shouldContain "Generated.kt:$MAX_REPORTED_VIOLATIONS:1 violation"
@@ -183,7 +222,7 @@ class KtlintCheckToolUnitSpec :
                         bounded = isolatedRun(projectRoot = projectDir, runner = ManyViolationsRunner(perFile = MAX_REPORTED_VIOLATIONS)),
                     )
 
-                val report = tool.check(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.check(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "Generated.kt:$MAX_REPORTED_VIOLATIONS:1 violation"
                 report shouldNotContain "not shown"
@@ -227,7 +266,7 @@ class KtlintCheckToolUnitSpec :
                 val report =
                     KtlintCheckTool(projectRoot = withConfig)
                         .check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS)
-                        .failureText()
+                        .successText()
 
                 report shouldContain "max-line-length"
             }
@@ -253,12 +292,12 @@ class KtlintCheckToolUnitSpec :
                                 .engine
                     ) shouldBe
                         true
-                    strictTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText() shouldContain
+                    strictTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain
                         "max-line-length"
                     laxTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain "no violation"
                     // and again in the other order, with the editorconfig cache of the engine now filled
                     laxTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain "no violation"
-                    strictTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText() shouldContain
+                    strictTool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain
                         "max-line-length"
                 }
             }
@@ -353,15 +392,15 @@ class KtlintCheckToolUnitSpec :
             }
         }
 
-        "execute answers a KTLINT_FAILURE with the report when there are violations" {
+        "execute answers a success with the report when there are violations" {
             withProject { projectDir ->
                 projectDir.writeFile(relativePath = "Sample.kt", content = WILDCARD_IMPORT_SOURCE)
                 val tool = KtlintCheckTool(projectRoot = projectDir)
 
                 val result = tool.executeWithJson("""{"files":["Sample.kt"],"timeoutSeconds":60}""", ctx)
 
-                result.success shouldBe false
-                result.errorType shouldBe "KTLINT_FAILURE"
+                result.success shouldBe true
+                result.errorType shouldBe null
                 result.output shouldContain "no-wildcard-imports"
                 result.output shouldNotContain "ERROR"
             }

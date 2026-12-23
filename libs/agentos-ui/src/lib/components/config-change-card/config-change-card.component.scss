@@ -162,8 +162,7 @@
     color: var(--color-text, #1d1d1f);
   }
 
-  &__badge,
-  &__status {
+  &__badge {
     font-size: 0.75rem;
     padding: 0.1rem 0.5rem;
     border-radius: 999px;
@@ -171,23 +170,9 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
-  &__badge--secret {
-    background: color-mix(in srgb, var(--color-warning, #b25000) 15%, transparent);
-    color: var(--color-warning, #b25000);
-  }
-
   &__status {
     flex-shrink: 0;
     margin-left: auto;
-
-    &--done {
-      background: var(--color-success-bg, rgba(52, 199, 89, 0.15));
-      color: var(--color-success, #1b7f37);
-    }
-
-    &--problem {
-      color: var(--color-error, #d70015);
-    }
   }
 
   &__json {
@@ -369,39 +354,5 @@
     color: var(--color-warning, #b25000);
   }
 
-  &__btn {
-    min-height: 32px;
-    padding: 0.45rem 1rem;
-    border-radius: 8px;
-    border: none;
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-primary, #0071e3);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-
-    &--primary {
-      background: var(--color-primary, #0071e3);
-      color: var(--color-text-inverse, #ffffff);
-    }
-
-    &--secondary {
-      background: var(--color-surface-secondary, rgba(0, 0, 0, 0.06));
-      color: var(--color-text, #1d1d1f);
-    }
-
-    &--danger {
-      background: var(--color-error, #d70015);
-      color: var(--color-text-inverse, #ffffff);
-    }
-  }
+  // The look is `dsButton` (secondary / primary / danger-solid); the class names are hooks.
 }

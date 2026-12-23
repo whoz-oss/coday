@@ -1,0 +1,133 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  min-width: 0;
+}
+.setting h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.setting__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.hint {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+/* Keys table: scrolls horizontally on a narrow viewport instead of squeezing its columns. */
+.table-wrap {
+  overflow-x: auto;
+}
+.keys {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.keys th,
+.keys td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--color-divider);
+}
+.keys thead th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.keys tbody th {
+  font-weight: 600;
+}
+.cell-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+.actions {
+  white-space: nowrap;
+}
+.actions button + button {
+  margin-left: 8px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.keyless__list,
+.keyless__note {
+  margin: 0;
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--radius-md, 0);
+  border: 1px solid var(--color-divider);
+  background: var(--color-surface-muted);
+}
+.key-form h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.field label,
+.field legend {
+  padding: 0;
+  font-weight: 600;
+}
+.field p {
+  margin: 0;
+  font-size: 13px;
+}
+.field__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.token-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workstream {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.workstream span:nth-of-type(2) {
+  font-size: 12.5px;
+}

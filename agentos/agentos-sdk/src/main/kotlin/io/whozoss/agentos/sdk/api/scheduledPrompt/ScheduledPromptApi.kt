@@ -1,7 +1,6 @@
 package io.whozoss.agentos.sdk.api.scheduledPrompt
 
 import io.whozoss.agentos.sdk.api.common.EntityCrudApi
-import io.whozoss.agentos.sdk.api.common.GetByIdsRequest
 import java.util.UUID
 
 /**
@@ -12,7 +11,7 @@ import java.util.UUID
  *
  * **Scope dispatch on [create]** — inferred from `(body.namespaceId, body.userId)`:
  * - `(null, null)`   → platform (Super Admin only)
- * - `(ns, null)`     → namespace-scoped (WRITE on namespace)
+ * - `(ns, null)`     → namespace-scoped (MAINTAIN on namespace: Maintainer or Admin)
  * - `(null, me)`     → user-global (authenticated only)
  * - `(ns, me)`       → user × namespace (READ on namespace)
  *
@@ -43,4 +42,11 @@ interface ScheduledPromptApi : EntityCrudApi<ScheduledPromptDto> {
      * calling it on an already-disabled prompt is a no-op that returns the entity unchanged.
      */
     fun disable(id: UUID): ScheduledPromptDto
+
+    /**
+     * POST /api/scheduled-prompts/generate — propose a scheduled prompt driving a LOOP agent from a natural-language
+     * description. Nothing is persisted. Blocking (not `suspend`): it waits on several LLM calls, so Feign clients
+     * should give it a read timeout well above their default.
+     */
+    fun generate(request: ScheduledPromptGenerationRequest): ScheduledPromptGenerationResult
 }

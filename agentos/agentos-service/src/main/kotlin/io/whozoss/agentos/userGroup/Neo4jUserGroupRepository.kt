@@ -13,6 +13,35 @@ private data class UserExternalIdGroupRow(
     val groupName: String,
 )
 
+// Members of a group, shared by the page and the count.
+private fun membersScope(afterExternalId: String?): String =
+    $$"""
+    MATCH (g:UserGroup {id: $userGroupId})
+    WHERE NOT COALESCE(g.removed, false)
+    MATCH (u:User)-[:MEMBER|ADMIN]->(g)
+    WHERE NOT COALESCE(u.removed, false) $${if (afterExternalId != null) "AND u.externalId > \$afterExternalId" else ""}
+    """.trimIndent()
+
+// The roster is expanded from the group, so a page's cost grows with group size.
+private fun membersPageCypher(
+    userGroupId: UUID,
+    afterExternalId: String?,
+    limit: Int,
+): Pair<String, Map<String, Any>> =
+    $$"""
+    $${membersScope(afterExternalId)}
+    WITH DISTINCT u, g ORDER BY u.externalId ASC LIMIT $limit
+    RETURN u.id AS userId, u.externalId AS externalId, u.email AS email,
+           u.firstname AS firstname, u.lastname AS lastname,
+           CASE WHEN EXISTS { (u)-[:ADMIN]->(g) } THEN 'ADMIN' ELSE 'MEMBER' END AS role
+    ORDER BY u.externalId ASC
+    """.trimIndent() to
+        buildMap {
+            put("userGroupId", userGroupId.toString())
+            put("limit", limit)
+            afterExternalId?.let { put("afterExternalId", it) }
+        }
+
 open class Neo4jUserGroupRepository(
     private val neo4jRepository: UserGroupNodeNeo4jRepository,
     private val childLinkService: Neo4jChildLinkService,
@@ -76,6 +105,35 @@ open class Neo4jUserGroupRepository(
             .mappedBy(MEMBER_MAPPER)
             .all()
             .toList()
+
+    override fun findMembersPage(
+        userGroupId: UUID,
+        afterExternalId: String?,
+        limit: Int,
+    ): List<UserGroupMember> {
+        val (cypher, params) = membersPageCypher(userGroupId, afterExternalId, limit)
+        return neo4jClient
+            .query(cypher)
+            .bindAll(params)
+            .fetchAs(UserGroupMember::class.java)
+            .mappedBy(MEMBER_MAPPER)
+            .all()
+            .toList()
+    }
+
+    override fun countMembers(userGroupId: UUID): Long =
+        neo4jClient
+            .query(
+                $$"""
+                    $${membersScope(null)}
+                    RETURN count(DISTINCT u) AS memberCount
+                """.trimIndent(),
+            ).bind(userGroupId.toString())
+            .to("userGroupId")
+            .fetchAs(Long::class.java)
+            .mappedBy { _, record -> record["memberCount"].asLong() }
+            .one()
+            .orElse(0L)
 
     private fun querySearchResults(
         whereClause: String,

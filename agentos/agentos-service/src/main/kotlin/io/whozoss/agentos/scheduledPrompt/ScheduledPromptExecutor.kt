@@ -1,9 +1,11 @@
 package io.whozoss.agentos.scheduledPrompt
 
+import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.permissions.EntityType
@@ -12,6 +14,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.prompt.PromptService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
@@ -30,7 +33,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
+import tools.jackson.core.type.TypeReference
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -103,8 +112,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 4. Resolve the prompt content directly and inject `"@agentName <content>"` via
  *    [CaseService.addMessage]. The Executor resolves content itself rather than using
  *    a `/slash-command` because PromptCommandParser requires the text to start with `/`,
- *    which is incompatible with the leading `@mention`.
- * 5. Await the Case launch: inspect the runtime's [CaseRuntime.statusFlow] current value,
+ *    which is incompatible with the leading `@mention`. A [ScheduledPrompt.flowConfiguration] is handed over in the
+ *    sessionContext of the message, with the untranslated prompt content as its `act.prompt`
+ *    (see [io.whozoss.agentos.agent.AgentLoop]); it is for a LOOP agent only, any other agent fails the UserRun.
+ * 5. Await the Case launch: inspect the case's [CaseLiveView.status] current value,
  *    then observe future transitions for up to [SchedulerProperties.launchTimeoutSeconds]
  *    seconds to detect immediate failures. If the Case is IDLE (turn finished) it is closed
  *    as DONE. If still RUNNING after the timeout, monitoring is released (Case continues
@@ -131,6 +142,7 @@ class ScheduledPromptExecutor(
     private val permissionService: PermissionService,
     private val userSessionContextResolver: UserSessionContextResolver,
     private val caseService: CaseService,
+    private val objectMapper: ObjectMapper,
     private val properties: SchedulerProperties,
     private val clock: Clock,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -247,7 +259,7 @@ class ScheduledPromptExecutor(
                             } catch (e: Exception) {
                                 consecutiveErrors++
                                 val backoffMs = exponentialBackoffMs(consecutiveErrors)
-                                logger.error(e) {
+                                logger.errorSafe(e) {
                                     "[Executor] poller error (attempt=$consecutiveErrors), backing off ${backoffMs}ms"
                                 }
                                 delay(backoffMs)
@@ -279,7 +291,8 @@ class ScheduledPromptExecutor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        logger.error(e) {
+                        // The run starts a case with the user's prompt: the failure can echo it. Class above DEBUG.
+                        logger.errorSafe(e) {
                             "[Executor] worker=$workerId failed on UserRun=${userRun.id} — lease expires, will be reclaimed"
                         }
                     }
@@ -296,12 +309,15 @@ class ScheduledPromptExecutor(
      * Materialise [ScheduledPromptUserRun]s for all target users of [run].
      *
      * Delegates to a single Cypher INSERT-SELECT that resolves all deployment-target
-     * users via two paths (UserGroup deployment, Namespace deployment) and MERGEs one
+     * users (narrowed to [ScheduledPrompt.targetUserIds] when it is not empty) via two paths
+     * (UserGroup deployment, Namespace deployment) and MERGEs one
      * PENDING UserRun per distinct user — entirely inside Neo4j, no JVM heap pressure.
      *
      * Safe to call multiple times for the same Run (idempotent via MERGE).
      * Transitions the Run to [RunStatus.RUNNING] when UserRuns are created, or directly
      * to [RunStatus.DONE] when no target users exist (e.g. platform-scope ScheduledPrompt).
+     * A LOOP [agentConfig] must reach a single user, otherwise the loop runs once per user, whatever the source of its
+     * payload: this throws before the transition, and the Run is marked FAILED by the caller.
      *
      * The MERGE and the CLAIMED->RUNNING transition run in a single `@Transactional`:
      * if the service crashes between the two, neither orphaned PENDING UserRuns (never
@@ -319,6 +335,7 @@ class ScheduledPromptExecutor(
     fun materialize(
         run: ScheduledPromptRun,
         scheduledPrompt: ScheduledPrompt,
+        agentConfig: AgentConfig,
     ) {
         logger.info {
             "[Executor] Phase A: materialising run=${run.id} sp=${scheduledPrompt.id}"
@@ -335,9 +352,21 @@ class ScheduledPromptExecutor(
                 }
 
                 else -> {
-                    userRunRepository.materialize(run.id, scheduledPrompt.agentConfigId, namespaceId)
+                    userRunRepository.materialize(
+                        run.id,
+                        scheduledPrompt.agentConfigId,
+                        namespaceId,
+                        scheduledPrompt.targetUserIds.toSet(),
+                    )
                 }
             }
+
+        // Before the Run moves on: the exception rolls the UserRuns back and SchedulerScanner.claim marks the Run FAILED.
+        // The risk is the agent, not the payload: N users means N UserRuns, so N loop runs.
+        check(agentConfig.resolvedExecutionMode != ExecutionMode.LOOP || count <= 1) {
+            "The loop agent reaches $count users, so the loop would run $count times. " +
+                "Deploy the loop agent to a single user."
+        }
 
         val finalStatus = if (count > 0) RunStatus.RUNNING else RunStatus.DONE
         runRepository.updateStatus(run.id, finalStatus, if (count == 0) Instant.now(clock) else null)
@@ -412,10 +441,11 @@ class ScheduledPromptExecutor(
                         }
                     }
                     val effectiveContext =
-                        userSessionContextResolver.mergePreferredLanguage(
-                            result.sessionContext,
-                            runContext.preferredLanguage,
-                        )
+                        userSessionContextResolver
+                            .mergePreferredLanguage(
+                                result.sessionContext,
+                                runContext.preferredLanguage,
+                            ).withFlowConfiguration(runContext.flowConfiguration)
                     val caseId = createAndInjectCase(userRun, runContext.copy(sessionContext = effectiveContext))
                     awaitLaunch(userRun.id, caseId)
                 }
@@ -423,7 +453,7 @@ class ScheduledPromptExecutor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
+            logger.errorSafe(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
             markFailed(userRun.id, Instant.now(clock), e.message ?: "Unknown error")
         }
     }
@@ -460,10 +490,16 @@ class ScheduledPromptExecutor(
         val promptContent =
             prompt.content.firstOrNull()?.takeIf { it.isNotBlank() }
                 ?: error("PromptTemplate ${scheduledPrompt.promptTemplateId} has empty content")
-        val agentName =
-            checkNotNull(agentConfigService.findById(scheduledPrompt.agentConfigId)?.name) {
+        val agentConfig =
+            checkNotNull(agentConfigService.findById(scheduledPrompt.agentConfigId)) {
                 "AgentConfig ${scheduledPrompt.agentConfigId} not found"
             }
+        val agentName = agentConfig.name
+        // Checked on create/update too, but the agent may have been switched since: fail before any translation call.
+        check(scheduledPrompt.flowConfiguration == null || agentConfig.resolvedExecutionMode == ExecutionMode.LOOP) {
+            "The scheduled prompt has a flowConfiguration but AgentConfig ${scheduledPrompt.agentConfigId} is " +
+                "${agentConfig.resolvedExecutionMode}, not LOOP. Clear the flowConfiguration or set the agent back to LOOP."
+        }
         val preferredLanguage = user.preferredLanguage?.takeIf { it.isNotBlank() }
         val (effectivePromptContent, effectiveCaseTitle) =
             translatePromptForUser(
@@ -486,6 +522,9 @@ class ScheduledPromptExecutor(
             userExternalId = user.externalId,
             preferredLanguage = preferredLanguage,
             worktree = scheduledPrompt.worktree,
+            // Source content, not effectivePromptContent: the loop's cases run for other users, each of whom
+            // gets their own preferredLanguage from FreeCaseStarterForUser, so the loop user's translation is wrong.
+            flowConfiguration = scheduledPrompt.flowConfiguration?.let { flowConfigurationFor(it, prompt = promptContent) },
         )
     }
 
@@ -541,6 +580,7 @@ class ScheduledPromptExecutor(
         val agentName: String,
         val userExternalId: String,
         val preferredLanguage: String? = null,
+        val flowConfiguration: Map<String, Any?>? = null,
         val sessionContext: Map<String, Any?>? = null,
         val worktree: Boolean = false,
     ) {
@@ -559,17 +599,17 @@ class ScheduledPromptExecutor(
         userRunId: UUID,
         caseId: UUID,
     ) {
-        val runtime = caseService.findActiveRuntime(caseId)
+        val liveView = caseService.findLiveView(caseId)
         when {
-            runtime == null -> closeUserRun(userRunId, caseService.findById(caseId)?.status, caseId)
-            else -> monitorLaunch(userRunId, caseId, runtime)
+            liveView == null -> closeUserRun(userRunId, caseService.findById(caseId)?.status, caseId)
+            else -> monitorLaunch(userRunId, caseId, liveView)
         }
     }
 
     /**
      * Await the Case launch and detect immediate failures.
      *
-     * Collects [CaseRuntime.statusFlow] for up to [SchedulerProperties.launchTimeoutSeconds]
+     * Collects [CaseLiveView.status] for up to [SchedulerProperties.launchTimeoutSeconds]
      * seconds. This is a **health check**, not a completion wait:
      * - IDLE -> agent finished its turn quickly -> DONE
      * - Timeout (still RUNNING) -> Case is healthy but slow; monitoring released -> TIMEOUT
@@ -577,23 +617,23 @@ class ScheduledPromptExecutor(
      *
      * ### StateFlow current-value guard
      *
-     * [CaseRuntime.statusFlow] is a [kotlinx.coroutines.flow.StateFlow]. Calling `.first { predicate }`
+     * [CaseLiveView.status] is a [kotlinx.coroutines.flow.StateFlow]. Calling `.first { predicate }`
      * on a StateFlow always evaluates the **current value** first: if it satisfies the predicate,
      * it is returned immediately without suspending.
      *
-     * The status lifecycle in [CaseRuntime.run] is: `PENDING -> RUNNING -> IDLE/ERROR/KILLED`.
-     * `statusFlow` is initialised to `PENDING` at construction. The only status that can cause
+     * The status lifecycle of a turn is: `PENDING -> RUNNING -> IDLE/ERROR/KILLED`.
+     * `status` is initialised to `PENDING` at construction. The only status that can cause
      * a false early return is **IDLE**: if a very fast turn completes before `monitorLaunch` is
-     * called, `statusFlow.value` is already `IDLE`, and `.first { it == IDLE || it.isTerminal() }`
+     * called, `status.value` is already `IDLE`, and `.first { it == IDLE || it.isTerminal() }`
      * returns it immediately — which is actually the correct behaviour (the turn did finish).
      */
     private suspend fun monitorLaunch(
         userRunId: UUID,
         caseId: UUID,
-        runtime: CaseRuntime,
+        liveView: CaseLiveView,
     ) {
         val timeoutMs = Duration.ofSeconds(properties.launchTimeoutSeconds).toMillis()
-        val currentStatus = runtime.statusFlow.value
+        val currentStatus = liveView.status.value
 
         val observedStatus =
             when {
@@ -603,7 +643,7 @@ class ScheduledPromptExecutor(
 
                 else -> {
                     withTimeoutOrNull(timeoutMs) {
-                        runtime.statusFlow.first { it == CaseStatus.IDLE || it.isTerminal() }
+                        liveView.status.first { it == CaseStatus.IDLE || it.isTerminal() }
                     }
                 }
             }
@@ -679,7 +719,8 @@ class ScheduledPromptExecutor(
                             " (promptId=${prompt.id})"
                     }
                 }.onFailure { e ->
-                    logger.warn(e) {
+                    // The prompt text goes to the model: the provider's error can echo it.
+                    logger.warnSafe(e) {
                         "[Executor] Prompt translation failed for user=$userId" +
                             " (promptId=${prompt.id})" +
                             " — using original content and title"
@@ -733,11 +774,36 @@ class ScheduledPromptExecutor(
         runCatching {
             userRunRepository.markTerminal(userRunId, UserRunStatus.FAILED, now, error)
         }.onFailure { e ->
-            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
+            logger.errorSafe(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
         }
     }
 
+    /**
+     * The stored flowConfiguration with [prompt] as its `act.prompt`, as a plain map (what a persisted message
+     * context holds). The content is not parsed here: a malformed one is left to AgentLoop, which aborts the run.
+     */
+    private fun flowConfigurationFor(
+        stored: JsonNode,
+        prompt: String,
+    ): Map<String, Any?> {
+        val copy = (stored as? ObjectNode)?.deepCopy() ?: error("flowConfiguration must be a JSON object")
+        (copy.get("act") as? ObjectNode ?: copy.putObject("act")).put("prompt", prompt)
+        return objectMapper.convertValue(copy, MAP_TYPE)
+    }
+
     companion object : KLogging() {
+        private val MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
+
+        /**
+         * Adds [flowConfiguration] under [SessionContextKeys.FLOW_CONFIGURATION], the scheduler's value winning over
+         * any provider key. Returns the context untouched when there is none.
+         */
+        private fun Map<String, Any?>?.withFlowConfiguration(flowConfiguration: Map<String, Any?>?): Map<String, Any?>? =
+            when (flowConfiguration) {
+                null -> this
+                else -> (this ?: emptyMap()) + (SessionContextKeys.FLOW_CONFIGURATION to flowConfiguration)
+            }
+
         private fun CaseStatus?.toUserRunOutcome(): Pair<UserRunStatus, String?> =
             when (this) {
                 CaseStatus.KILLED, CaseStatus.ERROR -> {

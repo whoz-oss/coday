@@ -1,19 +1,17 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveAtLeastSize
 import io.kotest.matchers.collections.shouldHaveSize
-import io.kotest.matchers.collections.shouldHaveSize as mediaHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.slot
 import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
@@ -45,6 +43,7 @@ import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.tool.ToolCallback
 import reactor.core.publisher.Flux
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -142,7 +141,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             every {
-                mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(capturedCallbacks)).toolContext(any()).stream()
+                mockChatClient.prompt(any<Prompt>()).tools(capture(capturedCallbacks)).toolContext(any()).stream()
             } returns mockStreamSpec
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("done")
 
@@ -199,7 +198,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             // Simulate Spring AI calling the tool callback then returning text
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 // Simulate the LLM invoking the tool with a proper timezone arg
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "GetCurrentDateTime" }
                 cb.call("\"{\\\"timezone\\\":\\\"America/New_York\\\"}\"")
@@ -268,7 +267,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 toolCallbackSlot.captured.first { it.toolDefinition.name() == "CASE__probe" }.call("{}")
                 mockStreamSpec
             }
@@ -370,7 +369,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
             every {
-                mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream()
+                mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream()
             } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "REDIRECT__redirect" }
                 // Let AgentInterrupt.Redirect propagate — AgentSimple catches it in its flow
@@ -413,14 +412,18 @@ class AgentSimpleToolCallbackUnitSpec :
                         input: Nothing?,
                         context: ToolContext,
                     ): ToolExecutionResult =
-                        throw AgentInterrupt.AwaitAnswer(question = "Apply?", questionId = questionId, structuredOutput = plan)
+                        throw AgentInterrupt.AwaitAnswer(
+                            question = "Apply?",
+                            questionId = questionId,
+                            structuredOutput = plan,
+                        )
                 }
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
             every {
-                mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream()
+                mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream()
             } answers {
                 toolCallbackSlot.captured.first { it.toolDefinition.name() == "ASK__ask" }.call("{}")
                 mockStreamSpec
@@ -454,7 +457,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
             every {
-                mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream()
+                mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream()
             } returns mockStreamSpec
             every { mockStreamSpec.chatResponse() } answers {
                 val callTool =
@@ -591,9 +594,10 @@ class AgentSimpleToolCallbackUnitSpec :
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
             val agentId = UUID.randomUUID()
-            val images = listOf(
-                MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = 791, height = 1024),
-            )
+            val images =
+                listOf(
+                    MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = 791, height = 1024),
+                )
 
             val fakeTool =
                 object : StandardTool<Nothing> {
@@ -614,7 +618,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val toolCallbackSlot = slot<List<ToolCallback>>()
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 // Only the first call reaches the tool: the continuation call answers directly.
                 if (streams++ == 0) {
                     val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "FILES__readAsImage" }
@@ -673,9 +677,15 @@ class AgentSimpleToolCallbackUnitSpec :
                         toolRequestId = "req-img-1",
                         toolName = "FILES__readAsImage",
                         output = MessageContent.Text("Rendered PDF cv.pdf: page(s) 1 of 1"),
-                        images = listOf(
-                            MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = 10, height = 10),
-                        ),
+                        images =
+                            listOf(
+                                MessageContent.Image(
+                                    content = "aGVsbG8=",
+                                    mimeType = "image/jpeg",
+                                    width = 10,
+                                    height = 10,
+                                ),
+                            ),
                     ),
                     userMessage(namespaceId, caseId, "so what does it say?"),
                 )
@@ -697,10 +707,11 @@ class AgentSimpleToolCallbackUnitSpec :
 
             // A follow-up UserMessage with Media must have been injected after the ToolResponseMessage
             val toolResponseIdx = promptMessages.indexOf(toolResponseMessage)
-            val imageUserMsg = promptMessages
-                .drop(toolResponseIdx + 1)
-                .filterIsInstance<UserMessage>()
-                .firstOrNull { it.text.contains("FILES__readAsImage") }
+            val imageUserMsg =
+                promptMessages
+                    .drop(toolResponseIdx + 1)
+                    .filterIsInstance<UserMessage>()
+                    .firstOrNull { it.text.orEmpty().contains("FILES__readAsImage") }
             imageUserMsg shouldNotBe null
             imageUserMsg!!.text shouldContain "Attached"
             imageUserMsg.media shouldHaveSize 1
@@ -786,7 +797,9 @@ class AgentSimpleToolCallbackUnitSpec :
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(any<List<ToolCallback>>()).toolContext(any()).stream() } returns mockStreamSpec
+            every {
+                mockChatClient.prompt(any<Prompt>()).tools(any<List<ToolCallback>>()).toolContext(any()).stream()
+            } returns mockStreamSpec
             every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
             every { mockStreamSpec.chatResponse() } throws NonTransientAiException("400 - invalid_request_error")
 
@@ -875,7 +888,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "FILES__searchFiles" }
                 // Exact shape sent by the LLM in production
                 returnedToLlm = cb.call("""{"path":"agentos","fileName":"Repo","fileTypes":"kt"}""")
@@ -889,7 +902,9 @@ class AgentSimpleToolCallbackUnitSpec :
             val returned = returnedToLlm
             returned shouldNotBe null
             returned shouldContain "Error executing tool"
-            returned shouldContain "'kt'"
+            // The faulty field is what the model needs to fix its call. Jackson 3 no longer echoes the
+            // offending value (source redacted by default), so the field path is asserted instead.
+            returned shouldContain "fileTypes"
 
             // Request and response are paired and both reach the stream — master lost both.
             val toolRequest = events.filterIsInstance<ToolRequestEvent>().single()
@@ -929,7 +944,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "FILES__searchFiles" }
                 // Misnamed property: FAIL_ON_UNKNOWN_PROPERTIES stays on, Jackson must reject it
                 returnedToLlm = cb.call("""{"file_types":"kt"}""")
@@ -978,7 +993,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "Boom" }
                 returnedToLlm = cb.call("{}")
                 mockStreamSpec
@@ -1044,7 +1059,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "Cancel" }
                 thrown = runCatching { cb.call("{}") }.exceptionOrNull()
                 mockStreamSpec
@@ -1082,7 +1097,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 val cb = toolCallbackSlot.captured.first { it.toolDefinition.name() == "Silent" }
                 returnedToLlm = cb.call("{}")
                 mockStreamSpec

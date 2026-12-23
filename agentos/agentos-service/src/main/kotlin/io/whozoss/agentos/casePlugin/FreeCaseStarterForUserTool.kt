@@ -1,7 +1,7 @@
 package io.whozoss.agentos.casePlugin
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -112,9 +112,6 @@ class FreeCaseStarterForUserTool(
         const val TOOL_NAME = "FreeCaseStarterForUser"
 
         fun buildToolName(configName: String?): String = configName?.let { "${it}__$TOOL_NAME" } ?: TOOL_NAME
-
-        /** Whether [toolName] is a `FreeCaseStarterForUser` tool, whatever its integration config. */
-        fun isFreeCaseStarterForUserTool(toolName: String): Boolean = toolName == TOOL_NAME || toolName.endsWith("__$TOOL_NAME")
 
         private val INPUT_SCHEMA =
             """

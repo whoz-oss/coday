@@ -6,6 +6,7 @@ import io.whozoss.agentos.git.core.GitCommandResult
 import io.whozoss.agentos.git.core.GitCommandRunner
 import io.whozoss.agentos.git.core.GitInvocation
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Service
@@ -76,7 +77,17 @@ class GitWorkspaceStatusService(
             { progress -> progress.branch?.let { observePullRequest(current, it, progress) } ?: progress },
         ).fold(Observation(current.branchName, GitWorkspaceSummary(observedAt = clock.instant()))) { progress, step ->
             if (progress.failed) progress else attempt(current, progress, step)
+        }.also { reportRecovery(current, it) }
+
+    /**
+     * The status poll runs on every workspace every few seconds: a failure is reported when it starts (WARN in
+     * [attempt]) and its end here, not on each pass. The previous state is the summary persisted by the last poll.
+     */
+    private fun reportRecovery(current: CaseResourceBinding, observation: Observation) {
+        if (!observation.failed && current.summary?.error != null) {
+            logger.info { "Git status available again for case ${current.rootCaseId}" }
         }
+    }
 
     private fun attempt(
         current: CaseResourceBinding,
@@ -86,10 +97,15 @@ class GitWorkspaceStatusService(
         try {
             step(progress)
         } catch (e: Exception) {
-            // Never translate unavailable/stale data into NONE or CLOSED. Fixed public wording: the
-            // persisted error is returned by the API. The log keeps the exception: the runner and
-            // GitHubApi never put credentials in it.
-            logger.warn(e) { "Git status unavailable for case ${current.rootCaseId}" }
+            // Fixed public wording: the persisted error is returned by the API. The message of a Git failure can quote
+            // a remote URL or a path (OS user name): warnSafe logs the class only above DEBUG. This runs on every poll
+            // of every workspace: WARN only when the status becomes unavailable (the previous poll had no error), DEBUG
+            // (message and stack trace) while it stays so. The end of the failure is reported by [reportRecovery].
+            if (current.summary?.error == null) {
+                logger.warnSafe(e) { "Git status unavailable for case ${current.rootCaseId}" }
+            } else {
+                logger.debug(e) { "Git status still unavailable for case ${current.rootCaseId}: ${e.message}" }
+            }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }
 

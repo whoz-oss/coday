@@ -1,11 +1,12 @@
 package io.whozoss.agentos.userGroup
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.util.coRunCatching
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import java.util.UUID
 
@@ -83,7 +84,8 @@ class ListUserGroupMembersTool(
         }
         val members =
             coRunCatching { membersLoader(input.userGroupId, context.namespaceId, context.userId) }
-                .onFailure { e -> logger.warn(e) { "[listMembers] Failed to retrieve members for group ${input.userGroupId}" } }
+                // A member lookup: the failure can quote names and emails of the people it listed.
+                .onFailure { e -> logger.warnSafe(e) { "[listMembers] Failed to retrieve members for group ${input.userGroupId}" } }
                 .getOrElse {
                     return ToolExecutionResult.error(
                         "Failed to retrieve members for group ${input.userGroupId}.",

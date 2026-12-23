@@ -8,9 +8,19 @@
 > - `||`: only 1
 > - `o|`: 0..1
 >
-> "ADMIN or MEMBER" is an **exclusive** or: a user holds at most ONE of the two edges per
-> entity (the relation is a role — role changes swap the edge type, they never stack edges,
-> see `PermissionRelation`). ADMIN supersedes MEMBER: membership reads traverse `[:ADMIN|MEMBER]`.
+> "ADMIN or MEMBER" (and "ADMIN, MAINTAINER or MEMBER" on a `Namespace`) is an **exclusive** or: a user
+> holds at most ONE of these edges per entity (the relation is a role — role changes swap the edge type,
+> they never stack edges, see `PermissionRelation`). The roles form a ladder ADMIN > MAINTAINER > MEMBER,
+> each superseding the weaker ones: READ traverses `[:ADMIN|MAINTAINER|MEMBER]` on a namespace
+> (`[:ADMIN|MEMBER]` on a case or a user group), the `MAINTAIN` threshold `[:ADMIN|MAINTAINER]`, and
+> WRITE/DELETE `[:ADMIN]`. `MAINTAINER` exists on namespaces only. The separate `[:WATCHES]` edge
+> (favorites, read marks) is not a role and survives every swap.
+>
+> | Relation | Entities | Actions passed | Notes |
+> |---|---|---|---|
+> | `MEMBER` | Namespace, UserGroup, Case | `READ` | no transitive READ on owner-private Cases |
+> | `MAINTAINER` | Namespace only | `READ`, `MAINTAIN` | no access to other users' Cases; not an admin for the zero-admin guard; receives deployed agents and scheduled runs like a Member |
+> | `ADMIN` | Namespace, UserGroup, Case | `READ`, `MAINTAIN`, `WRITE`, `DELETE` | transitive on the namespace's Cases |
 
 ```mermaid
 erDiagram
@@ -18,7 +28,7 @@ erDiagram
 
     User 
     User }o--o{ UserGroup : "ADMIN or MEMBER"
-    User }o--o{ Namespace : "ADMIN or MEMBER"
+    User }o--o{ Namespace : "ADMIN, MAINTAINER or MEMBER"
     User }o--o{ Case : "ADMIN or MEMBER"
 
     UserGroup 
@@ -45,6 +55,11 @@ erDiagram
 
     Case 
     Case }o--|| Namespace : "BELONGS_TO"
+
+    Project
+    Project }o--|| Namespace : "BELONGS_TO"
+    User }o--o{ Project : "ADMIN or MEMBER"
+    Case }o--o| Project : "projectId (property)"
 
     CaseEvent 
     CaseEvent }o--|| Case : "BELONGS_TO"

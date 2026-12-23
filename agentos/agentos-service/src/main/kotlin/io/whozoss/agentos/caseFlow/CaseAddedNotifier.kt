@@ -1,14 +1,15 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.notification.NotificationEntityReference
 import io.whozoss.agentos.sdk.notification.NotificationEvent
 import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.User
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -62,8 +63,8 @@ class CaseAddedNotifier(
                     ),
                 )
             } catch (e: Exception) {
-                // Ids only: the case title and the names stay out of the logs.
-                logger.warn(e) { "Could not notify user $userId of being added to case ${case.id}" }
+                // Ids only: the case title and the names stay out of the logs, the throwable included.
+                logger.warnSafe(e) { "Could not notify user $userId of being added to case ${case.id}" }
             }
         }
     }

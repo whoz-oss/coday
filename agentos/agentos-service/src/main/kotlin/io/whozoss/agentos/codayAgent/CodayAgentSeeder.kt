@@ -33,7 +33,7 @@ import java.util.UUID
  * wizard). Both are declared on the agent itself even though
  * `agentos.exchange.tools.*-enabled-by-default` are on by default: the declaration guarantees the
  * access when an operator turns those defaults off. The namespace exchange still requires the
- * invoking user to hold Namespace READ, and write follows Namespace WRITE. It also reads the past cases of the
+ * invoking user to hold Namespace READ, and write follows Namespace MAINTAIN. It also reads the past cases of the
  * user, through the `CASE` integration narrowed to its three read tools (`ListCases`, `SearchCases`, `ReadCase`):
  * the tools that start work or share a case are not granted. Its instructions
  * ship as the classpath resource [INSTRUCTIONS_RESOURCE].

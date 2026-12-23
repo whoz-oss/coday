@@ -34,7 +34,7 @@
     </p>
   }
   <div class="action-row">
-    <button mat-flat-button class="sf-primary" type="submit" [disabled]="disabled() || !valid()">
+    <button dsButton variant="primary" type="submit" [disabled]="disabled() || !valid()">
       {{ busy() ? busyLabel() : submitLabel() }}
     </button>
   </div>

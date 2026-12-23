@@ -32,6 +32,7 @@
   width: 100%;
   // Defaults to full width; a host can set --entity-list-toolbar-max-width to align the toolbar
   // with the content column (e.g. when the list sits between other max-width sections).
+  /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
   max-width: var(--entity-list-toolbar-max-width, none);
   margin: 0 auto;
   box-sizing: border-box;
@@ -100,40 +101,13 @@
   }
 }
 
+// The clear and create buttons are `dsIconButton` (sm): the classes are hooks.
 .entity-list__search-clear {
   flex-shrink: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 0.75rem;
-  color: var(--color-neutral-500);
-  padding: 0;
-  line-height: 1;
-
-  &:hover {
-    color: var(--color-text);
-  }
 }
 
 .entity-list__create-btn {
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 0;
-  border: none;
-  background: var(--color-accent);
-  color: #fff;
-  font-size: 1.25rem;
-  font-weight: 300;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 150ms;
-
-  &:hover {
-    background: var(--color-accent-700);
-  }
 }
 
 // ── Content (max-width constrained) ────────────────────────────────────────────

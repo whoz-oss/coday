@@ -3,6 +3,7 @@ package io.whozoss.agentos.userGroup
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
+import io.whozoss.agentos.logging.infoSafe
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
 import org.springframework.boot.ApplicationArguments
@@ -83,7 +84,7 @@ class UserGroupIntegrationConfigSeeder(
                     "Assign it to specific agents to grant them the USER_GROUP tools."
             }
         } catch (e: ConflictException) {
-            logger.info(e) {
+            logger.infoSafe(e) {
                 "[UserGroupSeeder] Platform '$DEFAULT_CONFIG_NAME' configuration created concurrently, skipping."
             }
         }
@@ -105,7 +106,7 @@ class UserGroupIntegrationConfigSeeder(
          * Name of the seeded platform configuration — a **contract**, not an implementation
          * detail. Admins type it verbatim to assign the integration to an agent, and it is
          * the prefix of the tool names the LLM sees (`USER_GROUP__listMembers`,
-         * `USER_GROUP__listAgentUsers`, `USER_GROUP__listGroupAgentUsers`).
+         * `USER_GROUP__listAgentUsers`, `USER_GROUP__listGroupAgentUsers`, `USER_GROUP__searchAgentUsers`).
          * Renaming it silently detaches every existing assignment.
          */
         const val DEFAULT_CONFIG_NAME = "USER_GROUP"

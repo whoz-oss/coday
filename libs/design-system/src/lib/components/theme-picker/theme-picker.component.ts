@@ -1,11 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
-import { DS_THEME_VARIANTS, DsThemeService, ThemeMode, isThemeVariant, nextThemeMode } from '../../theme/theme.service'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
+import {
+  DsThemeService,
+  isThemeVariant,
+  nextThemeMode,
+  THEME_VARIANT_DEFINITIONS,
+  ThemeMode,
+} from '../../theme/theme.service'
 
 const MODE_ICONS: Record<ThemeMode, string> = { light: 'light_mode', dark: 'dark_mode', system: 'brightness_auto' }
 
 /**
- * DsThemePicker — the skin (Industry / Terminal / Whoz OSS) and the light / dark / system mode of the AgentOS design
+ * DsThemePicker — the skin (Whoz OSS / Industry / Terminal) and the light / dark / system mode of the AgentOS design
  * tokens: a `select` for the skin and an icon button that cycles the mode.
  *
  * It drives DsThemeService, which shares its choice with Coday and the AgentOS UI through localStorage.
@@ -18,7 +25,7 @@ const MODE_ICONS: Record<ThemeMode, string> = { light: 'light_mode', dark: 'dark
  */
 @Component({
   selector: 'ds-theme-picker',
-  imports: [MatIcon],
+  imports: [IconButtonDirective, MatIcon],
   templateUrl: './theme-picker.component.html',
   styleUrl: './theme-picker.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -26,7 +33,7 @@ const MODE_ICONS: Record<ThemeMode, string> = { light: 'light_mode', dark: 'dark
 export class ThemePickerComponent {
   protected readonly themes = inject(DsThemeService)
   protected readonly theme = this.themes.theme
-  protected readonly variants = DS_THEME_VARIANTS
+  protected readonly variants = THEME_VARIANT_DEFINITIONS
 
   protected readonly modeIcon = computed(() => MODE_ICONS[this.theme().mode])
   protected readonly modeTitle = computed(() => {

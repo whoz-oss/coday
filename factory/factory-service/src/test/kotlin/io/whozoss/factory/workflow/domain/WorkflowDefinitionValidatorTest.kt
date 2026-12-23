@@ -272,6 +272,77 @@ class WorkflowDefinitionValidatorTest {
     }
 
     // ------------------------------------------------------------------
+    // Optional delegation opt-in on an agent step (WZ-36816)
+    // ------------------------------------------------------------------
+
+    private fun stepWithDelegation(kind: String, delegation: Any?): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "id" to "one",
+        "name" to "Step one",
+        "responsibility" to linkedMapOf<String, Any?>("kind" to kind, "name" to "dev", "delegation" to delegation),
+        "dependsOn" to emptyList<String>(),
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    private fun normalizedResponsibility(result: WorkflowDefinitionValidation): Map<String, Any?> =
+        ((result as WorkflowDefinitionValidation.Valid).definition["steps"] as List<Map<String, Any?>>)
+            .single()["responsibility"] as Map<String, Any?>
+
+    @Test
+    fun `keeps delegation true on an agent step`() {
+        val result = WorkflowDefinitionValidator.validate(definition(stepWithDelegation("agent", true)))
+        assertThat(result).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+        assertThat((result as WorkflowDefinitionValidation.Valid).steps.single().responsibility.delegation).isTrue()
+        assertThat(normalizedResponsibility(result)).containsEntry("delegation", true)
+    }
+
+    @Test
+    fun `drops delegation false from the normalized form`() {
+        for (kind in listOf("agent", "human", "code")) {
+            val result = WorkflowDefinitionValidator.validate(definition(stepWithDelegation(kind, false)))
+            assertThat(result).describedAs(kind).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+            assertThat((result as WorkflowDefinitionValidation.Valid).steps.single().responsibility.delegation).isFalse()
+            assertThat(normalizedResponsibility(result).keys).describedAs(kind).containsExactly("kind", "name")
+        }
+    }
+
+    @Test
+    fun `a null delegation is treated as absent`() {
+        val result = WorkflowDefinitionValidator.validate(definition(stepWithDelegation("agent", null)))
+        assertThat(normalizedResponsibility(result).keys).containsExactly("kind", "name")
+    }
+
+    @Test
+    fun `refuses delegation true on a human or code step`() {
+        for (kind in listOf("human", "code")) {
+            assertThat(errorCode(definition(stepWithDelegation(kind, true))))
+                .describedAs(kind).isEqualTo(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY)
+            assertThat(errorPath(definition(stepWithDelegation(kind, true))))
+                .describedAs(kind).isEqualTo("steps[0].responsibility")
+        }
+    }
+
+    @Test
+    fun `refuses a non boolean delegation`() {
+        for (bad in listOf("true", 1, "", listOf(true))) {
+            assertThat(errorCode(definition(stepWithDelegation("agent", bad))))
+                .describedAs("delegation=$bad").isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
+            assertThat(errorPath(definition(stepWithDelegation("agent", bad))))
+                .describedAs("delegation=$bad").isEqualTo("steps[0].responsibility.delegation")
+        }
+    }
+
+    @Test
+    fun `the canonical hash ignores delegation false and changes with delegation true`() {
+        fun hashOf(step: Map<String, Any?>): String {
+            val valid = WorkflowDefinitionValidator.validate(definition(step)) as WorkflowDefinitionValidation.Valid
+            return hashWorkflowDefinition(valid.definition)
+        }
+        val without = hashOf(step("one", name = "dev"))
+        assertThat(hashOf(stepWithDelegation("agent", false))).isEqualTo(without)
+        assertThat(hashOf(stepWithDelegation("agent", true))).isNotEqualTo(without)
+    }
+
+    // ------------------------------------------------------------------
     // Optional launch inputs
     // ------------------------------------------------------------------
 

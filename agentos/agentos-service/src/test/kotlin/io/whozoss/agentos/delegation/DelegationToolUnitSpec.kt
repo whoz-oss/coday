@@ -1,6 +1,6 @@
 package io.whozoss.agentos.delegation
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -8,7 +8,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
@@ -86,10 +86,10 @@ class DelegationToolUnitSpec :
             allowedModels = allowedModels,
         )
 
-        fun idleRuntime(id: UUID = subCaseId): CaseRuntime {
-            val runtime = mockk<CaseRuntime>()
+        fun idleRuntime(id: UUID = subCaseId): CaseLiveView {
+            val runtime = mockk<CaseLiveView>()
             every { runtime.id } returns id
-            every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
+            every { runtime.status } returns MutableStateFlow(CaseStatus.IDLE)
             every { runtime.activityCount } returns 0L
             every { runtime.isToolRunning } returns false
             return runtime
@@ -312,9 +312,9 @@ class DelegationToolUnitSpec :
             every { launcher.isCostPaused(any()) } returns false
             every { launcher.emitParentEvent(any()) } returns Unit
             val successRuntime = idleRuntime(subCaseId)
-            val errorRuntime = mockk<CaseRuntime>()
+            val errorRuntime = mockk<CaseLiveView>()
             every { errorRuntime.id } returns subCaseId2
-            every { errorRuntime.statusFlow } returns MutableStateFlow(CaseStatus.ERROR)
+            every { errorRuntime.status } returns MutableStateFlow(CaseStatus.ERROR)
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "task 1", userId) } returns successRuntime
             every { launcher.startSubCase(parentCaseId, namespaceId, "researcher", "task 2", userId) } returns errorRuntime
@@ -348,9 +348,9 @@ class DelegationToolUnitSpec :
         "overall success is false when all delegations fail" {
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false
-            val errorRuntime = mockk<CaseRuntime>()
+            val errorRuntime = mockk<CaseLiveView>()
             every { errorRuntime.id } returns subCaseId
-            every { errorRuntime.statusFlow } returns MutableStateFlow(CaseStatus.ERROR)
+            every { errorRuntime.status } returns MutableStateFlow(CaseStatus.ERROR)
 
             every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns errorRuntime
 
@@ -409,7 +409,7 @@ class DelegationToolUnitSpec :
             val runtime = idleRuntime()
             val tool = makeTool(launcher, listOf(agentMessage("done")), allowedModels = listOf("small", "Large", "large", " "))
             val schema = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
-            schema["properties"]["model"]["enum"].map { it.asText() } shouldBe listOf("small", "Large")
+            schema["properties"]["model"]["enum"].values().map { it.asText() } shouldBe listOf("small", "Large")
             tool.description shouldContain "Models you may choose for a new sub-case: small, Large"
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } returns runtime
@@ -432,7 +432,7 @@ class DelegationToolUnitSpec :
             val tool = makeTool(launcher)
             val item = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
             item["properties"].has("model") shouldBe false
-            item["required"].map { it.asText() } shouldBe listOf("agentName", "task")
+            item["required"].values().map { it.asText() } shouldBe listOf("agentName", "task")
             tool.description shouldNotContain "Models you may choose"
             val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
             result.success shouldBe false
@@ -515,12 +515,12 @@ class DelegationToolUnitSpec :
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false
             val status = MutableStateFlow(CaseStatus.RUNNING)
-            val runtime = mockk<CaseRuntime>()
+            val runtime = mockk<CaseLiveView>()
             every { runtime.id } returns subCaseId
-            every { runtime.statusFlow } returns status
+            every { runtime.status } returns status
             every { runtime.activityCount } returns 7L
             every { runtime.isToolRunning } returns false
-            every { runtime.isRunning() } returns false
+            every { runtime.isRunning } returns false
             // A Stop ends the sub-case IDLE.
             every { launcher.interruptCase(subCaseId) } answers { status.value = CaseStatus.IDLE }
             val tool = makeTool(launcher, timeoutMs = 200)
@@ -543,9 +543,9 @@ class DelegationToolUnitSpec :
                 every { launcher.isCostPaused(any()) } returns false
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 var toolRunning = true
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 every { runtime.id } returns subCaseId
-                every { runtime.statusFlow } returns status
+                every { runtime.status } returns status
                 // A build emits nothing while it runs: no activity at all during the tool call.
                 every { runtime.activityCount } returns 0L
                 every { runtime.isToolRunning } answers { toolRunning }
@@ -569,9 +569,9 @@ class DelegationToolUnitSpec :
             runTest {
                 val launcher = mockk<SubCaseManager>()
                 every { launcher.isCostPaused(any()) } returns false
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 every { runtime.id } returns subCaseId
-                every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
+                every { runtime.status } returns MutableStateFlow(CaseStatus.RUNNING)
                 every { runtime.activityCount } returns 0L
                 every { runtime.isToolRunning } returns false
                 every { launcher.interruptCase(subCaseId) } throws IllegalStateException("runtime gone")
@@ -594,12 +594,12 @@ class DelegationToolUnitSpec :
                 every { launcher.isCostPaused(any()) } returns false
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 var running = true
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 every { runtime.id } returns subCaseId
-                every { runtime.statusFlow } returns status
+                every { runtime.status } returns status
                 every { runtime.activityCount } returns 0L
                 every { runtime.isToolRunning } returns false
-                every { runtime.isRunning() } answers { running }
+                every { runtime.isRunning } answers { running }
                 // The Stop publishes IDLE at once; the runtime releases its turn 300 ms later.
                 every { launcher.interruptCase(subCaseId) } answers {
                     status.value = CaseStatus.IDLE
@@ -628,12 +628,12 @@ class DelegationToolUnitSpec :
                     if (++pauseChecks == 2) status.value = CaseStatus.IDLE
                     false
                 }
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 every { runtime.id } returns subCaseId
-                every { runtime.statusFlow } returns status
+                every { runtime.status } returns status
                 every { runtime.activityCount } returns 0L
                 every { runtime.isToolRunning } returns false
-                every { runtime.isRunning() } returns false
+                every { runtime.isRunning } returns false
                 every { launcher.interruptCase(subCaseId) } returns Unit
                 every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
                 val tool = makeTool(launcher, events = listOf(agentMessage("just in time")), timeoutMs = 1_000)
@@ -653,9 +653,9 @@ class DelegationToolUnitSpec :
                 every { launcher.recordActivity(parentCaseId) } returns Unit
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 var activity = 0L
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 every { runtime.id } returns subCaseId
-                every { runtime.statusFlow } returns status
+                every { runtime.status } returns status
                 every { runtime.activityCount } answers { activity }
                 every { runtime.isToolRunning } returns false
                 every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
@@ -694,15 +694,15 @@ class DelegationToolUnitSpec :
 
             val flow1 = MutableStateFlow(CaseStatus.RUNNING)
             val flow2 = MutableStateFlow(CaseStatus.RUNNING)
-            val runtime1 = mockk<CaseRuntime> {
+            val runtime1 = mockk<CaseLiveView> {
                 every { id } returns subCaseId
-                every { statusFlow } returns flow1
+                every { status } returns flow1
                 every { activityCount } returns 0L
                 every { isToolRunning } returns false
             }
-            val runtime2 = mockk<CaseRuntime> {
+            val runtime2 = mockk<CaseLiveView> {
                 every { id } returns subCaseId2
-                every { statusFlow } returns flow2
+                every { status } returns flow2
                 every { activityCount } returns 0L
                 every { isToolRunning } returns false
             }
@@ -766,12 +766,12 @@ class DelegationToolUnitSpec :
             every { launcher.emitParentEvent(any()) } returns Unit
             val fastRuntime = idleRuntime(subCaseId)
             val slowStatus = MutableStateFlow(CaseStatus.RUNNING) // silent until stopped
-            val slowRuntime = mockk<CaseRuntime>()
+            val slowRuntime = mockk<CaseLiveView>()
             every { slowRuntime.id } returns subCaseId2
-            every { slowRuntime.statusFlow } returns slowStatus
+            every { slowRuntime.status } returns slowStatus
             every { slowRuntime.activityCount } returns 0L
             every { slowRuntime.isToolRunning } returns false
-            every { slowRuntime.isRunning() } returns false
+            every { slowRuntime.isRunning } returns false
             every { launcher.interruptCase(subCaseId2) } answers { slowStatus.value = CaseStatus.IDLE }
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "fast task", userId) } returns fastRuntime

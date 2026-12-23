@@ -16,11 +16,13 @@
     >
       <span>{{ open() ? '▾' : '▸' }}</span
       ><strong>{{ delegation().agentName }}</strong
-      ><span class="delegation-card__status">{{ statusLabel() }}</span>
+      ><ds-status class="delegation-card__status" size="sm" [tone]="statusTone()">{{ statusLabel() }}</ds-status>
       @if (delegation().resumed) {
         <span class="delegation-card__resumed">Resumed</span>
       }</button
     ><button
+      dsButton
+      variant="ghost"
       type="button"
       class="delegation-card__open"
       (click)="openSubCase()"

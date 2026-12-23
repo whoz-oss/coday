@@ -10,11 +10,11 @@ import {
 import { MatDivider } from '@angular/material/divider'
 import { MatIcon } from '@angular/material/icon'
 import { MatMenu, MatMenuModule } from '@angular/material/menu'
-import { IconButtonComponent } from '../icon-button/icon-button.component'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 
 /**
- * `inline`: a native square button matching `ds.action-btn` row actions (star / delete);
- * `default`: the Material icon button.
+ * `inline`: the small trigger (32 px) of a row action (star / delete);
+ * `default`: the regular trigger (40 px). Both are a native `dsIconButton`, 44 px with a coarse pointer.
  */
 export type KebabMenuAppearance = 'default' | 'inline'
 
@@ -25,6 +25,8 @@ export interface KebabMenuItem {
   label: string
   /** Optional Material icon name shown before the label. */
   icon?: string
+  /** Fills the icon glyph, for an icon whose filled form is a state, such as a favourite. */
+  iconFilled?: boolean
   /** Visual variant — 'danger' renders the item in error color, 'separator' renders a divider (label and key are ignored). */
   variant?: 'default' | 'danger' | 'separator'
   /** When true the item is shown but cannot be clicked. */
@@ -42,16 +44,19 @@ export interface KebabMenuItem {
  * CSS contract: relies on --color-error from the host theme.
  * The danger variant is styled via a global class injected through MatMenu panelClass.
  *
+ * The trigger is a native `<button dsIconButton>` (the reference icon button): this component adds the menu
+ * responsibility only and delegates the look. Layouts that need a bigger trigger set `--ds-icon-button-size` on it.
+ *
  * @example
  * <ds-kebab-menu [items]="menuItems" (itemSelected)="onAction($event)" />
  *
- * @example Row action, drawn like the other inline action buttons (size: --ds-kebab-size, icon: --ds-kebab-icon-size)
+ * @example Row action, small trigger (32 px)
  * <ds-kebab-menu [items]="menuItems" appearance="inline" (itemSelected)="onAction($event)" />
  */
 @Component({
   selector: 'ds-kebab-menu',
   standalone: true,
-  imports: [IconButtonComponent, MatDivider, MatIcon, MatMenuModule],
+  imports: [IconButtonDirective, MatDivider, MatIcon, MatMenuModule],
   templateUrl: './kebab-menu.component.html',
   styleUrl: './kebab-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -66,8 +71,7 @@ export class KebabMenuComponent implements AfterViewInit {
   @Input() trackId: string | null = null
 
   /**
-   * Look of the trigger. `inline`: a native square button matching `ds.action-btn` row actions
-   * (star / delete); `default`: the Material icon button.
+   * Size of the trigger. `inline`: 32 px (row action); `default`: 40 px.
    */
   @Input() appearance: KebabMenuAppearance = 'default'
 

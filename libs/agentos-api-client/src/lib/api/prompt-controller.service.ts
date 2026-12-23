@@ -49,7 +49,7 @@ export class PromptControllerService extends BaseService {
 
   /**
    * Create a Prompt
-   * Scope is inferred from &#x60;(body.namespaceId, body.userId)&#x60;:  | body.namespaceId | body.userId      | scope           | required permission        | |------------------|------------------|-----------------|----------------------------| | null             | null             | platform        | Super Admin only           | | present          | null             | namespace       | WRITE on the namespace     | | null             | &lt;currentUser.id&gt; | user-global     | authenticated only         | | present          | &lt;currentUser.id&gt; | user×namespace  | READ on the namespace      |  &#x60;body.userId&#x60; must equal the authenticated user\&#39;s id when supplied. A &#x60;namespaceId&#x60; that does not exist returns 404.
+   * Scope is inferred from &#x60;(body.namespaceId, body.userId)&#x60;:  | body.namespaceId | body.userId      | scope           | required permission        | |------------------|------------------|-----------------|----------------------------| | null             | null             | platform        | Super Admin only           | | present          | null             | namespace       | MAINTAIN on the namespace  | | null             | &lt;currentUser.id&gt; | user-global     | authenticated only         | | present          | &lt;currentUser.id&gt; | user×namespace  | READ on the namespace      |  &#x60;body.userId&#x60; must equal the authenticated user\&#39;s id when supplied. A &#x60;namespaceId&#x60; that does not exist returns 404.
    * @param prompt
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
@@ -206,41 +206,25 @@ export class PromptControllerService extends BaseService {
     id: string,
     observe?: 'body',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<string>
   public exportPrompt(
     id: string,
     observe?: 'response',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpResponse<string>>
   public exportPrompt(
     id: string,
     observe?: 'events',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpEvent<string>>
   public exportPrompt(
     id: string,
     observe: any = 'body',
     reportProgress: boolean = false,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<any> {
     if (id === null || id === undefined) {
       throw new Error('Required parameter id was null or undefined when calling exportPrompt.')
@@ -249,7 +233,7 @@ export class PromptControllerService extends BaseService {
     let localVarHeaders = this.defaultHeaders
 
     const localVarHttpHeaderAcceptSelected: string | undefined =
-      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json', 'application/yaml'])
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/yaml'])
     if (localVarHttpHeaderAcceptSelected !== undefined) {
       localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
     }

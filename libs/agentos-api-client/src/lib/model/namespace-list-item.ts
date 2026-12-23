@@ -36,5 +36,6 @@ export interface NamespaceListItem {
 export enum NamespaceListItemRoleEnum {
   SUPER_ADMIN = 'SUPER-ADMIN',
   ADMIN = 'ADMIN',
+  MAINTAINER = 'MAINTAINER',
   MEMBER = 'MEMBER',
 }

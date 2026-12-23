@@ -3,12 +3,11 @@
 @use './app/styles/colors.scss';
 /* Global primitives of the design system (dsButton, dsControl, dsTable…): plain CSS, included once, after the tokens. */
 @use 'libs/design-system/src/styles/primitives';
-@use './app/styles/glass-effects.scss';
-@use './app/styles/animated-gradient-border.scss' as animated-gradient-border;
+/* The icon font axes (Material Symbols Outlined, outlined by default, `ds-icon--filled` for a state): plain CSS, included once. */
+@use 'libs/design-system/src/styles/icons';
 
-@use '@angular/material' as mat;
-
-@include mat.elevation-classes();
+/* The Angular Material theme and its overrides, mapped on the DS tokens, included once in `html` below. */
+@use 'libs/design-system/src/styles/material-adapter' as ds-material;
 
 /* Reset */
 * {
@@ -33,21 +32,8 @@ html {
     color-scheme: dark;
   }
 
-  @include mat.theme(
-    (
-      color: mat.$azure-palette,
-      typography: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif",
-      density: 0,
-    )
-  );
-
-  @include mat.snack-bar-overrides(
-    (
-      container-shape: transparent,
-      container-color: transparent,
-      supporting-text-color: var(--color-text),
-    )
-  );
+  /* Angular Material on the root, where the skin tokens are declared (shared adapter, libs/design-system). */
+  @include ds-material.adapter($density: 0);
 }
 
 html,
@@ -85,15 +71,6 @@ body {
   }
   to {
     transform: translateX(0);
-  }
-}
-
-@keyframes cd-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
   }
 }
 
@@ -162,52 +139,6 @@ agentos-shell {
     }
   }
 
-  /* Base button reset — agentos-ui only */
-  .btn {
-    appearance: none;
-    margin: 0;
-    font: inherit;
-    cursor: pointer;
-    text-align: center;
-    user-select: none;
-    -webkit-tap-highlight-color: transparent;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-pill, 0);
-  }
-
-  /* Primary button — agentos-ui only */
-  .btn-primary {
-    background: var(--color-accent);
-    color: var(--color-text-inverse);
-    border: 1px solid var(--color-accent);
-    font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 15px;
-    letter-spacing: 0.04em;
-    padding: 0 14px;
-    height: 34px;
-    gap: 7px;
-
-    &:hover {
-      background: var(--color-accent-700);
-      border-color: var(--color-accent-700);
-    }
-
-    &:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-  }
-
-  /* Icon-only variant — square, no horizontal padding */
-  .btn-icon {
-    padding: 0;
-    width: 32px;
-  }
-
   /* Input — agentos-ui design system */
   .input {
     width: 100%;
@@ -255,79 +186,10 @@ agentos-shell {
   z-index: 10000;
 }
 
-/* Material Design Snackbar Styles - Light Mode (default) */
-.mat-mdc-snackbar-surface {
-  z-index: 10000;
-  border-radius: 16px !important;
-
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-backdrop-blur);
-
-  @include animated-gradient-border.animated-gradient-border;
-
-  &.snackbar-error {
-    --mat-snack-bar-button-color: var(--color-error);
-    --mdc-snackbar-supporting-text-color: var(--color-error);
-
-    @include animated-gradient-border.animated-gradient-border-error;
-  }
-}
-
-/* Material Dialog Styles */
-.mat-mdc-dialog-container {
-  --mdc-dialog-container-color: var(--color-modal-bg);
-  --mdc-dialog-supporting-text-color: var(--color-text);
-
-  // Elevate the dialog surface with a visible border and strong shadow
-  .mdc-dialog__surface {
-    border: 1px solid var(--color-modal-border) !important;
-    border-radius: 16px !important;
-    box-shadow: var(--color-modal-shadow) !important;
-  }
-}
-
-/* Semi-transparent backdrop overlay behind modals */
-.cdk-overlay-backdrop.cdk-overlay-backdrop-showing {
-  background: var(--color-overlay);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-
 /* Default dialog size */
 .cdk-overlay-pane {
   .mat-mdc-dialog-container {
     max-height: 80vh;
-  }
-}
-
-/* Compact dialog — used for confirmation dialogs and other small modals */
-.cdk-overlay-pane.confirm-dialog-panel {
-  .mat-mdc-dialog-container {
-    height: auto;
-  }
-}
-
-/* Dark mode snackbar styles — every `<variant>-dark` theme, plus the legacy `dark` */
-[data-theme='dark'],
-[data-theme$='-dark'] {
-  .mat-mdc-snack-bar-container {
-    &.snackbar-success {
-      --mdc-snackbar-container-color: var(--glass-bg);
-      --mat-snack-bar-button-color: var(--color-primary);
-      --mdc-snackbar-supporting-text-color: var(--color-primary);
-    }
-
-    &.snackbar-error {
-      --mdc-snackbar-container-color: var(--glass-bg);
-      --mat-snack-bar-button-color: var(--color-error);
-      --mdc-snackbar-supporting-text-color: var(--color-error);
-    }
-
-    &.snackbar-info {
-      --mdc-snackbar-container-color: var(--glass-bg);
-      --mat-snack-bar-button-color: var(--color-primary);
-      --mdc-snackbar-supporting-text-color: var(--color-primary);
-    }
   }
 }
 
@@ -389,26 +251,17 @@ agentos-shell {
 }
 
 /* ds-kebab-menu — panel styles for CDK overlay (mat-menu rendered outside component scope).
- * CDK overlay panels are rendered inside .cdk-overlay-container, a child of body, OUTSIDE agentos-shell. Custom
- * properties only flow down to descendants, so tokens defined on `agentos-shell` (radii, shadows, fonts, --red,
- * and the whole Industry/Terminal/Whoz OSS palettes) do NOT reach these panels: they fall back to the Industry values
- * written below, and to the legacy :root palette for the color tokens that exist there.
- * A theme that must restyle these panels therefore re-applies its tokens on `[data-theme=…] .ds-kebab-panel`
- * (see the Whoz OSS block in colors.scss). The class is exclusive to agentos-ui.
+ * CDK overlay panels are rendered inside .cdk-overlay-container, a child of body, OUTSIDE agentos-shell. The skin
+ * tokens are declared on the root (colors.scss, scope contract), so the panels inherit the active skin and mode with
+ * no copy of a palette. Colours, shape, border and shadow of the menu come from the Material adapter (menu-overrides);
+ * only the ds-kebab-menu specifics are here. The class is exclusive to agentos-ui.
  */
 .ds-kebab-panel {
-  --mat-menu-container-color: var(--color-surface, #dcdcde);
-  --mat-menu-container-shape: var(--radius-md, 0px);
-  --mat-menu-item-label-text-color: var(--color-text, #1d1f20);
-  --mat-menu-item-label-text-font: var(--font-body, 'Barlow', system-ui, sans-serif);
+  --mat-menu-item-label-text-font: var(--font-body);
   --mat-menu-item-label-text-size: 15px;
   --mat-menu-item-label-text-weight: 500;
-  --mat-menu-item-hover-state-layer-color: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
-  --mat-menu-item-focus-state-layer-color: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
 
   &.mat-mdc-menu-panel {
-    border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
-    box-shadow: var(--shadow-lg, 0 10px 25px rgba(0, 0, 0, 0.1)) !important;
     min-width: 160px;
   }
 
@@ -420,20 +273,20 @@ agentos-shell {
     border-radius: var(--radius-sm, 0);
     min-height: 36px;
     padding: 0 10px;
-    font-family: var(--font-body, 'Barlow', system-ui, sans-serif) !important;
+    font-family: var(--font-body) !important;
 
     &[data-variant='danger'] {
-      --mat-menu-item-label-text-color: var(--red, #ec3013);
-      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--red, #ec3013) 10%, transparent);
+      --mat-menu-item-label-text-color: var(--color-error);
+      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--color-error) 10%, transparent);
 
       .mat-icon {
-        color: var(--red, #ec3013);
+        color: var(--color-error);
       }
     }
   }
 
   .mat-divider {
     margin: 4px 0;
-    border-color: var(--color-divider, rgba(29, 31, 32, 0.16));
+    border-color: var(--color-divider);
   }
 }

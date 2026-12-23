@@ -17,7 +17,7 @@ import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserRepository
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -516,7 +516,7 @@ class SkillControllerPermissionIntegrationSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
-        // Writes on filesystem-backed skills — the canWrite/canDelete SpEL fallback must let the
+        // Writes on filesystem-backed skills — the canMutateFilesystemBacked SpEL fallback must let the
         // request through to SkillService's informative 400 instead of being masked as a 404 by
         // @HideOnAccessDenied, while staying non-widening for persisted skills.
         // -------------------------------------------------------------------------

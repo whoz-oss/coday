@@ -2,9 +2,9 @@
   <header class="page-head">
     <div class="titles">
       <h1>Workflows</h1>
-      <p class="sf-muted">Registered workflow definitions and their governed steps.</p>
+      <p class="sf-muted">Workflow definitions from the registry and the selected workstream's repository.</p>
     </div>
-    <a mat-flat-button class="sf-primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
+    <a dsButton variant="primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
     <mat-slide-toggle
       class="archived-toggle"
       data-show-archived
@@ -14,29 +14,66 @@
     >
       Archived workflows
     </mat-slide-toggle>
-    <button mat-stroked-button class="sf-secondary" (click)="load()" [disabled]="loading()">
+    <button dsButton (click)="load()" [disabled]="loading()">
       <mat-icon>refresh</mat-icon>
       Refresh
     </button>
   </header>
 
   @if (error(); as message) {
-    <div class="banner banner--warn" role="alert" data-workflow-error="true">
-      <mat-icon aria-hidden="true">cloud_off</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice icon="cloud_off" data-workflow-error="true">{{ message }}</ds-notice>
+  }
+
+  @if (problems().length > 0) {
+    <ds-notice
+      tone="warning"
+      icon="warning"
+      heading="Some repository workflow files cannot be used and are never launched."
+      aria-label="Repository workflow problems"
+      data-workflow-diagnostics
+    >
+      <ul class="diagnostics__list">
+        @for (diagnostic of problems(); track $index) {
+          <li data-workflow-diagnostic>
+            <span class="sf-mono">{{ diagnostic.path ?? 'repository' }}</span> –
+            <span class="sf-mono">{{ diagnostic.code }}</span>
+            @if (diagnostic.message) {
+              : {{ diagnostic.message }}
+            }
+          </li>
+        }
+      </ul>
+    </ds-notice>
+  }
+
+  @if (unavailableSources().length > 0) {
+    <ds-notice
+      tone="info"
+      icon="info"
+      heading="Repository workflows could not be loaded from some sources."
+      aria-label="Unavailable repository workflow sources"
+      data-workflow-repository-info
+    >
+      <p class="diagnostics__note">
+        Workflows that loaded successfully remain available; normal launch validation still applies.
+      </p>
+      <ul class="diagnostics__list">
+        @for (diagnostic of unavailableSources(); track $index) {
+          <li data-workflow-repository-unavailable>
+            <span data-workflow-repository-namespace>{{ unavailableSourceLabel(diagnostic) }}</span>
+            @if (diagnostic.message) {
+              – {{ diagnostic.message }}
+            }
+          </li>
+        }
+      </ul>
+    </ds-notice>
   }
 
   @if (loading()) {
-    <div class="state" data-workflow-loading="true">
-      <mat-progress-spinner diameter="32" mode="indeterminate" />
-      <span class="sf-muted">Loading definitions…</span>
-    </div>
+    <ds-spinner size="lg" showLabel label="Loading definitions…" data-workflow-loading="true" />
   } @else if (definitions().length === 0) {
-    <div class="state sf-panel" data-workflow-empty="true">
-      <mat-icon aria-hidden="true">inventory_2</mat-icon>
-      <p class="sf-muted">No workflow definitions registered.</p>
-    </div>
+    <ds-empty-state icon="inventory_2" heading="No workflow definitions registered." data-workflow-empty="true" />
   } @else {
     <div class="grid" data-workflow-list="true">
       @for (definition of definitions(); track definitionKey(definition)) {
@@ -44,6 +81,7 @@
           class="wf-card"
           [class.wf-card--archived]="isArchived(definition)"
           [routerLink]="detailLink(definition)"
+          [queryParams]="detailQueryParams(definition)"
           [attr.data-workflow-card]="definitionKey(definition)"
           [attr.data-workflow-card-link]="definitionKey(definition)"
         >
@@ -53,7 +91,19 @@
               {{ definition.workflowType }}&#64;{{ definition.version }}
             </p>
             @if (isArchived(definition)) {
-              <span class="wf-card__archived" data-workflow-archived-badge>Archived</span>
+              <ds-tag class="wf-card__archived" variant="neutral" data-workflow-archived-badge>Archived</ds-tag>
+            }
+            <div class="wf-card__chips">
+              <ds-tag variant="neutral" data-workflow-provenance>{{ provenance(definition) }}</ds-tag>
+              @if (isConflict(definition)) {
+                <ds-tag variant="warning" data-workflow-conflict [title]="conflictHint(definition)">Conflict</ds-tag>
+              }
+            </div>
+            @if (isConflict(definition)) {
+              <p class="wf-card__note sf-mono" data-workflow-conflict-hashes>{{ conflictHashes(definition) }}</p>
+              @if (blockedReason(definition); as reason) {
+                <p class="wf-card__note" data-workflow-blocked-reason>{{ reason }}</p>
+              }
             }
           </div>
           <span class="wf-card__hash sf-mono" data-workflow-hash [title]="definition.definitionHash ?? ''">

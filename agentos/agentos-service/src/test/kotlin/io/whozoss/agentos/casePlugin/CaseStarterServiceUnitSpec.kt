@@ -18,6 +18,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -43,7 +44,7 @@ import java.util.UUID
  * `refusalOf { ... }` runs a start and returns the [CaseStarterRefusedException] it throws.
  *
  * **Sections**, in the order the service applies its rules:
- * 1. the case it creates: origin, first message, ADMIN grant;
+ * 1. the case it creates: origin, scheduled prompt, first message, ADMIN grant;
  * 2. its title;
  * 3. its session context: the caller's, under the one resolved for the target user;
  * 4. start depth: a started case cannot start, nor can a case delegated from one;
@@ -90,6 +91,7 @@ class CaseStarterServiceUnitSpec :
             val userService = mockk<UserService>()
             val agentConfigService = mockk<AgentConfigService>()
             val permissionService = mockk<PermissionService>()
+            val projectAccessPolicy = mockk<ProjectAccessPolicy>()
             val caseService =
                 mockk<CaseService> {
                     every { findById(any(), any()) } answers {
@@ -116,6 +118,7 @@ class CaseStarterServiceUnitSpec :
                     agentConfigService = agentConfigService,
                     permissionService = permissionService,
                     userSessionContextResolver = userSessionContextResolver,
+                    projectAccessPolicy = projectAccessPolicy,
                 )
 
             init {
@@ -211,6 +214,50 @@ class CaseStarterServiceUnitSpec :
             f.service.start(request())
 
             f.created.single().parentCaseId shouldBe null
+        }
+
+        "the new case inherits the scheduled prompt of the calling case" {
+            val f = Fixture()
+            val scheduledPromptId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(scheduledPromptId = scheduledPromptId)
+
+            f.service.start(request())
+
+            f.created.single().scheduledPromptId shouldBe scheduledPromptId
+        }
+
+        "a calling case without a scheduled prompt starts a case without one" {
+            val f = Fixture()
+
+            f.service.start(request())
+
+            f.created.single().scheduledPromptId shouldBe null
+        }
+
+        "the scheduled prompt is read on the calling case only, not on the case it was delegated from" {
+            val f = Fixture()
+            val parent = Case(namespaceId = namespaceId, scheduledPromptId = UUID.randomUUID())
+            f.cases[parent.id] = parent
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(parentCaseId = parent.id)
+
+            f.service.start(request())
+
+            f.created.single().scheduledPromptId shouldBe null
+        }
+
+        "a calling case without originCaseId propagates its scheduled prompt (top-level scheduled run)" {
+            val f = Fixture()
+            val scheduledPromptId = UUID.randomUUID()
+            // The calling case has a scheduledPromptId and no originCaseId: it is the scheduled run itself.
+            // Its children (e.g. each case the AgentLoop starts) must inherit the link.
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(
+                scheduledPromptId = scheduledPromptId,
+                originCaseId = null,
+            )
+
+            f.service.start(request())
+
+            f.created.single().scheduledPromptId shouldBe scheduledPromptId
         }
 
         "the first message is the prompt addressed to the agent, sent as the user the case runs for" {
@@ -572,6 +619,53 @@ class CaseStarterServiceUnitSpec :
             verify(exactly = 0) {
                 f.permissionService.hasPermission(any(), EntityType.NAMESPACE, any(), any())
             }
+        }
+
+        // -------------------------------------------------------------------------
+        // Projects
+        // -------------------------------------------------------------------------
+
+        "a case started from a project case belongs to the same project" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+
+            f.service.start(request())
+
+            f.created.single().projectId shouldBe projectId
+        }
+
+        "a case started from a namespace-level case is a namespace-level case" {
+            val f = Fixture()
+
+            f.service.start(request())
+
+            f.created.single().projectId shouldBe null
+        }
+
+        "a case started for another user in a project needs that user to contribute to the project" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+            f.namespacePermission(caller, Action.WRITE, true)
+            every { f.projectAccessPolicy.canContribute(other.id, projectId) } returns false
+
+            refusalOf { f.service.start(request(targetUserId = other.id)) }.reason shouldBe
+                CaseStarterRefusal.TARGET_NO_ACCESS
+            f.created shouldBe emptyList()
+        }
+
+        "a case started for another user who contributes to the project goes to that user" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+            f.namespacePermission(caller, Action.WRITE, true)
+            every { f.projectAccessPolicy.canContribute(other.id, projectId) } returns true
+
+            f.service.start(request(targetUserId = other.id))
+
+            f.created.single().projectId shouldBe projectId
+            f.sent.single().actor.id shouldBe other.id.toString()
         }
 
         // -------------------------------------------------------------------------

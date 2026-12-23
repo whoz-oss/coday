@@ -26,6 +26,8 @@ import io.whozoss.agentos.exception.PromptResolutionException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.logging.withLogContext
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -168,6 +170,23 @@ class CaseServiceImpl(
     /** Cases whose summary is being generated, so that two quick turns do not pay for two calls. */
     private val summariesInFlight: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
+    /** Everything this service knows about the room of a case, built from its optional room collaborators. */
+    private val roomCoordinator = CaseRoomCoordinator(roomObserverService, handRaiseRegistry, caseGuestPolicy)
+
+    /**
+     * What reacts to a turn that settles in IDLE, in order: naming, summary, then the room observer. The only place
+     * that decides what follows a settled turn; see [handleStatusChange] for when they are called.
+     */
+    private val turnSettledHooks: List<TurnSettledHook> =
+        listOf(
+            TurnSettledHook { case, events, _ ->
+                val eventLog = activeRuntimes[case.id]?.eventLog
+                triggerNamingIfNeeded(case, events) { event -> eventLog?.emitTransient(event) }
+            },
+            TurnSettledHook { case, events, _ -> triggerSummaryIfNeeded(case, events) },
+            roomCoordinator,
+        )
+
     /**
      * Eviction watcher [Job] per active runtime, keyed by case id.
      * Cancelled whenever the runtime leaves [activeRuntimes] (terminal status or eviction).
@@ -230,7 +249,7 @@ class CaseServiceImpl(
         entity: Case,
         worktree: Boolean?,
     ): Case {
-        entity.parentCaseId?.let { requireValidParent(it, entity.namespaceId) }
+        val parent = entity.parentCaseId?.let { requireValidParent(it, entity.namespaceId) }
         requireKnownModel(entity.namespaceId, entity.modelName)
         // Materialise runCostThreshold at creation time from the resolution chain:
         // Case (caller-supplied) ?: Namespace.runCostThreshold ?: platform default.
@@ -248,7 +267,7 @@ class CaseServiceImpl(
                     null
                 }
         val caseToSave =
-            entity.copy(runCostThreshold = resolvedThreshold)
+            entity.copy(runCostThreshold = resolvedThreshold, projectId = inheritedProjectId(entity, parent))
 
         val saved = saveNewCase(caseToSave)
         // The [:PARENT_OF] edge lets countAncestorDepth walk the chain. It is written in this
@@ -272,11 +291,26 @@ class CaseServiceImpl(
             throw ConflictException("Duplicate entity id: ${case.id}", e)
         }
 
+    /**
+     * A sub-case belongs to the project of its parent, always: a different project given with the sub-case is refused.
+     * A root case keeps the project it is created with (the caller has checked the right to create in it).
+     */
+    private fun inheritedProjectId(
+        entity: Case,
+        parent: Case?,
+    ): UUID? =
+        when {
+            parent == null -> entity.projectId
+            entity.projectId != null && entity.projectId != parent.projectId ->
+                throw BadRequestException("A sub-case belongs to the project of its parent case")
+            else -> parent.projectId
+        }
+
     /** A sub-case needs an existing parent in its namespace, below the depth limit, that still accepts input. */
     private fun requireValidParent(
         parentId: UUID,
         namespaceId: UUID,
-    ) {
+    ): Case {
         // A soft-deleted parent does not exist for this purpose (getById would include it).
         val parent = findById(parentId) ?: throw ResourceNotFoundException("Parent case not found: $parentId")
         if (caseRepository.countAncestorDepth(parentId) >= MAX_DELEGATION_DEPTH) {
@@ -286,6 +320,7 @@ class CaseServiceImpl(
             throw BadRequestException("A sub-case must belong to its parent's namespace")
         }
         caseLaunchGate?.requireAccepting(parentId)
+        return parent
     }
 
     override fun update(entity: Case): Case {
@@ -368,6 +403,11 @@ class CaseServiceImpl(
 
     override fun findByParent(parentId: UUID): List<Case> = caseRepository.findByParent(parentId)
 
+    override fun findByProject(projectId: UUID): List<Case> = caseRepository.findByProject(projectId)
+
+    override fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant> =
+        caseRepository.lastModifiedByProject(projectIds)
+
     override fun findAccessibleByUserInNamespace(
         userId: UUID,
         namespaceId: UUID,
@@ -404,7 +444,7 @@ class CaseServiceImpl(
         if (activeRuntimes.containsKey(caseId)) {
             killSingleCase(caseId)
         }
-        forgetRoom(caseId)
+        roomCoordinator.forget(caseId)
         return caseRepository.delete(caseId)
     }
 
@@ -420,6 +460,12 @@ class CaseServiceImpl(
     override fun getCaseRuntime(caseId: UUID): CaseRuntime = activeRuntimes.computeIfAbsent(caseId) { rehydrate(it) }
 
     override fun findActiveRuntime(caseId: UUID): CaseRuntime? = activeRuntimes[caseId]
+
+    override fun findLiveView(caseId: UUID): CaseLiveView? = activeRuntimes[caseId]?.liveView
+
+    override fun getOrLoadLiveView(caseId: UUID): CaseLiveView = getCaseRuntime(caseId).liveView
+
+    override fun getAllLiveViews(): List<CaseLiveView> = activeRuntimes.values.map { it.liveView }
 
     /**
      * Rehydrates a [CaseRuntime] for a case that exists on disk but has no live
@@ -483,7 +529,7 @@ class CaseServiceImpl(
                             activeRuntimes.remove(caseId)
                             // The room of an evicted case holds nothing worth keeping: its hands are suggestions
                             // about a conversation nobody is watching, and its dismissed hands would never be freed.
-                            forgetRoom(caseId)
+                            roomCoordinator.forget(caseId)
                             // Cancel the watcher job: collect{} on the infinite
                             // combine(StateFlow, StateFlow) never completes naturally.
                             // Without cancel, the coroutine stays suspended forever,
@@ -554,15 +600,42 @@ class CaseServiceImpl(
         mode: CaseMessageMode?,
         agentName: String?,
     ) {
-        // handRaise marks the message that gives the floor to an agent, which only yieldFloorToAgent writes: whatever
-        // a client sends under that key is dropped, so that no message can pass for a granted floor.
-        val postedContext = sessionContext?.minus(SessionContextKeys.HAND_RAISE)?.takeIf { it.isNotEmpty() }
-        if (rerunOf != null && answerToEventId != null) {
-            throw BadRequestException("A message cannot both answer a question and re-run a message")
+        val postedContext = stripReservedContextKeys(sessionContext)
+        validateMessageRequest(caseId, content, answerToEventId, rerunOf, mode, agentName)
+        when (mode) {
+            CaseMessageMode.AGENT ->
+                handleAddressedAgentMessage(caseId, actor, content, postedContext, requireNotNull(agentName))
+            CaseMessageMode.HUMAN -> handleHumanDiscussionMessage(caseId, actor, content, postedContext)
+            null -> handleLegacyMessage(caseId, actor, content, answerToEventId, postedContext, rerunOf)
         }
+    }
+
+    /**
+     * handRaise marks the message that gives the floor to an agent, which only yieldFloorToAgent writes: whatever
+     * a client sends under that key is dropped, so that no message can pass for a granted floor.
+     */
+    private fun stripReservedContextKeys(sessionContext: Map<String, Any?>?): Map<String, Any?>? =
+        sessionContext?.minus(SessionContextKeys.HAND_RAISE)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Refuses a message request that cannot be served, before anything is written. The checks that cost nothing come
+     * first; the comments on passages, which read the conversation of the case, come last.
+     *
+     * An AGENT message that passes is guaranteed to carry a non-blank [agentName].
+     */
+    private fun validateMessageRequest(
+        caseId: UUID,
+        content: List<MessageContent>,
+        answerToEventId: UUID?,
+        rerunOf: UUID?,
+        mode: CaseMessageMode?,
+        agentName: String?,
+    ) {
         val explicitAgent = mode == CaseMessageMode.AGENT
         val mentionedName = content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)
         when {
+            rerunOf != null && answerToEventId != null ->
+                throw BadRequestException("A message cannot both answer a question and re-run a message")
             !explicitAgent && agentName != null -> throw ResponseStatusException(
                 HttpStatus.BAD_REQUEST, "agentName requires AGENT mode")
             mode != null && answerToEventId != null -> throw ResponseStatusException(
@@ -570,57 +643,69 @@ class CaseServiceImpl(
             explicitAgent && (agentName.isNullOrBlank() || (mentionedName != null && mentionedName != agentName)) ->
                 throw ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "An unambiguous exact agentName is required")
-        }
-        // Explicit collaborative messages cannot implicitly reopen a terminal case.
-        // Closed team history is read-only until the dedicated reopen operation.
-        if (mode != null && getById(caseId).status.isTerminal()) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "Reopen the case before posting messages")
+            // Explicit collaborative messages cannot implicitly reopen a terminal case.
+            // Closed team history is read-only until the dedicated reopen operation.
+            mode != null && getById(caseId).status.isTerminal() ->
+                throw ResponseStatusException(HttpStatus.CONFLICT, "Reopen the case before posting messages")
         }
         // After the checks that cost nothing: the comments read the conversation of the case.
         validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
-        if (explicitAgent) {
-            val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
-            val case = getById(caseId)
-            val candidates = userId?.let {
-                agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(case.namespaceId, it, agentName)
-            }.orEmpty().filter { it.name == agentName }
-            // A namespace agent shadows a platform agent of the same name, as when the agent runs.
-            val target = shadowedAgentConfig(candidates)
-                ?: throw ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-            val started = startAddressedTurn(caseId, case, actor, content, postedContext, target)
-            // The agent is addressed by the first word; a person named further on is a mention.
-            if (started) mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
-            return
+    }
+
+    /** A message addressed to [agentName] by the explicit AGENT mode: starts a turn of that agent. */
+    private fun handleAddressedAgentMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        postedContext: Map<String, Any?>?,
+        agentName: String,
+    ) {
+        val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val case = getById(caseId)
+        val candidates = userId?.let {
+            agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(case.namespaceId, it, agentName)
+        }.orEmpty().filter { it.name == agentName }
+        // A namespace agent shadows a platform agent of the same name, as when the agent runs.
+        val target = shadowedAgentConfig(candidates)
+            ?: throw ResponseStatusException(
+                HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
+        val started = startAddressedTurn(caseId, case, actor, content, postedContext, target)
+        // The agent is addressed by the first word; a person named further on is a mention.
+        when {
+            started -> mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
         }
-        if (mode == CaseMessageMode.HUMAN) {
-            val runtime = getCaseRuntime(caseId)
-            runtime.addHumanMessage(actor, content, postedContext)
-            if (shouldWakeObserver(caseId, actor)) roomObserverService?.onHumanMessage(caseId)
-            mentionService?.notifyMentions(caseId, runtime.namespaceId, actor, content)
-            return
-        }
+    }
+
+    /** A team message (HUMAN mode): stored for the people of the case, never starts an agent turn. */
+    private fun handleHumanDiscussionMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        postedContext: Map<String, Any?>?,
+    ) {
+        val eventLog = getCaseRuntime(caseId).eventLog
+        eventLog.publishHumanMessage(actor, content, postedContext)
+        roomCoordinator.onHumanMessage(findById(caseId), actor)
+        mentionService?.notifyMentions(caseId, eventLog.namespaceId, actor, content)
+    }
+
+    /** A message without mode (legacy interaction): starts a turn, optionally re-running an earlier message. */
+    private fun handleLegacyMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        answerToEventId: UUID?,
+        postedContext: Map<String, Any?>?,
+        rerunOf: UUID?,
+    ) {
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
         val postedContent =
-            if (rerunOf != null) contentForRerun(runtime, caseId, actor, content, rerunOf) else content
+            when {
+                rerunOf != null -> contentForRerun(runtime, caseId, actor, content, rerunOf)
+                else -> content
+            }
         postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf)
-    }
-
-    /**
-     * Whether a team message of [actor] is worth waking the observer of the room: the case has invited agents, and
-     * the sender is not a guest. Each look of the observer is a model call that nobody meters, so a guest, who holds
-     * no Case WRITE and cannot start an agent turn, must not be able to trigger them; a case without a room has
-     * nothing to observe.
-     */
-    private fun shouldWakeObserver(
-        caseId: UUID,
-        actor: Actor,
-    ): Boolean {
-        if (roomObserverService == null) return false
-        if (findById(caseId)?.invitedAgentNames.isNullOrEmpty()) return false
-        val userId = runCatching { UUID.fromString(actor.id) }.getOrNull()
-        return userId != null && caseGuestPolicy?.isGuest(userId, caseId) != true
     }
 
     /**
@@ -654,7 +739,7 @@ class CaseServiceImpl(
         try {
             // The observer must not fire in the middle of the turn; the hand, on the other hand, stays up until the
             // turn is certain to start.
-            roomObserverService?.cancel(caseId)
+            roomCoordinator.cancelObserver(caseId)
             if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return false
             runtime.publishStatus(CaseStatus.PENDING)
             if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return false
@@ -662,7 +747,7 @@ class CaseServiceImpl(
                 AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
                     agentId = target.id, agentName = target.name), owner)
             if (ready && activeRuntimes[caseId] === runtime) {
-                handRaiseRegistry?.dismissIfRaised(caseId, target.name)
+                roomCoordinator.onFloorGiven(caseId, target.name)
                 launchRun(runtime, owner)
             }
         } catch (error: Exception) {
@@ -721,12 +806,6 @@ class CaseServiceImpl(
         logger.info { "Case $caseId: ${actor.id} gave the floor to ${target.name} (raised hand)" }
     }
 
-    /** Drops what the room of [caseId] holds: the pending evaluation of its observer and the hands raised. */
-    private fun forgetRoom(caseId: UUID) {
-        roomObserverService?.cancel(caseId)
-        handRaiseRegistry?.clear(caseId)
-    }
-
     private fun postMessage(
         runtime: CaseRuntime,
         caseId: UUID,
@@ -737,46 +816,106 @@ class CaseServiceImpl(
         rerunOf: UUID?,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        when (val outcome = resolvePromptCommands(runtime, content, userId)) {
+            is PromptResolutionOutcome.Failed ->
+                handlePromptResolutionFailure(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.error)
+            is PromptResolutionOutcome.Resolved ->
+                startResolvedTurn(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.commands)
+        }
+    }
 
-        // Resolve prompt commands — a single user input may expand to multiple sequential
-        // commands (e.g. a /prompt alias). Each resolved command becomes a separate agent
-        // turn: first → agent → second → agent → … This preserves the invariant that the
-        // LLM always sees alternating user/assistant turns; consecutive user messages
-        // without an assistant response in between are rejected by providers like Anthropic.
-        //
-        // Resolution failures (cycle, depth exceeded, missing arguments) are caught here
-        // and surfaced as a WarnEvent in the runtime so the SSE client sees the error.
-        // The original user message is stored first so the conversation history is intact.
-        val resolvedCommands: List<ResolvedCommand>? =
-            if (userId != null) {
+    /** What became of the prompt commands of a message: resolved, or refused by the resolution rules. */
+    private sealed interface PromptResolutionOutcome {
+        data class Resolved(
+            val commands: List<ResolvedCommand>,
+        ) : PromptResolutionOutcome
+
+        data class Failed(
+            val error: PromptResolutionException,
+        ) : PromptResolutionOutcome
+    }
+
+    /**
+     * Resolves the prompt commands of [content] — a single user input may expand to multiple sequential
+     * commands (e.g. a /prompt alias). Each resolved command becomes a separate agent
+     * turn: first → agent → second → agent → … This preserves the invariant that the
+     * LLM always sees alternating user/assistant turns; consecutive user messages
+     * without an assistant response in between are rejected by providers like Anthropic.
+     *
+     * Resolution failures (cycle, depth exceeded, missing arguments) are returned as
+     * [PromptResolutionOutcome.Failed] so that the caller can surface them as a WarnEvent in the runtime and the SSE
+     * client sees the error. The original user message is stored first so the conversation history is intact.
+     * Without a [userId] there is no prompt to look up: the text parts are taken as they are.
+     */
+    private fun resolvePromptCommands(
+        runtime: CaseRuntime,
+        content: List<MessageContent>,
+        userId: UUID?,
+    ): PromptResolutionOutcome =
+        when (userId) {
+            null ->
+                PromptResolutionOutcome.Resolved(
+                    content.filterIsInstance<MessageContent.Text>().map { ResolvedCommand(it.content) },
+                )
+            else ->
                 try {
-                    content.filterIsInstance<MessageContent.Text>().flatMap { mc ->
-                        PromptCommandParser.resolve(mc.content) {
-                            promptService.findEffective(runtime.namespaceId, userId)
-                        }
-                    }
-                } catch (e: PromptResolutionException) {
-                    logger.warn(e) { "Prompt resolution failed for case $caseId: ${e.message}" }
-                    runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
-                    runtime.emitEvent(
-                        storeEvent(
-                            WarnEvent(
-                                namespaceId = runtime.namespaceId,
-                                caseId = caseId,
-                                message = "Prompt resolution failed: ${e.message}",
-                            ),
-                        ),
+                    PromptResolutionOutcome.Resolved(
+                        content.filterIsInstance<MessageContent.Text>().flatMap { mc ->
+                            PromptCommandParser.resolve(mc.content) {
+                                promptService.findEffective(runtime.namespaceId, userId)
+                            }
+                        },
                     )
-                    // run() must still be launched: addUserMessage stored a MessageEvent and
-                    // an AgentSelectedEvent. Without run(), the runtime has a pending
-                    // AgentSelectedEvent in its history but no execution loop to process it,
-                    // leaving the case blocked in PENDING status forever.
-                    launchRun(runtime)
-                    return
+                } catch (e: PromptResolutionException) {
+                    PromptResolutionOutcome.Failed(e)
                 }
-            } else {
-                content.filterIsInstance<MessageContent.Text>().map { ResolvedCommand(it.content) }
-            }
+        }
+
+    /** Stores the message as posted and a [WarnEvent] explaining why its prompt commands were refused, then runs. */
+    private fun handlePromptResolutionFailure(
+        runtime: CaseRuntime,
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        answerToEventId: UUID?,
+        sessionContext: Map<String, Any?>?,
+        rerunOf: UUID?,
+        error: PromptResolutionException,
+    ) {
+        // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
+        // DEBUG. It reaches the case through the WarnEvent below.
+        logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
+        runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
+        runtime.emitEvent(
+            storeEvent(
+                WarnEvent(
+                    namespaceId = runtime.namespaceId,
+                    caseId = caseId,
+                    message = "Prompt resolution failed: ${error.message}",
+                ),
+            ),
+        )
+        // run() must still be launched: addUserMessage stored a MessageEvent and
+        // an AgentSelectedEvent. Without run(), the runtime has a pending
+        // AgentSelectedEvent in its history but no execution loop to process it,
+        // leaving the case blocked in PENDING status forever.
+        launchRun(runtime)
+    }
+
+    /** The first message of a turn and the commands queued behind it. */
+    private data class TurnMessageParts(
+        val first: List<MessageContent>,
+        val queued: List<List<MessageContent>>,
+    )
+
+    /**
+     * Splits [content] and its resolved [commands] into the message that starts the turn and the commands the runtime
+     * drains one-by-one after each agent turn. Without commands, [content] goes as posted.
+     */
+    private fun buildTurnMessageParts(
+        content: List<MessageContent>,
+        commands: List<ResolvedCommand>,
+    ): TurnMessageParts {
         // The comments on passages stay first, as the request posted them; the other parts (audio, images) follow
         // the text.
         val annotations = content.filterIsInstance<MessageContent.Annotation>()
@@ -786,54 +925,78 @@ class CaseServiceImpl(
         // the same agent don't trigger redundant repository calls.
         val agentNameCache = mutableMapOf<UUID, String?>()
 
-        fun resolvedText(cmd: ResolvedCommand): String {
-            val agentConfigId = cmd.agentConfigId ?: return cmd.text
-            // Don't prefix if the content already starts with an @mention.
-            if (cmd.text.trimStart().startsWith("@")) return cmd.text
-            val agentName =
-                agentNameCache.getOrPut(agentConfigId) {
-                    agentConfigService
-                        .findById(agentConfigId)
-                        ?.takeIf { !it.metadata.removed }
-                        ?.name
-                }
-            return if (agentName != null) "@$agentName ${cmd.text}" else cmd.text
-        }
-
-        when {
-            resolvedCommands.isNullOrEmpty() -> {
-                runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
-            }
-
-            else -> {
+        return when {
+            commands.isEmpty() -> TurnMessageParts(content, emptyList())
+            else ->
                 // First command goes as the initial user message (with any non-text parts).
                 // Subsequent commands are enqueued: the runtime drains them one-by-one after
                 // each agent turn completes, injecting each as a fresh user message.
-                runtime.addUserMessage(
-                    actor,
-                    annotations + MessageContent.Text(resolvedText(resolvedCommands.first())) + otherParts,
-                    answerToEventId,
-                    sessionContext,
-                    rerunOf,
+                TurnMessageParts(
+                    first = annotations + MessageContent.Text(resolvedText(commands.first(), agentNameCache)) + otherParts,
+                    queued = commands.drop(1).map { cmd -> listOf(MessageContent.Text(resolvedText(cmd, agentNameCache))) },
                 )
-                resolvedCommands.drop(1).forEach { cmd ->
-                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))))
+        }
+    }
+
+    private fun resolvedText(
+        cmd: ResolvedCommand,
+        agentNameCache: MutableMap<UUID, String?>,
+    ): String {
+        val agentConfigId = cmd.agentConfigId
+        return when {
+            agentConfigId == null -> cmd.text
+
+            // Don't prefix when the text already carries a mention selectAgent will honour (plain or
+            // chip form). Anything else starting with "@" ("@ x", "@@x", "@!x") is not a mention
+            // for selectAgent, so the prompt's own agent is prefixed to keep it the one that runs.
+            AgentMention.extractName(cmd.text) != null -> cmd.text
+
+            else -> {
+                val agentName =
+                    agentNameCache.getOrPut(agentConfigId) {
+                        agentConfigService
+                            .findById(agentConfigId)
+                            ?.takeIf { !it.metadata.removed }
+                            ?.name
+                    }
+                when {
+                    agentName != null -> "@$agentName ${cmd.text}"
+                    else -> cmd.text
                 }
             }
         }
+    }
+
+    /** Stores the message of the turn, queues the commands behind it, launches the run, then the room and naming reactions. */
+    private fun startResolvedTurn(
+        runtime: CaseRuntime,
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        answerToEventId: UUID?,
+        sessionContext: Map<String, Any?>?,
+        rerunOf: UUID?,
+        commands: List<ResolvedCommand>,
+    ) {
+        val parts = buildTurnMessageParts(content, commands)
+        runtime.addUserMessage(actor, parts.first, answerToEventId, sessionContext, rerunOf)
+        parts.queued.forEach { runtime.enqueueCommand(it) }
 
         // run() is self-guarding via an AtomicBoolean — launch unconditionally.
         launchRun(runtime)
         // A turn starts: the observer of the room stops looking, and the agent the message names, if it had its hand
         // up, has been answered.
-        roomObserverService?.cancel(caseId)
-        content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)?.let { mentioned ->
-            handRaiseRegistry?.dismissIfRaised(caseId, mentioned)
-        }
+        roomCoordinator.onTurnStarting(
+            caseId,
+            content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName),
+        )
         // Trigger post-processing after each user message (e.g. automatic title generation).
         // Events are fetched fresh from the service so the newly stored MessageEvent is included.
-        val case = findById(caseId) ?: return
-        triggerNamingIfNeeded(case, caseEventService.findByParent(caseId).effectiveConversation()) { event -> runtime.emitEvent(event) }
+        findById(caseId)?.let { case ->
+            triggerNamingIfNeeded(case, caseEventService.findByParent(caseId).effectiveConversation()) { event ->
+                runtime.emitEvent(event)
+            }
+        }
     }
 
     /**
@@ -949,7 +1112,9 @@ class CaseServiceImpl(
                     }
 
                     else -> {
-                        logger.warn { "Agent '@$mentionedName' not found or not accessible, falling back to default" }
+                        // The mention is text typed by the user: its length above DEBUG, the name at DEBUG.
+                        logger.warn { "Unknown agent mention (${mentionedName.length} chars) for case $caseId, falling back to default" }
+                        logger.debug { "Agent '@$mentionedName' not found or not accessible" }
                         listOf(
                             WarnEvent(
                                 namespaceId = namespaceId,
@@ -975,7 +1140,7 @@ class CaseServiceImpl(
                     ) != null
                 when {
                     stillAvailable -> {
-                        logger.info { "Re-using last selected agent: $lastSelectedName" }
+                        logger.debug { "Re-using last selected agent: $lastSelectedName" }
                         listOf(agentSelectedEvent(lastSelectedName, namespaceId, caseId))
                     }
 
@@ -1112,17 +1277,20 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
+                projectId = storedCase?.projectId,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         val agent =
             try {
-                agentService.findAgentByName(agentName, context, this)
+                // A case without delegation passes no sub-case manager: its agents get no delegation tool.
+                agentService.findAgentByName(agentName, context, this.takeIf { storedCase?.delegation ?: true })
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,
-                // a delegation reports a failed sub-case rather than an empty success).
-                logger.warn { "Case $caseId: ${e.message}" }
+                // a delegation reports a failed sub-case rather than an empty success). The message names our agent
+                // and model; it is the WarnEvent below that shows it.
+                logger.warn { "Case $caseId: agent $agentName cannot run in ADVANCED execution mode on its model" }
                 storeEvent(
                     WarnEvent(
                         namespaceId = runtime.namespaceId,
@@ -1151,17 +1319,16 @@ class CaseServiceImpl(
                         llmProvider = agent.llmProvider,
                         llmModel = agent.llmModel,
                     )
-                storeEvent(runningEvent).also { saved ->
-                    runtime.pushEvents(listOf(saved))
-                    runtime.emitEvent(saved)
-                }
+                storeEvent(runningEvent).also { saved -> runtime.eventLog.publishPersisted(saved) }
             }
 
             agent
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
-                    logger.error(error) { "Error in agent $agentName for case $caseId" }
+                    // The agent's failure can carry a provider body, a tool payload or a template value: status and
+                    // class above DEBUG. The WarnEvent below shows the message to the case.
+                    logger.errorSafe(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(
                             namespaceId = runtime.namespaceId,
@@ -1184,8 +1351,7 @@ class CaseServiceImpl(
                                 agentName = agent.name,
                             ),
                         )
-                    runtime.pushEvents(listOf(finishedEvent))
-                    runtime.emitEvent(finishedEvent)
+                    runtime.eventLog.publishPersisted(finishedEvent)
                 }.collect { event ->
                     // Enrich AgentFinishedEvent with accumulated LLM usage before persisting.
                     // The accumulator is populated by UsageTrackingChatModel as each LLM call
@@ -1202,10 +1368,10 @@ class CaseServiceImpl(
                             event
                         }
                     val saved = storeEvent(enriched)
-                    if (enriched.caseId == caseId && enriched !is TransientCaseEvent) {
-                        runtime.pushEvents(listOf(saved))
+                    when {
+                        enriched.caseId == caseId && enriched !is TransientCaseEvent -> runtime.eventLog.publishPersisted(saved)
+                        else -> runtime.eventLog.emitTransient(saved)
                     }
-                    runtime.emitEvent(saved)
                 }
             // If shouldContinue() is false at end of collect, the run was interrupted by a
             // kill request — the flow drained without exception but the agent was cut short.
@@ -1254,7 +1420,7 @@ class CaseServiceImpl(
                             )
                         }
                     }.onFailure { e ->
-                        logger.error(
+                        logger.errorSafe(
                             e,
                         ) { "[UsageRecord] Failed to write usage record for agent $agentName, case $caseId — run outcome unaffected" }
                     }
@@ -1307,36 +1473,49 @@ class CaseServiceImpl(
         postProcess: Boolean = true,
     ) {
         val case = getById(caseId)
-        val oldStatus = case.status
         // Revalidate cancellation on optimistic-lock retries after blocking persistence.
         val runtimeAtWrite = activeRuntimes[caseId]
         fun cancelledPending() = newStatus == CaseStatus.PENDING && runtimeAtWrite != null &&
             (!runtimeAtWrite.pendingStatusMayPublish() || activeRuntimes[caseId] !== runtimeAtWrite)
-        if (cancelledPending()) return
-        val updated = caseRepository.saveChange(case) {
-            if (cancelledPending()) it else it.copy(status = newStatus)
+        when {
+            cancelledPending() -> Unit
+            else -> {
+                val updated =
+                    caseRepository.saveChange(case) {
+                        when {
+                            cancelledPending() -> it
+                            else -> it.copy(status = newStatus)
+                        }
+                    }
+                when {
+                    cancelledPending() -> Unit
+                    else -> publishStatusChange(caseId, case.status, newStatus, updated, postProcess)
+                }
+            }
         }
-        if (cancelledPending()) return
+    }
 
-        if (newStatus == CaseStatus.ERROR) {
-            logger.error { "Case $caseId status: $oldStatus -> $newStatus" }
-        } else {
-            logger.info { "Case $caseId status: $oldStatus -> $newStatus" }
+    /** Logs the transition to [newStatus], runs the settled-turn hooks, stores and emits the status event, evicts. */
+    private fun publishStatusChange(
+        caseId: UUID,
+        oldStatus: CaseStatus,
+        newStatus: CaseStatus,
+        updated: Case,
+        postProcess: Boolean,
+    ) {
+        when (newStatus) {
+            CaseStatus.ERROR -> logger.error { "Case $caseId status: $oldStatus -> $newStatus" }
+            else -> logger.info { "Case $caseId status: $oldStatus -> $newStatus" }
         }
 
         // Trigger post-processing on turn completion so processors can refine their
         // work with the full agent response available (e.g. naming refinement on 2nd turn).
-        if (newStatus == CaseStatus.IDLE && postProcess) {
-            val runtime = activeRuntimes[caseId]
-            if (runtime != null) {
-                val events = caseEventService.findByParent(caseId).effectiveConversation()
-                triggerNamingIfNeeded(
-                    case = updated,
-                    events = events,
-                ) { event -> runtime.emitEvent(event) }
-                triggerSummaryIfNeeded(updated, events)
-                triggerRoomObserverIfNeeded(updated, events)
-            }
+        when {
+            newStatus == CaseStatus.IDLE && postProcess ->
+                activeRuntimes[caseId]?.let { runtime ->
+                    val events = caseEventService.findByParent(caseId).effectiveConversation()
+                    turnSettledHooks.forEach { it.onTurnSettled(updated, events, runtime.liveView) }
+                }
         }
 
         val statusEvent =
@@ -1349,15 +1528,19 @@ class CaseServiceImpl(
         val savedStatusEvent = caseEventService.create(statusEvent)
 
         // A sub-case's status is shown in its ancestors' rows of the drawer (#1892): tell the clients to reload their list.
-        if (updated.parentCaseId != null) caseListUpdateBroadcaster.publishCaseUpdated(updated.namespaceId)
+        when {
+            updated.parentCaseId != null -> caseListUpdateBroadcaster.publishCaseUpdated(updated.namespaceId)
+        }
 
         // Emit the status event before eviction so SSE clients receive it.
         activeRuntimes[caseId]?.let {
             it.emitEvent(savedStatusEvent)
-            if (newStatus.isTerminal()) {
-                activeRuntimes.remove(caseId)
-                watcherJobs.remove(caseId)?.cancel()
-                logger.info { "Case $caseId reached terminal status $newStatus, evicted" }
+            when {
+                newStatus.isTerminal() -> {
+                    activeRuntimes.remove(caseId)
+                    watcherJobs.remove(caseId)?.cancel()
+                    logger.info { "Case $caseId reached terminal status $newStatus, evicted" }
+                }
             }
         }
     }
@@ -1418,14 +1601,14 @@ class CaseServiceImpl(
         val runtime = activeRuntimes[caseId]
         if (gatedRuns != null) gatedRuns.kill(caseId, runtime) else runtime?.requestKill()
         if (usageConfig.enabled) runCostService?.stop(caseId)
-        forgetRoom(caseId)
+        roomCoordinator.forget(caseId)
         handleStatusChange(caseId, CaseStatus.KILLED)
     }
 
     override fun isCostPaused(caseId: UUID): Boolean = usageConfig.enabled && runCostService?.isPaused(caseId) == true
 
     override fun recordActivity(caseId: UUID) {
-        activeRuntimes[caseId]?.recordActivity()
+        activeRuntimes[caseId]?.eventLog?.recordActivity()
     }
 
     override fun emitParentEvent(event: CaseEvent) {
@@ -1433,7 +1616,7 @@ class CaseServiceImpl(
             "emitParentEvent is reserved for sub-case observation events; got ${event.type}."
         }
         val saved = storeEvent(event)
-        activeRuntimes[event.caseId]?.emitEvent(saved)
+        activeRuntimes[event.caseId]?.eventLog?.emitTransient(saved)
     }
 
     override fun killCase(caseId: UUID) {
@@ -1483,7 +1666,7 @@ class CaseServiceImpl(
         val removed = caseEventService.deleteFrom(caseId, eventId)
         activeRuntimes[caseId]?.rewindFrom(eventId)
         // The hands were raised about a conversation that is partly gone.
-        forgetRoom(caseId)
+        roomCoordinator.forget(caseId)
         logger.info { "Rewinding case $caseId to event $eventId: $removed event(s) removed" }
         handleStatusChange(caseId, CaseStatus.IDLE, postProcess = false)
         return findById(caseId) ?: error("Case $caseId not found after rewind status change")
@@ -1521,10 +1704,8 @@ class CaseServiceImpl(
         caseEventService.hardDelete(caseId, toDelete)
         val runtime = activeRuntimes[caseId]
         runtime?.removeEvents(toDelete)
-        // The hands up may be about the message that is gone: they are lowered, and the pending look of the observer
-        // is dropped. The dismissed hands are kept, as the people still declined those points.
-        roomObserverService?.cancel(caseId)
-        handRaiseRegistry?.replaceAll(caseId, emptyList())
+        // The hands up may be about the message that is gone: see CaseRoomCoordinator.onMessageDeleted.
+        roomCoordinator.onMessageDeleted(caseId)
         // Transient: told to the connected clients, never stored. No status change, no naming, no summary.
         runtime?.emitEvent(
             MessageDeletedEvent(
@@ -1545,7 +1726,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         allowedAgents: List<String>,
-    ): CaseRuntime {
+    ): CaseLiveView {
         // 1. Existence check (neutral message: does not confirm or deny ownership)
         val subCase =
             findById(subCaseId)
@@ -1596,7 +1777,7 @@ class CaseServiceImpl(
         if (gatedRuns == null) runtime.claimPending()
         launchRun(runtime)
         logger.info { "Sub-case $subCaseId resumed under parent $parentCaseId, agent=$agentName" }
-        return runtime
+        return runtime.liveView
     }
 
     @Transactional
@@ -1607,7 +1788,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         modelName: String?,
-    ): CaseRuntime {
+    ): CaseLiveView {
         val ancestorDepth = caseRepository.countAncestorDepth(parentCaseId)
         check(ancestorDepth < MAX_DELEGATION_DEPTH) {
             "Delegation depth limit ($MAX_DELEGATION_DEPTH) reached for case $parentCaseId. " +
@@ -1642,10 +1823,10 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
+            logger.errorSafe(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
+                    logger.warnSafe(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1655,7 +1836,7 @@ class CaseServiceImpl(
         runtime.addUserMessage(actor, listOf(MessageContent.Text(mentionedTask)))
         launchRun(runtime)
         logger.info { "Sub-case ${subCase.id} started under parent $parentCaseId, agent=$agentName (depth=${ancestorDepth + 1})" }
-        return runtime
+        return runtime.liveView
     }
 
     // ======================================================
@@ -1708,7 +1889,7 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                logger.warn(e) { "Error killing case $caseId during shutdown" }
+                logger.warnSafe(e) { "Error killing case $caseId during shutdown" }
             }
         }
         activeRuntimes.clear()
@@ -1754,6 +1935,8 @@ class CaseServiceImpl(
      *
      * Beyond the first agent turn the title is considered settled; further turns are skipped
      * unless the title is blank.
+     *
+     * A cancellation of the naming coroutine (service shutdown) is propagated, never logged as a failure.
      */
     private fun triggerNamingIfNeeded(
         case: Case,
@@ -1769,11 +1952,12 @@ class CaseServiceImpl(
             (titleIsBlank || titleIsGenerated) &&
                 (titleIsBlank || userMessageCount == 1 || agentFinishedCount == 1)
 
-        if (shouldTrigger) {
-            scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
-                runCatching { caseNamingService.nameCase(case, events, emitEvent) }
-                    .onFailure { e -> logger.error(e) { "[CaseNaming] Failed for case ${case.id}" } }
-            }
+        when {
+            shouldTrigger ->
+                scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
+                    coRunCatching { caseNamingService.nameCase(case, events, emitEvent) }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseNaming] Failed for case ${case.id}" } }
+                }
         }
     }
 
@@ -1795,28 +1979,12 @@ class CaseServiceImpl(
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                 try {
                     coRunCatching { summaryService.summarizeCase(case, events) }
-                        .onFailure { e -> logger.error(e) { "[CaseSummary] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseSummary] Failed for case ${case.id}" } }
                 } finally {
                     summariesInFlight.remove(case.id)
                 }
             }
         }
-    }
-
-    /**
-     * Tells the observer of the room that the agent that just ended its turn has spoken, so that it looks at the
-     * discussion at once, without letting that agent raise its hand about its own message. Only for a case that has
-     * invited agents, and only when the turn that just ended was an agent turn.
-     */
-    private fun triggerRoomObserverIfNeeded(
-        case: Case,
-        events: List<CaseEvent>,
-    ) {
-        val observer = roomObserverService
-        if (observer == null || case.invitedAgentNames.isEmpty()) return
-        val lastTurnStart = events.indexOfLast { it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn }
-        val finished = events.drop(lastTurnStart + 1).filterIsInstance<AgentFinishedEvent>().lastOrNull() ?: return
-        observer.onAgentTurnFinished(case.id, finished.agentName)
     }
 
     private fun isSummaryDue(

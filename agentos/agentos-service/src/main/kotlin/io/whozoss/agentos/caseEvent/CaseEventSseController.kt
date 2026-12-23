@@ -10,6 +10,7 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -23,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -112,6 +115,8 @@ class CaseEventSseController(
             ?: throw ResourceNotFoundException("Case $caseId not found")
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
+        emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         startCaseJob(
@@ -164,16 +169,17 @@ class CaseEventSseController(
         emitter: SseEmitter,
         collaborative: Boolean,
     ) {
-        val activeCase = when {
-            collaborative -> caseService.getCaseRuntime(caseId)
-            else -> caseService.findActiveRuntime(caseId)
+        val liveView = when {
+            collaborative -> caseService.getOrLoadLiveView(caseId)
+            else -> caseService.findLiveView(caseId)
         }
         val liveEvents = Channel<CaseEvent>(LIVE_BUFFER_CAPACITY)
         val invalidated = AtomicBoolean(false)
 
         fun invalidateForSaturation(cause: Throwable) {
             if (invalidated.compareAndSet(false, true)) {
-                logger.warn(cause) { "SSE live buffer saturated for case $caseId; closing connection for durable replay" }
+                // Expected under load and handled (the browser reconnects and replays): one line, no stack trace.
+                logger.warn { "SSE live buffer saturated for case $caseId; closing connection for durable replay" }
                 emitter.completeWithError(cause)
                 scope.cancel()
             }
@@ -181,20 +187,20 @@ class CaseEventSseController(
 
         // UNDISTPATCHED subscribes to the hot SharedFlow before the repository replay starts.
         // trySend is deliberately non-blocking: this collector must never feed back pressure
-        // into CaseRuntime. A full queue is an explicit reconnect/replay signal, never a drop.
-        activeCase?.let { runtime ->
+        // into the case. A full queue is an explicit reconnect/replay signal, never a drop.
+        liveView?.let { liveCase ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                runtime.events.collect { event ->
+                liveCase.events.collect { event ->
                     if (liveEvents.trySend(event).isFailure) {
                         invalidateForSaturation(SseConnectionSaturatedException(caseId))
                     }
                 }
             }
-            // The runtime never blocks: a rejected tryEmit means its own live buffer
+            // The case never blocks: a rejected tryEmit means its own live buffer
             // cannot preserve the stream. Close this connection so EventSource reconnects
             // and durable history is replayed rather than continuing with a gap.
             scope.launch {
-                runtime.deliveryFailureCount.drop(1).first()
+                liveCase.deliveryFailureCount.drop(1).first()
                 invalidateForSaturation(SseConnectionSaturatedException(caseId))
             }
         }
@@ -211,7 +217,7 @@ class CaseEventSseController(
                     }
                 }
 
-                if (activeCase == null) {
+                if (liveView == null) {
                     emitter.complete()
                     return@launch
                 }
@@ -232,7 +238,13 @@ class CaseEventSseController(
                 logger.debug { "SSE collector cancelled for case $caseId" }
                 throw e
             } catch (error: Exception) {
-                logger.error("Error in event stream for case $caseId", error)
+                if (invalidated.get() || error.isClientGone()) {
+                    // The client left (closed tab, reload, network) or the connection was just closed for replay:
+                    // the normal end of a stream, not an error.
+                    logger.debug { "SSE stream for case $caseId ended: ${error.message}" }
+                } else {
+                    logger.errorSafe(error) { "Error in event stream for case $caseId" }
+                }
                 emitter.completeWithError(error)
             }
         }
@@ -343,7 +355,7 @@ class CaseEventSseController(
                     // A failed keep-alive write is the most reliable signal of client disconnection:
                     // SseEmitter does not always fire onError/onCompletion on a broken pipe.
                     // Cancelling the whole scope also tears down the startCaseJob collector and
-                    // releases its SharedFlow subscription in CaseRuntime, preventing a coroutine leak.
+                    // releases its SharedFlow subscription on the case live view, preventing a coroutine leak.
                     scope.cancel()
                 }
             }
@@ -351,6 +363,13 @@ class CaseEventSseController(
 
     private class SseConnectionSaturatedException(caseId: UUID) :
         IllegalStateException("SSE live buffer saturated for case $caseId; reconnect to replay durable events")
+
+    /**
+     * A write that failed because the client is gone (closed tab, reload, network): Spring wraps the broken pipe in
+     * [AsyncRequestNotUsableException]. Deliberately narrow, so that a serialization bug still logs as an error.
+     */
+    private fun Throwable.isClientGone(): Boolean =
+        generateSequence(this) { it.cause }.any { it is AsyncRequestNotUsableException }
 
     companion object : KLogging() {
         const val CASE_EVENT_CHANNEL = "case-event"

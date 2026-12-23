@@ -11,6 +11,7 @@ import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.git.CaseWorkspace
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -344,7 +345,7 @@ class CaseContinuationService(
         } catch (e: Exception) {
             logger.warn { "[CaseContinuation] continuing case ${source.id} as ${case.id} failed, deleting it" }
             runCatching { caseService.delete(case.id) }
-                .onFailure { logger.warn(it) { "[CaseContinuation] could not delete the half-created case ${case.id}" } }
+                .onFailure { logger.warnSafe(it) { "[CaseContinuation] could not delete the half-created case ${case.id}" } }
             throw e
         }
 

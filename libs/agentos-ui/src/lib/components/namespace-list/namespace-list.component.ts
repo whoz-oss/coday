@@ -2,7 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, PageComponent, SectionHeaderComponent, TableDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  IconButtonDirective,
+  PageComponent,
+  SectionHeaderComponent,
+  TableDirective,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, switchMap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
@@ -31,6 +37,7 @@ const byName = (a: NamespaceListItem, b: NamespaceListItem): number =>
   selector: 'agentos-namespace-list',
   imports: [
     ButtonDirective,
+    IconButtonDirective,
     PageComponent,
     SectionHeaderComponent,
     TableDirective,
@@ -100,7 +107,7 @@ export class NamespaceListComponent {
   }
 
   protected configure(ns: NamespaceListItem): void {
-    void this.router.navigate(['/agentos', ns.id, 'edit'])
+    void this.router.navigate(['/agentos', ns.id])
   }
 
   // --- Star ---

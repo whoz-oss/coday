@@ -1,7 +1,5 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.caseFlow.CaseContinuationService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.tool.StandardTool
@@ -10,6 +8,8 @@ import io.whozoss.agentos.sdk.tool.ToolPlugin
 import io.whozoss.agentos.user.UserService
 import io.whozoss.agentos.util.stringList
 import mu.KLogging
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -19,7 +19,8 @@ import java.util.UUID
  * - [ReadCaseTool] (`ReadCase`): reads a bounded passage of the conversation of another case.
  * - [FreeCaseStarterTool] (`FreeCaseStarter`): starts a new, independent case with another agent, for the
  *   current user.
- * - [FreeCaseStarterForUserTool] (`FreeCaseStarterForUser`): the same, for a user named by the caller.
+ * - [FreeCaseStarterForUserTool] (`FreeCaseStarterForUser`): the same, for a user named by the caller. Only
+ *   provided when the instance enables it ([forUserEnabled], off by default).
  * - [ShareCaseTool] (`ShareCase`): gives users of the namespace, or guests outside it after the user confirms a
  *   warning, the MEMBER or ADMIN role on a case, by default the current one.
  * - [ClearContextTool] (`ClearContext`): stops sending the earlier turns of the current case to the LLM.
@@ -42,9 +43,9 @@ import java.util.UUID
  *
  * An admin creates an [io.whozoss.agentos.integrationConfig.IntegrationConfig] of type `CASE` and
  * assigns it to the relevant [io.whozoss.agentos.agentConfig.AgentConfig] via `integrations`.
- * The eleven tools are provided by every config. To grant only some of them, the agent names them in its
- * `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps the config to `null` receives
- * all eleven.
+ * The eleven tools (ten when `FreeCaseStarterForUser` is disabled) are provided by every config. To grant only some
+ * of them, the agent names them in its `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps
+ * the config to `null` receives all of them.
  *
  * ## Configuration
  *
@@ -75,6 +76,9 @@ import java.util.UUID
  * @param caseContinuationService Continues the cases for [ContinueInNewCaseTool]. It depends on `CaseService`, so
  *   [CasePluginConfiguration] injects it through a `@Lazy` proxy, which keeps the cycle open.
  * @param userService Resolves the calling user for [ContinueInNewCaseTool].
+ * @param forUserEnabled Instance switch of [FreeCaseStarterForUserTool]
+ *   ([CasePluginConfigProperties.forUserEnabled]). When false the tool is not provided at all, so it is
+ *   neither listed to the LLM nor available to an agent that names it; the other ten tools are unaffected.
  */
 class CaseToolPlugin(
     private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?) -> List<CaseEvent>?,
@@ -84,6 +88,7 @@ class CaseToolPlugin(
     private val caseToolService: CaseToolService,
     private val caseContinuationService: CaseContinuationService,
     private val userService: UserService,
+    private val forUserEnabled: Boolean,
 ) : ToolPlugin {
     override val integrationType: String = INTEGRATION_TYPE
     override val configSchema: JsonNode = CONFIG_SCHEMA
@@ -106,7 +111,7 @@ class CaseToolPlugin(
                 ?: true
 
         val userId = context.userId
-        return listOf(
+        return listOfNotNull(
             ReadCaseTool(
                 configName = configName,
                 includesTechnicalEvents = includesTechnicalEvents,
@@ -118,12 +123,16 @@ class CaseToolPlugin(
                 allowedAgents = config.stringList("agents").ifEmpty { listOf("*") },
                 deniedAgents = config.stringList("deniedAgents").toSet(),
             ),
-            FreeCaseStarterForUserTool(
-                configName = configName,
-                caseStarterService = caseStarterService,
-                allowedAgents = config.stringList("agents").ifEmpty { listOf("*") },
-                deniedAgents = config.stringList("deniedAgents").toSet(),
-            ),
+            if (forUserEnabled) {
+                FreeCaseStarterForUserTool(
+                    configName = configName,
+                    caseStarterService = caseStarterService,
+                    allowedAgents = config.stringList("agents").ifEmpty { listOf("*") },
+                    deniedAgents = config.stringList("deniedAgents").toSet(),
+                )
+            } else {
+                null
+            },
             ShareCaseTool(
                 configName = configName,
                 caseSharingService = caseSharingService,

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.persistence.neo4j
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldHaveSize
@@ -25,6 +24,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.util.UUID
 
@@ -65,7 +66,7 @@ class Neo4jNotificationSettingRepositorySpec : StringSpec() {
     ) = NotificationChannelSetting(
         NotificationChannelId(channelId),
         enabled,
-        mapper.readTree(json) as com.fasterxml.jackson.databind.node.ObjectNode,
+        mapper.readTree(json) as ObjectNode,
         now,
         "admin@example.com",
     ).also { createdChannels += channelId }

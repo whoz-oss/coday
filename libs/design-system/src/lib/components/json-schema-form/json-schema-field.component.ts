@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, forwardRef, input, signal } from '@angular/core'
 import { FormArray, FormControl, ReactiveFormsModule } from '@angular/forms'
+import { ButtonDirective } from '../button/button.directive'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 import { JsonSchemaFormComponent } from './json-schema-form.component'
 import { JsonSchemaObject } from './json-schema.model'
 
@@ -70,7 +72,7 @@ function makeItem(seed: Record<string, unknown> | null): ObjectItem {
 @Component({
   selector: 'ds-json-schema-field',
   standalone: true,
-  imports: [ReactiveFormsModule, forwardRef(() => JsonSchemaFormComponent)],
+  imports: [ReactiveFormsModule, ButtonDirective, IconButtonDirective, forwardRef(() => JsonSchemaFormComponent)],
   templateUrl: './json-schema-field.component.html',
   styleUrl: './json-schema-field.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

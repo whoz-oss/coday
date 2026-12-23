@@ -215,6 +215,57 @@ describe('ExchangeItemComponent move', () => {
   })
 })
 
+describe('ExchangeItemComponent move to another place (#2121)', () => {
+  const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  function setup(inputs: { transferable?: boolean; canWrite?: boolean; missing?: boolean }) {
+    // A test calls setup() several times: each call starts from a fresh TestBed.
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
+    const fixture = TestBed.createComponent(ExchangeItemComponent)
+    fixture.componentRef.setInput('row', { ...row, missing: inputs.missing })
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.NAMESPACE)
+    fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
+    if (inputs.transferable !== undefined) fixture.componentRef.setInput('transferable', inputs.transferable)
+    const requested = jest.fn()
+    fixture.componentInstance.transferRequested.subscribe(requested)
+    fixture.detectChanges()
+    const keys = () => (fixture.componentInstance['menuItems']() as Array<{ key: string }>).map((item) => item.key)
+    return { fixture, keys, requested }
+  }
+
+  it('is offered when the host allows it, whatever the write right on the files', () => {
+    expect(setup({ transferable: true }).keys()).toContain('transfer')
+    expect(setup({ transferable: true, canWrite: true }).keys()).toContain('transfer')
+  })
+
+  it('is not offered by default, nor when the host does not allow it', () => {
+    expect(setup({}).keys()).not.toContain('transfer')
+    expect(setup({ transferable: false, canWrite: true }).keys()).not.toContain('transfer')
+  })
+
+  it('is not offered on a deleted row', () => {
+    expect(setup({ transferable: true, missing: true }).keys()).not.toContain('transfer')
+  })
+
+  it('sits after Move to folder and before the Delete separator, so the destructive entry stays last', () => {
+    const keys = setup({ transferable: true, canWrite: true }).keys()
+
+    expect(keys.indexOf('transfer')).toBeLessThan(keys.indexOf('delete'))
+    expect(keys.indexOf('transfer')).toBeLessThan(keys.indexOf('sep'))
+  })
+
+  it('asks the host to open the dialog', () => {
+    const { fixture, requested } = setup({ transferable: true })
+
+    fixture.componentInstance['onMenuAction']('transfer')
+
+    expect(requested).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('ExchangeItemComponent selection', () => {
   const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
 

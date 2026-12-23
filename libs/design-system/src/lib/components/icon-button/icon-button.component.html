@@ -1,12 +1,13 @@
 <button
-  mat-icon-button
-  [class]="'icon-button variant-' + variant"
+  dsIconButton
+  [label]="title"
+  [variant]="variant"
+  [size]="size"
+  [shape]="shape"
+  [pressed]="pressed"
   [disabled]="disabled"
-  [title]="title"
-  [attr.aria-label]="title || null"
   [attr.data-track]="inputTrack"
-  type="button"
-  (click)="onClick()"
+  (click)="action.emit()"
 >
-  <mat-icon [fontSet]="iconFontSet">{{ icon }}</mat-icon>
+  <mat-icon aria-hidden="true" [class.ds-icon--filled]="iconFilled">{{ icon }}</mat-icon>
 </button>

@@ -19,7 +19,7 @@ class NotificationSchemaInitializer(
     override fun run(args: ApplicationArguments) {
         STATEMENTS.forEach { (name, statement) ->
             neo4jClient.query(statement).run()
-            logger.info { "[NotificationSchema] '$name' ensured" }
+            logger.debug { "[NotificationSchema] '$name' ensured" }
         }
     }
 

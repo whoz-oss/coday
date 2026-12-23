@@ -17,7 +17,7 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
      *
      * 1. **UserGroup deployment**: `AgentConfig -[:DEPLOYED_TO]-> UserGroup <-[:MEMBER|ADMIN]- User`,
      *    where the UserGroup `[:BELONGS_TO]` the namespace.
-     * 2. **Namespace deployment**: `AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|ADMIN]- User`.
+     * 2. **Namespace deployment**: `AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|MAINTAINER|ADMIN]- User`.
      *
      * Super-admins are intentionally **excluded** unless they are also members of a
      * deployed UserGroup or namespace. `isAdmin` grants the ability to *use* any agent
@@ -26,7 +26,9 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
      *
      * Both paths are resolved via a `CALL { UNION }` subquery that traverses the graph
      * starting from the agent — no full User scan. `UNION` deduplicates users found via
-     * both paths. Then MERGEs a PENDING [ScheduledPromptUserRunNode] for each distinct eligible user.
+     * both paths. When [targetUserIds] is not empty, only the resolved users whose id is in it are kept: the
+     * selection narrows the eligible set, it never adds a user. Then MERGEs a PENDING
+     * [ScheduledPromptUserRunNode] for each distinct remaining user.
      *
      * Safe to replay on crash — MERGE is idempotent on the composite UNIQUE `(runId, userId)` constraint.
      *
@@ -48,11 +50,12 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
             UNION
             WITH a, ns
             MATCH (a)-[:DEPLOYED_TO]->(ns)
-            MATCH (u:User)-[:MEMBER|ADMIN]->(ns)
+            MATCH (u:User)-[:MEMBER|MAINTAINER|ADMIN]->(ns)
               WHERE NOT COALESCE(u.removed, false)
             RETURN u.id AS userId
         }
         WITH DISTINCT userId
+          WHERE size($targetUserIds) = 0 OR userId IN $targetUserIds
         MERGE (ur:ScheduledPromptUserRun {runId: $runId, userId: userId})
         ON CREATE SET
             ur.id       = randomUUID(),
@@ -64,7 +67,7 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
         RETURN count(ur)
         """,
     )
-    fun materialize(runId: String, agentConfigId: String, namespaceId: String): Int
+    fun materialize(runId: String, agentConfigId: String, namespaceId: String, targetUserIds: List<String>): Int
 
     /**
      * Read-only query returning up to [limit] claimable UserRuns, ordered oldest-first.

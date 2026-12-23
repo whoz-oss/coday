@@ -4,6 +4,7 @@ import io.whozoss.agentos.configAgent.ConfigAgentIntegration
 import io.whozoss.agentos.exchange.ExchangeIntegrationTypes
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.ToolPlugin
 import jakarta.annotation.PostConstruct
 import mu.KLogging
@@ -47,7 +48,7 @@ class ToolRegistryService(
         registerBuiltInExchangeTypes()
         // Built into the service, so always available; granted by io.whozoss.agentos.configAgent.ConfigToolGrantService.
         integrationTypeRegistry.registerBuiltIn(ConfigAgentIntegration.descriptor())
-        logger.info { "Tool Registry initialized with ${pluginsByType.size} plugin(s)" }
+        logger.info { "Tool Registry initialized with ${pluginsByType.size} plugin(s): ${pluginsByType.keys.sorted().joinToString()}" }
     }
 
     /**
@@ -60,6 +61,7 @@ class ToolRegistryService(
                 .builtInDescriptors(
                     caseEnabledByDefault = exchangeToolsConfigProperties.caseEnabledByDefault,
                     namespaceEnabledByDefault = exchangeToolsConfigProperties.namespaceEnabledByDefault,
+                    projectEnabledByDefault = exchangeToolsConfigProperties.projectEnabledByDefault,
                 ).forEach(integrationTypeRegistry::registerBuiltIn)
         } else {
             logger.info { "File-plugin (FILE_ACCESS) not loaded — built-in exchange integration types not registered" }
@@ -73,12 +75,14 @@ class ToolRegistryService(
         // Spring-managed internal plugins are registered first so PF4J plugins can
         // override them by type if needed (last-write-wins in pluginsByType).
         springToolPlugins.forEach { toolPlugin ->
-            logger.info { "Registering Spring plugin: ${toolPlugin::class.simpleName} (integrationType='${toolPlugin.integrationType}')" }
+            logger.debug { "Registering Spring plugin: ${toolPlugin::class.simpleName} (integrationType='${toolPlugin.integrationType}')" }
             try {
                 integrationTypeRegistry.registerFromPlugin(toolPlugin)
                 pluginsByType[toolPlugin.integrationType] = toolPlugin
             } catch (e: Exception) {
-                logger.error(e) { "Error loading Spring plugin ${toolPlugin::class.simpleName}: ${e.message}" }
+                // The only line about this failure: CompositeIntegrationTypeRegistry throws without logging. Our class
+                // name and the exception class above DEBUG; the message (it can quote a schema value or a path) at DEBUG.
+                logger.errorSafe(e) { "Error loading Spring plugin ${toolPlugin::class.simpleName}" }
             }
         }
 
@@ -94,19 +98,21 @@ class ToolRegistryService(
                 "unknown"
             }
 
-            logger.info { "Registering PF4J plugin: $pluginId (integrationType='${toolPlugin.integrationType}')" }
+            logger.debug { "Registering PF4J plugin: $pluginId (integrationType='${toolPlugin.integrationType}')" }
 
             try {
                 integrationTypeRegistry.registerFromPlugin(toolPlugin)
                 pluginsByType[toolPlugin.integrationType] = toolPlugin
 
                 if (toolPlugin.configSchema == null) {
-                    logger.info { "Plugin '$pluginId' requires no config — will be instantiated per agent run" }
+                    logger.debug { "Plugin '$pluginId' requires no config — will be instantiated per agent run" }
                 } else {
-                    logger.info { "Plugin '$pluginId' requires config — tools will be resolved per namespace" }
+                    logger.debug { "Plugin '$pluginId' requires config — tools will be resolved per namespace" }
                 }
             } catch (e: Exception) {
-                logger.error(e) { "Error loading PF4J plugin $pluginId: ${e.message}" }
+                // The plugin id and the extension class are ours to log; the message can quote a path of the plugin
+                // directory (with the OS user name) or a schema value, so it stays at DEBUG.
+                logger.errorSafe(e) { "Error loading PF4J plugin $pluginId (extension ${toolPlugin::class.simpleName})" }
             }
         }
     }

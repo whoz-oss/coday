@@ -1,15 +1,17 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.core.JacksonException
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import io.modelcontextprotocol.spec.McpError
 import io.modelcontextprotocol.spec.McpSchema
 import io.modelcontextprotocol.spec.McpSchema.Tool
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import mu.KLogging
+import tools.jackson.core.JacksonException
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.readValue
 import java.util.concurrent.TimeoutException
 
 /**
@@ -29,7 +31,6 @@ class McpTool(
     private val connection: McpConnectionPort,
     configName: String?,
 ) : StandardTool<McpTool.Input> {
-
     override val name: String = if (configName != null) "${configName}__${mcpTool.name()}" else mcpTool.name()
 
     override val description: String = mcpTool.description() ?: "Tool '${mcpTool.name()}' from MCP server"
@@ -46,28 +47,35 @@ class McpTool(
      * the MCP tool schema is dynamic — it varies per server and per tool.
      * The actual deserialization into a [Map] happens in [execute].
      */
-    data class Input(val args: String? = null)
+    data class Input(
+        val args: String? = null,
+    )
 
-    override suspend fun execute(input: Input?, context: ToolContext): ToolExecutionResult {
-        val arguments: Map<String, Any?> = run {
-            val rawArgs = input?.args
-            if (rawArgs.isNullOrBlank()) {
-                emptyMap()
-            } else {
-                runCatching { objectMapper.readValue<Map<String, Any?>>(rawArgs) }
-                    .getOrElse { e ->
-                        logger.warn { "[MCP] Could not parse args for tool '${mcpTool.name()}': ${e.message}" }
-                        emptyMap()
-                    }
+    override suspend fun execute(
+        input: Input?,
+        context: ToolContext,
+    ): ToolExecutionResult {
+        val arguments: Map<String, Any?> =
+            run {
+                val rawArgs = input?.args
+                if (rawArgs.isNullOrBlank()) {
+                    emptyMap()
+                } else {
+                    runCatching { objectMapper.readValue<Map<String, Any?>>(rawArgs) }
+                        .getOrElse { e ->
+                            // The Jackson message quotes the arguments the LLM built.
+                            logger.warnSafe(e) { "[MCP] Could not parse args for tool '${mcpTool.name()}'" }
+                            emptyMap()
+                        }
+                }
             }
-        }
         logger.trace { "[MCP] Calling '${mcpTool.name()}' with args: $arguments" }
         return runCatching { connection.callTool(mcpTool.name(), arguments) }
             .fold(
                 onSuccess = { ToolExecutionResult.success(it) },
                 onFailure = { e ->
                     when (e) {
-                        is McpToolErrorException ->
+                        is McpToolErrorException -> {
                             // The MCP server ran the tool but the tool itself failed.
                             // Surface the error content to the agent so it can adapt.
                             ToolExecutionResult.error(
@@ -75,10 +83,12 @@ class McpTool(
                                 errorType = "MCP_TOOL_ERROR",
                                 errorMessage = e.message,
                             )
+                        }
+
                         else -> {
-                            // A failed call carries the server's own words (URL, headers, tokens): the detail
-                            // stays in the logs, the model gets a fixed text naming only the kind of failure.
-                            logger.error(e) { "[MCP] Tool call '${mcpTool.name()}' failed: ${e.message}" }
+                            // A failed call carries the server's own words (URL, headers, tokens): they stay at DEBUG, the
+                            // model gets a fixed text naming only the kind of failure (see callFailureOutput).
+                            logger.errorSafe(e) { "[MCP] Tool call '${mcpTool.name()}' failed" }
                             val output = callFailureOutput(e)
                             ToolExecutionResult.error(
                                 output = output,
@@ -99,8 +109,10 @@ class McpTool(
      * wrap the raw JSON string in [Input] and re-serialize it inside [execute].
      * This keeps deserialization inside the plugin classloader as required.
      */
-    override suspend fun executeWithJson(json: String?, context: ToolContext): ToolExecutionResult =
-        execute(Input(args = json), context)
+    override suspend fun executeWithJson(
+        json: String?,
+        context: ToolContext,
+    ): ToolExecutionResult = execute(Input(args = json), context)
 
     companion object : KLogging() {
         private val objectMapper = jacksonObjectMapper()

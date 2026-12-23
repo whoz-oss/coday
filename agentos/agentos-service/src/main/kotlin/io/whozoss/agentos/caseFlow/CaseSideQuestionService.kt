@@ -6,6 +6,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.UserMessage
@@ -73,7 +74,8 @@ class CaseSideQuestionService(
                     .call()
                     .content()
             } catch (e: Exception) {
-                logger.warn(e) { "[SideQuestion] LLM call failed for case $caseId" }
+                // The question and the transcript travel in the request: status and class above DEBUG.
+                logger.warnSafe(e) { "[SideQuestion] LLM call failed for case $caseId" }
                 throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "The side question could not be answered")
             }
         return answer?.trim()?.takeUnless { it.isBlank() }

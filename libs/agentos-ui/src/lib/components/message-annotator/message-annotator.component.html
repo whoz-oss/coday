@@ -27,13 +27,14 @@
       } @else {
         <!-- mousedown is cancelled so that pressing the button does not drop the selection it is about. -->
         <button
+          dsButton
           type="button"
           class="message-annotator__button"
           title="Comment on this passage in your next message"
           (mousedown)="$event.preventDefault()"
           (click)="openComposer()"
         >
-          <span class="material-icons" aria-hidden="true">add_comment</span>
+          <span class="material-symbols-outlined" aria-hidden="true">add_comment</span>
           Comment
         </button>
       }

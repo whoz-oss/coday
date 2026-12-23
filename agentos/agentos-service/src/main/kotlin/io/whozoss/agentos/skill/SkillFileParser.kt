@@ -1,7 +1,8 @@
 package io.whozoss.agentos.skill
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.util.SensitiveFileDetector
 import io.whozoss.agentos.sdk.util.StringUtils
@@ -40,27 +41,28 @@ class SkillFileParser(
             try {
                 directory.toRealPath()
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot resolve skills root: $directory" }
+                logger.warnSafe(e, detail = { "root: $directory" }) { "[SkillFileParser] Cannot resolve skills root" }
                 return null
             }
         val realSkillDir =
             try {
                 skillDir.toRealPath()
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot resolve skill directory: $skillDir" }
+                logger.warnSafe(e, detail = { "directory: $skillDir" }) { "[SkillFileParser] Cannot resolve a skill directory" }
                 return null
             }
         val realFile =
             try {
                 file.toRealPath()
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot resolve SKILL.md file: $file" }
+                logger.warnSafe(e, detail = { "file: $file" }) { "[SkillFileParser] Cannot resolve a SKILL.md file" }
                 return null
             }
 
         // Path containment: reject symlink escapes
         if (!realSkillDir.startsWith(realSkillsRoot) || !realFile.startsWith(realSkillsRoot)) {
-            logger.warn { "[SkillFileParser] Symlink escape rejected: $realFile" }
+            logger.warn { "[SkillFileParser] Symlink escape rejected" }
+            logger.debug { "[SkillFileParser] Symlink escape rejected: $realFile" }
             return null
         }
 
@@ -76,11 +78,12 @@ class SkillFileParser(
             try {
                 Files.size(file)
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot stat $file" }
+                logger.warnSafe(e, detail = { "file: $file" }) { "[SkillFileParser] Cannot stat a skill file" }
                 return null
             }
         if (fileSize > MAX_SKILL_FILE_BYTES) {
-            logger.warn { "[SkillFileParser] Skipping oversized SKILL.md ($fileSize B): $file" }
+            logger.warn { "[SkillFileParser] Skipping an oversized SKILL.md ($fileSize B)" }
+            logger.debug { "[SkillFileParser] Skipping oversized SKILL.md ($fileSize B): $file" }
             return null
         }
 
@@ -88,7 +91,7 @@ class SkillFileParser(
             try {
                 Files.readString(file)
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot read $file" }
+                logger.warnSafe(e, detail = { "file: $file" }) { "[SkillFileParser] Cannot read a skill file" }
                 return null
             }
 
@@ -111,7 +114,8 @@ class SkillFileParser(
         }
 
         if (rawName.length > MAX_SKILL_NAME_CHARS || !isValidSkillName(rawName)) {
-            logger.warn { "[SkillFileParser] Skipping $file: invalid skill name '$rawName' (must match alphanumeric/dash/underscore/dot/space, max $MAX_SKILL_NAME_CHARS chars)" }
+            logger.warn { "[SkillFileParser] Skipping a skill: invalid skill name (max $MAX_SKILL_NAME_CHARS chars)" }
+            logger.debug { "[SkillFileParser] Skipping $file: invalid skill name '$rawName' (must match alphanumeric/dash/underscore/dot/space, max $MAX_SKILL_NAME_CHARS chars)" }
             return null
         }
 
@@ -136,7 +140,7 @@ class SkillFileParser(
             try {
                 skillDir.toRealPath()
             } catch (e: IOException) {
-                logger.warn(e) { "[SkillFileParser] Cannot resolve skill directory for resources: $skillDir" }
+                logger.warnSafe(e, detail = { "directory: $skillDir" }) { "[SkillFileParser] Cannot resolve a skill directory for resources" }
                 return resources
             }
         try {
@@ -161,14 +165,12 @@ class SkillFileParser(
                             try {
                                 resourceFile.toRealPath()
                             } catch (e: IOException) {
-                                logger.warn(e) { "[SkillFileParser] Cannot resolve resource path, skipping: $resourceFile" }
+                                logger.warnSafe(e, detail = { "resource: $resourceFile" }) { "[SkillFileParser] Cannot resolve a resource path, skipping" }
                                 return@forEach
                             }
                         if (!realResourceFile.startsWith(realSkillDir)) {
-                            logger.warn {
-                                "[SkillFileParser] Symlink/path escape rejected for resource: " +
-                                    "$resourceFile -> $realResourceFile"
-                            }
+                            logger.warn { "[SkillFileParser] Symlink/path escape rejected for a resource" }
+                            logger.debug { "[SkillFileParser] Symlink/path escape rejected for resource: $resourceFile -> $realResourceFile" }
                             return@forEach
                         }
                         if (!SensitiveFileDetector.isSensitive(fileName)) {
@@ -178,13 +180,13 @@ class SkillFileParser(
                                     resources[relPath] = Files.readString(realResourceFile)
                                 }
                             } catch (e: Exception) {
-                                logger.warn(e) { "[SkillFileParser] Could not read resource: $resourceFile" }
+                                logger.warnSafe(e, detail = { "resource: $resourceFile" }) { "[SkillFileParser] Could not read a resource" }
                             }
                         }
                     }
             }
         } catch (e: Exception) {
-            logger.warn(e) { "[SkillFileParser] Error reading resources from $skillDir" }
+            logger.warnSafe(e, detail = { "directory: $skillDir" }) { "[SkillFileParser] Error reading resources of a skill" }
         }
         return resources
     }

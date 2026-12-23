@@ -40,28 +40,28 @@ class UsageRecordSchemaInitializer(
         neo4jClient
             .query("CREATE INDEX usage_record_case_id IF NOT EXISTS FOR (u:UsageRecord) ON (u.caseId)")
             .run()
-        logger.info { "[UsageRecordSchema] index 'usage_record_case_id' ensured" }
+        logger.debug { "[UsageRecordSchema] index 'usage_record_case_id' ensured" }
     }
 
     private fun ensureNamespaceIdIndex() {
         neo4jClient
             .query("CREATE INDEX usage_record_namespace_id IF NOT EXISTS FOR (u:UsageRecord) ON (u.namespaceId)")
             .run()
-        logger.info { "[UsageRecordSchema] index 'usage_record_namespace_id' ensured" }
+        logger.debug { "[UsageRecordSchema] index 'usage_record_namespace_id' ensured" }
     }
 
     private fun ensureUserIdIndex() {
         neo4jClient
             .query("CREATE INDEX usage_record_user_id IF NOT EXISTS FOR (u:UsageRecord) ON (u.userId)")
             .run()
-        logger.info { "[UsageRecordSchema] index 'usage_record_user_id' ensured" }
+        logger.debug { "[UsageRecordSchema] index 'usage_record_user_id' ensured" }
     }
 
     private fun ensureTimestampIndex() {
         neo4jClient
             .query("CREATE INDEX usage_record_timestamp IF NOT EXISTS FOR (u:UsageRecord) ON (u.timestamp)")
             .run()
-        logger.info { "[UsageRecordSchema] index 'usage_record_timestamp' ensured" }
+        logger.debug { "[UsageRecordSchema] index 'usage_record_timestamp' ensured" }
     }
 
     companion object : KLogging()

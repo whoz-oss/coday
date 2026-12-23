@@ -1,12 +1,13 @@
 package io.whozoss.agentos.git
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.namespace.NamespaceService
 import jakarta.validation.Valid
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.http.MediaType
 import org.springframework.security.access.prepost.PreAuthorize
@@ -53,7 +54,8 @@ class NamespaceGitController(
             } catch (e: Exception) {
                 // A stored-but-unusable association must still be visible in the screen that can
                 // repair it, so report it rather than failing the whole page.
-                logger.warn(e) { "Namespace $namespaceId has an unusable Git association" }
+                // The settings factory quotes the repository URL it refuses: DEBUG only.
+                logger.warnSafe(e) { "Namespace $namespaceId has an unusable Git association" }
                 return NamespaceGitResource(
                     associated = true,
                     checkoutStatus = RepositoryCheckoutStatus.FAILED,
@@ -114,7 +116,7 @@ class NamespaceGitController(
         }
 
         val parameters =
-            objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(
+            objectMapper.valueToTree<tools.jackson.databind.JsonNode>(
                 buildMap {
                     put(GitRepositoryIntegration.PARAM_REPOSITORY_URL, request.repositoryUrl.trim())
                     put(

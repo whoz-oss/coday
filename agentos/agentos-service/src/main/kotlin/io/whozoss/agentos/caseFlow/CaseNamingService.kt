@@ -4,12 +4,14 @@ import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.forUtilityCall
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseUpdatedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.util.coRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import mu.KLogging
@@ -125,7 +127,7 @@ class CaseNamingService(
             Title:
         """.trimIndent()
 
-        return runCatching {
+        return coRunCatching {
             val chatClient =
                 chatClientProvider.getChatClient(
                     model.forUtilityCall(),
@@ -149,7 +151,8 @@ class CaseNamingService(
                     null
                 }
         }.onFailure { e ->
-            logger.error(e) { "[CaseNaming] LLM call failed for case $caseId" }
+            // The provider's message can echo the transcript the title is written from: status and class above DEBUG.
+            logger.errorSafe(e) { "[CaseNaming] LLM call failed for case $caseId" }
         }.getOrNull()
     }
 

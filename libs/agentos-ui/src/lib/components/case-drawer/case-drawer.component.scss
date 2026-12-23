@@ -191,31 +191,6 @@
   text-overflow: ellipsis;
 }
 
-.case-drawer-compact__tooltip-status {
-  font-size: 9px;
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--color-neutral-500);
-  border: 1px solid currentColor;
-  border-radius: var(--radius-sm, 0);
-  padding: 1px 5px;
-
-  &--running {
-    color: var(--color-accent-700);
-  }
-  &--error {
-    color: var(--red-deep);
-  }
-  &--pending {
-    color: var(--status-pending-text);
-  }
-  &--killed {
-    color: var(--status-killed-text);
-  }
-}
-
 .case-drawer-compact__tooltip-actions {
   display: flex;
   align-items: center;
@@ -225,12 +200,9 @@
   border-left: 1px solid var(--color-divider);
 }
 
-.case-drawer-compact__tooltip-btn {
-  @include ds.action-btn(26px);
-}
-
+// The tooltip actions are `dsIconButton` (32px) and `dsButton` (danger-solid): the classes are hooks.
 .case-drawer-compact__tooltip-confirm-yes {
-  @include ds.confirm-btn-danger(26px);
+  gap: 4px;
 }
 
 @keyframes tooltip-in {
@@ -259,8 +231,9 @@
     --case-row-start: 13px; // left padding at depth 0: 8 margin + 1 border + 13 = 22, the group label line
     --case-row-indent: 14px; // per depth level
     --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
+    // --case-tree-offset (inherited, default 0): set by a host that nests the list under its own label column (project tree, #2165)
     padding: 8px 9px;
-    padding-left: calc(var(--case-row-start) + var(--depth, 0) * var(--case-row-indent));
+    padding-left: calc(var(--case-row-start) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     gap: 6px;
     color: var(--color-text);
     border: 1px solid transparent;
@@ -297,7 +270,7 @@
     @include ds.button-reset;
 
     position: absolute; // also the anchor of the enlarged hit area
-    left: calc(var(--case-toggle-left) + var(--depth, 0) * var(--case-row-indent));
+    left: calc(var(--case-toggle-left) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     top: 50%;
     transform: translateY(-50%);
     display: grid;
@@ -436,11 +409,12 @@
   &__row--confirming:not(.case-tree-node__row--editing) &__actions,
   &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__actions {
     position: static;
-    // The 24px buttons are taller than the row content: a -12px block margin brings their outer
+    // The 32px buttons are taller than the row content: a -16px block margin brings their outer
     // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
-    // mobile mode (32px buttons) can change it without a specificity fight.
-    margin-block: var(--case-actions-bleed, -12px);
+    // mobile mode (44px buttons) can change it without a specificity fight.
+    /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
+    margin-block: var(--case-actions-bleed, -16px);
   }
 
   // Actions in the flow: keep the status apart from the buttons so it does not read as one of them
@@ -452,9 +426,10 @@
     margin-right: 4px;
   }
 
-  // Action buttons (star, stop, delete)
-  &__action-btn {
-    @include ds.action-btn(24px);
+  // Action buttons (star, stop, delete): `dsIconButton` (32px). The confirm is a `dsButton` (danger-solid) at its own
+  // size: the row keeps its height through --case-actions-bleed.
+  &__action-btn--confirm-yes {
+    gap: 4px;
   }
 
   // ── Inline rename editor ──────────────────────────────────────────────
@@ -586,14 +561,14 @@
     margin-block: 0;
   }
 
-  .case-tree-node__action-btn {
-    @include ds.action-btn(44px);
+  .case-tree-node__action-btn,
+  .case-tree-node__menu {
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
   }
 
   .case-tree-node__menu {
     flex: none;
-    --ds-kebab-size: 44px;
-    --ds-kebab-icon-size: 22px;
   }
 
   .case-tree-node__row--editing .case-tree-node__actions {

@@ -4,6 +4,7 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -88,9 +89,11 @@ class ScheduledPromptManualTrigger(
         logger.info { "[ManualTrigger] Inserted run correlationId=$correlationId sp=$scheduledPromptId" }
 
         try {
-            executor.materialize(run, scheduledPrompt)
+            executor.materialize(run, scheduledPrompt, agentConfig)
         } catch (e: Exception) {
-            logger.error(e) { "[ManualTrigger] materialize failed for run=${run.id} sp=$scheduledPromptId — marking FAILED" }
+            // The failure comes out of a case started with the user's prompt: class above DEBUG. e.message is stored in
+            // the run for the user below.
+            logger.errorSafe(e) { "[ManualTrigger] materialize failed for run=${run.id} sp=$scheduledPromptId — marking FAILED" }
             runCatching {
                 runRepository.updateStatus(
                     id = run.id,
@@ -99,7 +102,7 @@ class ScheduledPromptManualTrigger(
                     error = e.message?.takeIf { it.isNotBlank() } ?: "materialize failed: ${e::class.simpleName}",
                 )
             }.onFailure { updateError ->
-                logger.error(updateError) {
+                logger.errorSafe(updateError) {
                     "[ManualTrigger] Could not mark run=${run.id} as FAILED — will be swept by the scanner"
                 }
             }

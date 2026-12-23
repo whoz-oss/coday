@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.http
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.NullNode
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.NullNode
 import io.kotest.core.spec.IsolationMode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.engine.spec.tempfile
@@ -361,7 +361,7 @@ class HttpApiToolProviderUnitSpec : StringSpec({
         interrupted.count shouldBe 0L
     }
 
-    "a failing credential provider never escapes: the call fails and the message stays in the logs" {
+    "a failing credential provider never escapes: the call fails and the message stays at DEBUG only" {
         servePetstoreApi()
         CapturedLogs.clear()
         val tools = provider.provideTools(specConfig(), "PETS", context { throw IllegalStateException("vault down") })
@@ -372,8 +372,30 @@ class HttpApiToolProviderUnitSpec : StringSpec({
         result.errorType shouldBe "AUTH_MISSING"
         result.output shouldContain "unexpected error while resolving the credential, see the service logs"
         result.output shouldNotContain "vault down"
-        CapturedLogs.lines.joinToString("\n") shouldContain "vault down"
+        // above DEBUG: the class name only, no message and no throwable
+        val failure = CapturedLogs.lines.single { "ERROR" in it && "credential resolution failed" in it }
+        failure shouldContain "IllegalStateException"
+        failure shouldNotContain "vault down"
+        // the detail stays available at DEBUG
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "vault down" in it } shouldBe true
         server.requests.none { it.path.startsWith("/v1/") } shouldBe true
+    }
+
+    "an invalid config is logged without its values above DEBUG, and recorded in full for the namespace description" {
+        CapturedLogs.clear()
+        val invalid =
+            json(
+                """{"spec": {"inline": "openapi: 3.0.0"}, "defaultHeaders": {"Authorization": "x"}, "baseUrl": "https://a.example.com"}""",
+            )
+
+        provider.provideTools(invalid, "PETS", context()) shouldBe emptyList()
+
+        // the namespace description keeps the full reason, written by us and shown to administrators
+        failures.get(namespace, "PETS") shouldContain "reserved header 'Authorization'"
+        val error = CapturedLogs.lines.single { "ERROR" in it && "PETS" in it }
+        error shouldContain "IllegalArgumentException"
+        error shouldNotContain "Authorization"
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "reserved header 'Authorization'" in it } shouldBe true
     }
 
     "a customised API key placement without a credential provider is logged as unauthenticated" {

@@ -34,11 +34,11 @@
   }
 }
 
-/* Button toggle look (height, shape, selected tone) comes from the global Material overrides (styles/_material.scss). */
+/* Button toggle look (height, shape, selected tone) comes from the global Material adapter (libs/design-system/src/styles/_material-adapter.scss). */
 .filters {
   font-family: var(--font-heading);
   .f-tool_call {
-    color: var(--sf-success-text);
+    color: var(--status-success-text);
   }
   .f-agent_message {
     color: var(--color-accent-700);
@@ -118,14 +118,14 @@
   margin-right: 6px;
 }
 .text b.write {
-  color: var(--sf-success-text);
+  color: var(--status-success-text);
 }
 .dur {
   text-align: right;
   color: var(--color-text-tertiary);
 }
 .dur.slow {
-  color: var(--sf-warning-text);
+  color: var(--status-waiting-text);
 }
 
 .type {
@@ -135,13 +135,13 @@
   color: var(--color-text);
 }
 .t-agent_start {
-  color: var(--sf-secondary);
+  color: var(--color-info-text);
 }
 .t-thinking {
   color: var(--color-accent-700);
 }
 .t-tool_call {
-  color: var(--sf-success-text);
+  color: var(--status-success-text);
 }
 .t-agent_message {
   color: var(--color-accent-700);
@@ -203,7 +203,7 @@
   white-space: nowrap;
 
   &--partial {
-    color: var(--sf-warning-text);
+    color: var(--status-waiting-text);
     border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
     background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   }
@@ -226,35 +226,13 @@
   opacity: 0.7;
 }
 
-.state-placeholder--error {
-  color: var(--sf-error-text);
-  mat-icon {
-    color: var(--color-error);
-    opacity: 0.7;
-  }
-  span:not(.sf-muted) {
-    font-weight: 600;
-  }
-}
-
-.state-placeholder {
+/* The loading place: centres the spinner where the list will be. */
+.event-log__state {
   display: flex;
-  flex-direction: column;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  flex: 1;
   min-height: 160px;
-  color: var(--color-text-secondary);
-  mat-icon {
-    width: 28px;
-    height: 28px;
-    font-size: 28px;
-    opacity: 0.5;
-  }
-  span {
-    font-size: 13px;
-  }
 }
 
 /* Phones: the row height stays 33px, it is the itemSize of the virtual scroll. */
@@ -280,18 +258,6 @@
   .viewport {
     min-height: 300px;
   }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-.spin {
-  animation: spin 1s linear infinite;
 }
 
 .activity {

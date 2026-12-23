@@ -33,10 +33,12 @@ import io.whozoss.factory.environment.domain.WorkEnvironmentState
 import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
 import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
+import io.whozoss.factory.persistence.Neo4jTransientRetry
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
 import io.whozoss.factory.proxy.CumulativeUsageDto
+import io.whozoss.factory.proxy.CumulativeUsageRead
 import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.sdk.spi.FactoryWorkflowExecutionPolicy
 import io.whozoss.factory.workflow.domain.LegacyStepContract
@@ -86,6 +88,10 @@ import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.sse.WorkflowProjectionEvents
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
+import io.whozoss.factory.workflow.web.UsageSummaryDto
+import io.whozoss.factory.workflow.web.UsageFiguresDto
+import io.whozoss.factory.workflow.web.WorkflowUsageDto
+import io.whozoss.factory.workflow.web.WorkflowStateDto
 import mu.KotlinLogging
 import org.pf4j.PluginManager
 import org.pf4j.PluginState
@@ -178,6 +184,15 @@ class WorkflowService(
         TransactionTemplate(manager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
     }
 
+    /**
+     * Replays a short write unit in a fresh transaction when Neo4j reports a transient error (lock contention,
+     * deadlock). Only for units that are safe to replay and own their transaction; inline when no transaction
+     * manager is configured (narrow unit tests).
+     */
+    private val transientRetry: Neo4jTransientRetry? = transactionManager?.let { Neo4jTransientRetry(it) }
+
+    private fun <T> retryingTransient(block: () -> T): T = transientRetry?.inTransaction(block) ?: block()
+
     /** Runs [block] in a fresh short transaction, or inline when none is configured. */
     private fun <T : Any> inReplyTransaction(block: () -> T): T {
         val template = replyTransaction ?: return block()
@@ -196,50 +211,43 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
-        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { it.toDefinitionJson() })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: TenantScope, workflowType: String, version: String): Map<String, Any?>? =
-        repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
+        repository.findDefinition(scope, workflowType, version)?.toDefinitionJson()
 
     @Transactional
     fun registerDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord) {
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
-        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { it.toDefinitionJson() })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: OrganizationScope, workflowType: String, version: String): Map<String, Any?>? =
-        repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
+        repository.findDefinition(scope, workflowType, version)?.toDefinitionJson()
 
     private fun visibleDefinitions(records: List<WorkflowDefinitionRecord>, includeDeprecated: Boolean): List<WorkflowDefinitionRecord> =
         if (includeDeprecated) records else records.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
-
-    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = buildMap {
-        put("workflowType", record.workflowType)
-        put("version", record.version)
-        put("definitionHash", record.definitionHash)
-        put("definition", record.definition)
-        put("legacyContracts", record.toPolicyDefinition().steps.filter { it.contract == null }
-            .associate { it.id to LegacyStepContract.metadata(it) })
-        put("status", record.status)
-        record.deprecatedAt?.let { put("deprecatedAt", it.toString()) }
-    }
 
     // ------------------------------------------------------------------
     // Projections (declarative store + governed instances)
@@ -521,9 +529,15 @@ class WorkflowService(
             instance = created.instance,
             projection = created.projection,
         )
-        repository.insertInstance(scope, record)
-        publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
+        // Each write below is its own short transaction and is idempotent (existing instance, revision-0
+        // projection, stable submission id), so a transient lock error replays it instead of failing the start.
+        retryingTransient { repository.insertInstance(scope, record) }
+        retryingTransient {
+            publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
+        }
+        val submission = retryingTransient {
+            submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
+        }
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
@@ -686,6 +700,7 @@ class WorkflowService(
             toStepId = request.stepId,
             payload = mapOf("expectedRevision" to request.expectedRevision, "requestedStatus" to request.requestedStatus),
         )
+        syncProjection(scope, namespaceId, workflowId, applied)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to applied.revision))
         return WorkflowHttpResult(
             200,
@@ -742,6 +757,7 @@ class WorkflowService(
                 createdAt = null,
             ),
         )
+        syncProjection(scope, namespaceId, workflowId, applied)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to applied.revision))
         return WorkflowHttpResult(
             200,
@@ -752,6 +768,22 @@ class WorkflowService(
                 "idempotent" to false,
                 "projection" to applied.projection,
             ),
+        )
+    }
+
+    /** Mirrors a governed transition to the published projection in the same transaction. */
+    private fun syncProjection(scope: TenantScope, namespaceId: String, workflowId: String, applied: WorkflowSnapshot) {
+        val previous = repository.findProjection(scope, namespaceId, workflowId) ?: return
+        repository.publishProjection(
+            scope,
+            previous.copy(
+                revision = 0,
+                projectionHash = CanonicalHash.workflowProjectionHash(applied.projection),
+                status = applied.projection["status"] as? String ?: previous.status,
+                projection = applied.projection,
+                instance = applied.instance,
+            ),
+            expectedRevision = null,
         )
     }
 
@@ -2021,8 +2053,8 @@ class WorkflowService(
         val code = retryFailureCode(failure)
         return when {
             code == null -> WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A step failed by an automatic oracle cannot be retried on its own."
-            code == "CI_CHECKS_FAILED" && step.outcomeTransitions?.fail?.action == "return" ->
-                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A red CI verdict routed by fail.return is never retried manually."
+            (code == "CI_CHECKS_FAILED" || code == "PR_MERGE_CONFLICT") && step.outcomeTransitions?.fail?.action == "return" ->
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A red CI or conflict verdict routed by fail.return is never retried manually."
             else -> null
         }
     }
@@ -2500,15 +2532,12 @@ class WorkflowService(
         val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
         val realCost = aggregateRealCost(scope, namespaceId, workflowId, actorId)
-        val caseIds = resolveWorkflowUsageCaseIds(scope, namespaceId, workflowId)
-        val usage = when {
-            caseIds.isNotEmpty() -> runCatching {
-                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId, includeCaseCosts)
+        val usage = when (val cases = resolveUsageCases(scope, namespaceId, workflowId)) {
+            is UsageCases.Cases -> runCatching {
+                agentOsProxyClient?.getCumulativeUsage(cases.ids, actorId, includeCaseCosts)
             }.getOrNull()
-            // A parent-Run fragment without attempts shares its root case with its siblings: unavailable, not zero (D1).
-            repository.findInstance(scope, namespaceId, workflowId)?.let(::isParentRunFragment) == true -> null
-            // No AgentOS case has been spawned yet (waiting or code-only): zero usage is the true value, no AgentOS call.
-            else -> CumulativeUsageDto(
+            UsageCases.Unavailable -> null
+            UsageCases.NoCase -> CumulativeUsageDto(
                 cost = 0.0,
                 unknownCostCount = 0L,
                 totalTokens = 0L,
@@ -2558,6 +2587,185 @@ class WorkflowService(
         }
     }
 
+    private sealed interface UsageCases {
+        data class Cases(val ids: List<String>, val familyKeys: Set<String>) : UsageCases
+        data object NoCase : UsageCases
+        data object Unavailable : UsageCases
+    }
+
+    /**
+     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only, shared by [metrics] and
+     * [usageSummary].
+     *
+     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
+     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
+     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
+     * The controller case is therefore unsafe here:
+     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
+     *    step case is a child of that root, so including it would count every sibling fragment;
+     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
+     *
+     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
+     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
+     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
+     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
+     * a child of the root and is aggregated through it. The controller case is used only when no
+     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
+     *
+     * Results: [UsageCases.Cases] with the case ids and their family keys (the attempts' `rootCaseId`, else the
+     * case id itself, used by [usageSummary] to keep overlapping case trees in one AgentOS request and as the unit
+     * that failure isolation never splits);
+     * [UsageCases.Unavailable] for a Run fragment without attempts; [UsageCases.NoCase] for a true zero.
+     */
+    private fun resolveUsageCases(scope: TenantScope, namespaceId: String, workflowId: String): UsageCases {
+        val attempts = durableAgentAttemptService?.findByWorkflow(scope, namespaceId, workflowId).orEmpty()
+        val ids = attempts.map { it.caseId }.filter { it.isNotBlank() }.distinct()
+        if (ids.isNotEmpty()) return UsageCases.Cases(ids, attempts.mapNotNull { a ->
+            a.caseId.takeIf { it.isNotBlank() }?.let { a.rootCaseId?.takeIf(String::isNotBlank) ?: it }
+        }.toSet())
+        val instance = repository.findInstance(scope, namespaceId, workflowId)
+        if (instance?.let(::isParentRunFragment) == true) return UsageCases.Unavailable
+        val id = ((instance?.instance?.get("controllerExecution") as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() }
+        return if (id == null) UsageCases.NoCase else UsageCases.Cases(listOf(id), setOf(id))
+    }
+
+    /**
+     * Lifetime usage of every workflow of a namespace (active and removed), read from AgentOS in chunks of at most
+     * 200 distinct case ids. Workflows whose case trees overlap form a family, and a family is always sent whole
+     * in one call: it is never cut, whatever the error. The nominal path is one call per chunk.
+     *
+     * Fault isolation: AgentOS rejects a whole batch with HTTP 404 (a requested case or one of its ancestors is
+     * missing) or 403 (one requested case is not readable). When a chunk of at least 2 families is rejected with one
+     * of those two statuses, its list of families is split in two halves BY FAMILY COUNT and each half is read
+     * again, recursively. A chunk of F families costs at most 2F-1 calls. Healthy families keep their real cost; a
+     * family that is still rejected alone is listed in `unavailableWorkflowIds`, never in `byWorkflow`, and no zero
+     * is ever made up. Any other failure (5xx, transport, empty body) and a missing breakdown entry do not trigger a
+     * split: the families of that call are unavailable at once.
+     *
+     * Circuit guard, per request only: when the isolation of a chunk gets no successful response at all, the later
+     * chunks of the same summary make a single call each, as the pattern suggests a missing AgentOS endpoint or a
+     * wrong AgentOS base URL, which isolation cannot repair. Nothing is stored between requests and nothing is
+     * retried.
+     */
+    @Transactional(readOnly = true)
+    fun usageSummary(scope: TenantScope, namespaceId: String, actorId: String): UsageSummaryDto {
+        val workflows = repository.listProjections(scope, namespaceId, "active").map { it to false } +
+            repository.listProjections(scope, namespaceId, "removed").map { it to true }
+        val states = linkedMapOf<String, WorkflowStateDto>()
+        val entries = linkedMapOf<String, WorkflowUsageDto>()
+        val unavailable = linkedSetOf<String>()
+        val cases = linkedMapOf<String, UsageCases.Cases>()
+        fun add(workflow: WorkflowProjectionRecord, removed: Boolean, figures: List<CumulativeUsageDto>) {
+            entries[workflow.workflowId] = WorkflowUsageDto(figures.sumOf { it.cost }, figures.sumOf { it.unknownCostCount },
+                figures.sumOf { it.totalTokens }, figures.sumOf { it.inputTokens }, figures.sumOf { it.outputTokens }, removed, workflow.status)
+        }
+        for ((workflow, removed) in workflows) {
+            val id = workflow.workflowId
+            states[id] = WorkflowStateDto(workflow.status, if (removed) "removed" else "active")
+            when (val resolved = resolveUsageCases(scope, namespaceId, id)) {
+                UsageCases.NoCase -> add(workflow, removed, emptyList())
+                UsageCases.Unavailable -> unavailable.add(id)
+                is UsageCases.Cases -> cases[id] = resolved
+            }
+        }
+        val duplicateIds = cases.values.flatMap { it.ids }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val families = mutableListOf<MutableList<String>>()
+        for ((id, current) in cases) {
+            val keys = current.ids.toSet() + current.familyKeys
+            val related = families.filter { family -> family.any { member ->
+                val other = cases.getValue(member)
+                (other.ids.toSet() + other.familyKeys).any { it in keys }
+            } }
+            if (related.isEmpty()) families.add(mutableListOf(id)) else {
+                related.first().add(id)
+                related.drop(1).forEach { other -> related.first().addAll(other); families.remove(other) }
+            }
+        }
+        // Each chunk is a list of whole families, each family being its eligible workflow ids.
+        val chunks = mutableListOf<MutableList<List<String>>>()
+        for (family in families) {
+            val allIds = family.flatMap { cases.getValue(it).ids }.distinct()
+            if (allIds.size > 200) { unavailable.addAll(family); continue }
+            val eligible = family.filter { id -> cases.getValue(id).ids.none { it in duplicateIds } }
+            unavailable.addAll(family - eligible.toSet())
+            if (eligible.isEmpty()) continue
+            val last = chunks.lastOrNull()
+            if (last == null || (last.flatten().flatMap { cases.getValue(it).ids } + eligible.flatMap { cases.getValue(it).ids }).distinct().size > 200) {
+                chunks.add(mutableListOf(eligible))
+            } else last.add(eligible)
+        }
+        val byId = workflows.associate { it.first.workflowId to it }
+        var calls = 0
+        var splits = 0
+
+        /** Reads whole [group] families in one call; returns whether at least one call of its subtree succeeded. */
+        fun readFamilies(group: List<List<String>>, isolate: Boolean): Boolean {
+            val workflowIds = group.flatten()
+            val ids = workflowIds.flatMap { cases.getValue(it).ids }.distinct()
+            calls++
+            val read = runCatching { agentOsProxyClient?.readCumulativeUsage(ids, actorId, includeBreakdown = true) ?: CumulativeUsageRead.Failed("NO_CLIENT") }
+                .getOrElse { CumulativeUsageRead.Failed("EXCEPTION") }
+            return when (read) {
+                is CumulativeUsageRead.Available -> {
+                    val breakdown = read.usage.byCaseId
+                    val missing = mutableListOf<String>()
+                    for (id in workflowIds) {
+                        val pieces = cases.getValue(id).ids.mapNotNull { breakdown?.get(it) }
+                        if (pieces.size != cases.getValue(id).ids.size) { unavailable.add(id); missing.add(id) } else {
+                            val (workflow, removed) = byId.getValue(id)
+                            add(workflow, removed, pieces)
+                        }
+                    }
+                    if (missing.isNotEmpty()) logger.warn { "Usage summary: AgentOS response lacks breakdown entries for workflows $missing of namespace $namespaceId" }
+                    true
+                }
+                is CumulativeUsageRead.Rejected -> when {
+                    isolate && group.size >= 2 -> {
+                        splits++
+                        logger.warn { "Usage summary: AgentOS rejected cumulative usage (HTTP ${read.status}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId; isolating families" }
+                        val half = (group.size + 1) / 2
+                        val first = readFamilies(group.subList(0, half), true)
+                        val second = readFamilies(group.subList(half, group.size), true)
+                        first || second
+                    }
+                    else -> {
+                        unavailable.addAll(workflowIds)
+                        when (group.size) {
+                            1 -> {
+                                logger.warn { "Usage summary: family of workflows $workflowIds (${ids.size} case ids) unavailable (HTTP ${read.status})" }
+                                logger.debug { "Usage summary: unavailable family case ids $ids" }
+                            }
+                            else -> logger.warn { "Usage summary: AgentOS cumulative usage failed (HTTP ${read.status}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId" }
+                        }
+                        false
+                    }
+                }
+                is CumulativeUsageRead.Failed -> {
+                    unavailable.addAll(workflowIds)
+                    logger.warn { "Usage summary: AgentOS cumulative usage failed (${read.reason}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId" }
+                    false
+                }
+            }
+        }
+
+        var isolate = true
+        for (chunk in chunks) {
+            val splitsBefore = splits
+            val ok = readFamilies(chunk, isolate)
+            if (isolate && !ok && splits > splitsBefore) {
+                isolate = false
+                logger.warn { "Usage summary: every family of a chunk failed individually for namespace $namespaceId; the AgentOS cumulative-usage endpoint may be missing on the deployed version or the AgentOS base URL may be wrong, deployment or configuration needs checking; later chunks are not isolated" }
+            }
+        }
+        if (splits > 0) logger.info { "Usage summary: $calls AgentOS calls for ${chunks.size} chunks of namespace $namespaceId" }
+        val ordered = linkedMapOf<String, WorkflowUsageDto>()
+        workflows.forEach { (workflow, _) -> entries[workflow.workflowId]?.let { ordered[workflow.workflowId] = it } }
+        val values = ordered.values
+        return UsageSummaryDto(namespaceId, nowIso(), UsageFiguresDto(values.sumOf { it.cost }, values.sumOf { it.unknownCostCount },
+            values.sumOf { it.totalTokens }, values.sumOf { it.inputTokens }, values.sumOf { it.outputTokens }), ordered,
+            workflows.map { it.first.workflowId }.filter { it in unavailable }, states)
+    }
+
     /** Aggregated real run cost of a workflow, as exposed under `realCost` in [metrics]. */
     private data class RealCostAggregate(
         val cost: Double = 0.0,
@@ -2580,37 +2788,6 @@ class WorkflowService(
     }
 
     /**
-     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only.
-     *
-     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
-     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
-     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
-     * The controller case is therefore unsafe here:
-     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
-     *    step case is a child of that root, so including it would count every sibling fragment;
-     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
-     *
-     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
-     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
-     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
-     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
-     * a child of the root and is aggregated through it. The controller case is used only when no
-     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
-     */
-    private fun resolveWorkflowUsageCaseIds(scope: TenantScope, namespaceId: String, workflowId: String): List<String> {
-        val attemptCaseIds = LinkedHashSet<String>()
-        durableAgentAttemptService
-            ?.findByWorkflow(scope, namespaceId, workflowId)
-            ?.forEach { attempt -> attempt.caseId.takeIf { it.isNotBlank() }?.let(attemptCaseIds::add) }
-        if (attemptCaseIds.isNotEmpty()) return attemptCaseIds.toList()
-        val record = repository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
-        if (isParentRunFragment(record)) return emptyList()
-        return listOfNotNull(
-            ((record.instance["controllerExecution"] as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    /**
      * Whether the persisted workflow is a fragment of a parent Run (its instance carries a non-blank `runId`,
      * directly or through its relations). Its controller case is the Run's shared root, so it never owns usage.
      */
@@ -2625,7 +2802,7 @@ class WorkflowService(
      * 1. `controllerExecution.caseId` of the persisted workflow instance,
      * 2. the `caseId` of every persisted durable agent attempt of the workflow.
      *
-     * Ids are deduped by exact value for controls. Cumulative analytics uses [resolveWorkflowUsageCaseIds]
+     * Ids are deduped by exact value for controls. Cumulative analytics uses [resolveUsageCases]
      * instead and sends its set to AgentOS, which reduces ancestry before aggregating its union.
      * Never sum per-case tree totals here: a parent and child can overlap. A requested
      * case id is honoured only when it belongs to the workflow.
@@ -3336,6 +3513,18 @@ internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
     (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
     val relations = instance.instance["relations"] as? Map<*, *>
     return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
+}
+
+/** The public JSON view of a definition, shared by the registry reads and the repository-aware catalog. */
+internal fun WorkflowDefinitionRecord.toDefinitionJson(): Map<String, Any?> = buildMap {
+    put("workflowType", workflowType)
+    put("version", version)
+    put("definitionHash", definitionHash)
+    put("definition", definition)
+    put("legacyContracts", toPolicyDefinition().steps.filter { it.contract == null }
+        .associate { it.id to LegacyStepContract.metadata(it) })
+    put("status", status)
+    deprecatedAt?.let { put("deprecatedAt", it.toString()) }
 }
 
 /** Parses a persisted definition into its policy projection. */

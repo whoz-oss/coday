@@ -12,15 +12,15 @@
 // ── Font stacks ─────────────────────────────────────────────────────────────
 
 /// UI font — resolves the CSS custom property first, falls back to the static stack.
-/// The host app defines --font-body in apps/client/src/app/styles/typography.scss.
+/// The fonts come from the skin: --font-body is defined per skin in apps/client/src/app/styles/colors.scss.
 $font-ui: var(--font-body, 'Inter', -apple-system, sans-serif);
 
-/// Heading / mono font — Geist Mono for labels, tags and headings.
-/// The host app defines --font-heading in apps/client/src/app/styles/typography.scss.
+/// Heading font — --font-heading of the skin (Industry IBM Plex Mono, Terminal JetBrains Mono, Whoz OSS Roboto).
+/// The static stack is only the fallback outside a host theme.
 $font-heading: var(--font-heading, 'Geist Mono', 'SF Mono', 'Fira Code', monospace);
 
-/// Code font — monospace stack for inline code and code blocks.
-$font-code: var(--font-heading, 'Geist Mono', 'SF Mono', 'Monaco', 'Inconsolata', monospace);
+/// Code font — --font-code of the skin (monospace for inline code and code blocks), never the heading font.
+$font-code: var(--font-code, 'Geist Mono', 'SF Mono', 'Monaco', 'Inconsolata', monospace);
 
 /// Minimum font size of a text field on touch devices: below 16px, iOS Safari zooms the page in when the field
 /// takes the focus (and leaves it zoomed). Pinch-zoom stays allowed: the viewport meta tag is not the fix.

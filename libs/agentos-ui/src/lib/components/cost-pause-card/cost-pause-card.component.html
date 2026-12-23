@@ -1,7 +1,7 @@
 @if (state.paused() && state.run(); as run) {
   <div class="cost-pause" data-cost-pause-controls>
     <div class="cost-pause__head">
-      <span class="material-icons cost-pause__icon" aria-hidden="true">pause_circle</span>
+      <span class="material-symbols-outlined cost-pause__icon" aria-hidden="true">pause_circle</span>
       <p class="cost-pause__lead" role="alert">
         Cost threshold reached: {{ run.cost | agentosCost: run.unknownCostCount }} consumed. Continue?
       </p>
@@ -18,6 +18,8 @@
         @if (limit.threshold > 0) {
           <div class="cost-pause__actions">
             <button
+              dsButton
+              variant="primary"
               type="button"
               class="cost-pause__btn cost-pause__btn--primary"
               (click)="state.continue(limit)"
@@ -30,6 +32,8 @@
           <p class="cost-pause__text">Set a positive threshold in {{ subject(limit) }} settings before continuing.</p>
           <div class="cost-pause__actions">
             <button
+              dsButton
+              variant="primary"
               type="button"
               class="cost-pause__btn cost-pause__btn--primary"
               (click)="state.continue(limit)"
@@ -46,6 +50,7 @@
     @if (state.canWrite()) {
       <div class="cost-pause__actions">
         <button
+          dsButton
           type="button"
           class="cost-pause__btn cost-pause__btn--secondary"
           (click)="state.stop()"

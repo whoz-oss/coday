@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -15,7 +15,7 @@
 ## Two kinds of primitive
 
 - **A component with its own markup** (`ds-page`, `ds-form-field`, `ds-card`…): its stylesheet is in the component, so it is encapsulated and ships once.
-- **A directive on a native element** (`dsButton`, `dsControl`, `dsTable`…): the element belongs to the consumer's template, so a component stylesheet cannot reach it (and `::ng-deep` is not allowed). Its look is a plain class (`.ds-button`, `.ds-control`, `.ds-table`…) in `src/styles/_primitives.scss`, which **the host app includes once** in its global styles (`@use 'libs/design-system/src/styles/primitives'`). It is not forwarded by the `styles` barrel, so a component never ships a copy.
+- **A directive on a native element** (`dsButton`, `dsIconButton`, `dsControl`, `dsTable`…): the element belongs to the consumer's template, so a component stylesheet cannot reach it (and `::ng-deep` is not allowed). Its look is a plain class (`.ds-button`, `.ds-control`, `.ds-table`…) in `src/styles/_primitives.scss`, which **the host app includes once** in its global styles (`@use 'libs/design-system/src/styles/primitives'`). It is not forwarded by the `styles` barrel, so a component never ships a copy.
 
 ## Type scale
 
@@ -23,15 +23,110 @@
 
 ## CSS Token Contract
 
-Components **consume** CSS custom properties via `var(--token, fallback)`. They **never define** tokens — that is the host application's responsibility.
+Components **consume** CSS custom properties via `var(--token)` for colours (never a colour fallback, rule `design-tokens/no-color-fallback`); a non-colour fallback such as `var(--radius-md, 0)` is allowed. They **never define** tokens — that is the host application's responsibility.
 
 Rule: if a value appears in two or more places, use a `var()` reference. Never hardcode a colour or shadow that has a token equivalent.
 
 Token definitions for the Coday app live in `apps/client/src/app/styles/colors.scss`. The full token list expected by both `design-system` and `agentos-ui` is documented in `libs/agentos-ui/src/styles/_contract.scss`.
 
+## Theme
+
+One service, one table: `DsThemeService` (`src/lib/theme/theme.service.ts`) owns the skin (`THEME_VARIANT_DEFINITIONS`: order, labels, modes, default `DEFAULT_THEME_VARIANT`) and the mode (light / dark / system) for the Coday client, the AgentOS UI and the Factory cockpit. It is the only writer of `<html data-theme>` and stores the choice under `agentos.theme.variant` / `agentos.theme.mode`. It has no dependency on the AgentOS barrel or API client, which is why it lives here; agentos-ui reads it through its `THEME_PORT`. The skin tokens are declared on the root element (`:root` / `:root[data-theme]`) and inherited by every element: the scope contract is in `libs/agentos-ui/src/styles/_contract.scss` ("Theme variants"). To add a skin, see "Adding a theme" in `libs/agentos-ui/GUIDELINES.md`.
+
+## Angular Material adapter
+
+One partial, `src/styles/_material-adapter.scss`, is the only place where Angular Material meets the design system: it maps the Material M3 system roles (`mat.theme` second argument: primary, surfaces, text, outline, error, inverse) and the component tokens (`mat.<component>-overrides`, snack bar and strong focus indicators included) onto the contract tokens of `libs/agentos-ui/src/styles/_contract.scss`, with the skin fonts for typography and `--color-focus-ring` for the visible keyboard focus. The Coday client and the Factory cockpit each include it **once, inside `html`** of their global stylesheet (`@include ds-material.adapter($density: 0)`, cockpit `-1`): the skin tokens are declared on the root, so the Material tokens resolve with the active skin and mode everywhere, CDK overlays under `<body>` and pages outside `agentos-shell` included. It is not forwarded by the styles barrel (it loads `@angular/material`).
+
+- No `mat.theme` / `mat.*-overrides` anywhere else. A local deviation is a `--mat-*` token set on the host of the component that needs it (as `ds-icon-button` does) or a business variant of the app.
+- Limit: the `ds-*` components own their look and win over the adapter with their own host-level `--mat-*`; the adapter only gives the defaults of raw Material components. No colour literal or colour fallback in the adapter.
+- Angular Material 22 reads only `--mat-*` names: a `--mdc-*` token has no reader and is reported by `design-tokens/no-undefined-token`.
+- Removal: delete the `@include` line of each app and the partial. No token source and no business rule lives in it.
+
+## Icons
+
+One icon font: Material Symbols Outlined (class `material-symbols-outlined`), loaded by the `index.html` of each app with the same `css2` URL and `display=block` (a ligature name is never painted as text while the font loads). Never load or reference the classic icon fonts of Google: `tools/design-tokens/src/icon-font.spec.ts` fails on it.
+
+- `mat-icon`: `provideDsIcons()` (`src/lib/icons/icons.ts`) sets the registry default font set; add it to the `app.config.ts` of each app. A `<mat-icon>` never takes a `fontSet` of its own.
+- Axes: `src/styles/_icons.scss` (outlined, weight 400, grade 0, optical size 20) is plain CSS, included **once at the top level** of each app's global stylesheet (not forwarded by the barrel).
+- Filled: `ds-icon--filled` (FILL 1) only where the filled glyph carries a state, such as a favourite (`ds-icon-button` `iconFilled`, `KebabMenuItem.iconFilled`). The glyph name stays the same in both states (`star`).
+- A new ligature name is checked against the Material Symbols Outlined codepoints file: a name absent from it (an old `*_outline` name) is painted as text.
+
+## Buttons
+
+Two roles, two reference implementations, both **directives on a native element** (so `type`, `disabled`, `click`, `routerLink`, `mat-dialog-close` and `matMenuTriggerFor` keep their native behaviour). Never a local button look (`.btn`, `__btn`, `__button`, a cockpit `sf-*` variant), never a `mat-*-button`: `tools/design-tokens/src/button-family.spec.ts` fails on it. Material still renders buttons internally (paginator, snack bar): the adapter keeps their defaults.
+
+- **Text button, `dsButton`** on `<button>` / `<a>` (`button.directive.ts`). `variant`: `primary`, `secondary` (default), `danger` (outlined), `danger-solid` (filled confirm), `ghost` (text action), `ghost-danger` (text destructive). `size`: `md` (default), `lg`. `loading`: `aria-busy` + spinner (bind `[disabled]` too when the action must not be repeated). `type`: `button` (default), `submit`, `reset`, set on a `<button>` only.
+- **Icon button, `dsIconButton`** on `<button>` / `<a>` (`icon-button.directive.ts`). `label` is **required** (`aria-label` + `title`). `variant`: `default`, `primary`, `danger`, `neutral`, `filled`, `outlined` (shell chrome). `size`: `sm` (32 px), `md` (40 px, default). `shape`: `square` (default), `round` (composer toolbar). `pressed`: `null` (not a toggle) or `true` / `false` for a toggle such as a favourite (`aria-pressed`). `type`: `button` or `submit`. The glyph is a child (`mat-icon`, `.material-symbols-outlined`, `svg`) with `aria-hidden="true"`. `<ds-icon-button>` is its thin component wrapper (`icon`, `title`, `variant`, `size`, `shape`, `pressed`, `(action)`).
+- **Target sizes** (`strategy/ux.md`): an icon button is at least 32 × 32 px on desktop and 44 × 44 px with `(pointer: coarse)`; a text button is at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px. There is no compact size. A layout that needs a bigger button sets `--ds-icon-button-size` / `--ds-icon-button-icon-size` (never a smaller one).
+- **Focus and states**: `:focus-visible` draws `--color-focus-ring`; hover, pressed and disabled use `--color-state-hover`, `--color-state-pressed` and `--opacity-disabled`.
+- **Components that add a responsibility keep it and delegate the look**: `ds-copy-button` (clipboard), `ds-kebab-menu` (menu, its trigger is a `dsIconButton`), `agentos-row-delete-action` (two-step confirmation, `dsButton`), `ds-icon-button` (component wrapper).
+
+## Dialogs
+
+One contract for every modal dialog, whatever the engine: a **title** (required, the accessible name), an optional **description** (the accessible description), **content** (the part that scrolls), **actions** (always visible), a **size**. A dialog is never drawn with a local backdrop or surface: `tools/design-tokens/src/dialog-family.spec.ts` fails on a hand-made `aria-modal`, on a local `--color-overlay` / `--color-modal-*` surface and on a Material dialog opened without `dsDialogSize`.
+
+- **Sizes** (one table, `dialog-size.ts`): `sm` 28rem (confirmations), `md` 32rem (choices and short forms, default), `lg` 47.5rem (reading: a message, a diagnostic). Never wider or taller than the screen minus a margin: the content scrolls, the title and the actions stay.
+- **Action roles**: the dismiss action is a `dsButton` (secondary), the main action `variant="primary"`, or `variant="danger-solid"` when it deletes, stops or discards something. At most one main action; dismiss first, then main. An action inside or bound to a `<form>` keeps an explicit `type`.
+- **`ds-dialog`** (in place): open while rendered, there is no `open` input, the host wraps it in `@if (open())`. Inputs: `heading` (required), `description`, `ariaDescribedBy` (id of an element of the content, wins over `description`), `size`, `dialogRole` (`dialog` or `alertdialog`). Slots: the content, and `[dsDialogActions]` (project it with `<ng-container ngProjectAs="[dsDialogActions]">`). Output `dismissed`: Escape, or a click on the backdrop itself. The dialog never closes itself: the host decides, so a busy dialog refuses by ignoring `dismissed`, and an error stays in the dialog.
+- **Focus**: the first element marked `data-ds-dialog-focus`, else the first focusable of the content, then of the actions, else the panel. Tab and Shift+Tab wrap inside; on close the focus goes back to the opener. A field that appears later (a preview that loads) is focused by the host.
+- **`ds-confirm-dialog`** is `ds-dialog` (`sm`) with a Cancel and a Confirm. `destructive` makes Confirm `danger-solid` and puts the initial focus on Cancel, the least destructive action. It keeps `role="dialog"`.
+- **Material dialogs** (the Factory cockpit, the AgentOS file viewers) keep Material as their engine: open them with `{ ...dsDialogSize('md'), data }`, write `mat-dialog-title`, `mat-dialog-content` (it scrolls, no local `max-height`) and `<mat-dialog-actions align="end">`. The adapter draws the surface, the title size and the backdrop.
+- **Exempted**: the full-size viewers (exchange diff, HTML full view, image lightbox) keep their own geometry; the non-modal popovers, sheets and drawers that carry `role="dialog"` belong to other families.
+
+## Statuses and tags
+
+Two primitives, two meanings:
+
+- `ds-status` says **in which state** a thing is (`<ds-status tone="running" icon="progress_activity" spin>Running</ds-status>`). It takes a tone, never a business value. Tones: `running`, `waiting`, `blocked`, `failed`, `success`, `paused` (tokens `--status-<tone>-color` for the border and the 12 % tint, `--status-<tone>-text` for the text) and `neutral` (nothing to report: idle, killed, pending, destroyed; `--color-neutral-500` / `--color-text-secondary`). Sizes `md` (26px) and `sm` (24px).
+- `ds-tag` says **what kind** of thing it is: a scope, a source, a category. Variants `accent`, `neutral`, `outline`, `warning`.
+- The label (the projected text) is mandatory: a status is never shown by colour alone. The icon is optional and decorative (`aria-hidden`); `spin` is for an activity in progress only.
+- The mapping from business statuses to tones is a typed table in the consumer (`Record<BusinessStatus, DsStatusTone>`), next to the page or the utils that own the status, with a spec that checks every value. Never put a business status in the design system.
+- The contrast of the seven tones (text on the page and on its tint, six skin x mode) is checked by `tools/design-tokens/src/skin-tokens.spec.ts`; a tone that fails is a token question for the designer, not a local override.
+
+## Feedback
+
+Three primitives, three meanings. A local banner, callout, placeholder or spinner is never drawn: `tools/design-tokens/src/feedback-family.spec.ts` fails on it.
+
+- `ds-notice` is **a message about the page or an action**, not tied to one field (a failed save, a warning, a done action, an information). It may offer recovery actions.
+- `ds-spinner` says **something is loading**; with `showLabel` it says what.
+- `ds-empty-state` says **there is nothing to show here** (empty, no match), or that the content could not be loaded (`tone="error"`), with optional actions.
+
+**`ds-notice` tones** (border: 40 % mix of the fill, background: 12 % mix, 3 px leading edge):
+
+| tone | fill | text | use |
+| --- | --- | --- | --- |
+| `error` (default) | `--color-error` | `--color-error-strong` | a failed load or save |
+| `warning` | `--color-warning` | `--status-waiting-text` | a real warning (unusable files, partial results, legacy contract) |
+| `success` | `--color-success` | `--status-success-text` | a done action |
+| `info` | `--color-info` | `--color-text` | an informational note |
+| `neutral` | none (`--color-divider`, `--color-neutral-500` edge) | `--color-text` | a plain explanation |
+
+`icon` is an optional decorative ligature (`cloud_off` for a failed load, `error`, `warning`, `check_circle`, `info`, or the icon of the cause): when a screen uses icons on its notices, all its notices have one. `heading` is an optional bold first line. Recovery actions (Retry, Reload…) are projected with the `dsNoticeActions` attribute (`<ng-container ngProjectAs="[dsNoticeActions]">` for several) and laid out under the text. Inline content (text, `<span class="ds-mono">`) stays in normal flow. `--color-info-text` is for info text on the page only, never on an info tint.
+
+**Roles and announcements** (one rule, no live region inside another):
+
+| what | role |
+| --- | --- |
+| `ds-notice` error | `alert` |
+| `ds-notice` warning, success, info, neutral | `status` |
+| `ds-notice [announce]="false"` (a static explanation present with the page) | none |
+| `ds-spinner` | `status`, `aria-live="polite"`, name = `label` |
+| `ds-spinner decorative` (inside an element that already announces or is `aria-hidden`) | none, `aria-hidden` |
+| `ds-empty-state` / `tone="error"` | `status` / `alert` |
+
+A notice is rendered by an `@if` of the consumer, so it is announced once when it appears; never re-create it on a timer.
+
+**`ds-spinner`**: `size` `sm` / `md` / `lg`, `label`, `showLabel` (prints the label next to the circle), `decorative`. Under `prefers-reduced-motion` it turns slowly (1.6 s) instead of stopping.
+
+**`ds-empty-state`**: `heading` (the main message; never `title`, which printed a native tooltip), `hint`, `icon`, `tone` (`neutral` or `error`), `compact` (a panel or a card). Actions are projected content.
+
+**Snackbars** stay on the shared Material adapter: a snackbar is for a transient confirmation of the user's own action, never the only copy of an error that needs an action (use `ds-notice`), and it is opened without `panelClass`.
+
+A class kept on a `ds-*` host is a layout hook only (margin, gap, flex, alignment), never a look.
+
 ## Adding a New Component
 
 1. Create `src/lib/components/<name>/<name>.component.ts|scss` (a template file only when the markup is long)
 2. Export from `src/index.ts`; add it to `DS_PAGE_KIT` if every page uses it
-3. Use only tokens from the contract with fallback values, and sizes from the scale
+3. Use only tokens from the contract (`var(--token)` for colours, no colour fallback; a non-colour fallback is allowed), and sizes from the scale
 4. Keep the component focused — no business logic, no state management

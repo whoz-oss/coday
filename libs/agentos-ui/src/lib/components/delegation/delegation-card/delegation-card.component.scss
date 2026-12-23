@@ -49,7 +49,6 @@
   text-align: left;
   cursor: pointer;
 }
-.delegation-card__status,
 .delegation-card__resumed {
   font-size: 0.7rem;
   font-weight: 600;
@@ -61,16 +60,12 @@
 .delegation-card__resumed {
   color: var(--color-text-secondary);
 }
+// A `dsButton` (ghost): only the no-wrap is local.
 .delegation-card__open {
-  border: 0;
-  background: transparent;
-  color: var(--color-accent);
-  cursor: pointer;
-  text-decoration: underline;
   white-space: nowrap;
 }
-button:focus-visible {
-  outline: 2px solid var(--color-accent);
+.delegation-card__toggle:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 .delegation-card__activity,

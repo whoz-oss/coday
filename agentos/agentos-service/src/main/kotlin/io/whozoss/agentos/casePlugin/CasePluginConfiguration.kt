@@ -32,6 +32,9 @@ import org.springframework.context.annotation.Lazy
  * - [CaseContinuationService]: the continuation (`ContinueInNewCase`). It depends on `CaseService`, so it is injected
  *   `@Lazy` here, as [CaseStarterService] does with `CaseService`, to avoid closing the
  *   `CaseService -> AgentService -> ToolRegistryService -> plugins` cycle.
+ * - [UserService]: resolves the calling user of `ContinueInNewCase`.
+ * - [CasePluginConfigProperties]: the instance switch of `FreeCaseStarterForUser`
+ *   ([CasePluginConfigProperties.forUserEnabled]).
  */
 @Configuration
 class CasePluginConfiguration(
@@ -41,6 +44,7 @@ class CasePluginConfiguration(
     private val caseHistoryService: CaseHistoryService,
     @Lazy private val caseContinuationService: CaseContinuationService,
     private val userService: UserService,
+    private val casePluginConfigProperties: CasePluginConfigProperties,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
@@ -52,5 +56,6 @@ class CasePluginConfiguration(
             caseToolService = caseToolService,
             caseContinuationService = caseContinuationService,
             userService = userService,
+            forUserEnabled = casePluginConfigProperties.forUserEnabled,
         )
 }

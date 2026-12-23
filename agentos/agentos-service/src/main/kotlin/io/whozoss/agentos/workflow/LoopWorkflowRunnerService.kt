@@ -1,10 +1,12 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
+import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -25,14 +27,17 @@ import java.util.UUID
  * ## Flow
  *
  * 1. Guard: the triggering user must be identified.
- * 2. Guard: the `FreeCaseStarterForUser` tool must be among the agent's tools, i.e. a `CASE` integration is bound
+ * 2. Guard: the instance must enable starting cases for other users
+ *    ([CasePluginConfigProperties.forUserEnabled], off by default). Otherwise the run aborts with an error naming
+ *    the setting, before searching: no case is created.
+ * 3. Guard: the `FreeCaseStarterForUser` tool must be among the agent's tools, i.e. a `CASE` integration is bound
  *    to the loop agent. Checked before searching, so a misconfigured loop fails at once instead of after a
  *    search whose results it could not use. Whether the triggering user is an ADMIN of the namespace is not
  *    checked here: a loop whose end users are all the triggering user does not need it. Without it, every
  *    other end user is refused by the tool (`FORBIDDEN`) and counted as failed.
- * 3. SEARCH: call the Search tool with [AgentLoopSearch.params] (first page only) and
+ * 4. SEARCH: call the Search tool with [AgentLoopSearch.params] (first page only) and
  *    parse its structured output as [SearchResult].
- * 4. ACT, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
+ * 5. ACT, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
  *    a. resolve the end-user via [UserService.findByExternalId] — skip if unknown;
  *    b. call the `FreeCaseStarterForUser` tool, **as the triggering user**, naming the end-user as the target and handing the
  *       entity over as its `sessionContext` (`activeContext`). The start checks that the end-user has the agent
@@ -51,12 +56,22 @@ import java.util.UUID
  *
  * Errors that prevent the whole run return [LoopRunOutcome.Aborted]; per-entity problems are
  * counted in [LoopRunOutcome.Completed] and never stop the loop.
+ *
+ * ## What a loop agent needs
+ *
+ * The instance must enable starting cases for other users ([CasePluginConfigProperties.forUserEnabled]), and the
+ * agent needs the integration providing the search tool the payload calls, and a `CASE` integration granting
+ * `FreeCaseStarterForUser`. The user the loop runs as must be an ADMIN of the namespace to start cases for other
+ * users. When a scheduled prompt starts the loop agent, it must be deployed to a single user (the scheduler fails the
+ * run otherwise, since it would run the loop once per user). Grant the loop agent only what its loops need: what
+ * bounds a run is its integrations, not where its payload comes from (see [io.whozoss.agentos.agent.AgentLoop]).
  */
 @Service
 class LoopWorkflowRunnerService(
     private val objectMapper: ObjectMapper,
     private val userService: UserService,
     private val limitsConfig: LimitsConfigProperties,
+    private val casePluginConfig: CasePluginConfigProperties,
 ) {
     suspend fun run(
         payload: AgentLoopPayload,
@@ -65,20 +80,20 @@ class LoopWorkflowRunnerService(
     ): LoopRunOutcome {
         val triggerUser =
             context.triggerUser
-                ?: return LoopRunOutcome.Aborted("An AgentLoop must be triggered by an identified user.")
+                ?: return LoopRunOutcome.Aborted(NO_TRIGGER_USER_REASON, logReason = NO_TRIGGER_USER_REASON)
 
+        if (!casePluginConfig.forUserEnabled) {
+            return LoopRunOutcome.Aborted(FOR_USER_DISABLED_REASON, logReason = FOR_USER_DISABLED_REASON)
+        }
+
+        val starterMatches = lookupTool(context.tools, FreeCaseStarterForUserTool.TOOL_NAME)
         val starterTool =
-            context.tools.find { FreeCaseStarterForUserTool.isFreeCaseStarterForUserTool(it.name) }
-                ?: return LoopRunOutcome.Aborted(
-                    "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '${context.agentName}' " +
-                        "(available: ${context.tools.map { it.name }}). " +
-                        "Bind a CASE integration to the agent, granting FreeCaseStarterForUser (the user who triggers the loop must be " +
-                        "an ADMIN of the namespace to start cases for other users).",
-                )
+            starterMatches.singleOrNull()
+                ?: return starterToolAborted(starterMatches, context)
 
         val search =
             when (val searchOutcome = search(payload, context, triggerUser)) {
-                is SearchOutcome.Failure -> return LoopRunOutcome.Aborted(searchOutcome.reason)
+                is SearchOutcome.Failure -> return LoopRunOutcome.Aborted(searchOutcome.reason, searchOutcome.logReason)
                 is SearchOutcome.Success -> searchOutcome.result
             }
 
@@ -87,11 +102,12 @@ class LoopWorkflowRunnerService(
 
         val outcomes =
             buildList {
-                for (item in items) {
+                for ((index, item) in items.withIndex()) {
                     if (!shouldContinue()) break
                     add(
                         act(
                             item = item,
+                            itemLabel = "item #${index + 1}/${items.size}",
                             act = payload.act,
                             context = context,
                             triggerUser = triggerUser,
@@ -121,8 +137,42 @@ class LoopWorkflowRunnerService(
     }
 
     /**
+     * The abort for a missing or ambiguous `FreeCaseStarterForUser`. Tool names and the agent name are our own
+     * configuration; the user gets the list of tool names, the logs only its size.
+     */
+    private fun starterToolAborted(
+        starterMatches: List<StandardTool<*>>,
+        context: LoopRunContext,
+    ): LoopRunOutcome.Aborted {
+        val reason =
+            if (starterMatches.isEmpty()) {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '${context.agentName}' " +
+                    "(available: ${context.tools.map { it.name }}). " +
+                    "Bind a CASE integration to the agent, granting FreeCaseStarterForUser (the user who triggers the loop must be " +
+                    "an ADMIN of the namespace to start cases for other users)."
+            } else {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '${context.agentName}': " +
+                    "${starterMatches.map { it.name }}. Grant it through a single CASE integration."
+            }
+        // The list of tool names is for the user; the log gets the count, so that the line does not grow with the tools.
+        val logReason =
+            if (starterMatches.isEmpty()) {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '${context.agentName}' " +
+                    "(${context.tools.size} tool(s) available)"
+            } else {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '${context.agentName}' " +
+                    "(${starterMatches.size} matches)"
+            }
+        return LoopRunOutcome.Aborted(reason, logReason = logReason)
+    }
+
+    /**
      * Executes the SEARCH phase: invokes the configured tool and parses its output as
      * [SearchResult].
+     *
+     * The tool is found with [lookupTool], like `FreeCaseStarterForUser`: a payload can say `searchAgentUsers`
+     * whatever the name of the integration config that provides it. When several tools match, the search is refused
+     * as ambiguous, with their names: the payload must then use the prefixed name.
      *
      * **Whoz-specific coupling (V0):** [SearchResult], [SearchResultItem], and the
      * structured-output contract assumed here are tightly coupled to the Whoz Search tool
@@ -135,11 +185,23 @@ class LoopWorkflowRunnerService(
         triggerUser: User,
     ): SearchOutcome {
         val toolName = payload.search.tool
+        val matches = lookupTool(context.tools, toolName)
         val searchTool =
-            context.tools.find { it.name == toolName }
+            matches.singleOrNull()
                 ?: return SearchOutcome.Failure(
-                    "Search tool '$toolName' is not available to agent '${context.agentName}' " +
-                        "(available: ${context.tools.map { it.name }}). Check the agent integrations.",
+                    reason =
+                        if (matches.isEmpty()) {
+                            "Search tool '$toolName' is not available to agent '${context.agentName}' " +
+                                "(available: ${context.tools.map { it.name }}). Check the agent integrations."
+                        } else {
+                            "Search tool '$toolName' is ambiguous: ${matches.map { it.name }}. Use its prefixed name."
+                        },
+                    logReason =
+                        if (matches.isEmpty()) {
+                            "Search tool '$toolName' is not available to agent '${context.agentName}'"
+                        } else {
+                            "Search tool '$toolName' is ambiguous (${matches.size} matches)"
+                        },
                 )
         val toolContext = toolContext(context = context, triggerUser = triggerUser)
         val paramsJson = objectMapper.writeValueAsString(payload.search.params)
@@ -150,24 +212,42 @@ class LoopWorkflowRunnerService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logger.error(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
-                return SearchOutcome.Failure("Search tool '$toolName' failed: ${e.message}")
+                // The message of an exception can carry content: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
+                val errorType = e::class.simpleName
+                logger.errorSafe(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
+                return SearchOutcome.Failure(
+                    reason = "Search tool '$toolName' failed: ${e.message}",
+                    logReason = "Search tool '$toolName' threw $errorType",
+                )
             }
         if (!result.success) {
-            return SearchOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
+            return SearchOutcome.Failure(
+                reason = "Search tool '$toolName' returned a failure: ${result.output}",
+                logReason = "Search tool '$toolName' returned a failure (${result.errorType}, output ${result.output.length} chars)",
+            )
         }
         if (result.structuredOutput == null) {
-            logger.warn { "[LoopWorkflowRunner] Search tool '$toolName' returned no structured output. Raw output: ${result.output}" }
+            logger.warn {
+                "[LoopWorkflowRunner] Search tool '$toolName' returned no structured output (${result.output.length} chars)"
+            }
             return SearchOutcome.Failure(
-                "Search tool '$toolName' returned no structured output. Check the tool's outputSchema(). Raw output: ${result.output}",
+                reason =
+                    "Search tool '$toolName' returned no structured output. Check the tool's outputSchema(). " +
+                        "Raw output: ${result.output}",
+                logReason = "Search tool '$toolName' returned no structured output (output ${result.output.length} chars)",
             )
         }
         val structured = result.structuredOutput
         return try {
             SearchOutcome.Success(objectMapper.treeToValue(structured, SearchResult::class.java))
         } catch (e: Exception) {
-            logger.error(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
-            SearchOutcome.Failure("Search tool '$toolName' output does not match the expected format: ${e.message}")
+            // Jackson errors quote the offending values: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
+            val errorType = e::class.simpleName
+            logger.errorSafe(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
+            SearchOutcome.Failure(
+                reason = "Search tool '$toolName' output does not match the expected format: ${e.message}",
+                logReason = "Search tool '$toolName' output does not match the expected format ($errorType)",
+            )
         }
     }
 
@@ -186,8 +266,13 @@ class LoopWorkflowRunnerService(
         agentName = context.agentName,
     )
 
+    /**
+     * Acts on one search hit. [itemLabel] (`item #3/20`) identifies the hit in the logs: the Whoz entity ids are
+     * business identifiers of an external system and never appear above DEBUG.
+     */
     private suspend fun act(
         item: SearchResultItem,
+        itemLabel: String,
         act: AgentLoopAct,
         context: LoopRunContext,
         triggerUser: User,
@@ -196,15 +281,15 @@ class LoopWorkflowRunnerService(
         val userTarget = item.targets?.firstOrNull { it.entityType.equals("User", ignoreCase = true) }
         if (userTarget == null) {
             logger.warn {
-                "[LoopWorkflowRunner] No target with entityType='User' found for entity='${item.entityId}' " +
-                    "(${item.targets?.size ?: 0} target(s), none of type 'User') — skipping"
+                "[LoopWorkflowRunner] No target with entityType='User' found for $itemLabel " +
+                    "(${item.targets?.size ?: 0} target(s), none of type 'User') — skipping (loopCase=${context.caseId})"
             }
             return ItemOutcome.UnknownUser
         }
         val userExternalId = userTarget.entityId
         val endUser = userService.findByExternalId(userExternalId)
         if (endUser == null) {
-            logger.warn { "[LoopWorkflowRunner] No user found for the target of entity='${item.entityId}' — skipping" }
+            logger.warn { "[LoopWorkflowRunner] No user found for the target of $itemLabel — skipping (loopCase=${context.caseId})" }
             return ItemOutcome.UnknownUser
         }
         val endUserId = endUser.metadata.id
@@ -225,11 +310,15 @@ class LoopWorkflowRunnerService(
                     objectMapper.writeValueAsString(input),
                     toolContext(context = context, triggerUser = triggerUser),
                 )
-            startOutcome(result = result, item = item, context = context)
+            startOutcome(result = result, itemLabel = itemLabel, context = context)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for entity '${item.entityId}'" }
+            // The message of an exception can carry content: errorSafe logs the class above DEBUG, the full throwable at DEBUG.
+            logger.errorSafe(e) {
+                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for $itemLabel " +
+                    "(loopCase=${context.caseId})"
+            }
             ItemOutcome.Failed
         }
     }
@@ -239,21 +328,25 @@ class LoopWorkflowRunnerService(
      * counts as no agent access; anything else is a failure. A refusal that comes from the
      * integration or from the triggering user (not an ADMIN of the namespace, agent outside
      * the allowlist) hits every entity alike: it shows in
-     * the log with its reason, and in the summary as failures.
+     * the log with its error type, and in the summary as failures. The tool output is not logged (it is content of
+     * a tool); only its length is.
      */
     private fun startOutcome(
         result: ToolExecutionResult,
-        item: SearchResultItem,
+        itemLabel: String,
         context: LoopRunContext,
     ): ItemOutcome {
         if (!result.success) {
             if (result.errorType == CaseStarterRefusal.AGENT_NOT_AVAILABLE.name) {
-                logger.warn { "[LoopWorkflowRunner] Agent not available for entity '${item.entityId}': ${result.output}" }
+                logger.warn {
+                    "[LoopWorkflowRunner] Agent not available for $itemLabel (${result.errorType}, " +
+                        "output ${result.output.length} chars, loopCase=${context.caseId})"
+                }
                 return ItemOutcome.NoAgentAccess
             }
             logger.error {
-                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused entity '${item.entityId}' " +
-                    "(${result.errorType}): ${result.output}"
+                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused $itemLabel " +
+                    "(${result.errorType}, output ${result.output.length} chars, loopCase=${context.caseId})"
             }
             return ItemOutcome.Failed
         }
@@ -261,12 +354,12 @@ class LoopWorkflowRunnerService(
         if (caseId == null) {
             logger.error {
                 "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' reported success without a case id " +
-                    "for entity '${item.entityId}': ${result.output}"
+                    "for $itemLabel (output ${result.output.length} chars, loopCase=${context.caseId})"
             }
             return ItemOutcome.Failed
         }
         logger.info {
-            "[LoopWorkflowRunner] Started case $caseId for entity '${item.entityId}' " +
+            "[LoopWorkflowRunner] Started case $caseId for $itemLabel " +
                 "(agent=${result.metadata["agentName"]}, loopCase=${context.caseId})"
         }
         return ItemOutcome.Started(caseId)
@@ -295,13 +388,38 @@ class LoopWorkflowRunnerService(
             val result: SearchResult,
         ) : SearchOutcome
 
+        /**
+         * A failed SEARCH phase. [reason] is shown to the user and may carry tool output or an exception message;
+         * [logReason] goes to the logs and must be metadata only (see [LoopRunOutcome.Aborted]).
+         */
         data class Failure(
             val reason: String,
+            val logReason: String,
         ) : SearchOutcome
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        private const val NO_TRIGGER_USER_REASON = "An AgentLoop must be triggered by an identified user."
+
+        /** Why a run aborts when the instance does not enable starting cases for other users: names the setting. */
+        internal val FOR_USER_DISABLED_REASON =
+            "Starting cases for other users is disabled on this instance, so an AgentLoop cannot run. " +
+                "Set '${CasePluginConfigProperties.PROPERTY_FOR_USER_ENABLED}' to true " +
+                "(env ${CasePluginConfigProperties.ENV_FOR_USER_ENABLED}=true) to enable " +
+                "'${FreeCaseStarterForUserTool.TOOL_NAME}'."
+    }
 }
+
+/**
+ * The tools of [tools] that [name] designates: the one with exactly that name, otherwise those named
+ * `<integration config>__<name>`. Empty when there is none, several when it is ambiguous (the caller then names them).
+ * Both tools of the loop (the search tool and `FreeCaseStarterForUser`) are found this way, so that a bare name works
+ * whatever the name of the integration config that provides the tool.
+ */
+internal fun lookupTool(
+    tools: Collection<StandardTool<*>>,
+    name: String,
+): List<StandardTool<*>> = tools.filter { it.name == name }.ifEmpty { tools.filter { it.name.endsWith("__$name") } }
 
 /**
  * Keys of the `activeContext` the loop hands to `FreeCaseStarter`: the Whoz UI's format for "the entities the

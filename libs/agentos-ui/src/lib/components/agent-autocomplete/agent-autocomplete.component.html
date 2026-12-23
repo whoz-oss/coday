@@ -31,6 +31,26 @@
       People
     </li>
   }
+  @if (everyone(); as recipients) {
+    <li
+      #agentItem
+      class="agent-autocomplete__item agent-autocomplete__item--everyone"
+      [class.agent-autocomplete__item--active]="isEveryoneActive()"
+      role="option"
+      tabindex="-1"
+      [attr.aria-selected]="isEveryoneActive()"
+      [attr.aria-label]="everyoneLabel()"
+      (click)="onEveryoneClick()"
+      (keydown.enter)="onEveryoneClick()"
+      (mouseenter)="activeIndex.set(agents().length)"
+    >
+      <span class="agent-autocomplete__name">{{ '@all' }}</span>
+      <span class="agent-autocomplete__description agent-autocomplete__description--everyone">
+        All members ({{ recipients.people.length }})
+        <ds-avatar-stack [people]="recipients.people" />
+      </span>
+    </li>
+  }
   @for (member of members(); track member.id; let i = $index) {
     <li
       #agentItem
@@ -41,7 +61,7 @@
       [attr.aria-selected]="isMemberActive(i)"
       (click)="onMemberClick(member)"
       (keydown.enter)="onMemberClick(member)"
-      (mouseenter)="activeIndex.set(agents().length + i)"
+      (mouseenter)="activeIndex.set(memberIndex(i))"
     >
       <span class="agent-autocomplete__name">{{ '@' + member.handle }}</span>
       <span class="agent-autocomplete__description">

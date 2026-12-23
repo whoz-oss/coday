@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
+import { ButtonDirective } from '@whoz-oss/design-system'
 
 export interface MessageDetailDialogData {
   actorLabel?: string
@@ -8,9 +8,10 @@ export interface MessageDetailDialogData {
   messageText: string
 }
 
+/** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-message-detail-dialog',
-  imports: [MatButtonModule, MatDialogModule],
+  imports: [ButtonDirective, MatDialogModule],
   template: `
     <h2 mat-dialog-title>Agent message</h2>
     <mat-dialog-content>
@@ -27,7 +28,7 @@ export interface MessageDetailDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button mat-dialog-close>Close</button>
+      <button dsButton mat-dialog-close>Close</button>
     </mat-dialog-actions>
   `,
   styles: `
@@ -41,8 +42,6 @@ export interface MessageDetailDialogData {
     }
     .message-body {
       margin: 0;
-      max-height: min(60vh, 640px);
-      overflow: auto;
       color: var(--color-text);
       font-family: var(--font-heading);
       font-size: 13px;

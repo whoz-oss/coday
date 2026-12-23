@@ -1,15 +1,20 @@
 package io.whozoss.agentos.tool
 
-import com.fasterxml.jackson.databind.JsonNode
+import ch.qos.logback.classic.Level
+import tools.jackson.databind.JsonNode
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.configAgent.ConfigAgentIntegration
 import io.whozoss.agentos.exchange.ExchangeIntegrationTypes
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.CompositeIntegrationTypeRegistry
+import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
+import io.whozoss.agentos.logging.LogRuleAssertions
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -88,6 +93,35 @@ class ToolRegistryServiceUnitSpec :
                 )
 
             registry.listTypes().map { it.type } shouldBe listOf(ConfigAgentIntegration.TYPE)
+        }
+
+        "a plugin that fails to register is logged once, above DEBUG by id and exception class only, its message at DEBUG" {
+            // The message of a PF4J failure can quote the plugin directory, with the OS user name.
+            val failing = makePlugin("BROKEN")
+            val pluginManager = mockk<PluginManager>(relaxed = true)
+            every { pluginManager.getExtensions(ToolPlugin::class.java) } returns listOf(failing)
+            every { pluginManager.whichPlugin(any()) } returns
+                mockk(relaxed = true) { every { pluginId } returns "broken-plugin" }
+            val registry =
+                mockk<IntegrationTypeRegistry>(relaxed = true) {
+                    every { registerFromPlugin(any()) } throws
+                        IllegalStateException("cannot read /Users/jane.doe/agentos/plugins/broken.jar", RuntimeException("cause jane.doe"))
+                }
+
+            val logged =
+                LogRuleAssertions.capture(ToolRegistryService::class.java) {
+                    ToolRegistryService(
+                        pluginManager = pluginManager,
+                        integrationTypeRegistry = registry,
+                        exchangeToolsConfigProperties = ExchangeToolsConfigProperties(),
+                    ).initialize()
+                }
+
+            val errors = logged.filter { it.level == Level.ERROR }
+            errors shouldHaveSize 1
+            errors.single().formattedMessage shouldContain "broken-plugin"
+            errors.single().formattedMessage shouldContain "IllegalStateException"
+            with(LogRuleAssertions) { logged.assertMarkerOnlyAtDebug("jane.doe") }
         }
 
         "the AGENTOS_CONFIG built-in is always registered and never granted by default" {

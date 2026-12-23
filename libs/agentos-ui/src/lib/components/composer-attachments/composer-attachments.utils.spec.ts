@@ -66,6 +66,16 @@ describe('buildAttachmentMention', () => {
     )
   })
 
+  it('names the stored file when the server cleaned the name, and falls back to the local name otherwise', () => {
+    const cleaned: PendingAttachment = {
+      ...uploaded('résumé.pdf', ExchangeFileEntryScopeEnum.CASE),
+      uploadedName: 'resume.pdf',
+    }
+    expect(buildAttachmentMention([cleaned, uploaded('b.xlsx', ExchangeFileEntryScopeEnum.CASE)])).toBe(
+      '[Files attached to the case exchange: resume.pdf, b.xlsx]'
+    )
+  })
+
   it('ignores attachments without an uploaded scope', () => {
     const pending: PendingAttachment = { id: 'p', file: new File(['x'], 'p.txt'), status: 'pending' }
     expect(buildAttachmentMention([pending])).toBe('')

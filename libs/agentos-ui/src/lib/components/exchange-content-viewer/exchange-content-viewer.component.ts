@@ -20,9 +20,11 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { fromEvent } from 'rxjs'
 import {
   BlueprintDirective,
+  ButtonDirective,
   ConfirmDialogComponent,
   EmptyStateComponent,
   IconButtonComponent,
+  NoticeComponent,
   SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { detectFormat, isEditableFormat, reindentJson, selectionLineRange } from '../../services/exchange-content.utils'
@@ -326,6 +328,8 @@ function unwrapMarks(root: Element): void {
   selector: 'agentos-exchange-content-viewer',
   standalone: true,
   imports: [
+    ButtonDirective,
+    NoticeComponent,
     SpinnerComponent,
     EmptyStateComponent,
     IconButtonComponent,

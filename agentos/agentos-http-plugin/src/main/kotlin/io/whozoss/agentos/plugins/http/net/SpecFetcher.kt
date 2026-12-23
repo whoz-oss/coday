@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.http.net
 
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,8 +16,12 @@ sealed interface FetchOutcome {
     /** The server answered 304 to the conditional request: the known document is still current. */
     data object NotModified : FetchOutcome
 
-    /** @property reason Safe to log and to show to an administrator: never the body of the answer. */
-    data class Failed(val reason: String) : FetchOutcome
+    /**
+     * @property reason Shown to an administrator (namespace description) and logged at DEBUG: it can carry the exception
+     *   message of the fetch, which echoes the document URL.
+     * @property kind What can be logged above DEBUG: the class of the exception or the HTTP status, never the URL.
+     */
+    data class Failed(val reason: String, val kind: String = "fetch failed") : FetchOutcome
 }
 
 /** Where OpenAPI documents come from; the seam the catalogue cache is tested through. */
@@ -49,14 +54,18 @@ class SpecFetcher(
         return try {
             fetchClient.newCall(request).execute().use { response -> outcome(response, maxBytes) }
         } catch (e: IOException) {
-            logger.warn { "OpenAPI document fetch failed: ${e::class.simpleName}: ${e.message}" }
-            FetchOutcome.Failed("${e::class.simpleName}: ${e.message}")
+            // An IOException message can echo the request URL with its query string, which can carry a key. The reason
+            // below is shown to administrators and keeps it.
+            logger.warnSafe(e) { "OpenAPI document fetch failed" }
+            FetchOutcome.Failed("${e::class.simpleName}: ${e.message}", kind = e::class.simpleName ?: "IOException")
         }
     }
 
     private fun outcome(response: Response, maxBytes: Long): FetchOutcome {
         if (response.code == NOT_MODIFIED) return FetchOutcome.NotModified
-        if (!response.isSuccessful) return FetchOutcome.Failed("HTTP ${response.code} fetching the OpenAPI document")
+        if (!response.isSuccessful) {
+            return FetchOutcome.Failed("HTTP ${response.code} fetching the OpenAPI document", kind = "HTTP ${response.code}")
+        }
         val body = response.body ?: return FetchOutcome.Failed("empty answer fetching the OpenAPI document")
         val bounded = BoundedBodyReader.read(body.source(), maxBytes)
         if (bounded.truncated) return FetchOutcome.Failed("document larger than the allowed $maxBytes bytes")

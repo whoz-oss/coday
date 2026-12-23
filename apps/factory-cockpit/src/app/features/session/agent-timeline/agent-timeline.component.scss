@@ -46,7 +46,7 @@
   font-family: var(--font-heading);
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--sf-warning-text);
+  color: var(--status-waiting-text);
 }
 .tick {
   position: absolute;
@@ -91,13 +91,13 @@
   font-size: 17px;
 }
 .tone-amber {
-  color: var(--sf-warning-text);
+  color: var(--status-waiting-text);
 }
 .tone-violet {
   color: var(--color-accent-700);
 }
 .tone-cyan {
-  color: var(--sf-secondary);
+  color: var(--color-info-text);
 }
 .lane-sub {
   font-size: 12.5px;
@@ -180,7 +180,7 @@
 }
 .block--amber {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
   .block-desc {
     color: var(--tone-text);
   }
@@ -195,7 +195,7 @@
 }
 .block--cyan {
   --tone: var(--color-info);
-  --tone-text: var(--sf-secondary);
+  --tone-text: var(--color-info-text);
   .block-desc,
   .block-dur {
     color: var(--tone-text);
@@ -334,7 +334,7 @@
   max-width: 120px;
 }
 .block-meta-item--failure {
-  color: var(--sf-error-text);
+  color: var(--color-error-strong);
 }
 .block-meta-item--cycle {
   color: var(--color-accent-700);

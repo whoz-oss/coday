@@ -24,11 +24,23 @@ internal class ProviderStubServer {
     @Volatile
     var streaming = false
 
+    /** The plain JSON answer of `/v1/messages`, for a test that needs other usage counts. */
+    @Volatile
+    var anthropicJson = ANTHROPIC_JSON
+
+    /** The plain JSON answer of `/v1/chat/completions`, for a test that needs other usage counts. */
+    @Volatile
+    var openAiJson = OPENAI_JSON
+
+    /** Delay before the answer of every POST, to test a client timeout. */
+    @Volatile
+    var responseDelayMs = 0L
+
     val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
 
     init {
-        server.createContext(ANTHROPIC_PATH) { exchange -> handle(exchange, ANTHROPIC_JSON, ANTHROPIC_SSE) }
-        server.createContext(OPENAI_PATH) { exchange -> handle(exchange, OPENAI_JSON, OPENAI_SSE) }
+        server.createContext(ANTHROPIC_PATH) { exchange -> handle(exchange, { anthropicJson }, ANTHROPIC_SSE) }
+        server.createContext(OPENAI_PATH) { exchange -> handle(exchange, { openAiJson }, OPENAI_SSE) }
     }
 
     fun start() = server.start()
@@ -40,6 +52,9 @@ internal class ProviderStubServer {
         headers.clear()
         scripted.clear()
         streaming = false
+        anthropicJson = ANTHROPIC_JSON
+        openAiJson = OPENAI_JSON
+        responseDelayMs = 0L
     }
 
     /** Queues [sse], a whole server-sent event stream, as the answer to the next POST on [path]. */
@@ -57,19 +72,20 @@ internal class ProviderStubServer {
 
     private fun handle(
         exchange: HttpExchange,
-        json: String,
+        json: () -> String,
         sse: String,
     ) {
         exchange.use {
             headers.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } +=
                 it.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
             bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += String(it.requestBody.readBytes(), Charsets.UTF_8)
+            if (responseDelayMs > 0) Thread.sleep(responseDelayMs)
             val next = scripted[it.requestURI.path]?.poll()
             val (contentType, body) =
                 when {
                     next != null -> "text/event-stream" to next
                     streaming -> "text/event-stream" to sse
-                    else -> "application/json" to json
+                    else -> "application/json" to json()
                 }
             val bytes = body.toByteArray(Charsets.UTF_8)
             it.responseHeaders.add("Content-Type", contentType)

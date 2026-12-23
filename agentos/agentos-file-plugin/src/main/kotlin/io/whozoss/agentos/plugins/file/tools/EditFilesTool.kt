@@ -2,12 +2,13 @@ package io.whozoss.agentos.plugins.file.tools
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.EnrichmentResult
 import io.whozoss.agentos.sdk.tool.IntermediatePhaseDescriptor
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
@@ -176,7 +177,7 @@ class EditFilesTool(
     ): EnrichmentResult {
         return try {
             val input = objectMapper.readTree(phaseParametersJson)
-            val paths = input.get("filePaths")?.map { it.asText() } ?: emptyList()
+            val paths = input.get("filePaths")?.values()?.map { it.asText() } ?: emptyList()
             if (paths.isEmpty()) {
                 return EnrichmentResult(success = false, errorMessage = "No file paths provided")
             }
@@ -271,7 +272,7 @@ class EditFilesTool(
             try {
                 Files.deleteIfExists(tmpPath)
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to clean up temp file: ${projectRoot.relativize(tmpPath)}" }
+                logger.warnSafe(e, detail = { projectRoot.relativize(tmpPath) }) { "Failed to clean up a temp file" }
             }
         }
     }
@@ -324,7 +325,7 @@ class EditFilesTool(
             try {
                 Files.deleteIfExists(tmpPath)
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to clean up temp file: ${projectRoot.relativize(tmpPath)}" }
+                logger.warnSafe(e, detail = { projectRoot.relativize(tmpPath) }) { "Failed to clean up a temp file" }
             }
         }
 

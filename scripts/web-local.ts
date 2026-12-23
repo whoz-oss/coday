@@ -50,14 +50,13 @@ import { fileURLToPath } from 'url'
 // way for this tooling project to share it, hence the exception to the module boundaries rule.
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { parsePortBase, PORT_BASES, portsFor } from '../apps/server/src/lib/runtime/port-scheme'
+import { discoverPlugins, findBuiltJar } from './utils/built-jars'
 import {
-  builtJarGlob,
   devJarTarget,
   installManifest,
   isSetupDone,
   localLayout,
   NPM_PACKAGES,
-  pluginArtifactIds,
   resolveLocalRoot,
   tarballPrefix,
   unsafeRootReason,
@@ -76,35 +75,6 @@ const EXPECTED_PORT = portsFor(EXPLICIT_BASE ?? PORT_BASES.local).server
 
 const log = (message: string) => console.log(`[web-local] ${message}`)
 
-function findBuiltJar(kind: 'agentos' | 'factory', artifactId: string): string {
-  const { dir, startsWith } = builtJarGlob(kind, artifactId)
-  const absolute = path.join(workspaceRoot, dir)
-  const candidates = fs.existsSync(absolute)
-    ? fs
-        .readdirSync(absolute)
-        .filter(
-          (f) =>
-            f.startsWith(startsWith) && f.endsWith('.jar') && !f.endsWith('-plain.jar') && !f.endsWith('-sources.jar')
-        )
-    : []
-  // Most recently built first: build/libs may contain JARs of previous versions.
-  candidates.sort((a, b) => fs.statSync(path.join(absolute, b)).mtimeMs - fs.statSync(path.join(absolute, a)).mtimeMs)
-  const found = candidates[0]
-  if (!found)
-    throw new Error(`No built JAR for ${artifactId} in ${absolute} (run: pnpm nx run web:build-first-run-jars)`)
-  return path.join(absolute, found)
-}
-
-/** Plugins present in the repository right now: the `<kind>-*-plugin` directories of `<workspace>/<kind>/`. */
-function discoverPlugins(kind: 'agentos' | 'factory'): string[] {
-  const dir = path.join(workspaceRoot, kind)
-  const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())
-  return pluginArtifactIds(
-    kind,
-    entries.map((e) => e.name)
-  )
-}
-
 /**
  * Overwrite the JARs in `<configDir>/{agentos,factory}`. Only the `*-dev.jar` files are written (copyFileSync
  * replaces them): nothing is deleted, so `agentos/data`, `factory/data` and the rest of a kept config survive.
@@ -115,12 +85,12 @@ function placeJars(configDir: string): void {
     ['agentos', 'agentos-service'],
     ['factory', 'factory-service'],
   ] as const) {
-    const plugins = discoverPlugins(kind)
+    const plugins = discoverPlugins(workspaceRoot, kind)
     log(`${kind}: plugins found in the repository: ${plugins.join(', ') || '(none)'}`)
     for (const artifactId of [service, ...plugins]) {
       const target = devJarTarget(configDir, kind, artifactId)
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.copyFileSync(findBuiltJar(kind, artifactId), target)
+      fs.copyFileSync(findBuiltJar(workspaceRoot, kind, artifactId), target)
     }
     log(`${kind}: ${1 + plugins.length} JAR(s) placed (overwritten) in ${path.join(configDir, kind)}`)
   }
@@ -201,7 +171,7 @@ async function main(): Promise<void> {
   log(`install dir    : ${install}   (the installed packages, like npx; recreated on every run)`)
   log(`configDir      : ${configDir}   (kept between runs; your ~/.coday is NOT touched)`)
   log(`files folder   : ${filesFolder}   (proposed by the wizard instead of ~/Coday)`)
-  log(`logs           : ${path.join(configDir, 'logs')}/{server,agentos,factory}.log`)
+  log(`logs           : ${path.join(configDir, 'logs')}/{server,agentos,factory}-<YYYY-MM-DD>.log   (kept 30 days)`)
   log(
     firstRun
       ? 'state          : FIRST RUN (no setupDone in web-setup.json): the wizard will show at /welcome'

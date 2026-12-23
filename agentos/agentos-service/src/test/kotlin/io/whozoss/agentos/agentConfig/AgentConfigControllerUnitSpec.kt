@@ -16,6 +16,7 @@ import io.whozoss.agentos.testutil.yamlExportMapper
 import io.whozoss.agentos.agent.ResolvedAgentDefinition
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -31,6 +32,7 @@ import io.whozoss.agentos.skill.Skill
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import org.springframework.security.access.AccessDeniedException
 import java.util.UUID
 
 /**
@@ -48,6 +50,7 @@ import java.util.UUID
  * - `update` mass-assignment guard (server-owned `namespaceId` preserved)
  * - `update` 404-on-missing path
  * - `getDefinition` field mapping including [systemPrompt], user overlay flag, tool summaries, 404
+ * - `deployedOnNamespace`: read on every namespace-agent response, create / update / disable rules, 403, audit
  */
 class AgentConfigControllerUnitSpec :
     StringSpec({
@@ -56,7 +59,18 @@ class AgentConfigControllerUnitSpec :
         val agentService = mockk<AgentService>()
         val userService = mockk<UserService>()
         val permissionService = mockk<PermissionService>()
-        val controller = AgentConfigController(service, agentService, userService, permissionService, yamlExportMapper())
+        val namespaceService = mockk<NamespaceService>()
+        val loopConfigGenerationService = mockk<io.whozoss.agentos.workflow.LoopConfigGenerationService>(relaxed = true)
+        val controller =
+            AgentConfigController(
+                service,
+                agentService,
+                userService,
+                permissionService,
+                namespaceService,
+                yamlExportMapper(),
+                loopConfigGenerationService,
+            )
 
         val namespaceId = UUID.randomUUID()
         val callerId = UUID.randomUUID()
@@ -75,6 +89,7 @@ class AgentConfigControllerUnitSpec :
                 isAdmin = false,
             )
 
+        // A persisted agent carries a version: an agent without one is read as defined in a file.
         fun config(
             id: UUID = UUID.randomUUID(),
             nsId: UUID? = namespaceId,
@@ -84,7 +99,7 @@ class AgentConfigControllerUnitSpec :
             modelName: String? = "BIG",
             externalMetadata: Map<String, Any?>? = null,
         ) = AgentConfig(
-            metadata = EntityMetadata(id = id),
+            metadata = EntityMetadata(id = id, version = 1L),
             namespaceId = nsId,
             name = name,
             description = description,
@@ -152,7 +167,23 @@ class AgentConfigControllerUnitSpec :
             userId = userId,
         )
 
-        beforeTest { clearAllMocks() }
+        /** What the saved entity looks like once persisted. */
+        fun persisted(entity: AgentConfig) = entity.copy(metadata = entity.metadata.copy(version = 1L))
+
+        /** The DTO of a namespace agent as returned by the API, with its deployment state. */
+        fun dto(
+            entity: AgentConfig,
+            deployed: Boolean = false,
+        ) = toDto(entity).copy(deployedOnNamespace = deployed)
+
+        beforeTest {
+            clearAllMocks()
+            every { namespaceService.findDeployedAgentIds(any()) } returns emptySet()
+            every { userService.getCurrentUser() } returns superAdmin
+            every { permissionService.hasPermission(any(), any(), any(), any()) } returns true
+            every { namespaceService.deployAgents(any(), any()) } returns Unit
+            every { namespaceService.undeployAgents(any(), any()) } returns Unit
+        }
 
         // -------------------------------------------------------------------------
         // toDto mapping
@@ -408,7 +439,7 @@ class AgentConfigControllerUnitSpec :
 
             val result = controller.getById(c.id)
 
-            result shouldBe toDto(c)
+            result shouldBe dto(c)
         }
 
         "getById throws 404 when entity is not found" {
@@ -435,7 +466,7 @@ class AgentConfigControllerUnitSpec :
                     ),
                 )
 
-            result shouldBe listOf(toDto(c1), toDto(c2))
+            result shouldBe listOf(dto(c1), dto(c2))
         }
 
         "getByIds filters via permissionService.filterVisibleIds for a regular caller" {
@@ -458,7 +489,7 @@ class AgentConfigControllerUnitSpec :
                     GetByIdsRequest(ids = listOf(c1.id, c2.id)),
                 )
 
-            result shouldBe listOf(toDto(c1))
+            result shouldBe listOf(dto(c1))
         }
 
         "getByIds returns empty list for a regular caller with no visible ids (without hitting service.findByIds)" {
@@ -490,7 +521,7 @@ class AgentConfigControllerUnitSpec :
 
             val result = controller.listByParent(namespaceId)
 
-            result shouldBe listOf(toDto(c1), toDto(c2))
+            result shouldBe listOf(dto(c1), dto(c2))
             verify(exactly = 1) { service.findByNamespace(namespaceId, withDisabled = true) }
         }
 
@@ -500,7 +531,7 @@ class AgentConfigControllerUnitSpec :
 
             val result = controller.listByParent(namespaceId, withDisabled = false)
 
-            result shouldBe listOf(toDto(c1))
+            result shouldBe listOf(dto(c1))
             verify(exactly = 1) { service.findByNamespace(namespaceId, withDisabled = false) }
         }
 
@@ -541,14 +572,14 @@ class AgentConfigControllerUnitSpec :
 
         "create converts resource to domain, delegates to service, and returns mapped resource" {
             val r = resource(id = null)
-            val saved = toDomain(r)
+            val saved = persisted(toDomain(r))
             // Namespace-scoped create: super-admin bypasses permission check.
             every { userService.getCurrentUser() } returns superAdmin
             every { service.create(any()) } returns saved
 
             val result = controller.create(r)
 
-            result shouldBe toDto(saved)
+            result shouldBe dto(saved)
             verify(exactly = 1) { service.create(any()) }
         }
 
@@ -559,14 +590,14 @@ class AgentConfigControllerUnitSpec :
         "update delegates to service when entity exists and returns mapped resource" {
             val c = config()
             val updatedResource = resource(id = c.id, name = "updated-agent")
-            val updatedDomain = toDomain(updatedResource)
+            val updatedDomain = persisted(toDomain(updatedResource))
             every { userService.getCurrentUser() } returns superAdmin
             every { service.findById(c.id) } returns c
             every { service.update(any()) } returns updatedDomain
 
             val result = controller.update(c.id, updatedResource)
 
-            result shouldBe toDto(updatedDomain)
+            result shouldBe dto(updatedDomain)
             verify(exactly = 1) { service.update(any()) }
         }
 
@@ -754,6 +785,258 @@ class AgentConfigControllerUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // deployedOnNamespace
+        // -------------------------------------------------------------------------
+
+        "getById reports deployedOnNamespace true when the agent is deployed on its namespace" {
+            val c = config()
+            every { service.findById(c.id, withRemoved = true) } returns c
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.getById(c.id).deployedOnNamespace shouldBe true
+        }
+
+        "getById reports deployedOnNamespace false when the agent is not deployed" {
+            val c = config()
+            every { service.findById(c.id, withRemoved = true) } returns c
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(UUID.randomUUID())
+
+            controller.getById(c.id).deployedOnNamespace shouldBe false
+        }
+
+        "getById reports deployedOnNamespace null for a platform agent" {
+            val c = config(nsId = null)
+            every { service.findById(c.id, withRemoved = true) } returns c
+
+            controller.getById(c.id).deployedOnNamespace shouldBe null
+            verify(exactly = 0) { namespaceService.findDeployedAgentIds(any()) }
+        }
+
+        "getById reports an agent defined in a file as deployed" {
+            val c = config().copy(metadata = EntityMetadata(id = UUID.randomUUID(), version = null))
+            every { service.findById(c.id, withRemoved = true) } returns c
+
+            controller.getById(c.id).deployedOnNamespace shouldBe true
+        }
+
+        "listByParent looks the deployed agents up once per namespace whatever the number of agents" {
+            val agents = (1..3).map { config(name = "agent-$it") }
+            every { service.findByNamespace(namespaceId, withDisabled = true) } returns agents
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(agents[1].id)
+
+            val result = controller.listByParent(namespaceId)
+
+            result.map { it.deployedOnNamespace } shouldBe listOf(false, true, false)
+            verify(exactly = 1) { namespaceService.findDeployedAgentIds(namespaceId) }
+        }
+
+        "create without deployedOnNamespace does not deploy" {
+            val r = resource(id = null).copy(enabled = true)
+            every { service.create(any()) } answers { persisted(firstArg()) }
+
+            val result = controller.create(r)
+
+            result.deployedOnNamespace shouldBe false
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "create with deployedOnNamespace true and enabled true deploys the new agent once" {
+            val r = resource(id = null).copy(enabled = true, deployedOnNamespace = true)
+            every { service.create(any()) } answers { persisted(firstArg()) }
+
+            val result = controller.create(r)
+
+            result.deployedOnNamespace shouldBe true
+            verify(exactly = 1) { namespaceService.deployAgents(namespaceId, listOf(result.id!!)) }
+        }
+
+        "create with deployedOnNamespace true but a disabled agent does not deploy" {
+            for (enabled in listOf(false, null)) {
+                val r = resource(id = null).copy(enabled = enabled, deployedOnNamespace = true)
+                every { service.create(any()) } answers { persisted(firstArg()) }
+
+                controller.create(r).deployedOnNamespace shouldBe false
+            }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "create with deployedOnNamespace true without namespace WRITE is refused and creates nothing" {
+            every { userService.getCurrentUser() } returns regularUser
+            every {
+                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            } returns false
+
+            shouldThrow<AccessDeniedException> { controller.create(resource(id = null).copy(enabled = true, deployedOnNamespace = true)) }
+
+            verify(exactly = 0) { service.create(any()) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "create without deployedOnNamespace needs no namespace WRITE" {
+            every { userService.getCurrentUser() } returns regularUser
+            every { service.create(any()) } answers { persisted(firstArg()) }
+
+            controller.create(resource(id = null).copy(enabled = true))
+
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+        }
+
+        "update with deployedOnNamespace true deploys an undeployed enabled agent" {
+            val c = config().copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = true, deployedOnNamespace = true))
+
+            verify(exactly = 1) { namespaceService.deployAgents(namespaceId, listOf(c.id)) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update with deployedOnNamespace false undeploys a deployed agent" {
+            val c = config().copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = true, deployedOnNamespace = false))
+
+            verify(exactly = 1) { namespaceService.undeployAgents(namespaceId, listOf(c.id)) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "update without deployedOnNamespace keeps the current state, deployed or not" {
+            for (deployed in listOf(true, false)) {
+                val c = config().copy(enabled = true)
+                every { service.findById(c.id) } returns c
+                every { service.update(any()) } answers { firstArg() }
+                every { namespaceService.findDeployedAgentIds(namespaceId) } returns if (deployed) setOf(c.id) else emptySet()
+
+                val result = controller.update(c.id, resource(id = c.id).copy(enabled = true, deployedOnNamespace = null))
+
+                result.deployedOnNamespace shouldBe deployed
+            }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update leaving the agent disabled undeploys it even when the payload says true" {
+            val c = config().copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = true))
+
+            verify(exactly = 1) { namespaceService.undeployAgents(namespaceId, listOf(c.id)) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "update of an agent that stays disabled and undeployed touches no edge" {
+            val c = config().copy(enabled = false)
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = true))
+
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update sending the current deployedOnNamespace back needs no namespace permission and writes no edge" {
+            val c = config().copy(enabled = true)
+            every { userService.getCurrentUser() } returns regularUser
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = true, deployedOnNamespace = true))
+
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update changing deployedOnNamespace without namespace WRITE is refused before any write" {
+            val c = config().copy(enabled = true)
+            every { userService.getCurrentUser() } returns regularUser
+            every {
+                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            } returns false
+            every { service.findById(c.id) } returns c
+
+            shouldThrow<AccessDeniedException> {
+                controller.update(c.id, resource(id = c.id).copy(enabled = true, deployedOnNamespace = true))
+            }
+
+            verify(exactly = 0) { service.update(any()) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update disabling a deployed agent undeploys it without namespace WRITE" {
+            val c = config().copy(enabled = true)
+            every { userService.getCurrentUser() } returns regularUser
+            every {
+                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            } returns false
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = null))
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = true))
+
+            verify(exactly = 2) { namespaceService.undeployAgents(namespaceId, listOf(c.id)) }
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+        }
+
+        "update of a platform agent ignores deployedOnNamespace" {
+            val c = config(nsId = null).copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+
+            val result = controller.update(c.id, resource(id = c.id, nsId = null).copy(enabled = true, deployedOnNamespace = true))
+
+            result.deployedOnNamespace shouldBe null
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+        }
+
+        "disable undeploys a deployed agent" {
+            val c = config().copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.disable(c.id) } returns c.copy(enabled = false)
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            val result = controller.disable(c.id)
+
+            result.enabled shouldBe false
+            verify(exactly = 1) { namespaceService.undeployAgents(namespaceId, listOf(c.id)) }
+        }
+
+        "disable of an undeployed agent touches no edge" {
+            val c = config().copy(enabled = true)
+            every { service.findById(c.id) } returns c
+            every { service.disable(c.id) } returns c.copy(enabled = false)
+
+            controller.disable(c.id)
+
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "enable never deploys the agent again" {
+            val c = config().copy(enabled = false)
+            every { service.enable(c.id) } returns c.copy(enabled = true)
+
+            val result = controller.enable(c.id)
+
+            result.enabled shouldBe true
+            result.deployedOnNamespace shouldBe false
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+            verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        // -------------------------------------------------------------------------
         // availableAgents
         // -------------------------------------------------------------------------
 
@@ -766,7 +1049,7 @@ class AgentConfigControllerUnitSpec :
 
             val result = controller.search(request)
 
-            result shouldBe listOf(toDto(c1), toDto(c2))
+            result shouldBe listOf(dto(c1), dto(c2))
             verify(exactly = 1) { service.findAvailableByUserExternalId(searchNsId, "alice@example.com") }
         }
 

@@ -94,6 +94,17 @@ class Neo4jSchemaInitializerSpec : StringSpec() {
             saved.metadata.version shouldBe 1L
         }
 
+        "creates the user_email index, and a second run changes nothing" {
+            runInitializer()
+            runInitializer()
+
+            neo4jClient.query(
+                "SHOW INDEXES YIELD name WHERE name = 'user_email' RETURN count(name) AS count"
+            ).fetchAs(Long::class.java)
+                .mappedBy { _, record -> record["count"].asLong() }
+                .one().orElse(0L) shouldBe 1L
+        }
+
         "ensures skill constraints exist and are queryable" {
             runInitializer()
 

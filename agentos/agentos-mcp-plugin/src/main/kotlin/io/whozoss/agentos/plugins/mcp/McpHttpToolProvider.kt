@@ -1,8 +1,9 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.credential.Credential
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -46,7 +47,8 @@ class McpHttpToolProvider : ToolPlugin {
         val serverConfig = try {
             McpConfigParser.parse(config)
         } catch (e: IllegalArgumentException) {
-            logger.error { "MCP_HTTP integration '$configName': invalid config — ${e.message}" }
+            // The parser messages quote config values (host, scheme, authority).
+            logger.errorSafe(e) { "MCP_HTTP integration '$configName': invalid config" }
             return emptyList()
         }
 
@@ -57,7 +59,7 @@ class McpHttpToolProvider : ToolPlugin {
 
         val authorization = resolveAuthorization(context, serverConfig)
         logger.info {
-            "MCP_HTTP integration '$configName': url=${serverConfig.url}, authorization=${authorization ?: "absent"}"
+            "MCP_HTTP integration '$configName': server=${serverConfig.label}, authorization=${authorization ?: "absent"}"
         }
 
         val connection = HttpMcpConnection(serverConfig)
@@ -68,7 +70,7 @@ class McpHttpToolProvider : ToolPlugin {
                 connection.close()
                 return emptyList()
             }
-            logger.info { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
+            logger.debug { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
             // The connection stays open for the duration of the agent run.
             // McpTool holds a McpConnectionPort reference; callers are responsible for
             // invoking McpConnectionPort.close() when the agent run completes.

@@ -67,10 +67,10 @@ tr.mat-mdc-row:hover {
 }
 
 .name {
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--sf-text-2);
+  color: var(--color-text-secondary);
 }
 .name--active {
   color: var(--color-accent-700);
@@ -81,12 +81,12 @@ tr.mat-mdc-row:hover {
   text-decoration: underline;
 }
 .mono-cell {
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 12.5px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
 }
 .mono-cell.cyan {
-  color: var(--sf-secondary);
+  color: var(--color-info-text);
 }
 .run-cell {
   display: inline-flex;
@@ -100,7 +100,7 @@ td.mat-column-branch {
   max-width: 260px;
 }
 .plain {
-  font-family: var(--sf-font);
+  font-family: var(--font-body);
   font-size: 13px;
 }
 .num {
@@ -109,10 +109,10 @@ td.mat-column-branch {
 td.num {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--sf-text);
+  color: var(--color-text);
 }
 td.num.zero {
-  color: var(--sf-text-faint);
+  color: var(--color-text-tertiary);
 }
 sf-phase-bar {
   width: 140px;
@@ -120,7 +120,7 @@ sf-phase-bar {
 .empty {
   padding: 32px;
   text-align: center;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .table-foot {
@@ -128,10 +128,10 @@ sf-phase-bar {
   align-items: center;
   padding-left: 20px;
   font-size: 13px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
   border-top: 1px solid var(--color-divider);
   b {
-    color: var(--sf-text);
+    color: var(--color-text);
   }
 }
 
@@ -152,7 +152,7 @@ sf-phase-bar {
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
 }
 .sw {
   width: 10px;
@@ -160,7 +160,7 @@ sf-phase-bar {
   border-radius: var(--radius-sm, 0);
   background: var(--color-neutral-500);
 }
-.sw--active {
+.sw--running {
   background: var(--color-accent);
 }
 
@@ -177,11 +177,11 @@ sf-phase-bar {
   grid-template-columns: 330px minmax(0, 1fr) 70px;
   gap: 14px;
   align-items: center;
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 12.5px;
 }
 .bar-name {
-  color: var(--sf-text-2);
+  color: var(--color-text-secondary);
 }
 .bar-track {
   display: flex;
@@ -194,13 +194,13 @@ sf-phase-bar {
 .bar-val {
   text-align: right;
 }
-.bar-row.active .bar-name {
-  color: var(--sf-text);
+.bar-row.running .bar-name {
+  color: var(--color-text);
 }
-.bar-row.active .bar-fill {
+.bar-row.running .bar-fill {
   background: var(--color-accent);
 }
-.bar-row.active .bar-val {
+.bar-row.running .bar-val {
   color: var(--color-accent-700);
 }
 

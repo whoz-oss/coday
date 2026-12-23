@@ -4,17 +4,16 @@ import {
   computed,
   DestroyRef,
   effect,
-  ElementRef,
   inject,
   input,
   output,
   signal,
   untracked,
-  viewChild,
 } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective, DialogComponent } from '@whoz-oss/design-system'
 import { CaseStateService } from '../../services/case-state.service'
 
 /**
@@ -42,14 +41,13 @@ function randomUuid(): string {
  * it. When the server did answer (a refusal, an error) it created nothing or deleted what it had created, so the next
  * attempt gets a new id: the old one would only be refused as already used.
  *
- * Accessibility: `role="dialog"` and `aria-modal`, labelled by its title and described by its lead sentence; Esc and a
- * click on the backdrop cancel, except while the case is being created; the progress and the error are announced.
- *
- * CSS contract: a dialog uses the opaque `--color-modal-bg`, `--color-modal-border` and `--color-modal-shadow` tokens,
- * never the translucent `--color-bg-secondary` (a glass token meant to sit on a backdrop blur).
+ * Accessibility: drawn by `ds-dialog` (`role="dialog"`, `aria-modal`, labelled by its title, described by its lead
+ * sentence, focus trapped and given back); Esc and a click on the backdrop cancel, except while the case is being
+ * created; the progress and the error are announced.
  */
 @Component({
   selector: 'agentos-continue-case-dialog',
+  imports: [ButtonDirective, DialogComponent],
   templateUrl: './continue-case-dialog.component.html',
   styleUrl: './continue-case-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -101,11 +99,6 @@ export class ContinueCaseDialogComponent {
   /** The id of the case the next attempt asks for. */
   private newCaseId = randomUuid()
 
-  protected readonly titleId = `continue-case-title-${randomUuid()}`
-  protected readonly noticeId = `continue-case-notice-${randomUuid()}`
-
-  private readonly select = viewChild<ElementRef<HTMLSelectElement>>('targetSelect')
-
   constructor() {
     // A new opening starts clean: the first namespace, a new case id, no error.
     let wasOpen = false
@@ -114,9 +107,6 @@ export class ContinueCaseDialogComponent {
       if (isOpen && !wasOpen) untracked(() => this.reset())
       wasOpen = isOpen
     })
-
-    // The select is rendered with the dialog: the focus goes to the choice to make.
-    effect(() => this.select()?.nativeElement.focus())
   }
 
   /** The label of a namespace in the select: the namespace of the case wins over the personal marker. */
@@ -180,10 +170,5 @@ export class ContinueCaseDialogComponent {
   protected onCancel(): void {
     if (this.submitting()) return
     this.cancelled.emit()
-  }
-
-  protected onBackdropClick(event: MouseEvent): void {
-    // Only a click on the backdrop itself dismisses; clicks bubbling up from the dialog do not.
-    if (event.target === event.currentTarget) this.onCancel()
   }
 }

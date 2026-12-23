@@ -20,7 +20,7 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.mock.web.MockMultipartFile
@@ -98,6 +98,13 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         scope = scope,
         etag = "abc",
     )
+
+    private companion object {
+        /** What a macOS browser sends: decomposed accents (`e` + U+0301, `a` + U+0300) and a narrow no-break space (U+202F). */
+        const val NFD_SCREENSHOT_NAME =
+            "Capture d\u2019e\u0301cran 2026-12-11 a\u0300\u202F14.47.48.png"
+        const val CLEANED_SCREENSHOT_NAME = "Capture d'ecran 2026-12-11 a 14.47.48.png"
+    }
 
     init {
 
@@ -345,18 +352,51 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             verify { exchangeStorageService.writeNewIn(any(), "docs/sub", "report.txt", any(), ExchangeScope.CASE) }
         }
 
-        "POST case file returns 400 when the file name is not a plain name" {
+        "POST case file cleans a name holding a separator before storage" {
             val caseId = UUID.randomUUID()
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
-            every { exchangeStorageService.writeNewIn(any(), "", "../x.txt", any(), ExchangeScope.CASE) } throws
-                InvalidExchangePathException("Invalid name: it must be a single, non-reserved name")
+            every { exchangeStorageService.writeNewIn(any(), "", ".._x.txt", any(), ExchangeScope.CASE) } returns
+                entry(".._x.txt", ExchangeScope.CASE)
 
             val file = MockMultipartFile("file", "../x.txt", "text/plain", "data".toByteArray())
 
             mockMvc.perform(multipart("/api/cases/$caseId/files").file(file))
-                .andExpect(status().isBadRequest)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.filename").value(".._x.txt"))
+            verify { exchangeStorageService.writeNewIn(any(), "", ".._x.txt", any(), ExchangeScope.CASE) }
+        }
+
+        "POST case file stores a cleaned ASCII name for a macOS screenshot name" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "", CLEANED_SCREENSHOT_NAME, any(), ExchangeScope.CASE) } returns
+                entry(CLEANED_SCREENSHOT_NAME, ExchangeScope.CASE)
+
+            val file = MockMultipartFile("file", NFD_SCREENSHOT_NAME, "image/png", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/cases/$caseId/files").file(file))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.filename").value(CLEANED_SCREENSHOT_NAME))
+            verify { exchangeStorageService.isUploadAllowed(CLEANED_SCREENSHOT_NAME) }
+            verify { exchangeStorageService.writeNewIn(any(), "", CLEANED_SCREENSHOT_NAME, any(), ExchangeScope.CASE) }
+        }
+
+        "POST case file returns 409 when the cleaned name collides with an existing file" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "", CLEANED_SCREENSHOT_NAME, any(), ExchangeScope.CASE) } throws
+                FileExistsException("File already exists: $CLEANED_SCREENSHOT_NAME")
+
+            val file = MockMultipartFile("file", NFD_SCREENSHOT_NAME, "image/png", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/cases/$caseId/files").file(file))
+                .andExpect(status().isConflict)
         }
 
         "POST case file returns 409 when the target already exists" {
@@ -556,7 +596,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "PUT namespace file content saves the text for an admin" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.writeContent(any(), "shared.md", "edited", null) } returns
                 ExchangeFileContent(content = "edited", etag = "def", mimeType = "text/plain", size = 6L)
 
@@ -569,10 +609,10 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.etag").value("def"))
         }
 
-        "PUT namespace file content returns 403 for a namespace member (WRITE denied)" {
+        "PUT namespace file content returns 403 for a namespace member (MAINTAIN denied)" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
 
             mockMvc.perform(
                 put("/api/namespaces/$namespaceId/files/content")
@@ -590,7 +630,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns true
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
             every { exchangeStorageService.listManifest(any(), ExchangeScope.NAMESPACE) } returns
                 listOf(entry("shared.txt", ExchangeScope.NAMESPACE))
 
@@ -604,7 +644,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns true
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.listManifest(any(), ExchangeScope.NAMESPACE) } returns emptyList()
 
             mockMvc.perform(get("/api/namespaces/$namespaceId/files/manifest"))
@@ -662,7 +702,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "POST namespace file (multipart) creates and returns the entry for an admin" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
             every { exchangeStorageService.writeNewIn(any(), "", "doc.md", any(), ExchangeScope.NAMESPACE) } returns
                 entry("doc.md", ExchangeScope.NAMESPACE)
@@ -675,10 +715,27 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.scope").value("NAMESPACE"))
         }
 
-        "POST namespace file returns 403 for a namespace member (WRITE denied)" {
+        "POST namespace file stores a cleaned ASCII name for a macOS screenshot name" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "", CLEANED_SCREENSHOT_NAME, any(), ExchangeScope.NAMESPACE) } returns
+                entry(CLEANED_SCREENSHOT_NAME, ExchangeScope.NAMESPACE)
+
+            val file = MockMultipartFile("file", NFD_SCREENSHOT_NAME, "image/png", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/namespaces/$namespaceId/files").file(file))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.filename").value(CLEANED_SCREENSHOT_NAME))
+            verify { exchangeStorageService.isUploadAllowed(CLEANED_SCREENSHOT_NAME) }
+            verify { exchangeStorageService.writeNewIn(any(), "", CLEANED_SCREENSHOT_NAME, any(), ExchangeScope.NAMESPACE) }
+        }
+
+        "POST namespace file returns 403 for a namespace member (MAINTAIN denied)" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
 
             val file = MockMultipartFile("file", "doc.md", "text/markdown", "data".toByteArray())
 
@@ -689,7 +746,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "POST namespace file returns 409 when the target already exists" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
             every { exchangeStorageService.writeNewIn(any(), "", "doc.md", any(), ExchangeScope.NAMESPACE) } throws
                 FileExistsException("File already exists: doc.md")
@@ -703,7 +760,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "POST namespace file returns 400 when the extension is not allowed" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns false
 
             val file = MockMultipartFile("file", "malware.exe", "application/octet-stream", "data".toByteArray())
@@ -715,7 +772,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "DELETE namespace file returns a success body for an admin" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.delete(any(), "shared.md") } returns Unit
 
             mockMvc.perform(delete("/api/namespaces/$namespaceId/files").param("path", "shared.md"))
@@ -723,10 +780,10 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.success").value(true))
         }
 
-        "DELETE namespace file returns 403 for a namespace member (WRITE denied)" {
+        "DELETE namespace file returns 403 for a namespace member (MAINTAIN denied)" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
 
             mockMvc.perform(delete("/api/namespaces/$namespaceId/files").param("path", "shared.md"))
                 .andExpect(status().isForbidden)
@@ -739,7 +796,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
         "POST namespace file with ?path= uploads into that folder for an admin" {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
             every { exchangeStorageService.writeNewIn(any(), "docs", "doc.md", any(), ExchangeScope.NAMESPACE) } returns
                 entry("docs/doc.md", ExchangeScope.NAMESPACE)
@@ -803,7 +860,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             every { userService.getCurrentUser() } returns user
             every { exchangeStorageService.createDirectory(any(), "docs") } returns
                 ExchangeDirectoryEntry(path = "docs", name = "docs", directory = true)
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
 
             mockMvc.perform(
                 post("/api/namespaces/$namespaceId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs"}"""),
@@ -811,7 +868,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.path").value("docs"))
 
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
             mockMvc.perform(
                 post("/api/namespaces/$namespaceId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs"}"""),
             )
@@ -860,12 +917,12 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val body = """{"from":"a.md","to":"b.md"}"""
             every { exchangeStorageService.move(any(), "a.md", "b.md") } returns
                 ExchangeDirectoryEntry(path = "b.md", name = "b.md", directory = false)
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             mockMvc.perform(post("/api/namespaces/$namespaceId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.path").value("b.md"))
 
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
             mockMvc.perform(post("/api/namespaces/$namespaceId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden)
         }
@@ -929,12 +986,12 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val namespaceId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns user
             every { exchangeStorageService.deleteDirectory(any(), "docs") } returns 2
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns true
             mockMvc.perform(delete("/api/namespaces/$namespaceId/folders").param("path", "docs"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.message").value("Deleted 2 items"))
 
-            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN) } returns false
             mockMvc.perform(delete("/api/namespaces/$namespaceId/folders").param("path", "docs"))
                 .andExpect(status().isForbidden)
         }
