@@ -6,6 +6,7 @@ import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTranspor
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest
 import io.modelcontextprotocol.spec.McpSchema.Tool
 import io.whozoss.agentos.sdk.logging.classWithRoot
+import io.whozoss.agentos.sdk.logging.infoSafe
 import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.net.http.HttpRequest
@@ -72,8 +73,7 @@ class HttpMcpConnection(
         // the SDK from producing a wrong URL like "https://host/v1/mcp" → "https://host/mcp".
         // URI.resolve("/mcp") replaces the entire path — it does NOT append.
         val (baseUrl, endpoint) = splitMcpUrl(url)
-        logger.info { "[MCP-HTTP] Resolved server $label" }
-        logger.debug { "[MCP-HTTP] Resolved endpoint=$endpoint" }
+        logger.infoSafe(detail = { "endpoint=$endpoint" }) { "[MCP-HTTP] Resolved server $label" }
 
         val transportBuilder = HttpClientStreamableHttpTransport
             .builder(baseUrl)
