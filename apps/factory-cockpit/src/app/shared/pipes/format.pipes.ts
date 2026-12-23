@@ -24,15 +24,34 @@ const HOUR_SEC = 3600
 const DAY_SEC = 86400
 const WEEK_SEC = 7 * DAY_SEC
 
+/** Smallest tick step, in seconds; also the answer when there is no usable span. */
+const MIN_TICK_STEP_SEC = 30
+
 /** Round tick steps, in seconds. Beyond the last one: multiples of 7 days. */
-const TICK_STEPS_SEC = [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, WEEK_SEC]
+const TICK_STEPS_SEC = [
+  MIN_TICK_STEP_SEC,
+  60,
+  120,
+  300,
+  600,
+  900,
+  1800,
+  3600,
+  7200,
+  10800,
+  21600,
+  43200,
+  86400,
+  172800,
+  WEEK_SEC,
+]
 
 /**
  * Smallest round step such that `ceil(spanSec / step) <= maxTicks`, so an axis drawn in whole steps never has more
  * than `maxTicks` ticks. Steps are 30s, 1m, 2m, 5m, 10m, 15m, 30m, 1h, 2h, 3h, 6h, 12h, 1d, 2d, 7d, then multiples of 7d.
  */
 export function niceTickStep(spanSec: number, maxTicks: number): number {
-  if (!Number.isFinite(spanSec) || spanSec <= 0) return TICK_STEPS_SEC[0]
+  if (!Number.isFinite(spanSec) || spanSec <= 0) return MIN_TICK_STEP_SEC
   const max = Math.max(1, Math.floor(maxTicks))
   const step = TICK_STEPS_SEC.find((candidate) => Math.ceil(spanSec / candidate) <= max)
   return step ?? WEEK_SEC * Math.ceil(spanSec / (max * WEEK_SEC))
