@@ -5,7 +5,7 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle'
 import { MatCheckboxModule } from '@angular/material/checkbox'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { dsDialogSize, EmptyStateComponent, SpinnerComponent } from '@whoz-oss/design-system'
+import { dsDialogSize, EmptyStateComponent, SpinnerComponent, SurfaceDirective } from '@whoz-oss/design-system'
 import { UsdPipe, DurationPipe } from '../../../shared/pipes/format.pipes'
 import { CaseEventStateService } from '../../../core/case-event-state.service'
 import { CaseMetricsStateService } from '../../../core/case-metrics-state.service'
@@ -46,6 +46,7 @@ type Filter = 'all' | RunEventType
     MatIconModule,
     EmptyStateComponent,
     SpinnerComponent,
+    SurfaceDirective,
     UsdPipe,
     DurationPipe,
   ],

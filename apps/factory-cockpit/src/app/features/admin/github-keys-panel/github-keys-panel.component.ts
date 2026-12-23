@@ -16,6 +16,7 @@ import {
   NoticeTone,
   SpinnerComponent,
   StatusComponent,
+  SurfaceDirective,
 } from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
 import {
@@ -117,6 +118,7 @@ function plural(count: number, noun: string): string {
     SpinnerComponent,
     EmptyStateComponent,
     StatusComponent,
+    SurfaceDirective,
   ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',

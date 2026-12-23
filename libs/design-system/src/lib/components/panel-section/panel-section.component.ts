@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core'
 
 /**
  * ds-panel-section — a titled section of a side panel: small uppercase title, optional hint, right-aligned
- * actions, then the content. Consecutive sections are separated by a divider.
+ * actions, then the content. Consecutive sections are separated by a divider. A section of a frame (ds-side-panel):
+ * it adds no role, no focus trap and no initial focus. The title is an `h3`: the panel title above it is an `h2`.
  *
  * Slots: an element with a `panelSectionActions` attribute is the actions area, the default content is the body.
  * The title is focusable programmatically (`tabindex="-1"`) so a host can move the focus there as a fallback.

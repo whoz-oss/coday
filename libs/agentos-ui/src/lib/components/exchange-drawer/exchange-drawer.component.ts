@@ -49,6 +49,7 @@ import {
   SearchFieldComponent,
   SidePanelComponent,
   SpinnerComponent,
+  SurfaceDirective,
 } from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
 import { ExchangeSelectionRequest } from '../../services/exchange-selection-request.service'
@@ -124,6 +125,7 @@ interface ExchangeNameForm {
     SearchFieldComponent,
     SidePanelComponent,
     SpinnerComponent,
+    SurfaceDirective,
     EmptyStateComponent,
     ExchangeFileListComponent,
     ExchangeFolderNavComponent,

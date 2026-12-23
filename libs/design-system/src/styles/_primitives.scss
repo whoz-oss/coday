@@ -11,6 +11,7 @@
 ///   dsMenuItem        button[dsMenuItem], a[dsMenuItem]        -> .ds-menu-item
 ///   dsMenuSeparator   [dsMenuSeparator]                        -> .ds-menu-separator
 ///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
+///   dsSurface         [dsSurface]                              -> .ds-surface  (also the host of ds-card)
 ///
 /// The host application includes this file ONCE, after the theme tokens are defined:
 ///
@@ -546,6 +547,17 @@ input[type='password'].ds-control {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+// ── Surface (dsSurface, and the host of ds-card) ─────────────────────────────────────────────────────────────
+
+// The box of a block of a page. One owner: ds-card puts this class on its host, so the two cannot drift.
+.ds-surface {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: var(--color-bg);
 }
 
 // ── Menu ─────────────────────────────────────────────────────────────────────────────────────────────────────

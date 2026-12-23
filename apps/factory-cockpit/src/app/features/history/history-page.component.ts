@@ -15,6 +15,7 @@ import {
   EmptyStateComponent,
   IconButtonDirective,
   StatusComponent,
+  SurfaceDirective,
 } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
@@ -76,6 +77,7 @@ interface Row extends FactoryRun {
     MatSortModule,
     MatTableModule,
     StatusComponent,
+    SurfaceDirective,
     PhaseBarComponent,
     UsdPipe,
   ],

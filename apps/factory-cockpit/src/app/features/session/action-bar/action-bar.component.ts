@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import { MatIconModule } from '@angular/material/icon'
-import { ButtonDirective, ControlDirective, FormFieldComponent, NoticeComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  FormFieldComponent,
+  NoticeComponent,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 
 import {
   AgentQuestion,
@@ -91,6 +97,7 @@ export interface ContinueCostIntent {
     FormFieldComponent,
     MatIconModule,
     NoticeComponent,
+    SurfaceDirective,
     StepContextFormComponent,
   ],
   templateUrl: './action-bar.component.html',

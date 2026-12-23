@@ -66,18 +66,18 @@
   @let k = kpis();
   <p class="kpi-scope sf-muted" data-workstreams-kpi-scope>Scope: {{ kpiScope() }}</p>
   <section class="kpis" aria-label="Key metrics">
-    <article class="kpi sf-panel">
-      <h2 class="sf-overline">In progress</h2>
+    <article dsSurface class="kpi">
+      <h2 class="ds-micro">In progress</h2>
       <span class="kpi-value">{{ k.inProgress }}</span>
       <span class="kpi-sub"><span class="ok-dot"></span>running or waiting</span>
     </article>
-    <article class="kpi sf-panel">
-      <h2 class="sf-overline">Cost of displayed runs</h2>
+    <article dsSurface class="kpi">
+      <h2 class="ds-micro">Cost of displayed runs</h2>
       <span class="kpi-value kpi-value--cyan">{{ k.costUsd | usd: 2 : k.unknownCostCount }}</span>
       <span class="kpi-sub">cumulative real cost of the filtered runs</span>
     </article>
-    <article class="kpi sf-panel">
-      <h2 class="sf-overline">Tokens of displayed runs</h2>
+    <article dsSurface class="kpi">
+      <h2 class="ds-micro">Tokens of displayed runs</h2>
       <span class="kpi-value">{{ k.totalTokens | tokens: k.unknownTokenCount }}</span>
       <span class="kpi-sub">cumulative tokens of the filtered runs</span>
     </article>

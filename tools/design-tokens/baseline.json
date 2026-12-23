@@ -286,27 +286,9 @@
       "count": 3
     }
   },
-  "libs/design-system/src/lib/components/card/card.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 2
-    }
-  },
   "libs/design-system/src/lib/components/confirm-dialog/confirm-dialog.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 13
-    }
-  },
-  "libs/design-system/src/lib/components/disclosure/disclosure.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 8
-    }
-  },
-  "libs/design-system/src/lib/components/drawer/drawer.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 5
-    },
-    "design-tokens/no-literal-color": {
-      "count": 1
     }
   },
   "libs/design-system/src/lib/components/empty-state/empty-state.component.scss": {
@@ -340,11 +322,6 @@
       "count": 3
     }
   },
-  "libs/design-system/src/lib/components/group/group.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 2
-    }
-  },
   "libs/design-system/src/lib/components/json-schema-form/json-schema-field.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 23
@@ -365,24 +342,9 @@
       "count": 8
     }
   },
-  "libs/design-system/src/lib/components/panel-section/panel-section.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 3
-    }
-  },
-  "libs/design-system/src/lib/components/section-header/section-header.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 3
-    }
-  },
   "libs/design-system/src/lib/components/segmented/segmented.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 8
-    }
-  },
-  "libs/design-system/src/lib/components/side-panel/side-panel.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 7
     }
   },
   "libs/design-system/src/lib/components/slider/slider.component.scss": {

@@ -1,0 +1,251 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+
+/**
+ * WZ-36930 (DS 14): the panels, cards and sections of AgentOS and the Factory cockpit are drawn by the `ds-*` primitives of
+ * the family: `ds-drawer` (the engine: persistent on a wide viewport, modal on a narrow one), `ds-side-panel` (the frame),
+ * `ds-panel-section`, `ds-card` and `dsSurface` (the box of a block of a page), `ds-section-header`, `ds-group`,
+ * `ds-disclosure`. The cockpit copies (`.sf-panel`, `.sf-overline`) and the dead drawer binding are gone, the seven
+ * components of the family have no colour fallback left, and what remains of the family (hand-made modal panels, muted
+ * blocks, run card, item cards) is frozen by an allow-list that only shrinks, and tracked in WZ-36979.
+ * `apps/desktop` (Electron static pages) is out of this family.
+ */
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
+
+const SKIPPED_DIRS = new Set(['node_modules', 'dist', '.angular', '.nx', 'coverage', 'desktop'])
+const SCANNED_EXTENSIONS = new Set(['.html', '.ts', '.scss'])
+const DS_SRC = 'libs/design-system/src/'
+const COMPONENTS_DIR = `${DS_SRC}lib/components/`
+
+function filesUnder(dir: string): string[] {
+  const found: string[] = []
+  for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
+    if (SKIPPED_DIRS.has(entry.name)) continue
+    const relative = `${dir}/${entry.name}`
+    if (entry.isDirectory()) found.push(...filesUnder(relative))
+    else if (SCANNED_EXTENSIONS.has(path.extname(entry.name)) && !entry.name.endsWith('.spec.ts')) found.push(relative)
+  }
+  return found
+}
+
+const SOURCES = [...filesUnder('apps'), ...filesUnder('libs')]
+
+/** Block, HTML and line comments are documentation (JSDoc examples, "was" notes), not markup. */
+const stripComments = (text: string): string =>
+  text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/(^|\s)\/\/.*$/gm, '$1')
+
+const read = (file: string): string => stripComments(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))
+
+const ANY_TAG = /<[a-zA-Z][\w-]*(?:[^>"']|"[^"]*"|'[^']*')*>/g
+
+function classesOf(tag: string): string[] {
+  const classes: string[] = []
+  for (const match of tag.matchAll(/(?<![\w\]-])class="([^"]*)"/g)) {
+    classes.push(...(match[1] ?? '').split(/\s+/).filter((name) => name && !name.includes('{{')))
+  }
+  for (const match of tag.matchAll(/\[class\.([\w-]+)\]/g)) classes.push(match[1] ?? '')
+  return classes
+}
+
+/** The resolved selectors of a postcss rule, `&` replaced by its parents. */
+function resolvedSelectors(rule: any): string[] {
+  let parents: string[] = ['']
+  const chain: any[] = []
+  for (let node = rule; node && node.type !== 'root'; node = node.parent) if (node.type === 'rule') chain.unshift(node)
+  for (const ancestor of chain) {
+    const own = String(ancestor.selector)
+      .split(',')
+      .map((selector: string) => selector.trim())
+    parents = parents.flatMap((parent) =>
+      own.map((selector: string) =>
+        selector.includes('&') ? selector.replace(/&/g, parent) : `${parent} ${selector}`.trim()
+      )
+    )
+  }
+  return parents
+}
+
+describe('one surface, one drawer engine, no local copy', () => {
+  const postcssScss = require('postcss-scss')
+
+  it('scans the sources of apps/ and libs/', () => {
+    expect(SOURCES.length).toBeGreaterThan(100)
+  })
+
+  // ── 1: the removed copies stay removed ──
+
+  const REMOVED: ReadonlyArray<{ name: string; pattern: RegExp }> = [
+    { name: 'the cockpit sf-panel', pattern: /sf-panel/ },
+    { name: 'the cockpit sf-overline', pattern: /sf-overline/ },
+    { name: 'the dead drawer overlay class', pattern: /ds-drawer__sidenav--overlay/ },
+  ]
+
+  it.each(REMOVED)('leaves $name nowhere in apps/ and libs/', ({ pattern }) => {
+    expect(SOURCES.filter((file) => pattern.test(read(file)))).toEqual([])
+  })
+
+  it('sets the sidenav scrim colour only in the Material adapter', () => {
+    const owner = `${DS_SRC}styles/_material-adapter.scss`
+    expect(SOURCES.filter((file) => file !== owner && read(file).includes('--mat-sidenav-scrim-color'))).toEqual([])
+  })
+
+  // ── 2: the seven components of the family have no colour fallback ──
+
+  const FAMILY = ['card', 'drawer', 'side-panel', 'panel-section', 'section-header', 'group', 'disclosure']
+
+  it.each(FAMILY)('has no colour fallback in the stylesheet of %s', (name) => {
+    const files = SOURCES.filter((file) => file.startsWith(`${COMPONENTS_DIR}${name}/`) && file.endsWith('.scss'))
+    expect(files.length).toBeGreaterThan(0)
+    const offenders = files.filter((file) => /var\(--color-[\w-]+\s*,/.test(read(file)))
+    expect(offenders).toEqual([])
+  })
+
+  // ── 3: a hand-made surface (divider border + medium radius in one rule) is the primitive, or frozen ──
+
+  const FROZEN = 'WZ-36979'
+  const COCKPIT = 'apps/factory-cockpit/src/app/features'
+  const AGENTOS = 'libs/agentos-ui/src/lib/components'
+
+  /** Hand-made surfaces still to move onto `dsSurface` / `ds-card`, by ticket. The list only shrinks. */
+  const FROZEN_SURFACE: Readonly<Record<string, string>> = {
+    [`${COCKPIT}/admin/github-keys-panel/github-keys-panel.component.scss`]: FROZEN,
+    [`${COCKPIT}/session/action-bar/_action-card.scss`]: FROZEN,
+    [`${COCKPIT}/session/action-bar/action-bar.component.scss`]: FROZEN,
+    [`${COCKPIT}/session/agent-timeline/agent-timeline.component.scss`]: FROZEN,
+    [`${COCKPIT}/session/session-page.component.scss`]: FROZEN,
+    [`${COCKPIT}/workflows/workflow-detail-page.component.scss`]: FROZEN,
+    [`${COCKPIT}/workflows/workflows-page.component.scss`]: FROZEN,
+    [`${AGENTOS}/agent-config-item/agent-config-item.component.scss`]: FROZEN,
+    [`${AGENTOS}/ai-model-item/ai-model-item.component.scss`]: FROZEN,
+    [`${AGENTOS}/ai-provider-item/ai-provider-item.component.scss`]: FROZEN,
+    [`${AGENTOS}/integration-config-item/integration-config-item.component.scss`]: FROZEN,
+    [`${AGENTOS}/user-item/user-item.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-chat/case-chat.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-home/case-home.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-settings/case-settings.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-shell/case-shell.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-shell/namespace-sections/namespace-sections.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-shell/shell-sidebar/shell-sidebar.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-shell/shell-topbar-mobile/shell-topbar-mobile.component.scss`]: FROZEN,
+    [`${AGENTOS}/case-usage/case-usage.component.scss`]: FROZEN,
+    [`${AGENTOS}/composer-project-picker/composer-project-picker.component.scss`]: FROZEN,
+    [`${AGENTOS}/exchange-content-viewer/exchange-content-viewer.component.scss`]: FROZEN,
+    [`${AGENTOS}/file-chip/_file-chip-styles.scss`]: FROZEN,
+    [`${AGENTOS}/message-annotator/message-annotator.component.scss`]: FROZEN,
+    [`${AGENTOS}/message-image/message-image.component.scss`]: FROZEN,
+    [`${AGENTOS}/notification-bell/notification-bell.component.scss`]: FROZEN,
+    [`${AGENTOS}/selection-composer/selection-composer.component.scss`]: FROZEN,
+  }
+
+  /** Surfaces that are not this family, each with its reason. */
+  const EXEMPT_SURFACE: Readonly<Record<string, string>> = {
+    'apps/client/src/app/welcome/steps/folder-step.component.scss':
+      'the folder browser of the onboarding: a page widget of the Welcome flow (DS 06)',
+    'apps/client/src/app/welcome/steps/providers-step.component.scss':
+      'the provider choice cards of the onboarding: page cards of the Welcome flow (DS 06)',
+  }
+
+  const BORDER_PROP = /^border(-top|-right|-bottom|-left)?(-color)?$/
+  const DIVIDER = /var\(--color-(divider|border)(?![\w-])/
+  const MEDIUM_RADIUS = /var\(--radius-md(?![\w-])/
+
+  /** The SCSS files outside the design system that declare, in one rule, a divider border and the medium radius. */
+  const handMadeSurfaceFiles = (): string[] =>
+    SOURCES.filter((file) => file.endsWith('.scss') && !file.startsWith(DS_SRC)).filter((file) => {
+      let found = false
+      postcssScss.parse(read(file)).walkRules((rule: any) => {
+        let border = false
+        let radius = false
+        rule.each((child: any) => {
+          if (child.type !== 'decl') return
+          if (BORDER_PROP.test(child.prop) && DIVIDER.test(child.value)) border = true
+          if (child.prop === 'border-radius' && MEDIUM_RADIUS.test(child.value)) radius = true
+        })
+        if (border && radius) found = true
+      })
+      return found
+    })
+
+  it('draws a surface (divider border + medium radius) only through the primitive, or in a frozen file', () => {
+    const offenders = handMadeSurfaceFiles().filter(
+      (file) => FROZEN_SURFACE[file] === undefined && EXEMPT_SURFACE[file] === undefined
+    )
+    expect(offenders).toEqual([])
+  })
+
+  it('has no stale entry in the frozen or exempted surface lists', () => {
+    const found = new Set(handMadeSurfaceFiles())
+    expect([...Object.keys(FROZEN_SURFACE), ...Object.keys(EXEMPT_SURFACE)].filter((file) => !found.has(file))).toEqual(
+      []
+    )
+  })
+
+  // ── 4: a class kept on a dsSurface element is a layout rule, never a look ──
+
+  const LOOK = /^(background|border|box-shadow)/
+
+  it('keeps on a dsSurface class a layout rule only, never a look', () => {
+    const byFolder = new Map<string, Set<string>>()
+    for (const file of SOURCES.filter((source) => !source.endsWith('.scss'))) {
+      const text = read(file)
+      if (!text.includes('dsSurface')) continue
+      for (const match of text.matchAll(ANY_TAG)) {
+        if (!/\sdsSurface(?![\w-])/.test(match[0])) continue
+        const folder = file.slice(0, file.lastIndexOf('/'))
+        const classes = byFolder.get(folder) ?? new Set<string>()
+        for (const cls of classesOf(match[0])) classes.add(cls)
+        byFolder.set(folder, classes)
+      }
+    }
+    expect(byFolder.size).toBeGreaterThan(0)
+
+    const violations: string[] = []
+    for (const [folder, classes] of byFolder) {
+      const scssFiles = fs
+        .readdirSync(path.join(REPO_ROOT, folder))
+        .filter((name) => name.endsWith('.scss'))
+        .map((name) => `${folder}/${name}`)
+      for (const file of scssFiles) {
+        postcssScss.parse(read(file)).walkRules((rule: any) => {
+          for (const selector of resolvedSelectors(rule)) {
+            const subject = selector.split(/[\s>+~]+/).pop() ?? ''
+            for (const cls of classes) {
+              if (!new RegExp(`\\.${cls}(?![\\w-])`).test(subject)) continue
+              rule.each((child: any) => {
+                if (child.type === 'decl' && LOOK.test(child.prop)) {
+                  violations.push(`${file}:${child.source?.start?.line} .${cls} sets \`${child.prop}\``)
+                }
+              })
+            }
+          }
+        })
+      }
+    }
+    expect([...new Set(violations)]).toEqual([])
+  })
+
+  // ── 5: the primitive exists, and ds-card wears it ──
+
+  const component = (file: string): string => fs.readFileSync(path.join(REPO_ROOT, COMPONENTS_DIR, file), 'utf8')
+
+  it('ships the dsSurface directive and puts its class on the ds-card host', () => {
+    expect(component('surface/surface.directive.ts')).toContain("selector: '[dsSurface]'")
+    expect(component('card/card.component.ts')).toContain("'ds-surface'")
+  })
+
+  // ── 6: a frame is never modal; only the engine decides ──
+
+  it.each(['side-panel/side-panel.component.ts', 'panel-section/panel-section.component.ts'])(
+    'gives no dialog role, aria-modal or focus trap to the frame %s',
+    (file) => {
+      const text = stripComments(component(file))
+      for (const forbidden of ['aria-modal', "role: 'dialog'", 'role="dialog"', 'cdkTrapFocus', 'FocusTrap']) {
+        expect(text).not.toContain(forbidden)
+      }
+    }
+  )
+})

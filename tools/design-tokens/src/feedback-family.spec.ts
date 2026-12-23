@@ -77,7 +77,7 @@ const SPINNER_OWNERS: Readonly<Record<string, string>> = {
   'libs/design-system/src/lib/components/spinner/spinner.component.scss': 'the ds-spinner primitive',
   'libs/design-system/src/lib/components/status/status.component.scss': 'ds-status spinning icon',
   'libs/design-system/src/styles/_primitives.scss': 'dsButton loading state',
-  'apps/factory-cockpit/src/styles.scss': 'sf-spin: state icon of the run card (WZ-36930, panels and cards)',
+  'apps/factory-cockpit/src/styles.scss': 'sf-spin: state icon of the run card (WZ-36979, panels and cards)',
   'libs/agentos-ui/src/lib/components/case-status-glyph/case-status-glyph.component.scss': 'status glyph of a case',
   'libs/agentos-ui/src/lib/components/composer-attachments/composer-attachments.component.scss':
     'icon spin inside a control',
@@ -100,7 +100,7 @@ const agentosHtml = (name: string): string => `${AGENTOS}/${name}/${name}.compon
 const EXEMPT_FEEDBACK: Readonly<Record<string, string>> = {
   'apps/client/src/app/app.html': 'root loader: the container is the live region of its decorative spinner',
   [`${COCKPIT}/session/session-page.component.html`]: 'rename field error (DS 11, fields)',
-  [`${COCKPIT}/session/action-bar/action-bar.component.html`]: 'processing blocker of the action bar (DS 14)',
+  [`${COCKPIT}/session/action-bar/action-bar.component.html`]: 'processing blocker of the action bar (WZ-36979)',
   [`${COCKPIT}/workflows/workflow-detail-page.component.html`]:
     'validation and dirty lines of the save form (DS 11, fields)',
   [agentosHtml('agent-activity')]: 'screen-reader announcer',

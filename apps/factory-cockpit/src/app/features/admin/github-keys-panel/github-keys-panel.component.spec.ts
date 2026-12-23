@@ -190,7 +190,7 @@ describe('GitHubKeysPanelComponent', () => {
   it('lists the keys with their masked token, login, status and workstream names', async () => {
     const host = await setup(createApi())
 
-    expect(query(host, '.sf-overline').textContent).toContain('CI integration')
+    expect(query(host, '.ds-micro').textContent).toContain('CI integration')
     expect(query(host, '#github-keys-title').textContent).toContain('GitHub keys')
     expect(host.querySelectorAll('[data-key-row]')).toHaveLength(2)
     const first = row(host, 'k1')

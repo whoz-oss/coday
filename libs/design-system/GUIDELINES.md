@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-search-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsMenu`, `dsMenuItem`, `dsMenuSeparator`, `ds-kebab-menu`, `ds-option-list`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-search-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `ds-drawer`, `dsSurface`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsMenu`, `dsMenuItem`, `dsMenuSeparator`, `ds-kebab-menu`, `ds-option-list`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -173,6 +173,27 @@ Four roles, four primitives. A local menu or list look is never drawn: `tools/de
 The focus goes back to the trigger when the trigger had it; a keyboard opening always gives it (a browser that does not focus a button on click, such as Safari, leaves nothing to go back to, as for `ds-dialog`).
 
 The listboxes that are not on `ds-option-list` yet (the composer autocompletes) are frozen by the guard and tracked in WZ-36976.
+
+## Panels, cards and sections
+
+One primitive per responsibility. A local surface (border + radius + background) is never drawn: `tools/design-tokens/src/panel-family.spec.ts` fails on it and freezes the remainder (WZ-36979).
+
+| what | primitive | behaviour | heading |
+| --- | --- | --- | --- |
+| a side region next to the page | `ds-drawer` | desktop: persistent (pushes the page, no backdrop, focus untouched, not trapped, Escape closes); at or below `mobileBreakpoint`: modal (backdrop, focus in, trapped, restored, Escape / backdrop close) | none |
+| what a drawer shows | `ds-side-panel` | none of its own: header + close, body scrolls, footer pinned | `h2` |
+| a section of a side panel | `ds-panel-section` | none; the title is focusable by script (`tabindex=-1`) | `h3` |
+| the header of a settings page | `ds-section-header` | actions stack below 760 px | `h2` |
+| a padded block of a page | `ds-card` | none | optional `h3` |
+| the same box on a native element with its own layout | `dsSurface` | none | the element's own |
+| a titled group of fields, no frame | `ds-group` | none | `h3` |
+| a block that opens and closes | `ds-disclosure` | `button aria-expanded`, state owned by the host | none |
+| a modal dialog | `ds-dialog` (see Dialogs) | modal | dialog title |
+
+- **Persistent or modal is decided by the engine only**: a persistent panel is never `aria-modal` nor trapped, a modal panel always is. `ds-side-panel` and `ds-panel-section` add no role, no focus trap and no initial focus.
+- **Heading order**: page `h1` / `h2` -> card, group `h3`; panel `h2` -> section `h3`.
+- **A class kept on a `dsSurface` host or a `ds-card` is a layout rule** (padding, gap, display, overflow, grid, min-width, margin), never a look (background, border, radius, shadow).
+- `ds-entity-card` and `ds-entity-list` are orphans (DS 15, WZ-36931): do not use them.
 
 ## Adding a New Component
 

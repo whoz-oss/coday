@@ -30,15 +30,20 @@ export const DRAWER_KEYBOARD_STEP = 16
  * The open state is controlled externally via two-way binding:
  *   <ds-drawer [(open)]="drawerOpen" drawerWidth="300px">
  *
- * Responsive behaviour:
- *   - Above `mobileBreakpoint` (default 768px): mode="side" — drawer pushes content.
- *   - At or below `mobileBreakpoint`: mode="over" — drawer overlays content with a backdrop.
+ * Persistent or modal, never both, decided by the viewport (not by the host):
+ *   - Above `mobileBreakpoint` (default 768px): mode="side", a PERSISTENT panel. It pushes the content, there is no
+ *     backdrop, opening it does not move the focus and the focus is not trapped (Material: autoFocus 'dialog' and no
+ *     focus trap without a backdrop). Escape inside the panel closes it.
+ *   - At or below: mode="over", a MODAL panel. Backdrop (the adapter's --color-overlay scrim), the focus moves to the
+ *     first tabbable element, is trapped inside and goes back to the element that had it when the panel closes;
+ *     Escape and a click on the backdrop close it.
+ * The content (ds-side-panel) never adds a role or a trap of its own.
  *
  * Resizing (opt-in, desktop only): with `resizable`, a drag handle sits on the inner edge of the panel. The
  * parent owns the width: it binds `drawerWidth` and listens to `widthChange` (px, emitted once at the end of a
  * drag, or on each keyboard step) to store the new value.
  *
- * CSS contract: --color-border, --color-bg, --color-divider, --color-accent
+ * CSS contract: --color-divider, --color-accent (the backgrounds and the scrim come from the Material adapter)
  *
  * @example
  * <ds-drawer [(open)]="open" drawerWidth="300px">

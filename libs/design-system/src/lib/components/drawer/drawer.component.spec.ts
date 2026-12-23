@@ -1,6 +1,7 @@
 import { BreakpointObserver } from '@angular/cdk/layout'
 import { Component, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
+import { MATERIAL_ANIMATIONS } from '@angular/material/core'
 import { BehaviorSubject } from 'rxjs'
 import { DRAWER_KEYBOARD_STEP, DrawerComponent } from './drawer.component'
 
@@ -184,5 +185,98 @@ describe('DrawerComponent resize', () => {
       mouse('mouseup', 400)
       expect(host.changes).toEqual([])
     })
+  })
+})
+
+@Component({
+  standalone: true,
+  imports: [DrawerComponent],
+  template: `
+    <button id="opener" type="button">opener</button>
+    <ds-drawer [open]="open()" (openChange)="open.set($event)">
+      <div dsDrawerSide><button id="inside" type="button">inside</button></div>
+      <div dsDrawerContent>content</div>
+    </ds-drawer>
+  `,
+})
+class ModesHostComponent {
+  readonly open = signal(false)
+}
+
+// Persistent above the breakpoint, modal below it: the behaviour is Material's, decided by the mode of the sidenav.
+describe('DrawerComponent modes', () => {
+  function setup(mobile: boolean) {
+    TestBed.configureTestingModule({
+      imports: [ModesHostComponent],
+      providers: [
+        { provide: BreakpointObserver, useValue: { observe: () => new BehaviorSubject({ matches: mobile }) } },
+        { provide: MATERIAL_ANIMATIONS, useValue: { animationsDisabled: true } },
+      ],
+    })
+    const fixture = TestBed.createComponent(ModesHostComponent)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    return {
+      fixture,
+      host: fixture.componentInstance,
+      el,
+      sidenav: () => el.querySelector<HTMLElement>('.ds-drawer__sidenav')!,
+      backdrop: () => el.querySelector('.mat-drawer-backdrop'),
+      opener: () => el.querySelector<HTMLElement>('#opener')!,
+      inside: () => el.querySelector<HTMLElement>('#inside')!,
+    }
+  }
+
+  function escape(target: HTMLElement) {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'keyCode', { value: 27 })
+    target.dispatchEvent(event)
+  }
+
+  it('is persistent on a wide viewport: side mode, no backdrop', () => {
+    const { fixture, host, sidenav, backdrop } = setup(false)
+    host.open.set(true)
+    fixture.detectChanges()
+    expect(sidenav().classList).toContain('mat-drawer-side')
+    expect(sidenav().classList).not.toContain('mat-drawer-over')
+    expect(backdrop()).toBeNull()
+  })
+
+  it('is modal on a narrow viewport: over mode, with a backdrop', () => {
+    const { fixture, host, sidenav, backdrop } = setup(true)
+    host.open.set(true)
+    fixture.detectChanges()
+    expect(sidenav().classList).toContain('mat-drawer-over')
+    expect(sidenav().classList).not.toContain('mat-drawer-side')
+    expect(backdrop()).not.toBeNull()
+  })
+
+  it('leaves the focus where it is when a persistent panel opens', async () => {
+    const { fixture, host, opener } = setup(false)
+    opener().focus()
+    host.open.set(true)
+    fixture.detectChanges()
+    await fixture.whenStable()
+    expect(document.activeElement).toBe(opener())
+  })
+
+  it.each([
+    ['persistent', false],
+    ['modal', true],
+  ])('closes a %s panel on Escape', (_name, mobile) => {
+    const { fixture, host, sidenav, inside } = setup(mobile)
+    host.open.set(true)
+    fixture.detectChanges()
+    expect(sidenav().classList).toContain('mat-drawer-opened')
+    escape(inside())
+    expect(sidenav().classList).not.toContain('mat-drawer-opened')
+  })
+
+  it('never binds the removed overlay class on the sidenav', () => {
+    for (const mobile of [false, true]) {
+      TestBed.resetTestingModule()
+      const { sidenav } = setup(mobile)
+      expect(sidenav().classList).not.toContain('ds-drawer__sidenav--overlay')
+    }
   })
 })
