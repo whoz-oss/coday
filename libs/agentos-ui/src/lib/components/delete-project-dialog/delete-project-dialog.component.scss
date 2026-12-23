@@ -1,17 +1,18 @@
 // The backdrop, surface, title and actions are drawn by `ds-dialog`.
 
-.delete-project-dialog__lead,
-.delete-project-dialog__status,
-.delete-project-dialog__unaffected,
-.delete-project-dialog__more {
+// Outside the notice: the status line keeps its own look.
+.delete-project-dialog__status {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
-.delete-project-dialog__lead {
-  color: var(--color-text, #1d1d1f);
+// Inside a ds-notice: layout only, the size and the colour come from the notice.
+.delete-project-dialog__lead,
+.delete-project-dialog__unaffected,
+.delete-project-dialog__more {
+  margin: 0;
 }
 
 .delete-project-dialog__consequences,

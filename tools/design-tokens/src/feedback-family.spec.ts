@@ -46,13 +46,14 @@ const MATERIAL_SPINNER = /mat-spinner|mat-progress-spinner|MatProgressSpinner/
 
 // ── 2. The removed local copies do not come back ───────────────────────────────────────────────────────────────────────
 
-const REMOVED_COPIES = [
+/** A removed copy: a plain substring, or a word-boundary pattern when the word is too common (`callout`). */
+const REMOVED_COPIES: readonly (string | RegExp)[] = [
   'class="banner',
   'banner--',
   'step__error',
   'welcome__banner',
   'welcome__preview',
-  'callout',
+  /\bcallout(--|__|\b)/,
   'state-placeholder',
   'exchange-drawer__error',
   'exchange-content-viewer__save-error',
@@ -204,7 +205,9 @@ describe('one feedback contract, no local copy', () => {
   })
 
   it.each(REMOVED_COPIES)('has no `%s` left (a local banner, callout, placeholder or spinner)', (copy) => {
-    const offenders = SOURCES.filter((file) => code(file).includes(copy))
+    const offenders = SOURCES.filter((file) =>
+      typeof copy === 'string' ? code(file).includes(copy) : copy.test(code(file))
+    )
     expect(offenders).toEqual([])
   })
 
