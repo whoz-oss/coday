@@ -2050,7 +2050,9 @@ paths:
   /api/cases/{caseId}/messages:
     post:
       description: "POST /api/cases/{caseId}/messages — add a user message to a running\
-        \ case."
+        \ case. Any mode other than HUMAN (an agent is addressed) needs Case READ\
+        \ and not to be a guest of the case. The optional modelName and reasoningEffort\
+        \ are the sender's choice for the agent turn this message starts."
       operationId: addMessageCase
       parameters:
       - in: path
@@ -2341,6 +2343,16 @@ paths:
         schema:
           type: integer
           format: int64
+      - in: query
+        name: modelName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: reasoningEffort
+        required: false
+        schema:
+          $ref: "#/components/schemas/ReasoningEffort"
       requestBody:
         content:
           multipart/form-data:
@@ -2356,6 +2368,10 @@ paths:
                 durationMs:
                   type: integer
                   format: int64
+                modelName:
+                  type: string
+                reasoningEffort:
+                  $ref: "#/components/schemas/ReasoningEffort"
               required:
               - audio
       responses:
@@ -2703,70 +2719,6 @@ paths:
       summary: Download the debug export of a case
       tags:
       - case-debug-export-controller
-  /api/cases/{id}/model:
-    put:
-      description: "PUT /api/cases/{id}/model — set the case-level override of the\
-        \ AI model (an alias or an API model name) of the agents running in the case,\
-        \ or remove it with a null value so each agent uses its own model again. An\
-        \ unknown name is refused with 400. Read at the start of each agent run. Replaces\
-        \ the model of every agent of the case; sub-cases do not inherit it. Returns\
-        \ the updated Case DTO."
-      operationId: setModelCase
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CaseModelRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Case"
-          description: OK
-      summary: Set the AI model of a case
-      tags:
-      - case-controller
-  /api/cases/{id}/reasoning-effort:
-    put:
-      description: "PUT /api/cases/{id}/reasoning-effort — set the case-level override\
-        \ of the reasoning effort of the agents running in the case, or remove it\
-        \ with a null value so each agent uses the effort of its model again. Read\
-        \ at the start of each agent run. Replaces the model effort of every agent;\
-        \ not sent to Anthropic and Gemini providers, whose agent messages show it\
-        \ as not applied. Returns the updated Case DTO."
-      operationId: setReasoningEffortCase
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CaseReasoningEffortRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Case"
-          description: OK
-      summary: Set the reasoning effort of a case
-      tags:
-      - case-controller
   /api/cases/{id}/star:
     delete:
       description: "DELETE /api/cases/{id}/star — remove the case from the current\
@@ -6590,6 +6542,10 @@ components:
           enum:
           - HUMAN
           - AGENT
+        modelName:
+          type: string
+        reasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
         rerunOf:
           type: string
           format: uuid
@@ -7181,10 +7137,10 @@ components:
           format: date-time
         modelName:
           type: string
-          description: Per-case override of the AI model of the agents running in
-            the case (an alias or an API model name). Null means each agent uses its
-            own model. Replaces the model of every agent of the case; sub-cases do
-            not inherit it.
+          description: Case default of the AI model of the agents running in the case
+            (an alias or an API model name), set at creation and never changed afterwards.
+            Null means each agent uses its own model. Applies to the turns whose message
+            carries no model of its own; sub-cases do not inherit it.
         modified:
           type: string
           format: date-time
@@ -7206,10 +7162,11 @@ components:
           description: Timestamp of the caller's last read. Null = never read (unread).
         reasoningEffort:
           $ref: "#/components/schemas/ReasoningEffort"
-          description: "Per-case override of the reasoning effort of the agents running\
-            \ in the case. Null means each agent uses the effort of its model. Replaces\
-            \ the model effort of every agent, whatever the model has configured;\
-            \ not sent to Anthropic and Gemini providers."
+          description: "Case default of the reasoning effort of the agents running\
+            \ in the case, set at creation and never changed afterwards. Null means\
+            \ each agent uses the effort of its model. Applies to the turns whose\
+            \ message carries no effort of its own; not sent to Anthropic and Gemini\
+            \ providers."
         removed:
           type: boolean
         role:
@@ -7375,11 +7332,6 @@ components:
           description: "Exact name of the agent, as in its configuration."
       required:
       - name
-    CaseModelRequest:
-      type: object
-      properties:
-        modelName:
-          type: string
     CaseMovePreview:
       type: object
       properties:
@@ -7418,11 +7370,6 @@ components:
           format: uuid
           description: "Destination project of the case, or null for the namespace\
             \ level."
-    CaseReasoningEffortRequest:
-      type: object
-      properties:
-        reasoningEffort:
-          $ref: "#/components/schemas/ReasoningEffort"
     CaseStatusEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -9004,6 +8951,10 @@ components:
         properties:
           actor:
             $ref: "#/components/schemas/Actor"
+          chosenModelName:
+            type: string
+          chosenReasoningEffort:
+            $ref: "#/components/schemas/ReasoningEffort"
           content:
             type: array
             items:

@@ -20,6 +20,8 @@ export interface MessageEvent {
   timestamp: string
   type: 'MessageEvent'
   actor: Actor
+  chosenModelName?: string
+  chosenReasoningEffort?: ReasoningEffort
   content: Array<MessageEventAllOfContent>
   llmModel?: string
   llmProvider?: string

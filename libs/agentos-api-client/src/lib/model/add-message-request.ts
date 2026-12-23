@@ -8,6 +8,7 @@
  * Do not edit the class manually.
  */
 import { MessageAnnotationRequest } from './message-annotation-request'
+import { ReasoningEffort } from './reasoning-effort'
 
 export interface AddMessageRequest {
   agentName?: string
@@ -15,6 +16,8 @@ export interface AddMessageRequest {
   answerToEventId?: string
   content: string
   mode?: AddMessageRequestModeEnum
+  modelName?: string
+  reasoningEffort?: ReasoningEffort
   rerunOf?: string
   sessionContext?: { [key: string]: any }
 }

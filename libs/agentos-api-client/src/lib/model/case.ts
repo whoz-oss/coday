@@ -23,7 +23,7 @@ export interface Case {
   invitedAgentNames?: Array<string>
   lastMessageAt?: string
   /**
-   * Per-case override of the AI model of the agents running in the case (an alias or an API model name). Null means each agent uses its own model. Replaces the model of every agent of the case; sub-cases do not inherit it.
+   * Case default of the AI model of the agents running in the case (an alias or an API model name), set at creation and never changed afterwards. Null means each agent uses its own model. Applies to the turns whose message carries no model of its own; sub-cases do not inherit it.
    */
   modelName?: string
   modified?: string
@@ -34,7 +34,7 @@ export interface Case {
    */
   readAt?: string
   /**
-   * Per-case override of the reasoning effort of the agents running in the case. Null means each agent uses the effort of its model. Replaces the model effort of every agent, whatever the model has configured; not sent to Anthropic and Gemini providers.
+   * Case default of the reasoning effort of the agents running in the case, set at creation and never changed afterwards. Null means each agent uses the effort of its model. Applies to the turns whose message carries no effort of its own; not sent to Anthropic and Gemini providers.
    */
   reasoningEffort?: ReasoningEffort
   removed: boolean
