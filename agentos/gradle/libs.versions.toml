@@ -42,6 +42,9 @@ logstashLogbackEncoder = "9.0"
 # Logback classic — SLF4J binding used by plugin unit tests to capture log events (ListAppender).
 # Aligned with the version the Spring Boot BOM brings into agentos-service.
 logback = "1.5.38"
+# SLF4J API — compileOnly in agentos-sdk for the safe-logging helpers (io.whozoss.agentos.sdk.logging). It used to reach the SDK
+# only through pf4j (2.0.6); keep it aligned with the version the Spring Boot BOM brings into agentos-service.
+slf4j = "2.0.17"
 # OkHttp — not managed by the Spring Boot 4 BOM anymore. Aligned with the transitive version
 # pulled by com.google.genai:google-genai (Spring AI Gemini).
 okhttp = "4.12.0"
@@ -123,6 +126,8 @@ klogger = { module = "io.github.microutils:kotlin-logging-jvm", version.ref = "k
 # Logstash Logback Encoder — JSON structured logging
 logstash-logback-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstashLogbackEncoder" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+# SLF4J API — annotation-free logging facade, compileOnly in agentos-sdk (never bundled: the service provides it)
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 # Micrometer registries — versions managed by the Spring Boot BOM.
 # The Datadog registry exports Micrometer metrics to the Datadog API. It is disabled at runtime unless
 # DATADOG_API_KEY is set and datadog.metrics.export.enabled=true.

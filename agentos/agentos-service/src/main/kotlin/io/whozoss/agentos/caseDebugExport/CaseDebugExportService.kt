@@ -23,6 +23,7 @@ import io.whozoss.agentos.usage.UsageRecord
 import io.whozoss.agentos.usage.UsageRecordService
 import io.whozoss.agentos.user.User
 import kotlinx.coroutines.CancellationException
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
@@ -351,7 +352,7 @@ class CaseDebugExportService(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.warn { "Debug export: tools of agent '${config.name}' (${config.id}) not resolved for the caller: ${e.message}" }
+                    logger.warnSafe(e) { "Debug export: tools of agent ${config.id} not resolved for the caller" }
                     definition.tools
                 }
             Result.success(
@@ -383,7 +384,7 @@ class CaseDebugExportService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.warn { "Debug export: agent '${config.name}' (${config.id}) could not be resolved: ${e.message}" }
+            logger.warnSafe(e) { "Debug export: agent ${config.id} could not be resolved" }
             Result.failure(e)
         }
 

@@ -19,10 +19,6 @@
         type="button"
         class="case-drawer-compact__badge"
         [class.case-drawer-compact__badge--active]="item.id === activeCaseId()"
-        [class.case-drawer-compact__badge--running]="item.status === Status.RUNNING"
-        [class.case-drawer-compact__badge--error]="item.status === Status.ERROR"
-        [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
-        [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
         [class.case-drawer-compact__badge--unread]="item.unread"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
@@ -45,14 +41,7 @@
       (mouseenter)="onTooltipEnter()"
     >
       <span class="case-drawer-compact__tooltip-name">{{ hovered.name }}</span>
-      <span
-        class="case-drawer-compact__tooltip-status"
-        [class.case-drawer-compact__tooltip-status--running]="hovered.status === Status.RUNNING"
-        [class.case-drawer-compact__tooltip-status--error]="hovered.status === Status.ERROR"
-        [class.case-drawer-compact__tooltip-status--pending]="hovered.status === Status.PENDING"
-        [class.case-drawer-compact__tooltip-status--killed]="hovered.status === Status.KILLED"
-        >{{ hovered.status.toLowerCase() }}</span
-      >
+      <ds-status size="sm" [tone]="caseStatusTone(hovered.status)">{{ hovered.status.toLowerCase() }}</ds-status>
       <agentos-case-git-badge [view]="workspaces()[hovered.id]" />
       <span class="case-drawer-compact__tooltip-actions">
         @if (compactConfirmingDeleteId() !== hovered.id) {

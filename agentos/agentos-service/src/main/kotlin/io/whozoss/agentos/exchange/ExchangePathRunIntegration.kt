@@ -8,6 +8,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.util.jsonTokensPresent
 import io.whozoss.agentos.util.substituteJsonTokens
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -328,9 +329,10 @@ class ExchangePathRunIntegration(
             Files.createDirectories(path)
             path.toString()
         }.getOrElse { failure ->
-            logger.warn(failure) {
-                "$token resolves to $path, which could not be created; the integration provides no tool"
-            }
+            logger.warnSafe(
+                failure,
+                detail = { "$token resolves to $path" },
+            ) { "$token could not be created; the integration provides no tool" }
             null
         }
     }

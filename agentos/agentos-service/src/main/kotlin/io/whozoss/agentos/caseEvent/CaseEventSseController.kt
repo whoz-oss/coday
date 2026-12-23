@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
@@ -168,9 +169,9 @@ class CaseEventSseController(
         emitter: SseEmitter,
         collaborative: Boolean,
     ) {
-        val activeCase = when {
-            collaborative -> caseService.getCaseRuntime(caseId)
-            else -> caseService.findActiveRuntime(caseId)
+        val liveView = when {
+            collaborative -> caseService.getOrLoadLiveView(caseId)
+            else -> caseService.findLiveView(caseId)
         }
         val liveEvents = Channel<CaseEvent>(LIVE_BUFFER_CAPACITY)
         val invalidated = AtomicBoolean(false)
@@ -186,20 +187,20 @@ class CaseEventSseController(
 
         // UNDISTPATCHED subscribes to the hot SharedFlow before the repository replay starts.
         // trySend is deliberately non-blocking: this collector must never feed back pressure
-        // into CaseRuntime. A full queue is an explicit reconnect/replay signal, never a drop.
-        activeCase?.let { runtime ->
+        // into the case. A full queue is an explicit reconnect/replay signal, never a drop.
+        liveView?.let { liveCase ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                runtime.events.collect { event ->
+                liveCase.events.collect { event ->
                     if (liveEvents.trySend(event).isFailure) {
                         invalidateForSaturation(SseConnectionSaturatedException(caseId))
                     }
                 }
             }
-            // The runtime never blocks: a rejected tryEmit means its own live buffer
+            // The case never blocks: a rejected tryEmit means its own live buffer
             // cannot preserve the stream. Close this connection so EventSource reconnects
             // and durable history is replayed rather than continuing with a gap.
             scope.launch {
-                runtime.deliveryFailureCount.drop(1).first()
+                liveCase.deliveryFailureCount.drop(1).first()
                 invalidateForSaturation(SseConnectionSaturatedException(caseId))
             }
         }
@@ -216,7 +217,7 @@ class CaseEventSseController(
                     }
                 }
 
-                if (activeCase == null) {
+                if (liveView == null) {
                     emitter.complete()
                     return@launch
                 }
@@ -242,7 +243,7 @@ class CaseEventSseController(
                     // the normal end of a stream, not an error.
                     logger.debug { "SSE stream for case $caseId ended: ${error.message}" }
                 } else {
-                    logger.error(error) { "Error in event stream for case $caseId" }
+                    logger.errorSafe(error) { "Error in event stream for case $caseId" }
                 }
                 emitter.completeWithError(error)
             }
@@ -354,7 +355,7 @@ class CaseEventSseController(
                     // A failed keep-alive write is the most reliable signal of client disconnection:
                     // SseEmitter does not always fire onError/onCompletion on a broken pipe.
                     // Cancelling the whole scope also tears down the startCaseJob collector and
-                    // releases its SharedFlow subscription in CaseRuntime, preventing a coroutine leak.
+                    // releases its SharedFlow subscription on the case live view, preventing a coroutine leak.
                     scope.cancel()
                 }
             }

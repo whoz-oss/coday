@@ -3,7 +3,7 @@ package io.whozoss.agentos.scheduledPrompt
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.context.UserSessionContextResolver
@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.JsonNode
@@ -113,7 +115,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    which is incompatible with the leading `@mention`. A [ScheduledPrompt.flowConfiguration] is handed over in the
  *    sessionContext of the message, with the untranslated prompt content as its `act.prompt`
  *    (see [io.whozoss.agentos.agent.AgentLoop]); it is for a LOOP agent only, any other agent fails the UserRun.
- * 5. Await the Case launch: inspect the runtime's [CaseRuntime.statusFlow] current value,
+ * 5. Await the Case launch: inspect the case's [CaseLiveView.status] current value,
  *    then observe future transitions for up to [SchedulerProperties.launchTimeoutSeconds]
  *    seconds to detect immediate failures. If the Case is IDLE (turn finished) it is closed
  *    as DONE. If still RUNNING after the timeout, monitoring is released (Case continues
@@ -257,7 +259,7 @@ class ScheduledPromptExecutor(
                             } catch (e: Exception) {
                                 consecutiveErrors++
                                 val backoffMs = exponentialBackoffMs(consecutiveErrors)
-                                logger.error(e) {
+                                logger.errorSafe(e) {
                                     "[Executor] poller error (attempt=$consecutiveErrors), backing off ${backoffMs}ms"
                                 }
                                 delay(backoffMs)
@@ -289,7 +291,8 @@ class ScheduledPromptExecutor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        logger.error(e) {
+                        // The run starts a case with the user's prompt: the failure can echo it. Class above DEBUG.
+                        logger.errorSafe(e) {
                             "[Executor] worker=$workerId failed on UserRun=${userRun.id} — lease expires, will be reclaimed"
                         }
                     }
@@ -450,7 +453,7 @@ class ScheduledPromptExecutor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
+            logger.errorSafe(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
             markFailed(userRun.id, Instant.now(clock), e.message ?: "Unknown error")
         }
     }
@@ -596,17 +599,17 @@ class ScheduledPromptExecutor(
         userRunId: UUID,
         caseId: UUID,
     ) {
-        val runtime = caseService.findActiveRuntime(caseId)
+        val liveView = caseService.findLiveView(caseId)
         when {
-            runtime == null -> closeUserRun(userRunId, caseService.findById(caseId)?.status, caseId)
-            else -> monitorLaunch(userRunId, caseId, runtime)
+            liveView == null -> closeUserRun(userRunId, caseService.findById(caseId)?.status, caseId)
+            else -> monitorLaunch(userRunId, caseId, liveView)
         }
     }
 
     /**
      * Await the Case launch and detect immediate failures.
      *
-     * Collects [CaseRuntime.statusFlow] for up to [SchedulerProperties.launchTimeoutSeconds]
+     * Collects [CaseLiveView.status] for up to [SchedulerProperties.launchTimeoutSeconds]
      * seconds. This is a **health check**, not a completion wait:
      * - IDLE -> agent finished its turn quickly -> DONE
      * - Timeout (still RUNNING) -> Case is healthy but slow; monitoring released -> TIMEOUT
@@ -614,23 +617,23 @@ class ScheduledPromptExecutor(
      *
      * ### StateFlow current-value guard
      *
-     * [CaseRuntime.statusFlow] is a [kotlinx.coroutines.flow.StateFlow]. Calling `.first { predicate }`
+     * [CaseLiveView.status] is a [kotlinx.coroutines.flow.StateFlow]. Calling `.first { predicate }`
      * on a StateFlow always evaluates the **current value** first: if it satisfies the predicate,
      * it is returned immediately without suspending.
      *
-     * The status lifecycle in [CaseRuntime.run] is: `PENDING -> RUNNING -> IDLE/ERROR/KILLED`.
-     * `statusFlow` is initialised to `PENDING` at construction. The only status that can cause
+     * The status lifecycle of a turn is: `PENDING -> RUNNING -> IDLE/ERROR/KILLED`.
+     * `status` is initialised to `PENDING` at construction. The only status that can cause
      * a false early return is **IDLE**: if a very fast turn completes before `monitorLaunch` is
-     * called, `statusFlow.value` is already `IDLE`, and `.first { it == IDLE || it.isTerminal() }`
+     * called, `status.value` is already `IDLE`, and `.first { it == IDLE || it.isTerminal() }`
      * returns it immediately — which is actually the correct behaviour (the turn did finish).
      */
     private suspend fun monitorLaunch(
         userRunId: UUID,
         caseId: UUID,
-        runtime: CaseRuntime,
+        liveView: CaseLiveView,
     ) {
         val timeoutMs = Duration.ofSeconds(properties.launchTimeoutSeconds).toMillis()
-        val currentStatus = runtime.statusFlow.value
+        val currentStatus = liveView.status.value
 
         val observedStatus =
             when {
@@ -640,7 +643,7 @@ class ScheduledPromptExecutor(
 
                 else -> {
                     withTimeoutOrNull(timeoutMs) {
-                        runtime.statusFlow.first { it == CaseStatus.IDLE || it.isTerminal() }
+                        liveView.status.first { it == CaseStatus.IDLE || it.isTerminal() }
                     }
                 }
             }
@@ -716,7 +719,8 @@ class ScheduledPromptExecutor(
                             " (promptId=${prompt.id})"
                     }
                 }.onFailure { e ->
-                    logger.warn(e) {
+                    // The prompt text goes to the model: the provider's error can echo it.
+                    logger.warnSafe(e) {
                         "[Executor] Prompt translation failed for user=$userId" +
                             " (promptId=${prompt.id})" +
                             " — using original content and title"
@@ -770,7 +774,7 @@ class ScheduledPromptExecutor(
         runCatching {
             userRunRepository.markTerminal(userRunId, UserRunStatus.FAILED, now, error)
         }.onFailure { e ->
-            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
+            logger.errorSafe(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
         }
     }
 

@@ -7,7 +7,7 @@
   color: var(--status-idle-color);
 
   &.is-running {
-    color: var(--color-accent);
+    color: var(--status-running-color);
 
     .arc {
       transform-origin: center;
@@ -16,7 +16,7 @@
   }
 
   &.is-pending {
-    color: var(--status-pending-color);
+    color: var(--status-paused-color);
 
     .dot {
       animation: glyph-pulse 1.5s ease infinite;
@@ -24,7 +24,7 @@
   }
 
   &.is-error {
-    color: var(--red);
+    color: var(--status-failed-color);
   }
   &.is-killed {
     color: var(--status-killed-color);

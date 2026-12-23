@@ -4,6 +4,7 @@ import io.whozoss.agentos.exchange.ExchangeScopeGuidance
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.FileExistsException
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import java.nio.file.Path
@@ -51,7 +52,7 @@ class MemoryFileProvisioner(
                 } catch (e: FileExistsException) {
                     false
                 } catch (e: Exception) {
-                    logger.warn(e) { "Could not create the memory file of $owner: it will be created by the first write" }
+                    logger.warnSafe(e) { "Could not create the memory file of $owner: it will be created by the first write" }
                     false
                 }
         }

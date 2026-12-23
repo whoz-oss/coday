@@ -130,12 +130,6 @@ h1 {
 }
 .wf-card__archived {
   align-self: flex-start;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  padding: 2px 10px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: var(--color-surface-muted);
 }
 
 /* Provenance (Registry, Repo, Registry + Repo) and conflict markers. */
@@ -143,20 +137,6 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.wf-chip {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  padding: 2px 10px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: var(--color-surface-muted);
-}
-.wf-chip--conflict {
-  color: var(--status-waiting-text);
-  border-color: color-mix(in srgb, var(--color-warning) 50%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-  font-weight: 600;
 }
 
 /* Conflict details under the chips: hashes per source, and why the version cannot be launched. */

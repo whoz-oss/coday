@@ -4,6 +4,7 @@ import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigPolicy
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Component
@@ -44,7 +45,8 @@ class GitRepositoryConfigPolicy(
         try {
             checkoutProvisioner.requestPreparation(gitRepoSettingsFactory.fromConfig(config, validateRemote = false))
         } catch (e: Exception) {
-            logger.error(e) { "Could not queue the checkout of namespace ${config.namespaceId}" }
+            // The settings factory quotes the repository URL it refuses: DEBUG only.
+            logger.errorSafe(e) { "Could not queue the checkout of namespace ${config.namespaceId}" }
         }
     }
 

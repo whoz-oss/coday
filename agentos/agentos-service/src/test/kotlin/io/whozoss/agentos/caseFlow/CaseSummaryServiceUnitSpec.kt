@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import ch.qos.logback.classic.Level
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -12,6 +13,7 @@ import io.mockk.verify
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.chat.ChatClientProvider
+import io.whozoss.agentos.logging.LogRuleAssertions
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -25,6 +27,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.runBlocking
 import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.prompt.Prompt
 import java.util.UUID
@@ -108,13 +111,13 @@ class CaseSummaryServiceUnitSpec :
             return chatClient
         }
 
-        fun stubbedChatClientThrows(): ChatClient {
+        fun stubbedChatClientThrows(exception: Throwable = RuntimeException("Network error")): ChatClient {
             val chatClient = mockk<ChatClient>()
             val reqSpec = mockk<ChatClient.ChatClientRequestSpec>()
             val callSpec = mockk<ChatClient.CallResponseSpec>()
             every { chatClient.prompt(any<Prompt>()) } returns reqSpec
             every { reqSpec.call() } returns callSpec
-            every { callSpec.content() } throws RuntimeException("Network error")
+            every { callSpec.content() } throws exception
             return chatClient
         }
 
@@ -154,6 +157,22 @@ class CaseSummaryServiceUnitSpec :
             fixture.service.summarizeCase(case, emptyList())
 
             fixture.saved shouldBe emptyList<Case>()
+        }
+
+        "a failed LLM call is logged above DEBUG by status and class only: the provider message echoing the conversation stays at DEBUG" {
+            val case = makeCase()
+            val fixture = Fixture(case)
+            fixture.chatClientProvider.stub(stubbedChatClientThrows(LogRuleAssertions.providerErrorEchoing("CONVERSATION-ECHO-MARKER")))
+
+            val logged =
+                LogRuleAssertions.capture(CaseSummaryService::class.java) {
+                    runBlocking { fixture.service.summarizeCase(case, listOf(message("CONVERSATION-ECHO-MARKER", case.id))) }
+                }
+
+            val error = logged.single { it.level == Level.ERROR }
+            error.formattedMessage shouldContain "HTTP 429"
+            error.formattedMessage shouldContain "case ${case.id}"
+            with(LogRuleAssertions) { logged.assertMarkerOnlyAtDebug("CONVERSATION-ECHO-MARKER") }
         }
 
         "keeps the previous summary when the LLM call throws" {

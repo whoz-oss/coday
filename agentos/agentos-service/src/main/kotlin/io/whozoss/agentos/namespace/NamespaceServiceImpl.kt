@@ -6,6 +6,7 @@ import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -79,7 +80,7 @@ class NamespaceServiceImpl(
                 }
             }
             .onFailure { e ->
-                logger.warn(e) { "[NamespaceService] UserGroup cascade failed for namespace $id — proceeding with namespace soft-delete anyway" }
+                logger.warnSafe(e) { "[NamespaceService] UserGroup cascade failed for namespace $id — proceeding with namespace soft-delete anyway" }
             }
         return namespaceRepository.delete(id)
     }

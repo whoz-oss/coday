@@ -11,13 +11,14 @@ import {
 } from '@angular/core'
 import { Router } from '@angular/router'
 import { Configuration, CaseEvent } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, StatusComponent } from '@whoz-oss/design-system'
+import { DELEGATION_STATUS_TONES } from '../../../utils/status-tones'
 import { DelegationPresentation } from '../models/delegation.models'
 import { describeDelegationActivity } from '../models/delegation-activity.models'
 import { DelegationResultComponent } from '../delegation-result/delegation-result.component'
 @Component({
   selector: 'agentos-delegation-card',
-  imports: [ButtonDirective, DelegationResultComponent],
+  imports: [ButtonDirective, DelegationResultComponent, StatusComponent],
   templateUrl: './delegation-card.component.html',
   styleUrl: './delegation-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +36,7 @@ export class DelegationCardComponent {
   private eventsSubCaseId: string | null = null
   private source: EventSource | null = null
   protected readonly statusLabel = computed(() => this.delegation().status.replace('_', ' '))
+  protected readonly statusTone = computed(() => DELEGATION_STATUS_TONES[this.delegation().status])
   protected readonly lastEventSummary = computed(() => describeDelegationActivity(this.delegation(), this.events()))
   private readonly streamState = computed(
     () => ({ subCaseId: this.delegation().subCaseId, status: this.delegation().status, open: this.open() }),

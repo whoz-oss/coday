@@ -85,6 +85,13 @@ export class AiModelFormComponent implements OnInit {
 
   protected readonly aliasHint = `Optional. ${SCREAMING_CASE_NAME_HINT}`
 
+  /** Alias that the backend refused as already used under the provider (HTTP 409), for the Alias field error. */
+  private readonly conflictingAlias = signal<string | null>(null)
+
+  protected readonly aliasTakenMessage = computed(
+    () => `Alias ${this.conflictingAlias()} already exists for this provider.`
+  )
+
   protected readonly form = new FormGroup({
     aiProviderId: new FormControl<string>('', {
       nonNullable: true,
@@ -309,7 +316,15 @@ export class AiModelFormComponent implements OnInit {
 
     call$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => this.navigateBack(),
-      error: () => this.isSubmitting.set(false),
+      error: (err: { status?: number }) => {
+        this.isSubmitting.set(false)
+        if (err?.status === 409) {
+          // An alias is unique per provider. The error drops on the next alias edit, when the validators re-run.
+          this.conflictingAlias.set(payload.alias ?? null)
+          this.aliasControl.setErrors({ ...this.aliasControl.errors, aliasTaken: true })
+          this.aliasControl.markAsTouched()
+        }
+      },
     })
   }
 

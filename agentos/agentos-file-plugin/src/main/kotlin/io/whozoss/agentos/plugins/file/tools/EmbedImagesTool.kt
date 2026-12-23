@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.file.tools
 import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
@@ -347,7 +348,7 @@ class EmbedImagesTool(
             try {
                 Files.deleteIfExists(tmpPath)
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to clean up temp file: ${tmpPath.fileName}" }
+                logger.warnSafe(e, detail = { tmpPath.fileName }) { "Failed to clean up a temp file" }
             }
         }
     }

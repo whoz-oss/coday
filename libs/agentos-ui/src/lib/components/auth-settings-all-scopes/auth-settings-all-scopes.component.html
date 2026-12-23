@@ -61,9 +61,9 @@
             </td>
             <td role="cell" data-label="Connection">
               @if (isOAuth(row) && connectionOf(row) === 'connected') {
-                <ds-tag variant="accent">Connected</ds-tag>
+                <ds-status tone="success" icon="check_circle">Connected</ds-status>
               } @else if (isOAuth(row) && connectionOf(row) === 'disconnected') {
-                <ds-tag variant="outline">Not connected</ds-tag>
+                <ds-status tone="neutral">Not connected</ds-status>
               } @else {
                 <span class="settings-table__secondary">—</span>
               }

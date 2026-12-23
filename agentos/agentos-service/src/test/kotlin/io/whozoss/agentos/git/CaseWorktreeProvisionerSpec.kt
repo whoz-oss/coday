@@ -343,17 +343,20 @@ class CaseWorktreeProvisionerSpec :
                 failed.failureReason!!.contains("synthetic-secret") shouldBe false
                 failed.failureReason shouldContain "Setup failed"
                 logs.list.any { it.loggerName == CaseWorktreeProvisioner::class.java.name && it.level == ch.qos.logback.classic.Level.ERROR } shouldBe true
-                // The provisioner logs the exception, whose message must not carry the output; the
-                // output itself goes to the server log through WorktreeSetupRunner, for administrators.
+                // The provisioner logs the exception class only (no throwable), and the setup runner no longer
+                // logs the output above DEBUG: it is shell output, see AGENTOS.md (Log volume, rule 8).
                 val provisionerLogs = logs.list.filter { it.loggerName == CaseWorktreeProvisioner::class.java.name }
                 val rendered = provisionerLogs.joinToString("\n") {
                     it.formattedMessage + (it.throwableProxy?.let(ch.qos.logback.classic.spi.ThrowableProxyUtil::asString) ?: "")
                 }
                 rendered.contains("synthetic-secret") shouldBe false
+                logs.list
+                    .filter { it.level.isGreaterOrEqual(ch.qos.logback.classic.Level.INFO) }
+                    .none { it.formattedMessage.contains("synthetic-secret") } shouldBe true
                 logs.list.any {
                     it.loggerName == WorktreeSetupRunner::class.java.name &&
                         it.level == ch.qos.logback.classic.Level.ERROR &&
-                        it.formattedMessage.contains("synthetic-secret")
+                        it.formattedMessage.contains("exit 1")
                 } shouldBe true
             } finally {
                 logger.detachAppender(logs)

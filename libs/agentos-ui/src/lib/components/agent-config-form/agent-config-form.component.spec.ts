@@ -13,9 +13,10 @@ import {
   IntegrationTypeControllerService,
   SkillSummary,
 } from '@whoz-oss/agentos-api-client'
-import { of, throwError } from 'rxjs'
+import { BehaviorSubject, of, throwError } from 'rxjs'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { IntegrationConfigStateService } from '../../services/integration-config-state.service'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { SkillStateService } from '../../services/skill-state.service'
 import { AgentConfigFormComponent } from './agent-config-form.component'
 
@@ -43,6 +44,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   let aiModelState: { listAvailable: jest.Mock }
   let router: { navigate: jest.Mock }
   let routeAgentConfigId: string | null
+  let isNamespaceAdmin: BehaviorSubject<boolean>
   let fixture: ComponentFixture<AgentConfigFormComponent>
   let component: AgentConfigFormComponent
 
@@ -80,6 +82,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       nameControl: { setValue: (v: string) => void }
       descriptionControl: { setValue: (v: string | null) => void }
       enabledControl: { setValue: (v: boolean) => void; value: boolean }
+      deployedOnNamespaceControl: { setValue: (v: boolean) => void; value: boolean; disabled: boolean }
       modelNameControl: { setValue: (v: string | null) => void; invalid: boolean; hasError: (e: string) => boolean }
       builtInRows: () => Array<{
         type: string
@@ -129,7 +132,8 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     }
   }
 
-  function editConfig(overrides: Partial<AgentConfig>): AgentConfig {
+  // deployedOnNamespace is carried by the API since the backend change; the generated model does not know it yet.
+  function editConfig(overrides: Partial<AgentConfig> & { deployedOnNamespace?: boolean | null }): AgentConfig {
     return {
       id: 'a-1',
       namespaceId: 'ns-1',
@@ -144,6 +148,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   beforeEach(() => {
     defaultsController = { getAgentConfigDefaults: jest.fn().mockReturnValue(of({ delegationTimeoutSeconds: 1800 })) }
     routeAgentConfigId = null
+    isNamespaceAdmin = new BehaviorSubject(true)
     controller = {
       getByIdAgentConfig: jest.fn(),
       createAgentConfig: jest.fn().mockReturnValue(of({})),
@@ -186,6 +191,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
         { provide: SkillStateService, useValue: skillState },
         { provide: AiModelStateService, useValue: aiModelState },
         { provide: AgentConfigExportService, useValue: { exportAsYaml: jest.fn() } },
+        { provide: NamespaceRoleStateService, useValue: { isAdminOfNamespace$: () => isNamespaceAdmin } },
       ],
     })
 
@@ -711,6 +717,8 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       instructions: 'Review the changes.\n\nAnswer in French.',
       modelName: 'BIG',
       enabled: true,
+      // What the server returns for an enabled namespace agent that is not deployed: a save sends it back as is.
+      deployedOnNamespace: false,
       executionMode: AgentConfigExecutionModeEnum.SIMPLE,
       integrations: {
         QUERY_USER: [], // an opt-out of an integration granted to every agent
@@ -763,6 +771,16 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(
         asSaved({ ...loaded, description: 'Reviews the changes of a case, carefully.' })
       )
+    })
+
+    it('sends back the deployment it loaded', () => {
+      const deployed = { ...loaded, deployedOnNamespace: true } as AgentConfig
+      controller.getByIdAgentConfig.mockReturnValue(of(deployed))
+      fixture.detectChanges()
+
+      internals().submit()
+
+      expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(asSaved(deployed))
     })
   })
 
@@ -1604,6 +1622,144 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     })
   })
 
+  describe('namespace deployment', () => {
+    const checkbox = (): HTMLInputElement | null => {
+      const label = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('label')).find((l) =>
+        l.textContent?.includes('Deployed at namespace-level (bypass all user groups)')
+      )
+      return label?.querySelector<HTMLInputElement>('input[type=checkbox]') ?? null
+    }
+
+    it('words the Enabled helper text as the ticket asks, with the box right below it and above Description', () => {
+      fixture.detectChanges()
+
+      const root = fixture.nativeElement as HTMLElement
+      const hint = Array.from(root.querySelectorAll('p')).find((p) => p.textContent?.includes('Disabled agents'))
+      expect(hint?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        'Disabled agents are excluded from namespace resolution meaning they cannot be used in the namespace ' +
+          'regardless of user group configuration.'
+      )
+      const box = checkbox()!
+      expect(box).not.toBeNull()
+      const description = root.querySelector('#agent-config-description')!
+      expect(hint!.compareDocumentPosition(box.closest('label')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(box.closest('label')!.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('is unchecked on a new agent, which is sent with deployedOnNamespace false', () => {
+      fixture.detectChanges()
+      internals().nameControl.setValue('NewAgent')
+
+      expect(checkbox()!.checked).toBe(false)
+      internals().submit()
+
+      expect(controller.createAgentConfig.mock.calls[0][0].deployedOnNamespace).toBe(false)
+    })
+
+    it.each([true, false])('shows the stored state (%s) when an agent is loaded', (stored) => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: stored })))
+      fixture.detectChanges()
+
+      expect(checkbox()!.checked).toBe(stored)
+    })
+
+    it('is unchecked and disabled for a stored disabled agent, whatever the server says', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ enabled: false, deployedOnNamespace: true })))
+      fixture.detectChanges()
+
+      expect(checkbox()!.checked).toBe(false)
+      expect(checkbox()!.disabled).toBe(true)
+    })
+
+    it('unchecks and disables at once when Enabled is unticked, and stays unchecked once Enabled is ticked again', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: true })))
+      fixture.detectChanges()
+      expect(checkbox()!.checked).toBe(true)
+
+      internals().enabledControl.setValue(false)
+      fixture.detectChanges()
+      expect(checkbox()!.checked).toBe(false)
+      expect(checkbox()!.disabled).toBe(true)
+      expect(controller.updateAgentConfig).not.toHaveBeenCalled()
+
+      internals().enabledControl.setValue(true)
+      fixture.detectChanges()
+      expect(checkbox()!.disabled).toBe(false)
+      expect(checkbox()!.checked).toBe(false)
+    })
+
+    it('sends true when an admin ticks it', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: false })))
+      fixture.detectChanges()
+
+      internals().deployedOnNamespaceControl.setValue(true)
+      internals().submit()
+      expect(controller.updateAgentConfig.mock.calls[0][1].deployedOnNamespace).toBe(true)
+    })
+
+    it('sends false when an admin unticks a deployed agent', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: true })))
+      fixture.detectChanges()
+
+      internals().deployedOnNamespaceControl.setValue(false)
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].deployedOnNamespace).toBe(false)
+    })
+
+    it('sends false for a disabled agent even when the stored state says deployed', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: true })))
+      fixture.detectChanges()
+
+      internals().enabledControl.setValue(false)
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].deployedOnNamespace).toBe(false)
+    })
+
+    it('is read-only for a user who is not a namespace admin', () => {
+      isNamespaceAdmin.next(false)
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: true })))
+      fixture.detectChanges()
+
+      expect(checkbox()!.checked).toBe(true)
+      expect(checkbox()!.disabled).toBe(true)
+    })
+
+    it('shows the error and puts the box back to the stored state when the save fails', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: false })))
+      controller.updateAgentConfig.mockReturnValue(throwError(() => ({ status: 403 })))
+      fixture.detectChanges()
+
+      internals().deployedOnNamespaceControl.setValue(true)
+      internals().submit()
+      fixture.detectChanges()
+
+      expect(internals().submitError()).not.toBeNull()
+      expect(checkbox()!.checked).toBe(false)
+      expect(checkbox()!.disabled).toBe(false)
+    })
+
+    it('puts the box back to unchecked when the creation of an agent fails', () => {
+      controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 500 })))
+      fixture.detectChanges()
+      internals().nameControl.setValue('NewAgent')
+
+      internals().deployedOnNamespaceControl.setValue(true)
+      internals().submit()
+
+      expect(internals().deployedOnNamespaceControl.value).toBe(false)
+    })
+  })
+
   describe('execution mode', () => {
     const modeControl = () =>
       (component as unknown as { executionModeControl: { value: string; setValue: (v: string) => void } })
@@ -1749,6 +1905,7 @@ describe('AgentConfigFormComponent (generated defaults HTTP client)', () => {
         { provide: SkillStateService, useValue: { listEffective: () => of([]), listPlatform: () => of([]) } },
         // Stubbed too: it would otherwise add model requests to the ones this test verifies.
         { provide: AiModelStateService, useValue: { listAvailable: () => of([]) } },
+        { provide: NamespaceRoleStateService, useValue: { isAdminOfNamespace$: () => of(true) } },
       ],
     })
     const fixture = TestBed.createComponent(AgentConfigFormComponent)
@@ -1783,7 +1940,7 @@ describe('AgentConfigFormComponent (platform-scope skills)', () => {
     body: '# shared',
   }
 
-  function setUp(config: Partial<AgentConfig> | null) {
+  function setUp(config: (Partial<AgentConfig> & { deployedOnNamespace?: boolean | null }) | null) {
     const controller = {
       getByIdAgentConfig: jest.fn().mockReturnValue(of({ id: 'a-1', name: 'agent', modelName: 'BIG', ...config })),
       createAgentConfig: jest.fn().mockReturnValue(of({})),
@@ -1816,6 +1973,7 @@ describe('AgentConfigFormComponent (platform-scope skills)', () => {
         { provide: SkillStateService, useValue: skillState },
         { provide: AiModelStateService, useValue: { listAvailable: () => of([]) } },
         { provide: AgentConfigExportService, useValue: {} },
+        { provide: NamespaceRoleStateService, useValue: { isAdminOfNamespace$: () => of(true) } },
       ],
     })
     const fixture = TestBed.createComponent(AgentConfigFormComponent)
@@ -1857,5 +2015,15 @@ describe('AgentConfigFormComponent (platform-scope skills)', () => {
     component.submit()
 
     expect(controller.updateAgentConfig.mock.calls[0][1].skillSelectors).toEqual(['shared', 'namespace-only'])
+  })
+
+  it('shows no namespace deployment box and sends no deployedOnNamespace', () => {
+    const { fixture, controller } = setUp({ deployedOnNamespace: null })
+    fixture.detectChanges()
+
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Deployed at namespace-level')
+    ;(fixture.componentInstance as unknown as { submit: () => void }).submit()
+
+    expect(controller.updateAgentConfig.mock.calls[0][1].deployedOnNamespace).toBeUndefined()
   })
 })

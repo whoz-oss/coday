@@ -6,6 +6,7 @@ import io.whozoss.agentos.exchange.ExchangeScopeGuidance
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.project.ProjectAccessPolicy
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import java.nio.file.NoSuchFileException
@@ -118,7 +119,8 @@ class AgentMemoryContext(
         } catch (e: NoSuchFileException) {
             null
         } catch (e: Exception) {
-            logger.warn(e) { "The memory of $owner could not be read: it is left out of the context of the run" }
+            // The memory file is the namespace's own text, and its path holds the OS user name: DEBUG only.
+            logger.warnSafe(e) { "The memory of $owner could not be read: it is left out of the context of the run" }
             null
         }
 

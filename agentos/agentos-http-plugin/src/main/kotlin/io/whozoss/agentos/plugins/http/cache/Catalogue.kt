@@ -35,6 +35,11 @@ sealed interface CatalogueOutcome {
      */
     data class Ready(val catalogue: Catalogue, val staleReason: String? = null) : CatalogueOutcome
 
-    /** No usable catalogue: the reason names the configuration or document problem to fix. */
-    data class Failed(val reason: String) : CatalogueOutcome
+    /**
+     * No usable catalogue: the reason names the configuration or document problem to fix.
+     *
+     * @property kind What can be logged above DEBUG: a short fixed text (`maxTools exceeded`), the class of the exception
+     *   or the HTTP status of the fetch. Never the [reason], which can quote the document, its server or the config.
+     */
+    data class Failed(val reason: String, val kind: String) : CatalogueOutcome
 }

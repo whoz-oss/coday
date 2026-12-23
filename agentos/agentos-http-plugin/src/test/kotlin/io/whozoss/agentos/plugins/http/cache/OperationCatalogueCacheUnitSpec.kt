@@ -120,7 +120,10 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
     "a failure without a cached entry is Failed and is retried on the next call" {
         every { fetcher.fetch(specUrl, any(), null) } returns
             FetchOutcome.Failed("HTTP 503") andThen FetchOutcome.Fetched(petstore, null)
-        cache.getOrLoad("PETS", urlConfig).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldContain "HTTP 503"
+        val failed = cache.getOrLoad("PETS", urlConfig).shouldBeInstanceOf<CatalogueOutcome.Failed>()
+        failed.reason shouldContain "HTTP 503"
+        // the kind is what the log says above DEBUG: the fetch's own, never the reason
+        failed.kind shouldBe "fetch failed"
         cache.peek(urlConfig) shouldBe null
         ready(cache.getOrLoad("PETS", urlConfig)).title shouldBe "Petstore"
         verify(exactly = 2) { fetcher.fetch(any(), any(), any()) }
@@ -130,12 +133,14 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         every { fetcher.fetch(specUrl, any(), null) } returns FetchOutcome.Fetched(petstore, null)
         val failed = cache.getOrLoad("PETS", urlConfig.copy(maxTools = 2)).shouldBeInstanceOf<CatalogueOutcome.Failed>()
         failed.reason shouldBe "3 operations selected, exceeds maxTools=2"
+        failed.kind shouldBe "maxTools exceeded"
     }
 
     "an unreadable document is a Failed outcome" {
         every { fetcher.fetch(specUrl, any(), null) } returns FetchOutcome.Fetched("swagger: '2.0'\npaths: {}", null)
         val failed = cache.getOrLoad("PETS", urlConfig).shouldBeInstanceOf<CatalogueOutcome.Failed>()
         failed.reason shouldContain "OpenAPI 3.x"
+        failed.kind shouldBe "unreadable document"
     }
 
     "refreshMinutes 0 never refetches" {
@@ -189,8 +194,10 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
     ).forEach { (label, document) ->
         "a document with $label and no baseUrl is Failed naming the missing key" {
             val config = HttpApiConfig(spec = SpecConfig(inline = document))
-            cache.getOrLoad("BARE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldBe
+            val failed = cache.getOrLoad("BARE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>()
+            failed.reason shouldBe
                 "'baseUrl' is required because the OpenAPI document declares no absolute server URL"
+            failed.kind shouldBe "base URL unusable"
         }
     }
 
@@ -266,13 +273,16 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         verify(exactly = 2) { files.read(any(), any()) }
     }
 
-    "a missing file is Failed with a generic reason, the detail logged at ERROR, and nothing is cached" {
+    "a missing file is Failed with a generic reason, the detail logged at DEBUG, and nothing is cached" {
         CapturedLogs.clear()
         val missing = SpecConfig(file = "/nonexistent/pets.yaml")
         val config = HttpApiConfig(spec = missing, baseUrl = "https://a.example.com")
         cache.getOrLoad("FILE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldBe
             "document file cannot be loaded, see the service logs"
-        CapturedLogs.lines.count { "ERROR" in it && "document file does not exist" in it } shouldBe 1
+        // ERROR: the operation and the kind of failure; the detail (host path, parser words) at DEBUG only
+        CapturedLogs.lines.count { "ERROR" in it && "spec load failed" in it } shouldBe 1
+        CapturedLogs.lines.none { "ERROR" in it && "document file does not exist" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "document file does not exist" in it } shouldBe true
         cache.peek(config) shouldBe null
     }
 
@@ -301,7 +311,7 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         cache.peek(config) shouldBe null
     }
 
-    "an oversize file is Failed with a generic reason, the size logged at ERROR only" {
+    "an oversize file is Failed with a generic reason, the size logged at DEBUG only" {
         CapturedLogs.clear()
         val file = tempfile(suffix = ".yaml")
         file.writeText(petstore)
@@ -311,7 +321,9 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         )
         cache.getOrLoad("FILE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldBe
             "document file cannot be loaded, see the service logs"
-        CapturedLogs.lines.count { "ERROR" in it && "larger than the allowed 1024 bytes" in it } shouldBe 1
+        CapturedLogs.lines.count { "ERROR" in it && "spec load failed" in it } shouldBe 1
+        CapturedLogs.lines.none { "ERROR" in it && "larger than the allowed 1024 bytes" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "larger than the allowed 1024 bytes" in it } shouldBe true
     }
 
     "takes the API key placement from the document when the config auth is untouched" {
@@ -361,8 +373,11 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
             "required header parameter 'X-Api-Token' is reserved and cannot be set by the agent",
             "header parameter 'X-Api-Token' ignored: is reserved and cannot be set by the agent",
         )
-        CapturedLogs.lines.single { "WARN" in it && "header parameter 'X-Api-Token' ignored" in it } shouldContain
+        // above DEBUG: counts only (the operations and reasons come from the external document), the text at DEBUG
+        CapturedLogs.lines.single { "WARN" in it && "warning(s) in the document" in it } shouldContain
             "HTTP_API 'TOKEN': 1 operation(s) exposed, 2 warning(s)"
+        CapturedLogs.lines.none { "WARN" in it && "X-Api-Token" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "header parameter 'X-Api-Token' ignored" in it } shouldBe true
         val explicit = AuthConfig(apiKeyIn = ApiKeyPlacement.QUERY, apiKeyName = "token")
         val explicitConfig = HttpApiConfig(spec = SpecConfig(inline = tokenHeader), auth = explicit)
         val configured = ready(cache.getOrLoad("TOKEN", explicitConfig))
@@ -382,6 +397,7 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         val failed = cache.getOrLoad("MIN", config).shouldBeInstanceOf<CatalogueOutcome.Failed>()
         failed.reason shouldBe
             "'defaultHeaders' must not set 'x-token': it is the API key header 'X-Token' of the config"
+        failed.kind shouldBe "API key header collision"
         cache.peek(config) shouldBe null
         val inQuery = config.copy(auth = AuthConfig(apiKeyIn = ApiKeyPlacement.QUERY, apiKeyName = "X-Token"))
         ready(cache.getOrLoad("MIN", inQuery)).auth shouldBe inQuery.auth

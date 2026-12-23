@@ -66,7 +66,7 @@ data class CaseConfigProperties(
      * stream (`GET /api/cases/events/mine`).
      *
      * There is no push-based case-created/case-removed event to react to, so the global
-     * stream polls [CaseService.getAllActiveCases] intersected with
+     * stream polls [CaseService.getAllLiveViews] intersected with
      * [CaseService.findConcerningUser] on this cadence to start/stop per-case collectors.
      *
      * Defaults to 5 s (5 000 ms).

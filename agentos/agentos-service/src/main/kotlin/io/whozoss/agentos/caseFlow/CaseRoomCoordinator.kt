@@ -82,7 +82,7 @@ internal class CaseRoomCoordinator(
     override fun onTurnSettled(
         case: Case,
         effectiveEvents: List<CaseEvent>,
-        runtime: CaseRuntime,
+        liveView: CaseLiveView,
     ) {
         when {
             observer == null || case.invitedAgentNames.isEmpty() -> Unit

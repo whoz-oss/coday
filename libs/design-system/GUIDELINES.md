@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -60,6 +60,16 @@ Two roles, two reference implementations, both **directives on a native element*
 - **Target sizes** (`strategy/ux.md`): an icon button is at least 32 × 32 px on desktop and 44 × 44 px with `(pointer: coarse)`; a text button is at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px. There is no compact size. A layout that needs a bigger button sets `--ds-icon-button-size` / `--ds-icon-button-icon-size` (never a smaller one).
 - **Focus and states**: `:focus-visible` draws `--color-focus-ring`; hover, pressed and disabled use `--color-state-hover`, `--color-state-pressed` and `--opacity-disabled`.
 - **Components that add a responsibility keep it and delegate the look**: `ds-copy-button` (clipboard), `ds-kebab-menu` (menu, its trigger is a `dsIconButton`), `agentos-row-delete-action` (two-step confirmation, `dsButton`), `ds-icon-button` (component wrapper).
+
+## Statuses and tags
+
+Two primitives, two meanings:
+
+- `ds-status` says **in which state** a thing is (`<ds-status tone="running" icon="progress_activity" spin>Running</ds-status>`). It takes a tone, never a business value. Tones: `running`, `waiting`, `blocked`, `failed`, `success`, `paused` (tokens `--status-<tone>-color` for the border and the 12 % tint, `--status-<tone>-text` for the text) and `neutral` (nothing to report: idle, killed, pending, destroyed; `--color-neutral-500` / `--color-text-secondary`). Sizes `md` (26px) and `sm` (24px).
+- `ds-tag` says **what kind** of thing it is: a scope, a source, a category. Variants `accent`, `neutral`, `outline`, `warning`.
+- The label (the projected text) is mandatory: a status is never shown by colour alone. The icon is optional and decorative (`aria-hidden`); `spin` is for an activity in progress only.
+- The mapping from business statuses to tones is a typed table in the consumer (`Record<BusinessStatus, DsStatusTone>`), next to the page or the utils that own the status, with a spec that checks every value. Never put a business status in the design system.
+- The contrast of the seven tones (text on the page and on its tint, six skin x mode) is checked by `tools/design-tokens/src/skin-tokens.spec.ts`; a tone that fails is a token question for the designer, not a local override.
 
 ## Adding a New Component
 

@@ -33,6 +33,7 @@ import {
   NamespaceSectionView,
 } from '../namespace-sections/namespace-sections.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { AppVersionComponent } from '../../app-version/app-version.component'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
 let nextSearchInputId = 0
@@ -69,6 +70,7 @@ let nextSearchInputId = 0
     NamespaceBadgesComponent,
     NamespaceSectionsComponent,
     NotificationBellComponent,
+    AppVersionComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',

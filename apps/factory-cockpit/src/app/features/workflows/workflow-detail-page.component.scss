@@ -109,16 +109,9 @@ p {
   border-radius: 8px;
 }
 
-/* Read-only marker of an archived (DEPRECATED) definition. */
-.wf-archived-badge {
-  display: inline-block;
+/* Read-only marker of an archived (DEPRECATED) definition: a `ds-tag`, kept apart from the sentence that follows. */
+.wf-archived {
   margin-right: 6px;
-  padding: 2px 10px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: var(--color-surface-muted);
 }
 
 .page {

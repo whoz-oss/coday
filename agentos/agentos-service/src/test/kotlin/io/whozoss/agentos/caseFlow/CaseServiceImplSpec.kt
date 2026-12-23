@@ -8,6 +8,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.Called
 import io.mockk.Runs
@@ -2982,7 +2983,19 @@ class CaseServiceImplSpec :
                 )
             val case = service.create(Case(namespaceId = namespaceId))
 
-            sendAndAwaitIdle(service, case.id, "${chip("Ghost Agent")} hello")
+            val logger = org.slf4j.LoggerFactory.getLogger(CaseServiceImpl::class.java) as ch.qos.logback.classic.Logger
+            val previousLevel = logger.level
+            logger.level = ch.qos.logback.classic.Level.DEBUG
+            val appender =
+                ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                sendAndAwaitIdle(service, case.id, "${chip("Ghost Agent")} hello")
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
 
             ran shouldBe listOf(agentName)
             events
@@ -2990,6 +3003,13 @@ class CaseServiceImplSpec :
                 .filterIsInstance<WarnEvent>()
                 .single()
                 .message shouldBe "Agent 'Ghost Agent' not found or not accessible"
+            // The mention is text typed by the user: its length above DEBUG, the name at DEBUG only.
+            val logged = appender.list.toList()
+            logged.any { it.level == ch.qos.logback.classic.Level.WARN && it.formattedMessage.contains("Unknown agent mention (11 chars)") } shouldBe true
+            logged.filter { it.level.isGreaterOrEqual(ch.qos.logback.classic.Level.INFO) }.forEach {
+                it.formattedMessage shouldNotContain "Ghost Agent"
+            }
+            logged.any { it.level == ch.qos.logback.classic.Level.DEBUG && it.formattedMessage.contains("Ghost Agent") } shouldBe true
         }
 
         // A prompt linked to an agent prefixes its own `@agent` to its content, unless the content
@@ -6076,9 +6096,9 @@ class CaseServiceImplSpec :
           val runtime =
             service.resumeSubCase(subCase.id, parent.id, agentName, "more work", userId, listOf(agentName))
 
-          runtime.statusFlow.value shouldBe CaseStatus.PENDING
+          runtime.status.value shouldBe CaseStatus.PENDING
           testScheduler.advanceUntilIdle()
-          runtime.statusFlow.value shouldBe CaseStatus.IDLE
+          runtime.status.value shouldBe CaseStatus.IDLE
         } finally {
           service.shutdown()
         }

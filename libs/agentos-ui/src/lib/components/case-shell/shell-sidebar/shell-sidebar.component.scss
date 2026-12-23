@@ -348,6 +348,18 @@
     flex-shrink: 0;
   }
 
+  // Release version (under the user block, or under the avatar of the rail).
+  // 16px = bottom bar padding (10) + user button padding (6): the text lines up with the avatar.
+  &__version {
+    flex-shrink: 0;
+    padding: 0 16px 8px;
+
+    &--rail {
+      width: 56px;
+      padding: 0;
+    }
+  }
+
   // ── User menu wrapper ──────────────────────────────────────────────────────────────────
   &__user-menu {
     position: relative;

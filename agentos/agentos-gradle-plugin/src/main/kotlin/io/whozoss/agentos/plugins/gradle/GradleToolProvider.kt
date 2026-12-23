@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.gradle
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.sdk.logging.errorSafe
 import mu.KLogging
 import org.pf4j.Extension
 import tools.jackson.databind.JsonNode
@@ -40,7 +41,7 @@ class GradleToolProvider : ToolPlugin {
             try {
                 GradleConfigParser.parse(config)
             } catch (e: IllegalArgumentException) {
-                logger.error { "GRADLE integration '$configName': invalid config — ${e.message}" }
+                logger.errorSafe(e) { "GRADLE integration '$configName': invalid config" }
                 return emptyList()
             }
 
