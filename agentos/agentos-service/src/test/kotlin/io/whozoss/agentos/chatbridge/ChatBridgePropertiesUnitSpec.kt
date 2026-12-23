@@ -2,6 +2,7 @@ package io.whozoss.agentos.chatbridge
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.datatest.withData
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -25,12 +26,11 @@ class ChatBridgePropertiesUnitSpec :
             configured.requireConfigured()
         }
 
-        "each missing setting is named in the failure, all of them at once" {
-            val failure = shouldThrow<IllegalStateException> { ChatBridgeProperties(enabled = true).requireConfigured() }
-
-            listOf("inbound-token", "signing-secret", "answer-url").forEach {
-                failure.message shouldContain it
-            }
+        withData(
+            nameFn = { "the missing setting $it is named in the failure, with the others" },
+            "inbound-token", "signing-secret", "answer-url",
+        ) { setting ->
+            shouldThrow<IllegalStateException> { ChatBridgeProperties(enabled = true).requireConfigured() }.message shouldContain setting
         }
 
         "a blank token or secret counts as missing" {
@@ -106,29 +106,32 @@ class ChatBridgePropertiesUnitSpec :
             shouldThrow<IllegalStateException> { configured.copy(assistantName = "").requireConfigured() }.message shouldContain "assistant-name is blank"
         }
 
-        "the case link is off by default, and a valid template starts the bridge" {
+        "the case link is off by default" {
             ChatBridgeProperties().caseLinkTemplate shouldBe ""
             configured.requireConfigured()
-            listOf(
-                "https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}",
-                "http://localhost:4200/c/{caseId}",
-                "https://app.example.com/{namespaceExternalId}/cases/{caseId}",
-                "https://app.example.com/cases/{caseId}",
-            ).forEach { configured.copy(caseLinkTemplate = it).requireConfigured() }
         }
 
-        "a case link template without {caseId}, or not an http(s) URL, is refused without printing it" {
-            listOf(
-                "https://private-host.example.com/cases",
-                "https://private-host.example.com/{namespaceId}",
-                "private-host.example.com/{caseId}",
-                "ftp://private-host.example.com/{caseId}",
-                "https:///{caseId}",
-            ).forEach {
-                val failure = shouldThrow<IllegalStateException> { configured.copy(caseLinkTemplate = it).requireConfigured() }
-                failure.message shouldContain "case-link-template must be an http(s) URL containing {caseId}"
-                failure.message shouldNotContain "private-host"
-            }
+        withData(
+            nameFn = { "the case link template $it starts the bridge" },
+            "https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}",
+            "http://localhost:4200/c/{caseId}",
+            "https://app.example.com/{namespaceExternalId}/cases/{caseId}",
+            "https://app.example.com/cases/{caseId}",
+        ) { template ->
+            configured.copy(caseLinkTemplate = template).requireConfigured()
+        }
+
+        withData(
+            nameFn = { "the case link template $it, without {caseId} or not an http(s) URL, is refused without printing it" },
+            "https://private-host.example.com/cases",
+            "https://private-host.example.com/{namespaceId}",
+            "private-host.example.com/{caseId}",
+            "ftp://private-host.example.com/{caseId}",
+            "https:///{caseId}",
+        ) { template ->
+            val failure = shouldThrow<IllegalStateException> { configured.copy(caseLinkTemplate = template).requireConfigured() }
+            failure.message shouldContain "case-link-template must be an http(s) URL containing {caseId}"
+            failure.message shouldNotContain "private-host"
         }
 
         "printing the properties hides the token, the secret and the answer URL" {

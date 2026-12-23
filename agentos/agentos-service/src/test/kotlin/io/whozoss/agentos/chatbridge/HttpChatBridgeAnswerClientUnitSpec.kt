@@ -134,6 +134,20 @@ class HttpChatBridgeAnswerClientUnitSpec :
             }
         }
 
+        "the thread flag is sent as true when set, and left out of the body otherwise, never as null" {
+            val bridge = Bridge(200)
+            try {
+                clientFor(bridge.url).post(callback.copy(thread = true))
+                clientFor(bridge.url).post(callback)
+
+                val (threaded, plain) = bridge.received.map { objectMapper.readTree(it.body) }
+                threaded["thread"].asBoolean() shouldBe true
+                plain.has("thread") shouldBe false
+            } finally {
+                bridge.stop()
+            }
+        }
+
         "a signature made with another secret is not accepted by the bridge" {
             val bridge = Bridge(200)
             try {

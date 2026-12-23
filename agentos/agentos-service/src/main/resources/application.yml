@@ -312,7 +312,7 @@ agentos:
     # Override with env var: AGENTOS_OAUTH_FLOW_TIMEOUT_MINUTES
     # flow-timeout-minutes: 2
   chat-bridge:
-    # Entry point for a chat bridge (Slack, Teams, Google Chat -> a new case), at POST /api/integrations/chat-bridge/events.
+    # Entry point for a chat bridge (Slack, Teams, Google Chat -> the case of the conversation, a new one for its first message), at POST /api/integrations/chat-bridge/events.
     # Off by default: without it the endpoint does not exist. Enabled, it refuses to start unless inbound-token,
     # signing-secret (32 characters or more, different from the token) and answer-url are set; secrets come from the
     # environment only. The namespace is the one whose external id is the signed tenant.id of the event.

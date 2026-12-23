@@ -2,6 +2,7 @@ package io.whozoss.agentos.chatbridge
 
 import com.ninjasquad.springmockk.MockkBean
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.datatest.withData
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
@@ -140,11 +141,17 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
-        "a stale or future timestamp is refused with 401, even when it is signed" {
-            listOf(Instant.now().epochSecond - 301, Instant.now().epochSecond + 301).forEach { epoch ->
-                send(message(), timestamp = epoch.toString()).andExpect(status().isUnauthorized)
-            }
+        "a timestamp that is not a number is refused with 401" {
             send(message(), timestamp = "yesterday").andExpect(status().isUnauthorized)
+
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
+        }
+
+        withData(
+            nameFn = { "a timestamp ${if (it < 0) "${-it} seconds in the past" else "$it seconds in the future"} is refused with 401, even when it is signed" },
+            -301L, 301L,
+        ) { offset ->
+            send(message(), timestamp = (Instant.now().epochSecond + offset).toString()).andExpect(status().isUnauthorized)
 
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
@@ -189,10 +196,11 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             verify(exactly = 2) { bridgeEventProcessor.accept(any()) }
         }
 
-        "an event that is not a text message is acknowledged with 204 and never processed" {
-            listOf("WELCOME", "FEEDBACK", "ACTION", "DELIVERY").forEach { type ->
-                send(message(type = type)).andExpect(status().isNoContent)
-            }
+        withData(
+            nameFn = { "an event of type $it is acknowledged with 204 and never processed" },
+            "WELCOME", "FEEDBACK", "ACTION", "DELIVERY",
+        ) { type ->
+            send(message(type = type)).andExpect(status().isNoContent)
 
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
@@ -205,12 +213,13 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
-        "a message without text, or with a text that is not TEXT, is acknowledged with 204" {
-            val noText = """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"},"input":{"type":"TEXT","text":"   "}}"""
-            val noInput = """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"}}"""
-            val action = """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"},"input":{"type":"ACTION","text":"go"}}"""
-
-            listOf(noText, noInput, action).forEach { send(it).andExpect(status().isNoContent) }
+        withData(
+            nameFn = { (name, _) -> "a message $name is acknowledged with 204" },
+            "with a blank text" to """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"},"input":{"type":"TEXT","text":"   "}}""",
+            "without input" to """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"}}""",
+            "with an input that is not TEXT" to """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"},"input":{"type":"ACTION","text":"go"}}""",
+        ) { (_, body) ->
+            send(body).andExpect(status().isNoContent)
 
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
