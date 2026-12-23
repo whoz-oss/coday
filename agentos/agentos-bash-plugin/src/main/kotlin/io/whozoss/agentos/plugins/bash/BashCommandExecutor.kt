@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.bash
 
+import io.whozoss.agentos.sdk.credential.CredentialEnvironment
 import mu.KLogging
 import java.io.File
 import java.nio.file.Files
@@ -34,7 +35,7 @@ private const val DEFAULT_MAX_OUTPUT_CHARS = 100_000
  * returned, so it never reaches the caller. A command that replaces the shell (`exec`) or installs
  * its own `EXIT` trap yields no working directory (null), and its stdout is left intact.
  *
- * Extra environment variables (the secret of an Auth Setting, see [BashAuthVariables]) are merged into the
+ * Extra environment variables (the secret of an Auth Setting, see [CredentialEnvironment]) are merged into the
  * inherited environment of the process. They are passed this way, never inside the command text, so they
  * appear neither in the logged command nor in the shell's own diagnostics; only their names are logged.
  */

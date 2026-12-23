@@ -59,6 +59,15 @@ data class McpServerConfig(
     /** Human-readable identifier for logging — command for stdio, url for HTTP. */
     val label: String
         get() = command ?: url ?: "(unconfigured)"
+
+    /**
+     * Never prints a value of [env] nor [authToken], and only counts [args] (they may carry credentials):
+     * the config can reach a log line or an exception message.
+     */
+    override fun toString(): String =
+        "McpServerConfig(command=$command, args=${args.size}, envKeys=${env.keys.sorted()}, cwd=$cwd, url=$url, " +
+            "authToken=${if (authToken == null) "absent" else "set"}, timeoutSeconds=$timeoutSeconds, " +
+            "toolCallTimeoutSeconds=$toolCallTimeoutSeconds, idleTimeoutMinutes=$idleTimeoutMinutes)"
 }
 
 enum class McpTransport { STDIO, HTTP }

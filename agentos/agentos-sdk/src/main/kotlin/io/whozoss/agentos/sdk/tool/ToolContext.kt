@@ -32,7 +32,7 @@ import java.util.UUID
  * @param toolRequestId Identifier of the ToolRequestEvent that caused this invocation, when available.
  * @param authSettingName The name of the Auth Setting bound to the integration this tool belongs to. Set
  *   together with [credentialProvider], null when no provider is bound. Plugins may use it to label the
- *   credential (the BASH plugin names the environment variable carrying the secret after it).
+ *   credential (the BASH and MCP_STDIO plugins name the environment variable carrying the secret after it).
  * @param runCaseId The id of the case the tool runs in, set by the agent runtime, or null outside a live case
  *   (tool-set resolution, a direct invocation through the API). Prefer reading [caseId].
  */

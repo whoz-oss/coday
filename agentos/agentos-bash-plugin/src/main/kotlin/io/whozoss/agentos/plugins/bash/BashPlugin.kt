@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.bash
 
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.sdk.credential.CredentialEnvironment
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -36,7 +37,7 @@ class BashPlugin : Plugin() {
  * block on an OAuth authorization, which must only be asked of a user whose run actually calls a tool of
  * this integration. The secret then reaches each command as an environment variable named after the Auth
  * Setting (`$GITHUB_TOKEN` for a setting named `GITHUB_TOKEN`, plus `$<NAME>_USERNAME` for basic auth), see
- * [BashAuthVariables] and [BashTool]. The name comes from [ToolContext.authSettingName] and is handed to the
+ * [CredentialEnvironment] and [BashTool]. The name comes from [ToolContext.authSettingName] and is handed to the
  * [BashRunAuth], which refuses a name that is not a safe variable name.
  */
 @Extension
