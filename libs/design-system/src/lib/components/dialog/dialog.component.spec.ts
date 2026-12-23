@@ -301,6 +301,23 @@ describe('DialogComponent', () => {
 
       expect(panel().contains(document.activeElement)).toBe(true)
     })
+
+    it('brings a focus that lands on the backdrop back to the first stop, and Tab stays on the stops', async () => {
+      await render()
+
+      expect(backdrop().getAttribute('tabindex')).toBe('-1')
+      backdrop().focus()
+      expect(document.activeElement).toBe(el('#content-field'))
+
+      backdrop().focus()
+      press(document.activeElement as HTMLElement, 'Tab')
+      expect(panel().contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).toBe(el('#content-last'))
+
+      backdrop().focus()
+      press(document.activeElement as HTMLElement, 'Tab', { shiftKey: true })
+      expect(panel().contains(document.activeElement)).toBe(true)
+    })
   })
 
   describe('dismissal', () => {
