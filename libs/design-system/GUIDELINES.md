@@ -42,6 +42,15 @@ One partial, `src/styles/_material-adapter.scss`, is the only place where Angula
 - Angular Material 22 reads only `--mat-*` names: a `--mdc-*` token has no reader and is reported by `design-tokens/no-undefined-token`.
 - Removal: delete the `@include` line of each app and the partial. No token source and no business rule lives in it.
 
+## Icons
+
+One icon font: Material Symbols Outlined (class `material-symbols-outlined`), loaded by the `index.html` of each app with the same `css2` URL and `display=block` (a ligature name is never painted as text while the font loads). Never load or reference the classic icon fonts of Google: `tools/design-tokens/src/icon-font.spec.ts` fails on it.
+
+- `mat-icon`: `provideDsIcons()` (`src/lib/icons/icons.ts`) sets the registry default font set; add it to the `app.config.ts` of each app. A `<mat-icon>` never takes a `fontSet` of its own.
+- Axes: `src/styles/_icons.scss` (outlined, weight 400, grade 0, optical size 20) is plain CSS, included **once at the top level** of each app's global stylesheet (not forwarded by the barrel).
+- Filled: `ds-icon--filled` (FILL 1) only where the filled glyph carries a state, such as a favourite (`ds-icon-button` `iconFilled`, `KebabMenuItem.iconFilled`). The glyph name stays the same in both states (`star`).
+- A new ligature name is checked against the Material Symbols Outlined codepoints file: a name absent from it (an old `*_outline` name) is painted as text.
+
 ## Adding a New Component
 
 1. Create `src/lib/components/<name>/<name>.component.ts|scss` (a template file only when the markup is long)

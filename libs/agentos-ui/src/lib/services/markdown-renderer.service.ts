@@ -70,7 +70,7 @@ function buildRenderer(copyButton: boolean): Renderer {
     code(token).replace('<pre>', '<pre class="agentos-chat-code-block">') +
     (copyButton
       ? `<button type="button" aria-label="Copy code" class="${COPY_BUTTON_CLASS}">` +
-        '<span class="material-icons" aria-hidden="true">content_copy</span></button>'
+        '<span class="material-symbols-outlined" aria-hidden="true">content_copy</span></button>'
       : '') +
     '</div>'
   // The wrapper scrolls a wide table sideways instead of squeezing its columns or clipping it (styled by .ds-md-table).
@@ -107,7 +107,7 @@ function onCopyClick(event: Event): void {
   if (code == null) return
   // marked appends a newline that is not part of the code.
   void copyText(code.replace(/\n$/, '')).then((ok) => {
-    const icon = button.querySelector('.material-icons')
+    const icon = button.querySelector('.material-symbols-outlined')
     if (!ok || !icon) return
     icon.textContent = 'check'
     setTimeout(() => (icon.textContent = 'content_copy'), COPY_FEEDBACK_MS)

@@ -132,8 +132,8 @@ export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenu
   }
   const favoriteEntry = (): KebabMenuItem =>
     target.favorite
-      ? { key: 'favorite', label: 'Remove from favorites', icon: 'star' }
-      : { key: 'favorite', label: 'Add to favorites', icon: 'star_border' }
+      ? { key: 'favorite', label: 'Remove from favorites', icon: 'star', iconFilled: true }
+      : { key: 'favorite', label: 'Add to favorites', icon: 'star', iconFilled: false }
 
   const settingsAndLink = (): KebabMenuItem[] => [
     { key: 'settings', label: target.canAdminister ? 'Settings' : 'Details', icon: 'settings' },

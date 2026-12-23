@@ -26,7 +26,7 @@
     [attr.aria-label]="(row().missing ? 'View deletion diff for ' : 'View ') + row().filename"
     (click)="viewRequested.emit()"
   >
-    <span class="exchange-item__icon material-icons" aria-hidden="true">{{ row().icon }}</span>
+    <span class="exchange-item__icon material-symbols-outlined" aria-hidden="true">{{ row().icon }}</span>
     <span class="exchange-item__text">
       <span class="exchange-item__name">{{ row().filename }}</span>
       <span class="exchange-item__meta">
