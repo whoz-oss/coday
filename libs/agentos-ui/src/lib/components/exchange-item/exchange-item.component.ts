@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { ExchangeDirectoryEntry } from '@whoz-oss/agentos-api-client'
-import { EntityCardBadge, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { EntityCardBadge, KebabMenuComponent, KebabMenuItem, StatusComponent } from '@whoz-oss/design-system'
 import { GitFileStatus } from '../../services/exchange-environment.service'
 import { GIT_FILE_LABELS } from '../../services/exchange-git-tree.utils'
 import { formatDate, formatSize, getFileIcon } from '../../services/exchange-content.utils'
@@ -34,7 +34,7 @@ export interface ExchangeFileRow {
 @Component({
   selector: 'agentos-exchange-item',
   standalone: true,
-  imports: [KebabMenuComponent, ExchangeDraggableDirective],
+  imports: [KebabMenuComponent, ExchangeDraggableDirective, StatusComponent],
   templateUrl: './exchange-item.component.html',
   styleUrl: './exchange-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

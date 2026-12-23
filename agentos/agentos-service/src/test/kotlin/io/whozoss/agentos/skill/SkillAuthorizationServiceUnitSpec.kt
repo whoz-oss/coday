@@ -16,8 +16,8 @@ import java.util.UUID
  * Unit spec for [SkillAuthorizationService], the SpEL fallback that makes nodeless
  * filesystem-backed skills reachable by `@PreAuthorize`.
  *
- * The cases that matter most are the non-widening pins: for a PERSISTED skill, [canWrite] and
- * [canDelete] must return false even for a namespace admin, so the primary graph-based
+ * The cases that matter most are the non-widening pins: for a PERSISTED skill, [canMutateFilesystemBacked]
+ * must return false even for a namespace admin, so the primary graph-based
  * `hasPermission(#id, 'Skill', …)` branch stays the only authority on persisted skills.
  */
 class SkillAuthorizationServiceUnitSpec : StringSpec({
@@ -79,68 +79,49 @@ class SkillAuthorizationServiceUnitSpec : StringSpec({
     }
 
     // -------------------------------------------------------------------------
-    // canWrite / canDelete — non-widening guard
+    // canMutateFilesystemBacked — non-widening guard
     // -------------------------------------------------------------------------
 
-    "canWrite returns false for a PERSISTED skill even when the caller is a namespace admin" {
+    "canMutateFilesystemBacked returns false for a PERSISTED skill even when the caller is a namespace admin" {
         val skill = persistedSkill()
         every { skillService.findById(skill.metadata.id, true) } returns skill
         every { permissionService.hasPermission(any(), any(), any(), any()) } returns true
 
-        service.canWrite(userId, skill.metadata.id) shouldBe false
+        service.canMutateFilesystemBacked(userId, skill.metadata.id) shouldBe false
         verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
     }
 
-    "canDelete returns false for a PERSISTED skill even when the caller is a namespace admin" {
-        val skill = persistedSkill()
-        every { skillService.findById(skill.metadata.id, true) } returns skill
-        every { permissionService.hasPermission(any(), any(), any(), any()) } returns true
-
-        service.canDelete(userId, skill.metadata.id) shouldBe false
-        verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
-    }
-
-    "canWrite requires namespace WRITE on a filesystem-backed skill" {
+    "canMutateFilesystemBacked requires namespace MAINTAIN on a filesystem-backed skill" {
         val skill = filesystemSkill()
         every { skillService.findById(skill.metadata.id, true) } returns skill
         every {
-            permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns true
 
-        service.canWrite(userId, skill.metadata.id) shouldBe true
+        service.canMutateFilesystemBacked(userId, skill.metadata.id) shouldBe true
     }
 
-    "canWrite returns false on a filesystem-backed skill when the caller only has namespace READ" {
+    "canMutateFilesystemBacked returns false on a filesystem-backed skill when the caller only has namespace READ" {
         val skill = filesystemSkill()
         every { skillService.findById(skill.metadata.id, true) } returns skill
         every {
-            permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns false
 
-        service.canWrite(userId, skill.metadata.id) shouldBe false
+        service.canMutateFilesystemBacked(userId, skill.metadata.id) shouldBe false
     }
 
-    "canDelete requires namespace DELETE on a filesystem-backed skill" {
-        val skill = filesystemSkill()
-        every { skillService.findById(skill.metadata.id, true) } returns skill
-        every {
-            permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.DELETE)
-        } returns true
-
-        service.canDelete(userId, skill.metadata.id) shouldBe true
-    }
-
-    "canWrite returns false for an unknown id (fail-closed)" {
+    "canMutateFilesystemBacked returns false for an unknown id (fail-closed)" {
         val unknownId = UUID.randomUUID()
         every { skillService.findById(unknownId, true) } returns null
 
-        service.canWrite(userId, unknownId) shouldBe false
+        service.canMutateFilesystemBacked(userId, unknownId) shouldBe false
     }
 
-    "canWrite returns false for a filesystem-backed skill with no namespace (fail-closed)" {
+    "canMutateFilesystemBacked returns false for a filesystem-backed skill with no namespace (fail-closed)" {
         val skill = filesystemSkill(ns = null)
         every { skillService.findById(skill.metadata.id, true) } returns skill
 
-        service.canWrite(userId, skill.metadata.id) shouldBe false
+        service.canMutateFilesystemBacked(userId, skill.metadata.id) shouldBe false
     }
 })

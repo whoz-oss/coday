@@ -2568,8 +2568,8 @@ paths:
       - case-membership-controller
   /api/cases/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersCaseMembership
       parameters:
       - in: path
@@ -2592,7 +2592,8 @@ paths:
       - case-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersCaseMembership
       parameters:
       - in: path
@@ -3342,8 +3343,8 @@ paths:
       - namespace-permission-endpoints
   /api/namespaces/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersNamespaceMembership
       parameters:
       - in: path
@@ -3366,7 +3367,8 @@ paths:
       - namespace-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersNamespaceMembership
       parameters:
       - in: path
@@ -4616,8 +4618,8 @@ paths:
       - project-membership-controller
   /api/projects/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersProjectMembership
       parameters:
       - in: path
@@ -4640,7 +4642,8 @@ paths:
       - project-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersProjectMembership
       parameters:
       - in: path
@@ -5117,7 +5120,7 @@ paths:
         | body.namespaceId | body.userId      | scope           | required permission        |
         |------------------|------------------|-----------------|----------------------------|
         | null             | null             | platform        | Super Admin only           |
-        | present          | null             | namespace       | WRITE on the namespace     |
+        | present          | null             | namespace       | MAINTAIN on the namespace  |
         | null             | <currentUser.id> | user-global     | authenticated only         |
         | present          | <currentUser.id> | user×namespace  | READ on the namespace      |
 
@@ -5536,7 +5539,7 @@ paths:
         \ When no baseFlowConfiguration is given, flowConfigurationPresets (named\
         \ base flow configurations) can be provided: the LLM chooses one from the\
         \ description, which is then used as the base, and its name is returned as\
-        \ chosenPreset. Requires WRITE on the namespace."
+        \ chosenPreset. Requires MAINTAIN on the namespace."
       operationId: generateScheduledPrompt
       requestBody:
         content:
@@ -6621,6 +6624,18 @@ paths:
       summary: "Revoke a user's UserGroup and Namespace access, scoped to one namespace"
       tags:
       - user-controller
+  /api/version:
+    get:
+      operationId: getVersion
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentosVersion"
+          description: OK
+      tags:
+      - version-controller
   /api/voice-messages/capability:
     get:
       operationId: capabilityVoiceMessage
@@ -6709,6 +6724,15 @@ components:
             \ override."
           exclusiveMinimum: 0
           minimum: 1
+        deployedOnNamespace:
+          type: boolean
+          description: "Whether the agent is deployed directly on its namespace, which\
+            \ makes it available to every member of the namespace whatever their user\
+            \ groups. Read: null for a platform agent. Create: true deploys only an\
+            \ enabled agent; absent or false does not deploy. Update: true deploys,\
+            \ false undeploys, null keeps the current state; a save that leaves the\
+            \ agent disabled always undeploys. Changing it needs namespace ADMIN (403\
+            \ otherwise)."
         description:
           type: string
         enabled:
@@ -6967,6 +6991,14 @@ components:
       - namespaceId
       - timestamp
       - type
+    AgentosVersion:
+      type: object
+      properties:
+        version:
+          type:
+          - string
+          - "null"
+          description: Deployed AgentOS release version or null if none
     AiModel:
       type: object
       properties:
@@ -9034,6 +9066,7 @@ components:
           description: The user's direct role on this entity.
           enum:
           - ADMIN
+          - MAINTAINER
           - MEMBER
       required:
       - email
@@ -9376,6 +9409,7 @@ components:
           enum:
           - SUPER-ADMIN
           - ADMIN
+          - MAINTAINER
           - MEMBER
       required:
       - favorite
@@ -9391,7 +9425,7 @@ components:
           minLength: 1
         role:
           type: string
-          pattern: ADMIN|MEMBER
+          pattern: ADMIN|MAINTAINER|MEMBER
       required:
       - namespaceExternalId
       - role
@@ -10602,6 +10636,12 @@ components:
           format: double
         costBreakdown:
           $ref: "#/components/schemas/CostBreakdownDto"
+        liveContextTokens:
+          type: integer
+          format: int64
+        liveContextWindow:
+          type: integer
+          format: int64
         liveTokens:
           type: integer
           format: int64
@@ -11610,8 +11650,9 @@ components:
             all relations.
           enum:
           - ADMIN
+          - MAINTAINER
           - MEMBER
-          pattern: ADMIN|MEMBER
+          pattern: ADMIN|MAINTAINER|MEMBER
         userId:
           type: string
           format: uuid
@@ -11630,8 +11671,8 @@ components:
         namespaceId:
           type: string
           format: uuid
-          description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
-            namespace
+          description: "Only users with a direct ADMIN, MAINTAINER or MEMBER relation\
+            \ on this (non-removed) namespace"
     UsersListRequest:
       type: object
       properties:

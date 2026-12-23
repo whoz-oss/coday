@@ -69,7 +69,7 @@ class ToolInvokeControllerSecurityIntegrationSpec : StringSpec() {
     private fun actAs(caller: User) {
         every { userService.getCurrentUser() } returns caller
         every {
-            permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns true
     }
 

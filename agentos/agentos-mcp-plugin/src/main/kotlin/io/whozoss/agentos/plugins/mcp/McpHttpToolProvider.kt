@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.mcp
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.credential.Credential
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -46,7 +47,8 @@ class McpHttpToolProvider : ToolPlugin {
         val serverConfig = try {
             McpConfigParser.parse(config)
         } catch (e: IllegalArgumentException) {
-            logger.error { "MCP_HTTP integration '$configName': invalid config — ${e.message}" }
+            // The parser messages quote config values (host, scheme, authority).
+            logger.errorSafe(e) { "MCP_HTTP integration '$configName': invalid config" }
             return emptyList()
         }
 
@@ -57,7 +59,7 @@ class McpHttpToolProvider : ToolPlugin {
 
         val authorization = resolveAuthorization(context, serverConfig)
         logger.info {
-            "MCP_HTTP integration '$configName': url=${serverConfig.url}, authorization=${authorization ?: "absent"}"
+            "MCP_HTTP integration '$configName': server=${serverConfig.label}, authorization=${authorization ?: "absent"}"
         }
 
         val connection = HttpMcpConnection(serverConfig)

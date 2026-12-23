@@ -1,12 +1,11 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
-import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { ButtonDirective, NoticeComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { FactoryApiError, generateCorrelationId } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchContext } from '../../core/mappers'
@@ -20,23 +19,25 @@ export interface RelaunchRunDialogResult {
   namespaceId: string
 }
 
+/** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-relaunch-run-dialog',
   imports: [
     ReactiveFormsModule,
-    MatButtonModule,
+    ButtonDirective,
     MatDialogModule,
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
-    MatProgressSpinnerModule,
+    NoticeComponent,
+    SpinnerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2 mat-dialog-title>Relaunch run</h2>
     <mat-dialog-content>
       @if (loading()) {
-        <mat-spinner diameter="32" aria-label="Loading run context" />
+        <ds-spinner size="lg" label="Loading run context" />
       }
       @if (context(); as source) {
         <div data-relaunch-context>
@@ -67,13 +68,14 @@ export interface RelaunchRunDialogResult {
         </mat-form-field>
       </form>
       @if (error(); as message) {
-        <p role="alert" data-relaunch-error>{{ message }}</p>
+        <ds-notice data-relaunch-error>{{ message }}</ds-notice>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
+      <button dsButton [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
       <button
-        mat-stroked-button
+        dsButton
+        variant="primary"
         type="submit"
         form="relaunch-form"
         [disabled]="busy() || loading() || !context() || form.invalid"

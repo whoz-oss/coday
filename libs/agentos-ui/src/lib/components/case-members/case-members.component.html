@@ -39,12 +39,11 @@
                 }
                 @if (member.userId !== currentUserId()?.id) {
                   <button
-                    dsButton
-                    variant="icon-danger"
+                    dsIconButton
+                    variant="danger"
+                    size="sm"
                     class="case-members__member-remove"
-                    type="button"
-                    [title]="'Remove ' + member.label"
-                    [attr.aria-label]="'Remove ' + member.label"
+                    [label]="'Remove ' + member.label"
                     (click)="removeMember(member.userId)"
                   >
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -85,12 +84,11 @@
                 </div>
                 <span class="case-members__member-role-badge">{{ guest.role | lowercase }}</span>
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="case-members__member-remove"
-                  type="button"
-                  [title]="'Remove ' + guest.label"
-                  [attr.aria-label]="'Remove ' + guest.label"
+                  [label]="'Remove ' + guest.label"
                   (click)="removeMember(guest.userId)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -141,12 +139,11 @@
                   }
                 </div>
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="case-members__member-remove"
-                  type="button"
-                  [title]="'Remove ' + agent.name"
-                  [attr.aria-label]="'Remove ' + agent.name"
+                  [label]="'Remove ' + agent.name"
                   (click)="removeAgent(agent.name)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>

@@ -93,7 +93,7 @@ object ExchangeIntegrationTypes {
             IntegrationTypeDescriptor(
                 type = NAMESPACE,
                 displayName = "Namespace file exchange",
-                description = "Read access to the namespace's shared files; read/write for namespace admins.",
+                description = "Read access to the namespace's shared files; read/write for namespace maintainers and admins.",
                 configSchema = null,
                 builtIn = true,
                 enabledByDefault = namespaceEnabledByDefault,

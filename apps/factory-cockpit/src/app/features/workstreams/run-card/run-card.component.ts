@@ -2,10 +2,10 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { Clipboard } from '@angular/cdk/clipboard'
 import { RouterLink } from '@angular/router'
 import { MatCardModule } from '@angular/material/card'
-import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatMenuModule } from '@angular/material/menu'
 import { MatTooltipModule } from '@angular/material/tooltip'
+import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../../core/factory.store'
 import { FactoryRun } from '../../../core/models'
 import { RunProgressComponent } from '../../../shared/ui/run-progress.component'
@@ -28,8 +28,9 @@ export type SandboxAction = RunAction
   selector: 'sf-run-card',
   imports: [
     RouterLink,
+    ButtonDirective,
+    IconButtonDirective,
     MatCardModule,
-    MatButtonModule,
     MatIconModule,
     MatMenuModule,
     MatTooltipModule,

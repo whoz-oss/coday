@@ -1,0 +1,97 @@
+@use '../../../styles/scale' as t;
+
+// A state, as a pill: tone (tinted background and border, readable text), optional icon, mandatory label.
+// The tone class sits on the host (see `host` in the component), so the rules target `:host(...)`.
+
+:host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  border-radius: var(--radius-pill, 0);
+  font-family: var(--font-body);
+  font-size: t.$text-small;
+  font-weight: 600;
+}
+
+:host(.ds-status--sm) {
+  height: 24px;
+  padding: 0 10px;
+}
+
+.ds-status__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-status__icon {
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
+  flex: none;
+}
+
+.ds-status__icon--spin {
+  animation: ds-status-spin 1s linear infinite;
+}
+
+@keyframes ds-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-status__icon--spin {
+    animation: none;
+  }
+}
+
+:host(.ds-status--running) {
+  border: 1px solid color-mix(in srgb, var(--status-running-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-running-color) 12%, transparent);
+  color: var(--status-running-text);
+}
+
+:host(.ds-status--waiting) {
+  border: 1px solid color-mix(in srgb, var(--status-waiting-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-waiting-color) 12%, transparent);
+  color: var(--status-waiting-text);
+}
+
+:host(.ds-status--blocked) {
+  border: 1px solid color-mix(in srgb, var(--status-blocked-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-blocked-color) 12%, transparent);
+  color: var(--status-blocked-text);
+}
+
+:host(.ds-status--failed) {
+  border: 1px solid color-mix(in srgb, var(--status-failed-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-failed-color) 12%, transparent);
+  color: var(--status-failed-text);
+}
+
+:host(.ds-status--success) {
+  border: 1px solid color-mix(in srgb, var(--status-success-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-success-color) 12%, transparent);
+  color: var(--status-success-text);
+}
+
+:host(.ds-status--paused) {
+  border: 1px solid color-mix(in srgb, var(--status-paused-color) 40%, transparent);
+  background: color-mix(in srgb, var(--status-paused-color) 12%, transparent);
+  color: var(--status-paused-text);
+}
+
+:host(.ds-status--neutral) {
+  border: 1px solid color-mix(in srgb, var(--color-neutral-500) 40%, transparent);
+  background: color-mix(in srgb, var(--color-neutral-500) 12%, transparent);
+  color: var(--color-text-secondary);
+}

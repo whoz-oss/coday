@@ -139,21 +139,11 @@
 // The entries of the menu (items, separator, filter, stars) live in NamespaceMenuComponent.
 
 .mobile-drawer__close-btn {
-  @include ds.button-reset;
+  // A `dsIconButton` (md): 44px here, as the target of the drawer header on a phone.
+  --ds-icon-button-size: 44px;
 
-  width: 44px;
-  height: 44px;
   // The 44px target is taller than the glyph: pull it back so the header keeps its alignment.
   margin-right: -7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-neutral-600);
-  transition: color 120ms;
-
-  &:hover {
-    color: var(--color-text);
-  }
 }
 
 // ── Search ───────────────────────────────────────────────────────────────────

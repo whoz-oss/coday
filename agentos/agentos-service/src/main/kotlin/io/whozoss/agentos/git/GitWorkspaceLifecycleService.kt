@@ -12,6 +12,7 @@ import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.git.core.GitInvocation
 import io.whozoss.agentos.git.core.GitLayout
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
@@ -74,7 +75,7 @@ class GitWorkspaceLifecycleService(
             try {
                 cleanupDeleted(binding.rootCaseId)
             } catch (e: Exception) {
-                logger.warn(e) { "Could not clean worktree of deleted case ${binding.rootCaseId}" }
+                logger.warnSafe(e) { "Could not clean worktree of deleted case ${binding.rootCaseId}" }
             }
         }
     }
@@ -152,7 +153,8 @@ class GitWorkspaceLifecycleService(
             bindings.update(b.copy(status = CaseResourceStatus.REMOVED, cleanupReason = null))
         } catch (e: Exception) {
             val recorded = (e as? CleanupStepFailed)?.reason ?: reason
-            if (b.cleanupReason != recorded) logger.warn(e) { "Worktree of deleted case $rootId retained: $recorded" }
+            // recorded is our own fixed wording (CleanupStepFailed or a constant); the exception can name a path.
+            if (b.cleanupReason != recorded) logger.warnSafe(e) { "Worktree of deleted case $rootId retained: $recorded" }
             bindings.update(b.copy(cleanupReason = recorded))
         }
     }

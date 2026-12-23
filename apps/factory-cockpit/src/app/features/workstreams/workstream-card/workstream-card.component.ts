@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { EmptyStateComponent } from '@whoz-oss/design-system'
 import { aggregateRuns } from '../../../core/cost-aggregation'
 import { buildAgentOsNamespaceUrl } from '../../../core/factory.store'
 import { UNASSIGNED_NAMESPACE_ID, WorkstreamView } from '../../../core/models'
@@ -21,7 +22,7 @@ export interface WorkstreamActionEvent {
  */
 @Component({
   selector: 'sf-workstream-card',
-  imports: [RunCardComponent, UsdPipe, TokensPipe],
+  imports: [EmptyStateComponent, RunCardComponent, UsdPipe, TokensPipe],
   templateUrl: './workstream-card.component.html',
   styleUrl: './workstream-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

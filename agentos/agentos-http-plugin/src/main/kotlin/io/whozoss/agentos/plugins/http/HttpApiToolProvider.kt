@@ -7,6 +7,8 @@ import io.whozoss.agentos.plugins.http.cache.Catalogue
 import io.whozoss.agentos.plugins.http.cache.CatalogueOutcome
 import io.whozoss.agentos.plugins.http.config.HttpApiConfigParser
 import io.whozoss.agentos.plugins.http.openapi.ToolNaming
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -51,7 +53,14 @@ class HttpApiToolProvider @JvmOverloads constructor(
         return try {
             tools(services, config, configName, context)
         } catch (e: Exception) {
-            failed(services, namespaceId, configName = configName, reason = UNEXPECTED_ERROR, cause = e)
+            failed(
+                services,
+                namespaceId,
+                configName = configName,
+                reason = UNEXPECTED_ERROR,
+                logReason = UNEXPECTED_ERROR,
+                cause = e,
+            )
         }
     }
 
@@ -63,23 +72,41 @@ class HttpApiToolProvider @JvmOverloads constructor(
     ): List<StandardTool<*>> {
         val namespaceId = context?.namespaceId
         ToolNaming.configNameProblem(configName)?.let { problem ->
-            return failed(services, namespaceId, configName = configName, reason = problem)
+            // fixed text written by us, it never quotes the config
+            return failed(services, namespaceId, configName = configName, reason = problem, logReason = problem)
         }
         val parsed = try {
             HttpApiConfigParser.parse(config, services.urlPolicy)
         } catch (e: IllegalArgumentException) {
-            return failed(services, namespaceId, configName = configName, reason = e.message ?: "invalid config")
+            // The parser messages quote config values (header names, operation ids, hosts): they are the reason recorded
+            // for the namespace description, and reach the log at DEBUG only, through the cause.
+            return failed(
+                services,
+                namespaceId,
+                configName = configName,
+                reason = e.message ?: "invalid config",
+                logReason = "invalid config",
+                cause = e,
+            )
         }
         val catalogue = when (val outcome = services.catalogueCache.getOrLoad(configName, parsed)) {
             is CatalogueOutcome.Failed ->
-                return failed(services, namespaceId, configName = configName, reason = outcome.reason)
+                // The reason can carry the words of the document server or of the document itself: DEBUG only.
+                return failed(
+                    services,
+                    namespaceId,
+                    configName = configName,
+                    reason = outcome.reason,
+                    logReason = "the OpenAPI document is not available (${outcome.kind})",
+                )
             is CatalogueOutcome.Ready -> {
                 val reason = outcome.staleReason
                 if (reason == null) {
                     services.failures.clear(namespaceId, configName)
                 } else {
-                    logger.warn {
-                        "$INTEGRATION_TYPE integration '$configName': $reason, serving the previous catalogue"
+                    // The reason (recorded below for the namespace description) can quote the document server or the document.
+                    logger.warnSafe(detail = { reason }) {
+                        "$INTEGRATION_TYPE integration '$configName': document refresh failed, serving the previous catalogue"
                     }
                     services.failures.record(namespaceId, configName = configName, message = reason)
                 }
@@ -116,16 +143,26 @@ class HttpApiToolProvider @JvmOverloads constructor(
         return catalogue.operations.map { HttpApiTool(it, runtime) }
     }
 
-    /** Logs the failure (with [cause] when there is one), records [reason] for the namespace and exposes nothing. */
+    /**
+     * The single place that logs a failure of this provider: records [reason] for the namespace and exposes nothing.
+     *
+     * [reason] is recorded for the namespace description, which the agent and the user read: it may quote the config, so
+     * it reaches the log at DEBUG only (as the detail, with the throwable of [cause] when there is one).
+     * [logReason] is what the log says above DEBUG: metadata only, never a config value, a document word or an exception
+     * message. It has no default on purpose: a default equal to [reason] would let a future call site ship a reason that
+     * quotes the config above DEBUG. Every call site states it, even when it is the same fixed text as [reason].
+     */
     private fun failed(
         services: HttpApiPluginServices,
         namespaceId: UUID?,
         configName: String,
         reason: String,
+        logReason: String,
         cause: Exception? = null,
     ): List<StandardTool<*>> {
-        val line = "$INTEGRATION_TYPE integration '$configName': $reason: no tools exposed"
-        if (cause == null) logger.error { line } else logger.error(cause) { "$line: ${cause.message}" }
+        logger.errorSafe(cause, detail = { reason.takeIf { it != logReason && it != cause?.message } }) {
+            "$INTEGRATION_TYPE integration '$configName': $logReason: no tools exposed"
+        }
         services.failures.record(namespaceId, configName = configName, message = reason)
         return emptyList()
     }
@@ -152,7 +189,7 @@ class HttpApiToolProvider @JvmOverloads constructor(
         try {
             services()
         } catch (e: IllegalStateException) {
-            logger.error(e) { "$INTEGRATION_TYPE plugin is not started: no tools exposed" }
+            logger.errorSafe(e) { "$INTEGRATION_TYPE plugin is not started: no tools exposed" }
             null
         }
 

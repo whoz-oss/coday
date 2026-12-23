@@ -6,7 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.exception.ResourceNotFoundException
-import io.whozoss.agentos.permissions.PermissionRelation
+import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.userGroup.UserGroupRepository
@@ -33,7 +33,7 @@ class UserOffboardingServiceImplUnitSpec :
             verify(exactly = 1) { userGroupRepository.removeUserFromGroupsInNamespace(userId.toString(), namespaceId) }
         }
 
-        "revokeNamespaceAccess revokes both ADMIN and MEMBER relations on the given namespace" {
+        "revokeNamespaceAccess revokes every relation of the user on the namespace in one batch call" {
             val userId = UUID.randomUUID()
             val namespaceId = UUID.randomUUID()
             val userService = mockk<UserService>(relaxed = true)
@@ -44,21 +44,9 @@ class UserOffboardingServiceImplUnitSpec :
             service.revokeNamespaceAccess(userId, namespaceId)
 
             verify(exactly = 1) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.ADMIN,
-                )
+                permissionService.applyShareBatch(EntityType.NAMESPACE, namespaceId.toString(), listOf(userId.toString() to null))
             }
-            verify(exactly = 1) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.MEMBER,
-                )
-            }
+            verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
         }
 
         "revokeNamespaceAccess does not touch any other namespace" {
@@ -72,14 +60,7 @@ class UserOffboardingServiceImplUnitSpec :
             val service = UserOffboardingServiceImpl(userService, userGroupRepository, permissionService)
             service.revokeNamespaceAccess(userId, namespaceId)
 
-            verify(exactly = 0) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    otherNamespaceId.toString(),
-                    any(),
-                )
-            }
+            verify(exactly = 0) { permissionService.applyShareBatch(EntityType.NAMESPACE, otherNamespaceId.toString(), any()) }
             verify(exactly = 0) { userGroupRepository.removeUserFromGroupsInNamespace(any(), otherNamespaceId) }
         }
 
@@ -97,35 +78,19 @@ class UserOffboardingServiceImplUnitSpec :
             verify(exactly = 1) { permissionService.clearUserCache(userId.toString()) }
         }
 
-        "revokeNamespaceAccess is resilient to a revokePermission failure and still clears the cache" {
+        "revokeNamespaceAccess is resilient to an applyShareBatch failure and still clears the cache" {
             val userId = UUID.randomUUID()
             val namespaceId = UUID.randomUUID()
             val target = user(userId)
             val userService = mockk<UserService> { every { getById(userId) } returns target }
             val userGroupRepository = mockk<UserGroupRepository>(relaxed = true)
             val permissionService = mockk<PermissionService>(relaxed = true)
-            every {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.ADMIN,
-                )
-            } throws RuntimeException("boom")
+            every { permissionService.applyShareBatch(EntityType.NAMESPACE, namespaceId.toString(), any()) } throws RuntimeException("boom")
 
             val service = UserOffboardingServiceImpl(userService, userGroupRepository, permissionService)
             service.revokeNamespaceAccess(userId, namespaceId)
 
             verify(exactly = 1) { permissionService.clearUserCache(userId.toString()) }
-            // MEMBER revoke must still be attempted despite the ADMIN failure
-            verify(exactly = 1) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.MEMBER,
-                )
-            }
         }
 
         "revokeNamespaceAccessByExternalId resolves the user by externalId and removes them from groups in that namespace" {
@@ -142,7 +107,7 @@ class UserOffboardingServiceImplUnitSpec :
             verify(exactly = 1) { userGroupRepository.removeUserFromGroupsInNamespace(userId.toString(), namespaceId) }
         }
 
-        "revokeNamespaceAccessByExternalId revokes both ADMIN and MEMBER relations and clears the cache" {
+        "revokeNamespaceAccessByExternalId revokes the user's relations in one batch call and clears the cache" {
             val userId = UUID.randomUUID()
             val namespaceId = UUID.randomUUID()
             val target = user(userId, externalId = "bob@example.com")
@@ -154,20 +119,7 @@ class UserOffboardingServiceImplUnitSpec :
             service.revokeNamespaceAccessByExternalId("bob@example.com", namespaceId)
 
             verify(exactly = 1) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.ADMIN,
-                )
-            }
-            verify(exactly = 1) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    namespaceId.toString(),
-                    PermissionRelation.MEMBER,
-                )
+                permissionService.applyShareBatch(EntityType.NAMESPACE, namespaceId.toString(), listOf(userId.toString() to null))
             }
             verify(exactly = 1) { permissionService.clearUserCache(userId.toString()) }
         }
@@ -184,14 +136,7 @@ class UserOffboardingServiceImplUnitSpec :
             val service = UserOffboardingServiceImpl(userService, userGroupRepository, permissionService)
             service.revokeNamespaceAccessByExternalId("bob@example.com", namespaceId)
 
-            verify(exactly = 0) {
-                permissionService.revokePermission(
-                    userId.toString(),
-                    io.whozoss.agentos.permissions.EntityType.NAMESPACE,
-                    otherNamespaceId.toString(),
-                    any(),
-                )
-            }
+            verify(exactly = 0) { permissionService.applyShareBatch(EntityType.NAMESPACE, otherNamespaceId.toString(), any()) }
             verify(exactly = 0) { userGroupRepository.removeUserFromGroupsInNamespace(any(), otherNamespaceId) }
         }
 
@@ -208,7 +153,7 @@ class UserOffboardingServiceImplUnitSpec :
 
             shouldThrow<RuntimeException> { service.revokeNamespaceAccessByExternalId("unknown@example.com", namespaceId) }
             verify(exactly = 0) { userGroupRepository.removeUserFromGroupsInNamespace(any(), any()) }
-            verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
             verify(exactly = 0) { permissionService.clearUserCache(any()) }
         }
     })

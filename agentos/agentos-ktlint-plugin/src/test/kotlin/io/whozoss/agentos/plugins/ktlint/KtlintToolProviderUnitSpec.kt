@@ -1,11 +1,17 @@
 package io.whozoss.agentos.plugins.ktlint
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import org.slf4j.LoggerFactory
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 
@@ -72,6 +78,29 @@ class KtlintToolProviderUnitSpec :
 
         "relative projectDirectory should return empty tool list" {
             provider.provideTools(json("""{"projectDirectory": "relative/path"}"""), "TEST").shouldBeEmpty()
+        }
+
+        "an invalid config is logged by integration and exception class only, the config value stays at DEBUG" {
+            val logger = LoggerFactory.getLogger(KtlintToolProvider::class.java) as Logger
+            val previousLevel = logger.level
+            logger.level = Level.DEBUG
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                provider.provideTools(json("""{"projectDirectory": "relative/CONFIG-VALUE-MARKER"}"""), "MY_KTLINT").shouldBeEmpty()
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
+
+            val error = appender.list.single { it.level == Level.ERROR }
+            error.formattedMessage shouldContain "MY_KTLINT"
+            error.formattedMessage shouldContain "IllegalArgumentException"
+            appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }.forEach {
+                it.formattedMessage shouldNotContain "CONFIG-VALUE-MARKER"
+            }
+            appender.list.any { it.level == Level.DEBUG && it.formattedMessage.contains("CONFIG-VALUE-MARKER") } shouldBe true
         }
 
         "nonexistent projectDirectory should return empty tool list" {

@@ -6,40 +6,10 @@
 }
 
 .notification-bell {
+  // The bell is a `dsIconButton` (outlined, 32px): the primitive draws its open state (`aria-expanded`); only its
+  // anchor (the badge) is local.
   &__button {
-    @include ds.button-reset;
-
     position: relative;
-    width: 30px;
-    height: 30px;
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-divider);
-    border-radius: var(--radius-sm, 0);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-    transition:
-      border-color 140ms,
-      color 140ms;
-
-    &:hover,
-    &--open {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
-
-    // Settings topbar: a text-height control, no frame, like the links beside it.
-    &--topbar {
-      border-color: transparent;
-    }
   }
 
   &__icon {
@@ -116,34 +86,10 @@
     font-weight: 600;
   }
 
-  &__link-button,
+  // "Mark all as read" and "Load more" are `dsButton` (ghost); only the full-width layout of "Load more" is local.
   &__more {
-    @include ds.button-reset;
-
-    color: var(--color-accent-700, var(--color-accent));
-    font-size: 13px;
-    cursor: pointer;
-
-    &:hover:not(:disabled) {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      color: var(--color-neutral-600);
-      cursor: default;
-    }
-  }
-
-  &__more {
-    display: block;
     width: 100%;
-    padding: 10px 12px;
-    text-align: center;
+    justify-content: center;
   }
 
   &__link {
@@ -225,22 +171,9 @@
     font-size: 11px;
   }
 
+  // "Open case" is a `dsButton` (ghost): only its place in the group header is local.
   &__group-open {
-    @include ds.button-reset;
-
     flex: none;
-    color: var(--color-accent-700, var(--color-accent));
-    font-size: 13px;
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
   }
 
   &__row {
@@ -249,36 +182,9 @@
     border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
   }
 
-  &__item-delete,
-  &__group-delete {
-    @include ds.button-reset;
-
-    flex: none;
-    width: 28px;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-    transition: color 140ms;
-
-    .material-symbols-outlined {
-      font-size: 18px;
-    }
-
-    &:hover {
-      color: var(--color-accent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
-  }
-
+  // The delete buttons are `dsIconButton` (sm, 32px): only their place in the row is local.
   &__item-delete {
-    margin: 6px 8px 0 0;
+    margin: 2px 4px 0 0;
   }
 
   &__dot {

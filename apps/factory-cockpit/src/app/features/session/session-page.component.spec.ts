@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, provideRouter, withComponentInputBinding } from
 import { RouterTestingHarness } from '@angular/router/testing'
 import { routes } from '../../app.routes'
 import { MatDialog } from '@angular/material/dialog'
+import { dsDialogSize } from '@whoz-oss/design-system'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import { AgentQuestion, FactoryRun, SessionDetail } from '../../core/models'
@@ -131,7 +132,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true)
     component['openRelaunch'](runWithNs('ns-1'))
     expect(open).toHaveBeenCalledWith(expect.anything(), {
-      width: '560px',
+      ...dsDialogSize('md'),
       data: { workflowId: 'wf-1', namespaceId: 'ns-1' },
     })
     expect(navigate).toHaveBeenCalledWith(['/sessions', 'new'], { queryParams: { namespaceId: 'ns-1' } })
@@ -208,7 +209,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     fixture.detectChanges()
     const control = (fixture.nativeElement as HTMLElement).querySelector(selector)
     expect(control).not.toBeNull()
-    expect(control?.classList.contains('sf-secondary')).toBe(true)
+    expect(control?.classList.contains('ds-button--secondary')).toBe(true)
     expect(control?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
     expect(control?.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true')
     expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')

@@ -5,6 +5,8 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeFileContent
 import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.io.IOException
@@ -219,7 +221,8 @@ class ExchangeStorageService(
                         runCatching { entries += toEntry(root, file, scope) }
                             .onFailure { e ->
                                 if (e !is NoSuchFileException) {
-                                    logger.warn(e) { "Skipping exchange file in manifest: $file" }
+                                    // The path holds the OS user name: DEBUG only.
+                                    logger.warnSafe(e, detail = { "file: $file" }) { "Skipping an exchange file in manifest" }
                                 }
                             }
                     }
@@ -235,9 +238,9 @@ class ExchangeStorageService(
                     // below. Failures deeper in the tree are skipped so one bad file/dir can't hide the rest.
                     if (file == root) {
                         rootFailure = exc
-                        logger.error(exc) { "Exchange scope root is unreadable: $root" }
+                        logger.errorSafe(exc, detail = { "root: $root" }) { "Exchange scope root is unreadable" }
                     } else {
-                        logger.warn(exc) { "Skipping unreadable exchange path in manifest: $file" }
+                        logger.warnSafe(exc, detail = { "path: $file" }) { "Skipping an unreadable exchange path in manifest" }
                     }
                     return FileVisitResult.CONTINUE
                 }
@@ -292,7 +295,9 @@ class ExchangeStorageService(
                     if (attrs.isRegularFile) {
                         runCatching { entries += toEntry(root, file, ExchangeScope.CASE) }
                             .onFailure { e ->
-                                if (e !is NoSuchFileException) logger.warn(e) { "Skipping exchange file in copy: $file" }
+                                if (e !is NoSuchFileException) {
+                                    logger.warnSafe(e, detail = { "file: $file" }) { "Skipping an exchange file in copy" }
+                                }
                             }
                     }
                     return FileVisitResult.CONTINUE
@@ -304,9 +309,9 @@ class ExchangeStorageService(
                 ): FileVisitResult {
                     if (file == root) {
                         rootFailure = exc
-                        logger.error(exc) { "Exchange scope root is unreadable: $root" }
+                        logger.errorSafe(exc, detail = { "root: $root" }) { "Exchange scope root is unreadable" }
                     } else {
-                        logger.warn(exc) { "Skipping unreadable exchange path in copy: $file" }
+                        logger.warnSafe(exc, detail = { "path: $file" }) { "Skipping an unreadable exchange path in copy" }
                     }
                     return FileVisitResult.CONTINUE
                 }
@@ -342,7 +347,8 @@ class ExchangeStorageService(
         try {
             Files.copy(source, target, LinkOption.NOFOLLOW_LINKS)
         } catch (e: FileAlreadyExistsException) {
-            logger.warn(e) { "File '$targetPath' already exists" }
+            // A name the caller chose and a path with the OS user name in the exception: DEBUG only.
+            logger.warnSafe(e, detail = { "target: $targetPath" }) { "A file already exists at the copy target" }
             throw FileExistsException("File already exists: $targetPath")
         }
         return toEntry(targetRoot.toRealPath(), target, scope)
@@ -409,7 +415,7 @@ class ExchangeStorageService(
         try {
             Files.write(resolved, bytes, StandardOpenOption.CREATE_NEW)
         } catch (e: FileAlreadyExistsException) {
-            logger.warn(e) { "File '$relativePath' already exists" }
+            logger.warnSafe(e, detail = { "file: $relativePath" }) { "A file already exists at the write target" }
             throw FileExistsException("File already exists: $relativePath")
         }
 
@@ -720,7 +726,7 @@ class ExchangeStorageService(
                 else -> Files.move(source, target)
             }
         } catch (e: FileAlreadyExistsException) {
-            logger.warn(e) { "Move target '$to' appeared meanwhile" }
+            logger.warnSafe(e, detail = { "target: $to" }) { "A move target appeared meanwhile" }
             throw FileExistsException("An item with this name already exists: $to")
         }
         return directoryEntryOf(canonicalRoot, target)
@@ -1106,7 +1112,7 @@ class ExchangeStorageService(
             }.getOrElse { e ->
                 // A concurrent delete is expected; anything else is worth a line but not a failure
                 // of the whole listing.
-                if (e !is NoSuchFileException) logger.warn(e) { "Skipping exchange entry: $entry" }
+                if (e !is NoSuchFileException) logger.warnSafe(e, detail = { "entry: $entry" }) { "Skipping an exchange entry" }
                 return null
             }
         if (!attributes.isRegularFile && !attributes.isDirectory) return null

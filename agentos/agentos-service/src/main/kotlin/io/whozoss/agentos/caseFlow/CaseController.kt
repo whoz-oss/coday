@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
@@ -242,7 +243,7 @@ class CaseController(
                 )
                 logger.debug { "User $userId created case ${saved.id} with auto-ADMIN grant" }
             }.onFailure { e ->
-                logger.warn(e) {
+                logger.warnSafe(e) {
                     "Auto-ADMIN grant failed for case ${saved.id} (user $userId) — case persisted. " +
                         "Recovery: a super-admin or namespace ADMIN must grant ADMIN on the case manually."
                 }

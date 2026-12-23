@@ -45,6 +45,9 @@ Thumbs.db
 **/dist
 /static/
 
+# Dev stack of this clone (IntelliJ compound `web`): configDir of the Node server
+.coday-dev/
+
 # Ignore Nx
 .nx/cache
 .nx/workspace-data
@@ -62,6 +65,9 @@ _bmad/
 
 # Claude Code settings
 .claude/
+
+# Local dev state: IntelliJ compound and scripts/dev-stack.ts stacks (data, plugins, logs)
+.coday-dev/
 
 .nx/polygraph
 .nx/self-healing

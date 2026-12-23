@@ -37,22 +37,22 @@
             @if (enabledCount() > 1) {
               <span class="card__move">
                 <button
-                  type="button"
-                  class="card__arrow"
-                  aria-label="Prefer this provider more"
+                  dsIconButton
+                  size="sm"
+                  label="Prefer this provider more"
                   [disabled]="card.rank === 1"
                   (click)="state.moveProvider(card.draft.id, -1)"
                 >
-                  ↑
+                  <mat-icon aria-hidden="true">arrow_upward</mat-icon>
                 </button>
                 <button
-                  type="button"
-                  class="card__arrow"
-                  aria-label="Prefer this provider less"
+                  dsIconButton
+                  size="sm"
+                  label="Prefer this provider less"
                   [disabled]="card.rank === enabledCount()"
                   (click)="state.moveProvider(card.draft.id, 1)"
                 >
-                  ↓
+                  <mat-icon aria-hidden="true">arrow_downward</mat-icon>
                 </button>
               </span>
             }
@@ -87,15 +87,16 @@
   </ul>
 
   @if (state.error()) {
-    <p class="step__error" role="alert">{{ state.error() }}</p>
+    <ds-notice>{{ state.error() }}</ds-notice>
   }
 
   <div class="step__actions">
     @if (!state.emailLocked()) {
-      <button class="btn btn--ghost" type="button" (click)="state.back()">Back</button>
+      <button dsButton variant="ghost" type="button" (click)="state.back()">Back</button>
     }
     <button
-      class="btn btn--primary"
+      dsButton
+      variant="primary"
       type="button"
       data-testid="providers-next"
       [disabled]="!state.providersValid()"

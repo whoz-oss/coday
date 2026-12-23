@@ -1,9 +1,14 @@
-<div class="ds-empty-state" role="status">
+<div
+  class="ds-empty-state"
+  [class.ds-empty-state--error]="tone() === 'error'"
+  [class.ds-empty-state--compact]="compact()"
+  [attr.role]="tone() === 'error' ? 'alert' : 'status'"
+>
   @if (icon()) {
     <mat-icon class="ds-empty-state__icon" aria-hidden="true">{{ icon() }}</mat-icon>
   }
-  @if (title()) {
-    <p class="ds-empty-state__title">{{ title() }}</p>
+  @if (heading()) {
+    <p class="ds-empty-state__title">{{ heading() }}</p>
   }
   @if (hint()) {
     <p class="ds-empty-state__hint">{{ hint() }}</p>

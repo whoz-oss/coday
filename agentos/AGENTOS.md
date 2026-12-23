@@ -265,7 +265,39 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
 7. **Library noise is dropped message by message, never by logger.** `KnownNoiseTurboFilter` lists each repeated
    library message (logger and message start) with its reason; every other line of those loggers still goes
    through. A whole logger may be lowered only if it writes nothing else, and never one that relays a diagnosis
-   (the MCP SDK relays the stderr of MCP servers).
+   (the MCP SDK relays the stderr of MCP servers: `StdioMcpConnection` takes it over, see rule 8). The same filter
+   drops, at every level, the library lines that print content of an external server (`CONTENT_LEAKS`).
+8. **Above DEBUG, never log content produced by the LLM, a tool, an external server or a shell command, text typed by
+   a user, a filesystem path, a URL path or query string, a config value or a secret, nor business identifiers of
+   external systems (e.g. a Whoz `entityId`).** A filesystem path holds the OS user name, and a URL path or query
+   carries identifiers and credentials. Log metadata instead: tool name, attempt number, length, error type, our own
+   ids (`caseId`, `namespaceId`). The content stays available at TRACE (or DEBUG where it already is) and is visible to
+   the user in the case. In practice:
+   - the message of an exception can carry content (Jackson quotes values, an MCP or HTTP client echoes a URL):
+     above DEBUG never pass the throwable, because `logger.error(e) { ... }` prints it with the messages of its whole
+     cause chain. In the service **and in the plugins** use `logger.warnSafe(e, detail) { message }` / `errorSafe` /
+     `infoSafe` (`io.whozoss.agentos.sdk.logging`, one implementation in the SDK; the service import
+     `io.whozoss.agentos.logging` adds the HTTP status of a provider error and takes a nullable `e`): at WARN / ERROR /
+     INFO they log the message plus the exception class, its root
+     cause class and the first frame of our code, and at DEBUG the message, the `detail`, the exception message and the
+     full throwable. Without an exception (`warnSafe(detail = { reason }) { ... }`) the `detail` still reaches DEBUG
+     only. `Throwable.classWithRoot()` gives the class part alone, for a message built for the user. A list or a long
+     text put in a DEBUG line is bounded: `forLog()` (count and the first 10 items), `cutForLog()` (500 characters);
+   - **a guard test enforces it**: `LogRuleGuardSpec` fails on a throwable passed to `logger.info(`, `logger.warn(` or
+     `logger.error(` in `agentos-service/src/main` and in the modules it lists (`COVERED_MODULES`: `agentos-git` and the
+     bash, file, gradle, ktlint, http and mcp plugins; add a module there when it is converted, and any new plugin from the
+     start). Every throwable above DEBUG goes through the *Safe helpers, with no exception and no escape comment (a
+     `// safe:` comment excuses nothing);
+   - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
+     content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an
+     MCP server goes in the exception shown to the user, never in a log line, see `StderrTail`);
+   - a URL above DEBUG is logged through `urlForLog()` (`io.whozoss.agentos.sdk.logging`, the one rule of every module):
+     scheme, host and port, then the path, query and fragment with every letter and digit masked as `x` (the length and
+     the shape stay visible, the content does not), userinfo dropped, never raw. The path can name a tenant or an
+     account, and userinfo, query and fragment carry credentials (`McpServerConfig.label` uses it).
+     A path template (`/tickets/{id}`) is the one thing allowed beyond that, as `HTTP_API` logs it;
+   - a class that holds a secret or content overrides `toString()` (rule 4), because `"$config"` is the usual leak;
+   - a shell command is LLM-built and may carry a token: its length, not its text (`BashCommandExecutor`).
 
 ## Detailed Documentation
 

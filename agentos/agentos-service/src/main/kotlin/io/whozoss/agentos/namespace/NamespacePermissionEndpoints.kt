@@ -32,7 +32,7 @@ import java.util.UUID
 @Schema(name = "NamespaceRoleEntry")
 data class NamespaceRoleEntry(
     @field:NotBlank val namespaceExternalId: String,
-    @field:Pattern(regexp = "ADMIN|MEMBER", message = "role must be ADMIN or MEMBER")
+    @field:Pattern(regexp = "ADMIN|MAINTAINER|MEMBER", message = "role must be ADMIN, MAINTAINER or MEMBER")
     val role: String,
 )
 
@@ -55,8 +55,13 @@ data class SyncUserRolesRequest(
  * The batch membership endpoints (GET + PATCH /members) live in [NamespaceMembershipController].
  *
  * Authorization:
- * - grant/revoke (ADMIN/MEMBER): SUPER_ADMIN or namespace WRITE
+ * - grant/revoke (ADMIN/MEMBER): SUPER_ADMIN or namespace WRITE, so a Maintainer cannot call them
  * - updateRolesByExternalId: SUPER_ADMIN only
+
+ * The per-role endpoints know ADMIN and MEMBER only. Each grant swaps the user's other namespace relations
+ * (a Maintainer included), while a revoke removes its own relation only: `DELETE /members/{id}` leaves a
+ * MAINTAINER in place. A Maintainer is assigned and removed through `PATCH /{id}/members` (role MAINTAINER, or
+ * null to revoke).
  *
  * Idempotency: the Neo4j MERGE + DELETE primitives are naturally idempotent,
  * so repeated PUTs/DELETEs are safe.
@@ -125,8 +130,9 @@ class NamespacePermissionEndpoints(
     }
 
     /**
-     * DELETE — revoke the MEMBER relationship. Only removes [:MEMBER]; any [:ADMIN]
-     * relation the user holds on the same namespace is left untouched.
+     * DELETE — revoke the MEMBER relationship. Only removes [:MEMBER]; an [:ADMIN] or [:MAINTAINER]
+     * relation the user holds on the same namespace is left untouched (use PATCH `/members` with a null role
+     * to revoke whatever the user holds).
      */
     @DeleteMapping("/{namespaceId}/members/{targetUserId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -149,7 +155,7 @@ class NamespacePermissionEndpoints(
      * POST /api/namespaces/update-roles-by-external-id — full sync of one user’s namespace roles.
      *
      * Delegates all business logic to [NamespacePermissionService.syncUserRoles].
-     * Authorization: SUPER_ADMIN only.
+     * Authorization: SUPER_ADMIN only. The role rules are documented on that method.
      */
     @PostMapping("/update-roles-by-external-id", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.OK)

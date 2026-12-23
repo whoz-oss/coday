@@ -4,7 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +20,8 @@ class DelegationInactivitySpec :
             runTest {
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 var activity = 0L
-                val runtime = mockk<CaseRuntime>()
-                every { runtime.statusFlow } returns status
+                val runtime = mockk<CaseLiveView>()
+                every { runtime.status } returns status
                 every { runtime.activityCount } answers { activity }
 
                 val result = async { awaitDelegationStatus(runtime, 1_000) { false } }
@@ -40,8 +40,8 @@ class DelegationInactivitySpec :
         "the budget runs out a full budget after the last activity seen" {
             runTest {
                 var activity = 0L
-                val runtime = mockk<CaseRuntime>()
-                every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
+                val runtime = mockk<CaseLiveView>()
+                every { runtime.status } returns MutableStateFlow(CaseStatus.RUNNING)
                 every { runtime.activityCount } answers { activity }
 
                 val result = async { awaitDelegationStatus(runtime, 1_000) { false } }
@@ -61,8 +61,8 @@ class DelegationInactivitySpec :
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 var activity = 0L
                 var relayed = 0
-                val runtime = mockk<CaseRuntime>()
-                every { runtime.statusFlow } returns status
+                val runtime = mockk<CaseLiveView>()
+                every { runtime.status } returns status
                 every { runtime.activityCount } answers { activity }
 
                 val result = async { awaitDelegationStatus(runtime, 1_000, onActivity = { relayed++ }) { false } }

@@ -491,7 +491,7 @@ describe('ExchangeStateService', () => {
       expect(service.canWriteNamespace()).toBe(false)
     })
 
-    it('READ_WRITE (namespace admin) → writable, section visible', () => {
+    it('READ_WRITE (namespace admin or maintainer) → writable, section visible', () => {
       controller.browseNamespaceFilesExchange.mockReturnValue(
         of(listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE, [nsFile]))
       )

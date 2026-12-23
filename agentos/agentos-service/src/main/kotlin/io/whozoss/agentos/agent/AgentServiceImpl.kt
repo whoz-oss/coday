@@ -60,6 +60,7 @@ import io.whozoss.agentos.util.IdCompressorService
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
@@ -261,7 +262,7 @@ class AgentServiceImpl(
                 caseReasoningEffort = context.reasoningEffort,
                 caseId = context.caseId,
                 agentName = agentConfig.name,
-            ) ?: throw IllegalArgumentException(
+            ) ?: throw AgentModelNotResolvedException(
                 "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
                     "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
             )
@@ -541,7 +542,7 @@ class AgentServiceImpl(
                         ),
                     )
                 }.onFailure { error ->
-                    logger.warn(error) { "Could not emit the load failure notice of integration '$integrationName' for case $caseId" }
+                    logger.warnSafe(error) { "Could not emit the load failure notice of integration '$integrationName' for case $caseId" }
                 }
             }
         }
@@ -780,9 +781,8 @@ class AgentServiceImpl(
                             plugin
                                 .runCatching { describeNamespace(config.parameters, config.name, toolContext) }
                                 .onFailure {
-                                    logger.warn(
-                                        it,
-                                    ) { "describeNamespace failed for '${config.name}' (${config.integrationType})" }
+                                    // A plugin describing a namespace reads its configuration: its failure can quote it.
+                                    logger.warnSafe(it) { "describeNamespace failed for '${config.name}' (${config.integrationType})" }
                                 }.getOrNull()
                         }
                     }.mapNotNull { it.await() }
@@ -1277,7 +1277,7 @@ class AgentServiceImpl(
      * user does not hold Namespace READ, the floor every REST namespace-file endpoint enforces via
      * `@PreAuthorize`. A run without an identified user is denied fail-closed, so a definition
      * preview resolved without a user reports no namespace exchange tools. Read/write when that
-     * user also holds Namespace WRITE (admin, super-admin included), read-only otherwise.
+     * user also holds Namespace MAINTAIN (maintainer, admin, super-admin included), read-only otherwise.
      */
     private fun resolveNamespaceScope(
         integrations: Map<String, List<String>?>?,
@@ -1314,8 +1314,8 @@ class AgentServiceImpl(
             }
 
             else -> {
-                // Read/write for a namespace admin (Namespace WRITE, super-admin included),
-                // read-only for a plain member.
+                // Read/write for a namespace maintainer or admin (Namespace MAINTAIN, super-admin
+                // included), read-only for a plain member.
                 val userCanWriteNamespace =
                     exchangeCapabilityService.canWrite(
                         userId = namespaceUserId,

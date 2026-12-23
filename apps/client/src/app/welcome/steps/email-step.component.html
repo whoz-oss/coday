@@ -22,13 +22,14 @@
   </label>
 
   @if (state.error()) {
-    <p class="step__error" role="alert">{{ state.error() }}</p>
+    <ds-notice>{{ state.error() }}</ds-notice>
   }
 
   <div class="step__actions">
     <span></span>
     <button
-      class="btn btn--primary"
+      dsButton
+      variant="primary"
       type="submit"
       data-testid="email-next"
       [disabled]="!state.emailValid() || state.busy()"

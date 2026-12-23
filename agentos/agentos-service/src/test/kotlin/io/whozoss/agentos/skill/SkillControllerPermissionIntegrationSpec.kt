@@ -516,7 +516,7 @@ class SkillControllerPermissionIntegrationSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
-        // Writes on filesystem-backed skills — the canWrite/canDelete SpEL fallback must let the
+        // Writes on filesystem-backed skills — the canMutateFilesystemBacked SpEL fallback must let the
         // request through to SkillService's informative 400 instead of being masked as a 404 by
         // @HideOnAccessDenied, while staying non-widening for persisted skills.
         // -------------------------------------------------------------------------

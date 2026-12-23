@@ -45,6 +45,20 @@ class McpHttpToolProviderUnitSpec : StringSpec({
         provider.provideTools(stdioConfig, "test", ctx) shouldBe emptyList()
     }
 
+    "an invalid config is logged by integration and exception class only, the config value stays at DEBUG" {
+        // the parser refuses a local host and quotes it in its message: 'url' host '127.0.0.1' is local or private
+        val config = mapper.readTree("""{ "url": "https://127.0.0.1/CONFIG-VALUE-MARKER" }""")
+
+        val logs = LogCapture.capturing { provider.provideTools(config, "MY_HTTP_MCP", ctx) shouldBe emptyList() }
+
+        val error = logs.messagesAt(Level.ERROR).single()
+        error shouldContain "MY_HTTP_MCP"
+        error shouldContain "IllegalArgumentException"
+        logs.renderedFrom(Level.INFO).forEach { it shouldNotContain "127.0.0.1" }
+        // the detail is still there for a diagnosis, at DEBUG
+        logs.renderedAt(Level.DEBUG).any { it.contains("127.0.0.1") } shouldBe true
+    }
+
     // ── resolveAuthorization priority chain ──────────────────────────────────
 
     fun credential(type: CredentialType, data: Map<String, String>): Credential = Credential(

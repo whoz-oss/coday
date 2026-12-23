@@ -411,6 +411,80 @@ class RunCostServiceSpec :
             registration.finish {}
         }
 
+        "the live context is null for an idle case with no session" {
+            val (service, case, _) = fixture()
+
+            val state = service.state(case.id)
+            state.liveContextTokens shouldBe null
+            state.liveContextWindow shouldBe null
+        }
+
+        "the live context follows the latest LLM call of the case, and is null before any call" {
+            val (service, case, _) = fixture()
+            val usage = UsageAccumulator()
+            service.register(case.id, usage)
+
+            service.state(case.id).liveContextTokens shouldBe null
+            service.state(case.id).liveContextWindow shouldBe null
+
+            usage.record(LlmUsage(inputTokens = 100, outputTokens = 50, totalTokens = 150), contextWindow = 200_000)
+            service.state(case.id).liveContextTokens shouldBe 150L
+            service.state(case.id).liveContextWindow shouldBe 200_000L
+
+            usage.record(LlmUsage(inputTokens = 400, outputTokens = 100, totalTokens = 500), contextWindow = 200_000)
+            service.state(case.id).liveContextTokens shouldBe 500L
+            service.state(case.id).liveContextWindow shouldBe 200_000L
+        }
+
+        "the live context of a parent is its own, never its delegated sub-case's" {
+            val (service, parent, saved) = fixture()
+            val child = Case(namespaceId = parent.namespaceId, parentCaseId = parent.id, runCostThreshold = 100.0)
+            saved[child.id] = child
+            val parentUsage = UsageAccumulator()
+            val childUsage = UsageAccumulator()
+            service.register(parent.id, parentUsage)
+            service.register(child.id, childUsage)
+            parentUsage.record(LlmUsage(inputTokens = 10, outputTokens = 5, totalTokens = 15), contextWindow = 200_000)
+            childUsage.record(LlmUsage(inputTokens = 900, outputTokens = 100, totalTokens = 1_000), contextWindow = 100_000)
+
+            service.state(parent.id).liveContextTokens shouldBe 15L
+            service.state(parent.id).liveContextWindow shouldBe 200_000L
+            service.state(child.id).liveContextTokens shouldBe 1_000L
+            service.state(child.id).liveContextWindow shouldBe 100_000L
+        }
+
+        "an idle parent has no live context while its delegated sub-case works, but still pays for it" {
+            val (service, parent, saved) = fixture()
+            val child = Case(namespaceId = parent.namespaceId, parentCaseId = parent.id, runCostThreshold = 100.0)
+            saved[child.id] = child
+            val childUsage = UsageAccumulator()
+            service.register(child.id, childUsage)
+            childUsage.record(
+                LlmUsage(inputTokens = 900, outputTokens = 100, totalTokens = 1_000, estimatedCostUsd = 3.0),
+                contextWindow = 100_000,
+            )
+
+            val state = service.state(parent.id)
+            state.liveContextTokens shouldBe null
+            state.liveContextWindow shouldBe null
+            state.cost shouldBe 3.0
+            service.state(child.id).liveContextTokens shouldBe 1_000L
+        }
+
+        "the live context is gone once the invocation has finished" {
+            val (service, case, _) = fixture()
+            val usage = UsageAccumulator()
+            val registration = service.register(case.id, usage)
+            usage.record(LlmUsage(inputTokens = 100, outputTokens = 50, totalTokens = 150), contextWindow = 200_000)
+            service.state(case.id).liveContextTokens shouldBe 150L
+
+            registration.finish {}
+
+            val state = service.state(case.id)
+            state.liveContextTokens shouldBe null
+            state.liveContextWindow shouldBe null
+        }
+
         "a sub-case without its own threshold is covered by its root case's threshold, not by the namespace default" {
             val root = Case(namespaceId = UUID.randomUUID(), runCostThreshold = 10.0)
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)

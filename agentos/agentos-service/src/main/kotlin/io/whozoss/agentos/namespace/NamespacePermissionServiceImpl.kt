@@ -3,7 +3,6 @@ package io.whozoss.agentos.namespace
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.membership.resolveMembers
-import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -15,24 +14,6 @@ import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
-
-/**
- * Sync-algorithm-local role states.
- * Never persisted, never exposed outside this file.
- */
-private enum class NamespaceRole {
-    ADMIN,
-    MEMBER,
-    NONE,
-    ;
-
-    fun toPermissionRelation(): PermissionRelation =
-        when (this) {
-            ADMIN -> PermissionRelation.ADMIN
-            MEMBER -> PermissionRelation.MEMBER
-            NONE -> error("NONE has no PermissionRelation counterpart")
-        }
-}
 
 @Service
 class NamespacePermissionServiceImpl(
@@ -65,59 +46,43 @@ class NamespacePermissionServiceImpl(
                 found
             }
 
-        // Map internal namespace id -> desired role, skipping any external ids that
-        // were not found (already warned above).
-        val targetRoleByNamespaceId =
+        // Map internal namespace id -> desired relation, skipping any external ids that
+        // were not found (already warned above). A "NONE" role means no relation, like an omitted namespace.
+        val targetRelationByNamespaceId =
             request.namespaceRoles.mapNotNull { entry ->
                 namespacesByExternalId[entry.namespaceExternalId]
                     ?.metadata?.id?.toString()
-                    ?.let { it to NamespaceRole.valueOf(entry.role) }
+                    ?.let { namespaceId ->
+                        entry.role.takeUnless { it == "NONE" }?.let { namespaceId to PermissionRelation.valueOf(it) }
+                    }
             }.toMap()
 
-        // Fetch the user's current relations across ALL namespaces.
-        // WRITE corresponds to ADMIN; READ minus WRITE corresponds to MEMBER.
-        val currentAdminIds =
-            permissionService
-                .listEntitiesForUser(userIdStr, EntityType.NAMESPACE, Action.WRITE)
-                .toSet()
-        val currentMemberIds =
-            permissionService
-                .listEntitiesForUser(userIdStr, EntityType.NAMESPACE, Action.READ)
-                .toSet() - currentAdminIds
+        val currentRelationByNamespaceId = permissionService.listRelationsForUser(userIdStr, EntityType.NAMESPACE)
 
         // Union of every namespace id that matters: currently held + desired.
-        val fullNamespaceIds = currentAdminIds + currentMemberIds + targetRoleByNamespaceId.keys
+        val fullNamespaceIds = currentRelationByNamespaceId.keys + targetRelationByNamespaceId.keys
 
         fullNamespaceIds.forEach { namespaceId ->
-            val targetRole = targetRoleByNamespaceId[namespaceId] ?: NamespaceRole.NONE
-            val currentRole =
-                when (namespaceId) {
-                    in currentAdminIds -> NamespaceRole.ADMIN
-                    in currentMemberIds -> NamespaceRole.MEMBER
-                    else -> NamespaceRole.NONE
-                }
+            val target = targetRelationByNamespaceId[namespaceId]
+            val current = currentRelationByNamespaceId[namespaceId]
 
             when {
-                targetRole == currentRole -> {
-                    logger.debug { "Role unchanged ($currentRole) for namespace $namespaceId — no-op" }
+                target == current -> {
+                    logger.debug { "Role unchanged ($current) for namespace $namespaceId — no-op" }
                 }
 
-                targetRole == NamespaceRole.NONE -> {
-                    revoke(userIdStr, namespaceId, currentRole.toPermissionRelation())
+                target == null -> {
+                    revoke(userIdStr, namespaceId, checkNotNull(current))
                 }
 
-                currentRole == NamespaceRole.NONE -> {
-                    grant(userIdStr, namespaceId, targetRole.toPermissionRelation())
+                // Sync can promote and revoke but never demote a Maintainer: MEMBER is no-op for one.
+                target == PermissionRelation.MEMBER && current == PermissionRelation.MAINTAINER -> {
+                    logger.info { "Namespace $namespaceId: MEMBER requested for MAINTAINER user $userIdStr — left as is" }
                 }
 
-                targetRole == NamespaceRole.ADMIN -> {
-                    // Atomic promote: preserves relation properties (e.g. starred).
-                    promote(userIdStr, namespaceId)
-                }
-
+                // The grant swaps whatever other relation the user holds, so it also promotes and demotes.
                 else -> {
-                    // Atomic demote: preserves relation properties (e.g. starred).
-                    demote(userIdStr, namespaceId)
+                    grant(userIdStr, namespaceId, target)
                 }
             }
         }
@@ -136,7 +101,17 @@ class NamespacePermissionServiceImpl(
     ): List<MemberItem> {
         namespaceService.getById(namespaceId)
 
-        // Duplicate-userId check is enforced by @NoDuplicateUserIds at the controller level.
+        // Duplicate-userId check is enforced by @NoDuplicateUserIds at the controller level. The role is
+        // checked here too: nothing guarantees Bean Validation ran on the request body.
+        val targetRelationByUserId: Map<UUID, PermissionRelation> =
+            members.mapNotNull { entry ->
+                entry.role?.let { role ->
+                    val relation =
+                        PermissionRelation.entries.firstOrNull { it.name == role }
+                            ?: throw UnprocessableEntityException("Unknown role '$role': expected ADMIN, MAINTAINER or MEMBER")
+                    entry.userId to relation
+                }
+            }.toMap()
         val (toUpsert, toRevoke) = members.partition { it.role != null }
         val upsertUserIds = toUpsert.map { it.userId }
         val revokeUserIds = toRevoke.map { it.userId }
@@ -181,9 +156,9 @@ class NamespacePermissionServiceImpl(
         val hadAdminBefore = existingAdminIds.isNotEmpty()
         val removedFromAdmin: Set<UUID> =
             revokeUserIds.toSet() +
-                toUpsert.filter { it.role != PermissionRelation.ADMIN.name }.map { it.userId }.toSet()
+                toUpsert.filter { targetRelationByUserId[it.userId] != PermissionRelation.ADMIN }.map { it.userId }.toSet()
         val addedToAdmin: Set<UUID> =
-            toUpsert.filter { it.role == PermissionRelation.ADMIN.name }.map { it.userId }.toSet()
+            toUpsert.filter { targetRelationByUserId[it.userId] == PermissionRelation.ADMIN }.map { it.userId }.toSet()
         val hasAdminAfter = (existingAdminIds - removedFromAdmin + addedToAdmin).isNotEmpty()
         if (hadAdminBefore && !hasAdminAfter) {
             throw UnprocessableEntityException("This update would leave the namespace with no ADMIN")
@@ -191,7 +166,7 @@ class NamespacePermissionServiceImpl(
 
         val roleChanges: List<Pair<String, PermissionRelation?>> =
             toUpsert.mapNotNull { entry ->
-                val targetRelation = PermissionRelation.valueOf(entry.role!!)
+                val targetRelation = targetRelationByUserId.getValue(entry.userId)
                 val current = currentRelationByUserId[entry.userId]
                 if (current == targetRelation) null
                 else entry.userId.toString() to targetRelation
@@ -223,30 +198,6 @@ class NamespacePermissionServiceImpl(
     ) {
         permissionService.revokePermission(userIdStr, EntityType.NAMESPACE, namespaceId, relation)
         logger.info { "Revoked $relation on namespace $namespaceId from user $userIdStr" }
-    }
-
-    /**
-     * Atomically promotes [:MEMBER] to [:ADMIN] on a namespace.
-     * The [:WATCHES] edge survives untouched (separate relationship).
-     */
-    private fun promote(
-        userIdStr: String,
-        namespaceId: String,
-    ) {
-        permissionService.promoteMemberToAdmin(userIdStr, EntityType.NAMESPACE, namespaceId)
-        logger.info { "Promoted MEMBER to ADMIN on namespace $namespaceId for user $userIdStr" }
-    }
-
-    /**
-     * Atomically demotes [:ADMIN] to [:MEMBER] on a namespace.
-     * The [:WATCHES] edge survives untouched (separate relationship).
-     */
-    private fun demote(
-        userIdStr: String,
-        namespaceId: String,
-    ) {
-        permissionService.demoteAdminToMember(userIdStr, EntityType.NAMESPACE, namespaceId)
-        logger.info { "Demoted ADMIN to MEMBER on namespace $namespaceId for user $userIdStr" }
     }
 
     companion object : KLogging()

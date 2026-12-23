@@ -11,7 +11,7 @@ import {
 } from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import { IconButtonDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
@@ -33,8 +33,6 @@ export interface NamespaceSectionView {
   cases: Case[] | null
   /** The git workspaces of the cases; the active section only, empty otherwise. */
   workspaces: Record<string, WorkspaceView>
-  /** Whether the caller may open the settings of this namespace. */
-  canConfigure: boolean
   /** Whether the Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   canSwitchListMode: boolean
   listMode: CaseListMode
@@ -78,7 +76,7 @@ export type NamespaceSectionAction =
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, ProjectTreeComponent, SegmentedComponent],
+  imports: [CaseDrawerComponent, IconButtonDirective, ProjectTreeComponent, SegmentedComponent],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

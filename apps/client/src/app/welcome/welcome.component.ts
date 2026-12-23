@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, OnDestroy, OnInit } from '@angular/core'
 import { ActivatedRoute } from '@angular/router'
+import { NoticeComponent } from '@whoz-oss/design-system'
 import { parseWelcomePreview, SetupStateService, WIZARD_STEPS, WizardStep } from './setup-state.service'
 import { EmailStepComponent } from './steps/email-step.component'
 import { FolderStepComponent } from './steps/folder-step.component'
@@ -26,6 +27,7 @@ const STEP_LABELS: Record<WizardStep, string> = {
     FolderStepComponent,
     ProgressStepComponent,
     UserKeysStepComponent,
+    NoticeComponent,
   ],
   templateUrl: './welcome.component.html',
   styleUrl: './welcome.component.scss',

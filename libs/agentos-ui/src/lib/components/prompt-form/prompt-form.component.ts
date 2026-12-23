@@ -11,6 +11,7 @@ import {
   Validators,
 } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
+import { MatIcon } from '@angular/material/icon'
 import {
   AgentConfig,
   AgentConfigControllerService,
@@ -58,7 +59,7 @@ import { ConfigFileTagComponent } from '../config-file-status/config-file-tag.co
  */
 @Component({
   selector: 'agentos-prompt-form',
-  imports: [ConfigFilePanelComponent, ConfigFileTagComponent, ReactiveFormsModule, DS_PAGE_KIT],
+  imports: [ConfigFilePanelComponent, ConfigFileTagComponent, MatIcon, ReactiveFormsModule, DS_PAGE_KIT],
   templateUrl: './prompt-form.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

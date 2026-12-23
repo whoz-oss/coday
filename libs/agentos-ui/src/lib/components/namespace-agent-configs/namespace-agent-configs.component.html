@@ -8,7 +8,9 @@
     [query]="rowFilter.query()"
     (queryChange)="rowFilter.query.set($event)"
   />
-  <button dsButton variant="primary" type="button" (click)="openCreateForm()">New agent config</button>
+  @if (canMaintain()) {
+    <button dsButton variant="primary" type="button" (click)="openCreateForm()">New agent config</button>
+  }
 </ds-section-header>
 @if (deletion.error()) {
   <p class="settings-table__error" role="alert">{{ deletion.error() }}</p>
@@ -51,7 +53,7 @@
                     type="checkbox"
                     role="switch"
                     [checked]="isEnabled(row)"
-                    [disabled]="isToggling()"
+                    [disabled]="!canMaintain() || isToggling()"
                     [attr.aria-label]="'Enabled: ' + row.config.name"
                     (change)="toggleEnabled(row, enabledInput)"
                   />
@@ -84,26 +86,43 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {
-                  <button type="button" [attr.aria-label]="'Inspect ' + row.config.name" (click)="inspect(row)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Inspect ' + row.config.name"
+                    (click)="inspect(row)"
+                  >
                     Inspect
                   </button>
                   @if (canLaunch(row)) {
-                    <button type="button" [attr.aria-label]="'Launch ' + row.config.name" (click)="launch(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Launch ' + row.config.name"
+                      (click)="launch(row)"
+                    >
                       Launch
                     </button>
                   }
-                  @if (row.scope === 'namespace') {
-                    <button type="button" [attr.aria-label]="'Edit ' + row.config.name" (click)="edit(row)">
+                  @if (row.scope === 'namespace' && canMaintain()) {
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.config.name"
+                      (click)="edit(row)"
+                    >
                       Edit
                     </button>
                   }
                 }
-                @if (row.scope === 'namespace') {
+                @if (row.scope === 'namespace' && canMaintain()) {
                   <agentos-row-delete-action
                     [rowKey]="row.key"
                     [rowLabel]="row.config.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"

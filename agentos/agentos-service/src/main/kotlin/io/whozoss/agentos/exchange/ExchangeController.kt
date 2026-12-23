@@ -49,7 +49,7 @@ import java.util.UUID
  *
  * Authorization is declared per method via `@PreAuthorize`:
  * - case reads gate on Case READ, case writes on Case WRITE
- * - namespace reads gate on Namespace READ, namespace writes on Namespace WRITE (= namespace admin)
+ * - namespace reads gate on Namespace READ, namespace writes on Namespace MAINTAIN (= namespace maintainer or admin)
  *
  * Read (`GET`) endpoints carry [HideOnAccessDenied] so a denied check returns 404 (hide
  * existence) instead of 403, matching the read endpoints on the entity controllers.
@@ -272,7 +272,7 @@ class ExchangeController(
     ): ExchangeDirectoryEntry = withFileMutation(caseId) { root -> extractIn(root, request, "case $caseId") }
 
     // ========================================
-    // Namespace scope (reads for any member; writes gated on Namespace WRITE = namespace admin / super-admin)
+    // Namespace scope (reads for any member; writes gated on Namespace MAINTAIN = namespace maintainer / admin / super-admin)
     // ========================================
 
     @GetMapping("/api/namespaces/{namespaceId}/files/manifest", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -359,7 +359,7 @@ class ExchangeController(
         consumes = [MediaType.MULTIPART_FORM_DATA_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun uploadNamespaceFile(
         @PathVariable namespaceId: UUID,
         @RequestParam("file") file: MultipartFile,
@@ -375,7 +375,7 @@ class ExchangeController(
         )
 
     @DeleteMapping("/api/namespaces/{namespaceId}/files", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     override fun deleteNamespaceFile(
         @PathVariable namespaceId: UUID,
         @RequestParam path: String,
@@ -388,7 +388,7 @@ class ExchangeController(
         consumes = [MediaType.APPLICATION_JSON_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun updateNamespaceFileContent(
         @PathVariable namespaceId: UUID,
         @RequestBody request: ExchangeFileUpdateRequest,
@@ -401,7 +401,7 @@ class ExchangeController(
         consumes = [MediaType.APPLICATION_JSON_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun createNamespaceFolder(
         @PathVariable namespaceId: UUID,
         @RequestBody request: ExchangeFolderCreateRequest,
@@ -414,7 +414,7 @@ class ExchangeController(
         consumes = [MediaType.APPLICATION_JSON_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun moveNamespaceFile(
         @PathVariable namespaceId: UUID,
         @RequestBody request: ExchangeMoveRequest,
@@ -432,7 +432,7 @@ class ExchangeController(
 
     /** Delete a namespace folder and everything in it. Everything is checked before anything is removed. */
     @DeleteMapping("/api/namespaces/{namespaceId}/folders", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun deleteNamespaceFolder(
         @PathVariable namespaceId: UUID,
         @RequestParam path: String,
@@ -448,7 +448,7 @@ class ExchangeController(
         consumes = [MediaType.APPLICATION_JSON_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'MAINTAIN')")
     fun extractNamespaceArchive(
         @PathVariable namespaceId: UUID,
         @RequestBody request: ExchangeArchiveExtractRequest,

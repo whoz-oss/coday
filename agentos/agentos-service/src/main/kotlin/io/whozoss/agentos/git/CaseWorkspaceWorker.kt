@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
@@ -99,7 +100,7 @@ class CaseWorkspaceWorker(
         } catch (e: Exception) {
             // A sweep must never die: the next tick has to run.
             countError(OPERATION_SWEEP)
-            logger.error(e) { "Workspace provisioning sweep failed" }
+            logger.errorSafe(e) { "Workspace provisioning sweep failed" }
         } finally {
             sample.stop(meterRegistry.timer(SWEEP_TIMER))
         }
@@ -142,7 +143,7 @@ class CaseWorkspaceWorker(
             } catch (e: Exception) {
                 // ensureReady already recorded FAILED with the cause; keep going through the batch.
                 countError(OPERATION_CHECKOUT)
-                logger.error(e) { "Could not prepare the checkout of namespace ${checkout.namespaceId}" }
+                logger.errorSafe(e) { "Could not prepare the checkout of namespace ${checkout.namespaceId}" }
             } finally {
                 current = null
             }

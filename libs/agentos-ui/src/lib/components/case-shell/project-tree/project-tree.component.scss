@@ -20,38 +20,9 @@
   color: var(--color-text-secondary, #6e6e73);
 }
 
+// "New project" is a `dsIconButton` (sm): the class is a hook.
 .project-tree__new {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-text-secondary, #6e6e73);
-  cursor: pointer;
-
-  .material-symbols-outlined {
-    font-size: 16px;
-  }
-
-  &:hover:not(:disabled) {
-    background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-    color: var(--color-text, #1d1d1f);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.4;
-  }
 }
 
 // The fold chevron: the first column of the row box (the row carries the hover and selected backgrounds).
@@ -302,8 +273,8 @@
   }
 
   .project-tree__new {
-    width: 44px;
-    height: 44px;
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
   }
 
   // The button is the 44px target: no extra hit area.
@@ -327,8 +298,8 @@
   }
 
   .project-tree__menu {
-    --ds-kebab-size: 44px;
-    --ds-kebab-icon-size: 22px;
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
     // No hover on a phone: the menu is always there.
     opacity: 1;
     pointer-events: auto;

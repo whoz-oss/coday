@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.bash
 
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -55,7 +56,8 @@ class BashToolProvider : ToolPlugin {
         val integrationConfig = try {
             BashConfigParser.parse(config)
         } catch (e: IllegalArgumentException) {
-            logger.error { "BASH integration '$configName': invalid config — ${e.message}" }
+            // The parser messages quote config values (working directory, tool names, paths).
+            logger.errorSafe(e) { "BASH integration '$configName': invalid config" }
             return emptyList()
         }
 

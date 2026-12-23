@@ -1,27 +1,19 @@
 @if (open()) {
-  <div
-    class="new-project-dialog__backdrop"
-    (click)="onBackdropClick($event)"
-    (keydown.escape)="onCancel()"
-    tabindex="-1"
+  <ds-dialog
+    heading="New project"
+    description="A project is a space of this namespace with its own cases and files. Only its members read what is in it."
+    size="md"
+    (dismissed)="onCancel()"
   >
     <form
-      class="new-project-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="new-project-title"
+      id="new-project-form"
+      class="new-project-dialog__form"
       novalidate
       (submit)="$event.preventDefault(); onSubmit()"
     >
-      <h2 id="new-project-title" class="new-project-dialog__title">New project</h2>
-      <p class="new-project-dialog__lead">
-        A project is a space of this namespace with its own cases and files. Only its members read what is in it.
-      </p>
-
       <label class="new-project-dialog__field">
         <span class="new-project-dialog__label">Name</span>
         <input
-          #nameInput
           class="new-project-dialog__input"
           type="text"
           autocomplete="off"
@@ -62,24 +54,28 @@
       @if (error(); as message) {
         <p id="new-project-error" class="new-project-dialog__error" role="alert">{{ message }}</p>
       }
-
-      <div class="new-project-dialog__actions">
-        <button
-          type="button"
-          class="new-project-dialog__button new-project-dialog__button--cancel"
-          [disabled]="submitting()"
-          (click)="onCancel()"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          class="new-project-dialog__button new-project-dialog__button--confirm"
-          [disabled]="submitting() || !name().trim()"
-        >
-          {{ submitting() ? 'Creating…' : 'Create project' }}
-        </button>
-      </div>
     </form>
-  </div>
+
+    <ng-container ngProjectAs="[dsDialogActions]">
+      <button
+        dsButton
+        type="button"
+        class="new-project-dialog__button new-project-dialog__button--cancel"
+        [disabled]="submitting()"
+        (click)="onCancel()"
+      >
+        Cancel
+      </button>
+      <button
+        dsButton
+        variant="primary"
+        type="submit"
+        form="new-project-form"
+        class="new-project-dialog__button new-project-dialog__button--confirm"
+        [disabled]="submitting() || !name().trim()"
+      >
+        {{ submitting() ? 'Creating…' : 'Create project' }}
+      </button>
+    </ng-container>
+  </ds-dialog>
 }

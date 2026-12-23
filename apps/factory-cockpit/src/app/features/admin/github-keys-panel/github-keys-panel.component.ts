@@ -1,9 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import { MatButtonModule } from '@angular/material/button'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import {
+  ButtonDirective,
+  DsStatusTone,
+  dsDialogSize,
+  EmptyStateComponent,
+  IconButtonDirective,
+  NoticeComponent,
+  NoticeTone,
+  SpinnerComponent,
+  StatusComponent,
+} from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
 import {
   FactoryApiError,
@@ -14,11 +23,11 @@ import {
 import { GitHubKeysStateService } from '../../../core/github-keys-state.service'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../confirm-dialog.component'
 
-/** Pill of the last verification of a key: label, icon and tone (a CSS modifier). */
-const STATUS_PILLS: Record<GitHubKey['status'], { label: string; icon: string }> = {
-  connected: { label: 'Connected', icon: 'check_circle' },
-  invalid: { label: 'Invalid token', icon: 'error' },
-  unreachable: { label: 'Not verified', icon: 'warning' },
+/** Pill of the last verification of a key: label, icon and `ds-status` tone. */
+export const STATUS_PILLS: Record<GitHubKey['status'], { label: string; icon: string; tone: DsStatusTone }> = {
+  connected: { label: 'Connected', icon: 'check_circle', tone: 'success' },
+  invalid: { label: 'Invalid token', icon: 'error', tone: 'failed' },
+  unreachable: { label: 'Not verified', icon: 'warning', tone: 'waiting' },
 }
 
 const TRANSFER_REQUIRED = 'GITHUB_KEY_TRANSFER_REQUIRED'
@@ -91,7 +100,16 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    IconButtonDirective,
+    MatIconModule,
+    NoticeComponent,
+    SpinnerComponent,
+    EmptyStateComponent,
+    StatusComponent,
+  ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -213,8 +231,13 @@ export class GitHubKeysPanelComponent {
   protected readonly selectedTargetKeys = signal<string[]>([])
   protected readonly formError = signal<string | null>(null)
 
-  /** Result of the last test / delete / save: a banner under the table. */
+  /** Result of the last test / delete / save: a notice under the table. */
   protected readonly feedback = signal<Feedback | null>(null)
+
+  /** The `ds-notice` tone of a feedback tone (`warn` is the `warning` tone). */
+  protected feedbackTone(tone: Feedback['tone']): NoticeTone {
+    return tone === 'warn' ? 'warning' : tone
+  }
 
   protected readonly editedKey = computed(() => {
     const form = this.form()
@@ -473,8 +496,8 @@ export class GitHubKeysPanelComponent {
     return firstValueFrom(
       this.dialog
         .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+          ...dsDialogSize('sm'),
           data,
-          width: '480px',
         })
         .afterClosed()
     ).then((result) => result === true)

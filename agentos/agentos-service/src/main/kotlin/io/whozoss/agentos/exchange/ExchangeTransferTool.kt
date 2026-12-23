@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import java.io.IOException
 import java.nio.file.NoSuchFileException
@@ -106,7 +107,7 @@ class ExchangeTransferTool(
                 withContext(Dispatchers.IO) { transfer(input ?: Input()) }
             }
         } catch (e: TimeoutCancellationException) {
-            logger.warn(e) { "Transfer timed out" }
+            logger.warnSafe(e) { "Transfer timed out" }
             ToolExecutionResult.error(
                 "Operation timed out after $IO_TIMEOUT_SECONDS seconds",
                 errorType = "TIMEOUT",
@@ -127,8 +128,8 @@ class ExchangeTransferTool(
             // Its messages carry the requested relative path only, never an absolute one.
             ToolExecutionResult.error(e.message ?: "Invalid path", errorType = "INVALID_PATH", errorMessage = e.message)
         } catch (e: IOException) {
-            // The raw NIO message carries absolute server paths: log it, never return it.
-            logger.warn(e) { "Exchange transfer failed" }
+            // The raw NIO message carries absolute server paths: DEBUG only, never returned.
+            logger.warnSafe(e) { "Exchange transfer failed" }
             ToolExecutionResult.error("The file could not be transferred.", errorType = "TRANSFER_ERROR")
         }
 
@@ -165,7 +166,7 @@ class ExchangeTransferTool(
             exchangeStorageService.delete(requiredRootOf(fromScope), from)
             ""
         } catch (e: Exception) {
-            logger.warn(e) { "Transfer: the copy exists but the source could not be removed" }
+            logger.warnSafe(e) { "Transfer: the copy exists but the source could not be removed" }
             ". The copy exists, but the source could not be removed: it is still in place."
         }
 

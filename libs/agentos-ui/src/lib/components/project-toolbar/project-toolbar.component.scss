@@ -98,7 +98,3 @@
 .project-toolbar__sep {
   @include bar.header-separator;
 }
-
-.project-toolbar__star--active {
-  @include bar.header-star-active;
-}

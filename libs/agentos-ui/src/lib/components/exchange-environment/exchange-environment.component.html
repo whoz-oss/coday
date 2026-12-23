@@ -26,12 +26,7 @@
         <summary class="environment__row environment__interactive">
           <span class="material-symbols-outlined environment__icon" aria-hidden="true"> account_tree </span>
           <span class="environment__label">Worktree</span>
-          <span
-            class="environment__status"
-            [class.environment__status--error]="env.status === 'FAILED'"
-            [class.environment__status--pending]="env.status === 'REQUESTED' || env.status === 'PREPARING'"
-            >{{ env.status }}</span
-          >
+          <ds-status size="sm" [tone]="workspaceStatusTone(env.status)">{{ env.status }}</ds-status>
           <span class="material-symbols-outlined environment__chevron" aria-hidden="true">chevron_right</span>
         </summary>
         @if (env.path) {
@@ -90,7 +85,7 @@
             {{ env.git!.prState === PrState.MERGED ? 'merge_type' : 'alt_route' }}
           </span>
           <span class="environment__label">PR #{{ env.git!.prNumber }}</span>
-          <span class="environment__status">{{ env.git!.prState }}</span>
+          <ds-status size="sm" tone="neutral">{{ env.git!.prState }}</ds-status>
           <span class="material-symbols-outlined environment__chevron" aria-hidden="true">north_east</span>
         </a>
       }

@@ -15,8 +15,10 @@ import java.util.UUID
  * Consumed both by the REST layer ([ExchangeController] — the manifest's server-computed capability)
  * and by the agent tool-grant path ([io.whozoss.agentos.agent.AgentServiceImpl.resolveNamespaceScope]
  * — the namespace grant's READ gate and its `readOnly` flag), so the two never diverge: the rules are
- * defined here once. Read == the entity's READ permission, write == the entity's WRITE permission
- * (Case/Namespace ADMIN, super-admin included), per the permission model.
+ * defined here once. Read == the entity's READ permission. Write is per scope: Case WRITE for a case
+ * (case or namespace ADMIN), Namespace MAINTAIN for the namespace's shared files (maintainer or admin),
+ * super-admin included, per the permission model. Namespace WRITE is not the namespace write rule:
+ * it is what the `{{NAMESPACE_EXCHANGE}}` token asks for (see [ExchangePathRunIntegration]).
  */
 @Service
 class ExchangeCapabilityService(
@@ -60,12 +62,18 @@ class ExchangeCapabilityService(
         entityId: String,
     ): Boolean = permissionService.hasPermission(userId, entityType, entityId, Action.READ)
 
-    /** True when [userId] may write the given exchange scope entity. */
+    /** True when [userId] may write the given exchange scope entity: Namespace MAINTAIN, otherwise WRITE. */
     fun canWrite(
         userId: String,
         entityType: EntityType,
         entityId: String,
-    ): Boolean = permissionService.hasPermission(userId, entityType, entityId, Action.WRITE)
+    ): Boolean =
+        permissionService.hasPermission(
+            userId,
+            entityType,
+            entityId,
+            if (entityType == EntityType.NAMESPACE) Action.MAINTAIN else Action.WRITE,
+        )
 
     /**
      * The caller's capability over the scope. READ is the floor (the REST callers already hold READ

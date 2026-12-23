@@ -6,8 +6,10 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateSseController
 import io.whozoss.agentos.notification.NotificationBroadcaster
@@ -191,12 +193,12 @@ class GlobalCaseEventSseController(
                         withAuthentication(authentication) {
                             caseService.findConcerningUser(userId)
                         }
-                    val visibleRuntimes =
-                        resolveVisibleActiveRuntimes(
+                    val visibleCases =
+                        resolveVisibleActiveCases(
                             concerningCases,
-                            caseService.getAllActiveCases(),
+                            caseService.getAllLiveViews(),
                         )
-                    val visibleIds = visibleRuntimes.map { it.id }.toSet()
+                    val visibleIds = visibleCases.map { it.id }.toSet()
 
                     // Dropped out: cancel only that case's collector, nothing else.
                     (childJobs.keys - visibleIds).forEach { staleId ->
@@ -204,15 +206,15 @@ class GlobalCaseEventSseController(
                     }
 
                     // Newly appeared: launch a collector. Already-tracked ids are untouched.
-                    visibleRuntimes.forEach { runtime ->
-                        if (runtime.id !in childJobs) {
-                            childJobs[runtime.id] = startCaseCollectorJob(scope, runtime, emitter)
+                    visibleCases.forEach { liveView ->
+                        if (liveView.id !in childJobs) {
+                            childJobs[liveView.id] = startCaseCollectorJob(scope, liveView, emitter)
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reconciling active case set for user $userId" }
+                    logger.errorSafe(e) { "Error reconciling active case set for user $userId" }
                 }
                 // Work runs before the delay so the initial set is live immediately on connect.
                 delay(pollIntervalMs)
@@ -287,7 +289,7 @@ class GlobalCaseEventSseController(
                 )
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
+            logger.warnSafe(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
             false
         }
 
@@ -336,12 +338,12 @@ class GlobalCaseEventSseController(
 
     private fun startCaseCollectorJob(
         scope: CoroutineScope,
-        runtime: CaseRuntime,
+        liveView: CaseLiveView,
         emitter: SseEmitter,
     ): Job =
         scope.launch {
             try {
-                runtime.events.collect { event ->
+                liveView.events.collect { event ->
                     if (event.isNotifiable()) sendEvent(event, emitter)
                 }
             } catch (e: CancellationException) {
@@ -354,7 +356,7 @@ class GlobalCaseEventSseController(
                 // Write failed — socket is dead. Complete the emitter so that the response ends, then
                 // tear down the whole connection (all collectors + poll loop + heartbeat share this
                 // scope), which also counts the user out.
-                logger.debug { "Failed to send event for case ${runtime.id}: ${e.message}" }
+                logger.debug { "Failed to send event for case ${liveView.id}: ${e.message}" }
                 emitter.completeWithError(e)
                 scope.cancel()
             }
@@ -431,11 +433,11 @@ internal inline fun <T> withAuthentication(
     }
 }
 
-/** Cases that are both concerning [concerningCases]'s owner and currently live in [activeRuntimes]. */
-internal fun resolveVisibleActiveRuntimes(
+/** Cases that both concern the owner of [concerningCases] and have a live view in memory. */
+internal fun resolveVisibleActiveCases(
     concerningCases: List<Case>,
-    activeRuntimes: List<CaseRuntime>,
-): List<CaseRuntime> {
+    liveViews: List<CaseLiveView>,
+): List<CaseLiveView> {
     val concerningIds = concerningCases.map { it.id }.toSet()
-    return activeRuntimes.filter { it.id in concerningIds }
+    return liveViews.filter { it.id in concerningIds }
 }
