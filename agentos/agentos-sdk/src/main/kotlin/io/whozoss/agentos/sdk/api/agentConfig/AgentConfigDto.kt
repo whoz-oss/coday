@@ -28,6 +28,9 @@ import java.util.UUID
  *
  * [enabled] controls whether the agent is published and visible to end-users.
  * Null on input is treated as false (unpublished) by the service.
+ *
+ * [deployedOnNamespace] is the state of the link between the agent and its namespace, not a property of the agent
+ * itself: see the schema description for what it reads and writes.
  */
 @Schema(name = "AgentConfig")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -71,6 +74,16 @@ data class AgentConfigDto(
     val updatedBy: String? = null,
     val updatedOn: Instant? = null,
     val enabled: Boolean? = null,
+    @field:Schema(
+        description =
+            "Whether the agent is deployed directly on its namespace, which makes it available to every member of " +
+                "the namespace whatever their user groups. Read: null for a platform agent. Create: true deploys " +
+                "only an enabled agent; absent or false does not deploy. Update: true deploys, false undeploys, " +
+                "null keeps the current state; a save that leaves the agent disabled always undeploys. " +
+                "Changing it needs namespace ADMIN (403 otherwise).",
+        nullable = true,
+    )
+    val deployedOnNamespace: Boolean? = null,
     @ArraySchema(
         schema =
             Schema(
