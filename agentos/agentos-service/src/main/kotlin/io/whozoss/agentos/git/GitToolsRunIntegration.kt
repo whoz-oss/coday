@@ -82,12 +82,12 @@ class GitToolsRunIntegration(
      * own, else the external id when that is an address. The plugin then refuses to commit.
      */
     private fun initiatorParameters(initiatorId: UUID?): Map<String, String> {
-        val initiator = initiatorId?.let { users.findById(it) } ?: return emptyMap()
-        val email = listOf(initiator.email, initiator.externalId).map { it.trim() }.firstOrNull { '@' in it } ?: return emptyMap()
-        return mapOf(
-            GitToolParameters.COMMIT_AUTHOR_NAME to initiator.displayName(),
-            GitToolParameters.COMMIT_AUTHOR_EMAIL to email,
-        )
+        val initiator = initiatorId?.let { users.findById(it) }
+        val email = initiator?.let { listOf(it.email, it.externalId).map(String::trim).firstOrNull { address -> '@' in address } }
+        return when {
+            initiator == null || email == null -> emptyMap()
+            else -> mapOf(GitToolParameters.COMMIT_AUTHOR_NAME to initiator.displayName(), GitToolParameters.COMMIT_AUTHOR_EMAIL to email)
+        }
     }
 
     private fun withParameters(

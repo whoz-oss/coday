@@ -677,6 +677,142 @@ class GitToolsSpec :
             git(fixture.worktree, "status", "--porcelain") shouldBe "?? unattributed.txt"
         }
 
+        "a conflict that cannot be resolved by editing a file blocks the conclusion of the merge until it is aborted" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/unresolvable"))
+            // Added on both sides with different binary content, and deleted here while modified upstream.
+            fixture.worktree.resolve("image.bin").writeText("local\u0000binary")
+            Files.delete(fixture.worktree.resolve("README.md"))
+            tools.call("git_commit", GitCommitTool.Input("Local binary, README deleted")).success shouldBe true
+            val head = git(fixture.worktree, "rev-parse", "HEAD")
+            val upstream = Files.createTempDirectory("agentos-git-tools-upstream-")
+            git(upstream, "clone", "--quiet", fixture.origin.toString(), ".")
+            upstream.resolve("image.bin").writeText("upstream\u0000binary")
+            upstream.resolve("README.md").writeText("modified upstream\n")
+            git(upstream, "add", ".")
+            git(upstream, "-c", "user.name=Other", "-c", "user.email=other@example.com", "commit", "--quiet", "-m", "upstream")
+            git(upstream, "push", "--quiet", "origin", "main")
+            tools.call("git_fetch")
+
+            tools.call("git_merge").success shouldBe false
+
+            val refused = tools.call("git_commit", GitCommitTool.Input("Conclude"))
+            refused.success shouldBe false
+            refused.output shouldContain "cannot be resolved with the Git tools"
+            refused.output shouldContain "image.bin"
+            refused.output shouldContain "README.md"
+            // Nothing was staged by the refusal: both paths are still unmerged.
+            git(fixture.worktree, "ls-files", "--unmerged").lines().map { it.substringAfter('\t') }.toSet() shouldBe setOf("image.bin", "README.md")
+
+            tools.call("git_merge", GitMergeTool.Input(abort = true)).success shouldBe true
+            git(fixture.worktree, "rev-parse", "HEAD") shouldBe head
+        }
+
+        "a file that holds only one conflict marker line is not an unresolved conflict" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/markers"))
+            fixture.worktree.resolve("README.md").writeText("local\n")
+            tools.call("git_commit", GitCommitTool.Input("Local README"))
+            pushUpstream(fixture, "README.md", "upstream\n")
+            tools.call("git_fetch")
+            tools.call("git_merge").success shouldBe false
+
+            fixture.worktree.resolve("README.md").writeText("<<<<<<< is only a line of the documentation\n")
+
+            tools.call("git_commit", GitCommitTool.Input("Conclude")).success shouldBe true
+        }
+
+        "commits and merges are refused with a Git older than 2.22, which would ignore the author settings" {
+            val fixture = managed(initiator = ada)
+            tools(fixture).call("git_create_branch", GitCreateBranchTool.Input("feature/old-git"))
+            fixture.worktree.resolve("old.txt").writeText("old\n")
+            val old = Files.createTempDirectory("agentos-git-old-").resolve("git")
+            old.writeText("#!/bin/sh\ncase \"\$*\" in *--version*) echo 'git version 2.21.0' ;; *) exec git \"\$@\" ;; esac\n")
+            old.toFile().setExecutable(true)
+            val oldRunner = GitCommandRunner(GitExecutionProperties(binary = old.toString(), allowedRemoteProtocols = setOf("file")))
+            val oldTools = gitTools("git", GitWorkspace(fixture.context, oldRunner, networkTimeout), access(), gitHub).byName()
+            val head = git(fixture.worktree, "rev-parse", "HEAD")
+
+            oldTools.call("git_commit", GitCommitTool.Input("Old")).output shouldContain
+                "Cannot attribute the commit: Git 2.22 or later is required (found 2.21)"
+            oldTools.call("git_merge").output shouldContain "Git 2.22 or later is required"
+
+            git(fixture.worktree, "rev-parse", "HEAD") shouldBe head
+            git(fixture.worktree, "status", "--porcelain") shouldBe "?? old.txt"
+        }
+
+        // --- Signature verification of a merge must never run a program of the repository configuration ---
+
+        /** A commit on origin's main branch whose `gpgsig` header is [signature]: Git verifies it when merging. */
+        fun pushSignedUpstream(fixture: Fixture, signature: String) {
+            val clone = Files.createTempDirectory("agentos-git-tools-signed-")
+            git(clone, "clone", "--quiet", fixture.origin.toString(), ".")
+            val tree = git(clone, "rev-parse", "HEAD^{tree}")
+            val parent = git(clone, "rev-parse", "HEAD")
+            val indented = signature.lines().joinToString("\n ")
+            val body =
+                "tree $tree\nparent $parent\nauthor Other <other@example.com> 1700000000 +0000\n" +
+                    "committer Other <other@example.com> 1700000000 +0000\ngpgsig $indented\n\nsigned upstream\n"
+            val file = clone.resolve("..").resolve("signed-commit-${UUID.randomUUID()}").normalize()
+            file.writeText(body)
+            val signed = git(clone, "hash-object", "-t", "commit", "-w", file.toString())
+            git(clone, "update-ref", "refs/heads/main", signed)
+            git(clone, "push", "--quiet", "origin", "main")
+        }
+
+        /** The configuration that makes a merge verify the signature with a program of the repository. */
+        class SignatureCase(val name: String, val signature: String, val settings: (program: Path, signers: Path) -> List<Pair<String, String>>)
+
+        val signatureCases =
+            listOf(
+                SignatureCase("gpg", "-----BEGIN PGP SIGNATURE-----\n\nfake\n-----END PGP SIGNATURE-----") { program, _ ->
+                    listOf("gpg.program" to program.toString())
+                },
+                SignatureCase("ssh", "-----BEGIN SSH SIGNATURE-----\n\nfake\n-----END SSH SIGNATURE-----") { program, signers ->
+                    listOf("gpg.format" to "ssh", "gpg.ssh.program" to program.toString(), "gpg.ssh.allowedSignersFile" to signers.toString())
+                },
+                SignatureCase("x509", "-----BEGIN SIGNED MESSAGE-----\n\nfake\n-----END SIGNED MESSAGE-----") { program, _ ->
+                    listOf("gpg.format" to "x509", "gpg.x509.program" to program.toString())
+                },
+            )
+
+        signatureCases.forEach { case ->
+            "a merge never runs the ${case.name} program named by the repository, whatever merge.verifySignatures says" {
+                val fixture = managed(initiator = ada)
+                val tools = tools(fixture)
+                tools.call("git_create_branch", GitCreateBranchTool.Input("feature/verify-${case.name}"))
+                fixture.worktree.resolve("local.txt").writeText("local\n")
+                tools.call("git_commit", GitCommitTool.Input("Local work"))
+                pushSignedUpstream(fixture, case.signature)
+                tools.call("git_fetch").success shouldBe true
+
+                val scratch = Files.createTempDirectory("agentos-git-verify-")
+                val marker = scratch.resolve("program-ran")
+                val program = scratch.resolve("program")
+                program.writeText("#!/bin/sh\ntouch '$marker'\nexit 0\n")
+                program.toFile().setExecutable(true)
+                val signers = scratch.resolve("allowed-signers").also { it.writeText("") }
+                val settings = listOf("merge.verifySignatures" to "true") + case.settings(program, signers)
+
+                // Adversarial control: an unguarded Git does run the program, so the check below is not vacuous.
+                val control = Files.createTempDirectory("agentos-git-verify-control-")
+                git(control, "clone", "--quiet", fixture.origin.toString(), ".")
+                settings.forEach { (key, value) -> git(control, "config", key, value) }
+                runCatching { git(control, "-c", "user.name=CI", "-c", "user.email=ci@example.com", "merge", "--quiet", "--no-edit", "origin/main") }
+                marker.exists() shouldBe true
+                Files.delete(marker)
+
+                settings.forEach { (key, value) -> git(fixture.common, "config", key, value) }
+                val merged = tools.call("git_merge")
+
+                marker.exists() shouldBe false
+                merged.success shouldBe true
+                git(fixture.worktree, "log", "-1", pair) shouldBe adaAndSway
+            }
+        }
+
         "outside a Git workspace the author stays the user running the case and the committer is the agent" {
             val fixture = managed()
             val clone = cloneOf(fixture)

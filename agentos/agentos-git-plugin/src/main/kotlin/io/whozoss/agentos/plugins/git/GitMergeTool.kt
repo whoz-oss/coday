@@ -37,10 +37,16 @@ internal class GitMergeTool(
 
     override fun run(input: Input?): String {
         workspace.requireBranch("merge")
-        if (input?.abort == true) {
-            workspace.abortMerge()
-            return "Merge aborted"
+        return when {
+            input?.abort == true -> {
+                workspace.abortMerge()
+                "Merge aborted"
+            }
+            else -> merge(input)
         }
+    }
+
+    private fun merge(input: Input?): String {
         val branch = input?.branch?.trim()?.takeIf { it.isNotEmpty() } ?: workspace.mainBranch
         val message = input?.message?.takeIf { it.isNotBlank() }
         // Both identities are resolved before Git runs: an unresolved one refuses the merge.

@@ -278,6 +278,35 @@ class GitCommandRunnerSpec :
             shouldThrow<GitCommandException> { runner.assertNoMergeDrivers(administrative) }
         }
 
+        "signing and signature verification programs of the repository configuration are replaced by an unexecutable file" {
+            val repository = newRepository()
+            listOf(
+                "gpg.program" to "/tmp/synthetic-program", "gpg.ssh.program" to "/tmp/synthetic-program",
+                "gpg.x509.program" to "/tmp/synthetic-program", "merge.verifySignatures" to "true",
+                "commit.gpgSign" to "true", "tag.gpgSign" to "true",
+            ).forEach { (key, value) -> rawGit(repository, "config", key, value) }
+            fun effective(key: String) =
+                runner.runOrThrow(GitInvocation(args = listOf("config", "--get", key), gitDir = repository.resolve(".git"), workTree = repository))
+
+            listOf("merge.verifySignatures", "commit.gpgSign", "tag.gpgSign").forEach { effective(it) shouldBe "false" }
+            val programs = listOf("gpg.program", "gpg.ssh.program", "gpg.x509.program").map { effective(it) }
+            programs.toSet().size shouldBe 1
+            programs.first() shouldNotBe "/tmp/synthetic-program"
+            Files.isRegularFile(Path.of(programs.first())) shouldBe true
+            Files.isExecutable(Path.of(programs.first())) shouldBe false
+        }
+
+        "the Git version is read from the binary, and parsed tolerantly" {
+            runner.version() shouldNotBe null
+            GitVersion.parse("git version 2.47.3\n") shouldBe GitVersion(2, 47)
+            GitVersion.parse("git version 2.39.2 (Apple Git-143)") shouldBe GitVersion(2, 39)
+            GitVersion.parse("git version 2.21.0")!! shouldBe GitVersion(2, 21)
+            (GitVersion(2, 21) < GitVersion(2, 22)) shouldBe true
+            (GitVersion(3, 0) > GitVersion(2, 47)) shouldBe true
+            GitVersion.parse("not git") shouldBe null
+            GitVersion(2, 22).toString() shouldBe "2.22"
+        }
+
         "a clean managed clone passes the hostile configuration check" {
             val repository = newRepository()
 

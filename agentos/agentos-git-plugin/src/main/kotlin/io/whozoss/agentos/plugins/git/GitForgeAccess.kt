@@ -91,10 +91,12 @@ internal class GitForgeAccess(
      * configured agent domain. Refused when no agent runs the tool or its name leaves nothing usable.
      */
     fun committer(): Identity {
-        val name = agentName?.filterNot { it.isISOControl() || it == '<' || it == '>' }?.trim().orEmpty()
+        val name = agentName?.let(::withoutCrud)?.filterNot { it.isISOControl() || it == '<' || it == '>' }?.let(::withoutCrud).orEmpty()
         val slug = name.lowercase().replace(NOT_IN_EMAIL, "-").trim('-', '.')
-        if (name.isEmpty() || slug.isEmpty()) throw GitToolException("Cannot attribute the commit: no agent is running this tool")
-        return Identity(name, "$slug@$committerEmailDomain")
+        return when {
+            name.isEmpty() || slug.isEmpty() -> throw GitToolException("Cannot attribute the commit: no agent is running this tool")
+            else -> Identity(name, "$slug@$committerEmailDomain")
+        }
     }
 
     companion object {
@@ -103,17 +105,23 @@ internal class GitForgeAccess(
 
         private val NOT_IN_EMAIL = Regex("[^a-z0-9._-]+")
 
+        /** What Git trims from both ends of a name or an email, besides whitespace and control characters. */
+        private const val GIT_CRUD = ".,:;<>\"\\'"
+
+        /** [text] as Git records it: without the crud Git strips from both ends of an identity. */
+        private fun withoutCrud(text: String): String = text.trim { it.code <= ' '.code || it in GIT_CRUD }
+
         /**
          * An identity from a name and an email, or null unless both are present and usable as Git identity:
-         * no control character, no angle bracket, and an `@` in the email.
+         * Git's crud is stripped from both ends, then no control character or angle bracket remains, and the
+         * email contains an `@` and no whitespace.
          */
         fun identityOrNull(
             name: String?,
             email: String?,
         ): Identity? {
-            val cleanName = name?.trim()?.takeIf { it.isNotEmpty() && it.none { c -> unsafe(c) } }
-            val cleanEmail =
-                email?.trim()?.takeIf { it.isNotEmpty() && '@' in it && it.none { c -> unsafe(c) || c.isWhitespace() } }
+            val cleanName = name?.let(::withoutCrud)?.takeIf { it.isNotEmpty() && it.none(::unsafe) }
+            val cleanEmail = email?.let(::withoutCrud)?.takeIf { it.isNotEmpty() && '@' in it && it.none { c -> unsafe(c) || c.isWhitespace() } }
             return if (cleanName != null && cleanEmail != null) Identity(cleanName, cleanEmail) else null
         }
 

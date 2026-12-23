@@ -114,6 +114,7 @@ class GitForgeAccessSpec :
                 row("Léa <bot>", GitForgeAccess.Identity("Léa bot", "l-a-bot@agents.agentos.invalid")),
                 row("a\nb\u0000", GitForgeAccess.Identity("ab", "ab@agents.agentos.invalid")),
                 row("Release.Manager_2", GitForgeAccess.Identity("Release.Manager_2", "release.manager_2@agents.agentos.invalid")),
+                row(" .Sway. ", GitForgeAccess.Identity("Sway", "sway@agents.agentos.invalid")),
             ) { name, expected ->
                 committer(name) shouldBe expected
             }
@@ -121,7 +122,7 @@ class GitForgeAccessSpec :
         }
 
         "without an agent whose name leaves a usable address, no committer is made up" {
-            forAll(row<String?>(null), row(""), row("   "), row("<>"), row("é"), row("..")) { name ->
+            forAll(row<String?>(null), row(""), row("   "), row("<>"), row("..."), row("é"), row("..")) { name ->
                 shouldThrow<GitToolException> { GitForgeAccess(null, null, GitHubApi(), name).committer() }.message shouldBe
                     "Cannot attribute the commit: no agent is running this tool"
             }
@@ -140,14 +141,18 @@ class GitForgeAccessSpec :
 
         "an injected identity must have a name and an email without control characters or angle brackets" {
             GitForgeAccess.identityOrNull(" Ada ", " ada@example.com ") shouldBe GitForgeAccess.Identity("Ada", "ada@example.com")
+            // Git trims these from both ends of an identity, so they are not part of it.
+            GitForgeAccess.identityOrNull(" .Ada Lovelace. ", "<ada@example.com>") shouldBe
+                GitForgeAccess.Identity("Ada Lovelace", "ada@example.com")
             forAll(
                 row<String?, String?>(null, "ada@example.com"),
                 row("Ada", null),
                 row("", "ada@example.com"),
+                row("...", "ada@example.com"),
+                row("<>", "ada@example.com"),
                 row("Ada", "ada.example.com"),
                 row("Ada <x>", "ada@example.com"),
                 row("Ada\nInjected", "ada@example.com"),
-                row("Ada", "ada@example.com>"),
                 row("Ada", "ada @example.com"),
             ) { name, email ->
                 GitForgeAccess.identityOrNull(name, email) shouldBe null

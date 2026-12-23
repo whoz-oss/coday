@@ -31,6 +31,9 @@ import java.util.concurrent.TimeoutException
  * - **neutralises hooks** (`core.hooksPath` points at an empty directory), **credential helpers**
  *   (`credential.helper=` resets the list), the filesystem monitor, the pager and the editor,
  *   all through `-c` options, which outrank repository configuration;
+ * - **disarms signing and signature verification programs**: `gpg.program`, `gpg.ssh.program` and
+ *   `gpg.x509.program` point at a private file that cannot be executed, and `merge.verifySignatures`,
+ *   `commit.gpgSign` and `tag.gpgSign` are off, so no program named by the repository configuration runs;
  * - **restricts transports** to [GitExecutionProperties.allowedRemoteProtocols], which also
  *   disarms `ext::` command execution and `url.<base>.insteadOf` rewrites to exotic schemes;
  * - **isolates network commands** in a temporary Git directory that never reads shared local
@@ -63,6 +66,9 @@ class GitCommandRunner(
     private val hooksSink: Path by lazy { supportDirectory.resolve("hooks").also { Files.createDirectories(it) } }
 
     private val homeSink: Path by lazy { supportDirectory.resolve("home").also { Files.createDirectories(it) } }
+
+    /** An empty file nobody can execute: where every signing or verification program is pointed. */
+    private val noGpgProgram: Path by lazy { createNonExecutableFile("no-gpg") }
 
     private val askpassHelper: Path by lazy { createAskpassHelper() }
 
@@ -149,6 +155,18 @@ class GitCommandRunner(
             is GitCommandResult.Failed ->
                 throw GitCommandException("git ${invocation.args.firstOrNull() ?: ""} could not run: ${result.message}")
         }
+
+    /**
+     * The Git binary's `major.minor`, read once, or null when `git --version` is unreadable.
+     * Used by callers that rely on a feature of a recent Git.
+     */
+    fun version(): GitVersion? = gitVersion
+
+    private val gitVersion: GitVersion? by lazy {
+        (run(GitInvocation(args = listOf("--version"))) as? GitCommandResult.Completed)
+            ?.takeIf { it.successful && !it.truncated }
+            ?.let { GitVersion.parse(it.stdout) }
+    }
 
     /**
      * Reject local settings that can execute a program during checkout or file inspection.
@@ -270,6 +288,15 @@ class GitCommandRunner(
             addConfig("core.fsmonitor", "false")
             addConfig("core.pager", "cat")
             addConfig("core.editor", "true")
+            // A repository could name a program to sign or to verify signatures (`commit.gpgSign`,
+            // `merge.verifySignatures`, `gpg.program`, `gpg.format` with `gpg.ssh.program` or
+            // `gpg.x509.program`): Git would then run it. Pointed at a file that cannot be executed, none runs.
+            addConfig("gpg.program", noGpgProgram.toString())
+            addConfig("gpg.ssh.program", noGpgProgram.toString())
+            addConfig("gpg.x509.program", noGpgProgram.toString())
+            addConfig("commit.gpgSign", "false")
+            addConfig("tag.gpgSign", "false")
+            addConfig("merge.verifySignatures", "false")
             addConfig("protocol.allow", "never")
             properties.allowedRemoteProtocols.forEach { addConfig("protocol.$it.allow", "always") }
             addConfig("advice.detachedHead", "false")
@@ -367,6 +394,14 @@ class GitCommandRunner(
         Files.writeString(script, body + System.lineSeparator())
         makeOwnerExecutable(script)
         return script
+    }
+
+    private fun createNonExecutableFile(name: String): Path {
+        val file = supportDirectory.resolve(name)
+        Files.writeString(file, "")
+        runCatching { Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------")) }
+            .onFailure { logger.debug(it) { "POSIX permissions unsupported for $file; relying on default filesystem ACLs" } }
+        return file
     }
 
     private fun restrictToOwner(path: Path) {
