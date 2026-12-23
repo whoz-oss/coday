@@ -1,0 +1,151 @@
+@use 'libs/design-system/src/styles' as ds;
+
+// Nothing to show (and no gap in the host row) until an update is available.
+:host {
+  display: inline-flex;
+  flex: none;
+}
+
+:host:empty {
+  display: none;
+}
+
+.update-badge {
+  &__button {
+    @include ds.button-reset;
+
+    position: relative;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-sm, 0);
+    background: transparent;
+    color: var(--color-neutral-600);
+    cursor: pointer;
+    transition:
+      border-color 140ms,
+      color 140ms;
+
+    &:hover,
+    &--open {
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    // Mobile topbar: no frame, like the controls beside it.
+    &--topbar {
+      border-color: transparent;
+    }
+  }
+
+  &__icon {
+    font-size: 18px;
+  }
+
+  &__dot {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 9px;
+    height: 9px;
+    box-sizing: border-box;
+    border: 2px solid var(--color-surface, var(--color-bg));
+    border-radius: 50%;
+    background: var(--color-info, #5ac8fa);
+  }
+
+  &__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 499;
+  }
+
+  // Fixed, like the bell panel: no overflow of a host can clip it.
+  &__panel {
+    position: fixed;
+    z-index: 500;
+    width: min(300px, calc(100vw - 16px));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 12px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-md, 0);
+    box-shadow: var(--shadow-lg);
+    color: var(--color-text);
+    white-space: normal;
+
+    &:focus {
+      outline: none;
+    }
+  }
+
+  &__title {
+    font-family: var(--font-heading);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  &__change {
+    font-size: 13px;
+    word-break: break-all;
+  }
+
+  &__text {
+    margin: 0;
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 12px;
+  }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  &__later,
+  &__reload {
+    @include ds.button-reset;
+
+    padding: 6px 12px;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-sm, 0);
+    font-size: 13px;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  &__later {
+    color: var(--color-text);
+
+    &:hover {
+      background: var(--color-bg-hover);
+    }
+  }
+
+  &__reload {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-text-on-accent, var(--color-bg));
+
+    &:hover {
+      filter: brightness(1.1);
+    }
+  }
+}

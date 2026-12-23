@@ -6,6 +6,7 @@ import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { UpdateBadgeComponent } from '../../update-badge/update-badge.component'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import {
@@ -39,6 +40,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     NamespaceMenuComponent,
     NamespaceSectionsComponent,
     NotificationBellComponent,
+    UpdateBadgeComponent,
     ShellUserMenuComponent,
   ],
   templateUrl: './shell-case-switcher-mobile.component.html',

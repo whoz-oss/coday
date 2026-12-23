@@ -40,6 +40,13 @@ import { createSetupRouter } from './setup/routes'
 import { validateAgentOsUrl } from './validate-agentos-url'
 
 /**
+ * Files at the root of the client build that must be revalidated on every load, so that a new deployment is seen at
+ * once: the entry point, the PWA files and `version.json` (read by the client to detect a newer build). Hashed bundles
+ * are not listed: their name changes with their content, so they keep the default caching.
+ */
+const NO_CACHE_CLIENT_FILES = new Set(['index.html', 'sw.js', 'manifest.json', 'version.json'])
+
+/**
  * System and service account usernames that are forbidden for security reasons.
  * These accounts are commonly used in containers, CI/CD, and system services
  * and should never be used for multi-user applications as they would create
@@ -303,7 +310,15 @@ export function createWebApp({
 
     // The factory cockpit goes before the main client so /factory assets are not intercepted by the root app.
     app.use('/factory', express.static(factoryCockpitPath))
-    app.use(express.static(clientPath))
+    app.use(
+      express.static(clientPath, {
+        setHeaders: (res, filePath) => {
+          if (path.dirname(filePath) === clientPath && NO_CACHE_CLIENT_FILES.has(path.basename(filePath))) {
+            res.setHeader('Cache-Control', 'no-cache')
+          }
+        },
+      })
+    )
 
     const indexPath = path.resolve(clientPath, 'index.html')
     const factoryIndexPath = path.resolve(factoryCockpitPath, 'index.html')
@@ -323,6 +338,8 @@ export function createWebApp({
           debugLog('ERROR', `Failed to read index.html from ${requested}:`, err)
           next(err)
         } else {
+          // Every index.html served for a client route is revalidated, like the root one.
+          res.setHeader('Cache-Control', 'no-cache')
           res.type('html').send(data)
         }
       })

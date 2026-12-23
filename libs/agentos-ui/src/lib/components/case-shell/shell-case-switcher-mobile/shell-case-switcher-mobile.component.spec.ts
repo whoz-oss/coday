@@ -346,7 +346,10 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     it('puts the close button first, then the search, the bell and the avatar in the header', () => {
       const fixture = mountAll()
       const header = root(fixture).querySelector('.mobile-drawer__header')!
-      const children = Array.from(header.children)
+      // The update badge renders nothing without a new version: only the order of the other controls is asserted.
+      const children = Array.from(header.children).filter(
+        (child) => child.tagName.toLowerCase() !== 'agentos-update-badge'
+      )
 
       expect(children[0].classList.contains('mobile-drawer__close-btn')).toBe(true)
       expect(children[1].querySelector('.mobile-drawer__search-input')).not.toBeNull()

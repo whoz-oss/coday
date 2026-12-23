@@ -8,5 +8,10 @@
   <p>Coday could not load this page.</p>
   <button type="button" (click)="reload()">Reload</button>
 </div>
+} @case ('outdated') {
+<div class="app-loader app-loader--error" role="alert">
+  <p>Coday has been updated</p>
+  <button type="button" (click)="reload()">Load the new version</button>
+</div>
 } }
 <router-outlet></router-outlet>
