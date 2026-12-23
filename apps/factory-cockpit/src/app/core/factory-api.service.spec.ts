@@ -852,16 +852,18 @@ describe('FactoryApiService', () => {
         .assignGitHubKeyWorkstreams('k1', [], false, ['ns-9'])
         .subscribe({ error: (e: FactoryApiError) => (error = e) })
 
-      http.expectOne(`${url}/k1/workstreams`).flush(
-        {
-          error: {
-            code: 'NAMESPACE_NOT_FOUND',
-            message: 'Unknown or inaccessible',
-            details: { namespaceIds: ['ns-9'] },
+      http
+        .expectOne(`${url}/k1/workstreams`)
+        .flush(
+          {
+            error: {
+              code: 'NAMESPACE_NOT_FOUND',
+              message: 'Unknown or inaccessible',
+              details: { namespaceIds: ['ns-9'] },
+            },
           },
-        },
-        { status: 404, statusText: 'Not Found' }
-      )
+          { status: 404, statusText: 'Not Found' }
+        )
 
       expect(error).toEqual(
         expect.objectContaining({ code: 'NAMESPACE_NOT_FOUND', status: 404, details: { namespaceIds: ['ns-9'] } })

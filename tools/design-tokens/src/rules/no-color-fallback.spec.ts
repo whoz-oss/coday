@@ -8,11 +8,7 @@ describe('design-tokens/no-color-fallback', () => {
     it.each([
       ['a hex fallback', 'a { color: var(--a, #34c759); }', '#34c759'],
       ['an rgba fallback', 'a { color: var(--a, rgba(0, 0, 0, .1)); }', 'rgba(0, 0, 0, .1)'],
-      [
-        'a colour inside a shadow fallback',
-        'a { box-shadow: var(--a, 0 4px 14px rgba(0, 0, 0, .14)); }',
-        'rgba(0, 0, 0, .14)',
-      ],
+      ['a colour inside a shadow fallback', 'a { box-shadow: var(--a, 0 4px 14px rgba(0, 0, 0, .14)); }', 'rgba(0, 0, 0, .14)'],
       ['a named colour fallback', 'a { color: var(--a, red); }', 'red'],
       ['a nested var() with a colour fallback', 'a { color: var(--a, var(--b, #fff)); }', '#fff'],
     ])('reports %s', (_name, code, color) => {
