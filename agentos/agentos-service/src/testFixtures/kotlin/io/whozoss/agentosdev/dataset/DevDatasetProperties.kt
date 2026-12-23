@@ -10,9 +10,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *
  * [repoPath] is the absolute root of the repository clone, the `configPath` of the `Coday` namespace. Blank skips the
  * namespace.
+ *
+ * [requestyApiKey] is the Requesty key of the platform provider. Blank skips the provider and its models. It is a secret:
+ * it comes from the environment (the dev stack maps `CODAY_DEV_REQUESTY_API_KEY` onto it), never from a file of the
+ * repository, and [toString] never prints it.
  */
 @ConfigurationProperties("agentos.dev-dataset")
 data class DevDatasetProperties(
     val enabled: Boolean = false,
     val repoPath: String = "",
-)
+    val requestyApiKey: String = "",
+) {
+    override fun toString(): String =
+        "DevDatasetProperties(enabled=$enabled, repoPath=$repoPath, requestyApiKey=${if (requestyApiKey.isBlank()) "" else "***"})"
+}

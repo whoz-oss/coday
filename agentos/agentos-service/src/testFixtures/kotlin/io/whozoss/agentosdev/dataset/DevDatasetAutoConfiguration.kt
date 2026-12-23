@@ -1,5 +1,7 @@
 package io.whozoss.agentosdev.dataset
 
+import io.whozoss.agentos.aiModel.AiModelService
+import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.PermissionService
@@ -28,6 +30,8 @@ class DevDatasetAutoConfiguration {
         permissionService: PermissionService,
         userService: UserService,
         memoryFileProvisioner: MemoryFileProvisioner,
+        aiProviderService: AiProviderService,
+        aiModelService: AiModelService,
         @Value("\${agentos.bootstrap.admin-external-id:}") configuredAdminExternalId: String,
         @Value("\${user.name:admin}") jvmUserName: String,
     ): DevDataset =
@@ -37,6 +41,8 @@ class DevDatasetAutoConfiguration {
             permissionService,
             userService,
             memoryFileProvisioner,
+            aiProviderService,
+            aiModelService,
             DevDataset.adminExternalId(configuredAdminExternalId, jvmUserName),
         )
 

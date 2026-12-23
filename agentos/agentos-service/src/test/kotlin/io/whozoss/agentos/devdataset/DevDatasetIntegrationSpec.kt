@@ -6,13 +6,17 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
 import io.whozoss.agentos.agentConfig.AgentConfigService
+import io.whozoss.agentos.aiModel.AiModelService
+import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -31,7 +35,8 @@ import java.util.UUID
  *
  * The auto-configuration stays off (no spec sets `agentos.dev-dataset.enabled`): the dataset is built here, directly, from
  * the services of the context, so that nothing of it can reach another spec. The database is shared with the other specs
- * of the run, so every test starts by removing what a previous one created ([reset]) and the spec removes it at the end.
+ * of the run, so every test starts by removing what a previous one created ([reset]) and the spec removes it at the end:
+ * the platform models in particular would otherwise take part in the model resolution of every other spec.
  *
  * The exchange root is a directory of the build: the namespace memory file is written there, not in the home of the
  * developer who runs the tests.
@@ -53,6 +58,10 @@ class DevDatasetIntegrationSpec : StringSpec() {
 
     @Autowired lateinit var memoryFileProvisioner: MemoryFileProvisioner
 
+    @Autowired lateinit var aiProviderService: AiProviderService
+
+    @Autowired lateinit var aiModelService: AiModelService
+
     private val repoDir = Files.createTempDirectory("dev-dataset-repo").toFile()
 
     /** The OS user of a real run: the bootstrap is off in tests, so the spec creates one. */
@@ -61,20 +70,32 @@ class DevDatasetIntegrationSpec : StringSpec() {
         userService.create(User(metadata = EntityMetadata(), externalId = externalId, email = "", isAdmin = false))
     }
 
-    private fun dataset(repoPath: String = repoDir.path) =
-        DevDataset(
-            properties = DevDatasetProperties(enabled = true, repoPath = repoPath),
-            namespaceService = namespaceService,
-            permissionService = permissionService,
-            userService = userService,
-            memoryFileProvisioner = memoryFileProvisioner,
-            adminExternalId = admin.externalId,
-        )
+    private fun dataset(
+        repoPath: String = repoDir.path,
+        requestyApiKey: String = DUMMY_KEY,
+    ) = DevDataset(
+        properties = DevDatasetProperties(enabled = true, repoPath = repoPath, requestyApiKey = requestyApiKey),
+        namespaceService = namespaceService,
+        permissionService = permissionService,
+        userService = userService,
+        memoryFileProvisioner = memoryFileProvisioner,
+        aiProviderService = aiProviderService,
+        aiModelService = aiModelService,
+        adminExternalId = admin.externalId,
+    )
 
     private fun codayNamespace() = namespaceService.findByExternalId(DevDataset.CODAY_EXTERNAL_ID)
 
+    private fun requesty() = aiProviderService.findByTriple(null, null, DevDataset.REQUESTY_NAME)
+
+    private fun requestyModels() = requesty()?.let { aiModelService.findByParent(it.id) }.orEmpty()
+
     private fun reset() {
         codayNamespace()?.let { namespaceService.delete(it.id) }
+        requesty()?.let {
+            aiModelService.deleteByParent(it.id)
+            aiProviderService.delete(it.id)
+        }
     }
 
     private fun adminRelation(namespaceId: UUID) =
@@ -156,5 +177,102 @@ class DevDatasetIntegrationSpec : StringSpec() {
 
             codayNamespace().shouldBeNull()
         }
+
+        // -- the platform provider and its models ---------------------------------------------------------------
+
+        "the first apply creates the platform provider requesty and its 3 models" {
+            reset()
+
+            dataset().apply()
+
+            val provider = requesty().shouldNotBeNull()
+            provider.namespaceId.shouldBeNull()
+            provider.userId.shouldBeNull()
+            provider.apiType shouldBe AiApiType.OpenAI
+            provider.baseUrl shouldBe "https://router.eu.requesty.ai"
+            provider.apiKey shouldBe DUMMY_KEY
+            val models = requestyModels().associateBy { it.alias }
+            models.keys shouldBe setOf("BIG", "SMALL", "default")
+            models.getValue("BIG").apiModelName shouldBe "policy/claude-sonnet"
+            models.getValue("BIG").contextWindow shouldBe 1_000_000L
+            models.getValue("SMALL").apiModelName shouldBe "policy/claude-haiku"
+            models.getValue("SMALL").contextWindow shouldBe 200_000L
+            models.getValue("default").apiModelName shouldBe "policy/claude-haiku"
+            models.getValue("default").contextWindow shouldBe 200_000L
+            models.values.forEach {
+                it.namespaceId.shouldBeNull()
+                it.userId.shouldBeNull()
+                it.pricing.shouldNotBeNull()
+            }
+        }
+
+        "the models resolve for the Coday namespace, by their alias" {
+            reset()
+
+            dataset().apply()
+
+            val namespaceId = codayNamespace().shouldNotBeNull().id
+            aiModelService.findAiModel(namespaceId, "BIG").shouldNotBeNull().apiModelName shouldBe "policy/claude-sonnet"
+            aiModelService.findAiModel(namespaceId, "SMALL").shouldNotBeNull().apiModelName shouldBe "policy/claude-haiku"
+            aiModelService.findAiModel(namespaceId).shouldNotBeNull().alias shouldBe "default"
+        }
+
+        "a second apply creates no second provider nor model, and keeps their ids" {
+            reset()
+            dataset().apply()
+            val provider = requesty().shouldNotBeNull()
+            val modelIds = requestyModels().map { it.id }.toSet()
+
+            dataset().apply()
+
+            requesty().shouldNotBeNull().id shouldBe provider.id
+            aiProviderService.findPlatformLevel().count { it.name == DevDataset.REQUESTY_NAME } shouldBe 1
+            requestyModels().map { it.id }.toSet() shouldBe modelIds
+        }
+
+        "a provider or a model the developer changed is left untouched" {
+            reset()
+            dataset().apply()
+            val provider = requesty().shouldNotBeNull()
+            aiProviderService.update(provider.copy(baseUrl = "https://my-gateway.example", apiKey = "my-own-key"))
+            val big = requestyModels().single { it.alias == "BIG" }
+            aiModelService.update(big.copy(apiModelName = "policy/my-sonnet", priority = 99))
+
+            dataset().apply()
+
+            requesty().shouldNotBeNull().baseUrl shouldBe "https://my-gateway.example"
+            requesty().shouldNotBeNull().apiKey shouldBe "my-own-key"
+            requestyModels().single { it.alias == "BIG" }.apiModelName shouldBe "policy/my-sonnet"
+            requestyModels().single { it.alias == "BIG" }.priority shouldBe 99
+        }
+
+        "a model that was deleted is created again, the others are kept" {
+            reset()
+            dataset().apply()
+            val kept = requestyModels().single { it.alias == "SMALL" }
+            aiModelService.delete(requestyModels().single { it.alias == "BIG" }.id)
+
+            dataset().apply()
+
+            requestyModels().map { it.alias }.toSet() shouldBe setOf("BIG", "SMALL", "default")
+            requestyModels().single { it.alias == "SMALL" }.id shouldBe kept.id
+        }
+
+        "a blank key skips the provider and the models, not the namespace" {
+            reset()
+
+            dataset(requestyApiKey = " ").apply()
+
+            requesty().shouldBeNull()
+            codayNamespace().shouldNotBeNull()
+        }
+
+        "the key never appears in the text of the properties" {
+            DevDatasetProperties(requestyApiKey = DUMMY_KEY).toString() shouldNotContain DUMMY_KEY
+        }
+    }
+
+    private companion object {
+        const val DUMMY_KEY = "dummy-not-a-key-1234"
     }
 }
