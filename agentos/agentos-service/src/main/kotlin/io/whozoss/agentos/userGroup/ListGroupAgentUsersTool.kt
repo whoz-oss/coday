@@ -6,6 +6,7 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.util.coRunCatching
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import java.util.UUID
 
@@ -107,7 +108,7 @@ class ListGroupAgentUsersTool(
                     context.userId,
                 )
             }.onFailure { e ->
-                logger.warn(e) {
+                logger.warnSafe(e) {
                     "[listGroupAgentUsers] Failed to retrieve members for group ${input.userGroupId} " +
                         "and agent ${input.agentConfigId}"
                 }

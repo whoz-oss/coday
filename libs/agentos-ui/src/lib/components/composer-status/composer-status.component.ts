@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { ComposerStatus } from './composer-status.utils'
 
@@ -18,7 +19,7 @@ import { ComposerStatus } from './composer-status.utils'
  */
 @Component({
   selector: 'agentos-composer-status',
-  imports: [AgentActivityComponent],
+  imports: [AgentActivityComponent, ButtonDirective],
   templateUrl: './composer-status.component.html',
   styleUrl: './composer-status.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

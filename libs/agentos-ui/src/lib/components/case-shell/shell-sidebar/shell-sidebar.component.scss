@@ -122,19 +122,12 @@
 
   &__new-case-btn {
     width: 100%;
+    flex-shrink: 0;
   }
 
-  // New case button with text label
-  &__new-case-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 12px;
-    height: 34px;
-    font-size: 14px;
-    font-family: var(--font-heading);
-    font-weight: 600;
-    white-space: nowrap;
+  // The clear buttons of the filters are `dsIconButton` (32px).
+  &__search-clear,
+  &__compact-search-clear {
     flex-shrink: 0;
   }
 
@@ -146,53 +139,8 @@
     font-size: 14px;
   }
 
-  // Search toggle of the top row, same metrics as the notification bell
-  &__search-toggle {
-    @include ds.button-reset;
-
-    width: 30px;
-    height: 30px;
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-divider);
-    border-radius: var(--radius-sm, 0);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-    transition:
-      border-color 140ms,
-      color 140ms;
-
-    &:hover,
-    &--active {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
-  }
-
-  &__search-clear {
-    @include ds.button-reset;
-
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-sm, 0);
-    width: 24px;
-    height: 24px;
-    flex-shrink: 0;
-    color: var(--color-neutral-500);
-    transition: color 120ms;
-
-    &:hover {
-      color: var(--color-text);
-    }
-  }
+  // The search toggle of the top row is a `dsIconButton` (outlined, 32px): its open state is `aria-expanded`, the
+  // primitive draws it. `--active` stays as a hook.
 
   // ── Namespace picker ──────────────────────────────────────────────────────────────────
   &__ns-wrap {
@@ -262,45 +210,19 @@
   // Room reserved in the trigger for the gear, which is a sibling button laid over it (a button cannot nest a button).
   // Only rendered when the gear is: the trigger of a non-admin is unchanged.
   &__ns-gear-slot {
-    width: 24px;
+    width: 32px;
     height: 20px;
     flex: none;
   }
 
-  // Sits over the slot: right = trigger padding-right (8) + chevron (12) + gap (6). Above the menu backdrop (99) so
-  // that one click works while the menu is open.
+  // Sits over the slot (a `dsIconButton`, sm): right = trigger padding-right (8) + chevron (12) + gap (6) - 4. Above
+  // the menu backdrop (99) so that one click works while the menu is open.
   &__ns-gear {
-    @include ds.button-reset;
-
     position: absolute;
     top: 50%;
-    right: 26px;
+    right: 22px;
     transform: translateY(-50%);
     z-index: 100;
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-sm, 0);
-    color: var(--color-neutral-500);
-    cursor: pointer;
-    transition:
-      color 140ms,
-      background 140ms;
-
-    .material-symbols-outlined {
-      font-size: 16px;
-    }
-
-    &:hover {
-      color: var(--color-accent);
-      background: var(--color-bg-hover);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
   }
 
   &__ns-chevron-icon {
@@ -424,6 +346,18 @@
     padding: 8px 10px;
     border-top: 1px solid var(--color-divider);
     flex-shrink: 0;
+  }
+
+  // Release version (under the user block, or under the avatar of the rail).
+  // 16px = bottom bar padding (10) + user button padding (6): the text lines up with the avatar.
+  &__version {
+    flex-shrink: 0;
+    padding: 0 16px 8px;
+
+    &--rail {
+      width: 56px;
+      padding: 0;
+    }
   }
 
   // ── User menu wrapper ──────────────────────────────────────────────────────────────────
@@ -557,31 +491,7 @@
     padding: 4px;
   }
 
-  // ── Compact rail — search button ───────────────────────────────────────────────
-
-  &__compact-search-btn {
-    @include ds.button-reset;
-
-    width: 30px;
-    height: 30px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border: 1px solid var(--color-divider);
-    border-radius: var(--radius-sm, 0);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-    transition:
-      border-color 140ms,
-      color 140ms;
-
-    &:hover,
-    &--active {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-  }
+  // ── Compact rail — search panel (the search button is a `dsIconButton`, outlined, pressed while open or filtered) ──
 
   &__compact-search-panel {
     position: fixed;
@@ -604,23 +514,6 @@
     font-size: 14px;
   }
 
-  &__compact-search-clear {
-    @include ds.button-reset;
-
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-sm, 0);
-    width: 24px;
-    height: 24px;
-    flex-shrink: 0;
-    color: var(--color-neutral-500);
-    transition: color 120ms;
-
-    &:hover {
-      color: var(--color-text);
-    }
-  }
-
   &__compact-backdrop {
     position: fixed;
     inset: 0;
@@ -628,27 +521,5 @@
   }
 
   // ── Collapse / Expand button (shared) ──────────────────────────────────────────────────
-  &__collapse-btn {
-    @include ds.button-reset;
-
-    width: 30px;
-    height: 30px;
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-divider);
-    border-radius: var(--radius-sm, 0);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: pointer;
-    transition:
-      border-color 140ms,
-      color 140ms;
-
-    &:hover {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-  }
+  // The collapse / expand buttons are `dsIconButton` (outlined, 32px): the class is a hook.
 }

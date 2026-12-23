@@ -67,7 +67,7 @@
         variant="default"
         [title]="favorite() ? 'Remove from favorites' : 'Add to favorites'"
         class="project-toolbar__star"
-        [class.project-toolbar__star--active]="favorite()"
+        [pressed]="favorite()"
         inputTrack="ProjectToolbar-favorite"
         (action)="favoriteToggled.emit()"
       />

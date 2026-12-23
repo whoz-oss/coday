@@ -44,13 +44,20 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {
-                  <button type="button" [attr.aria-label]="'Edit ' + row.title" (click)="edit(row)">Edit</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Edit ' + row.title"
+                    (click)="edit(row)"
+                  >
+                    Edit
+                  </button>
                 }
                 <agentos-row-delete-action
                   [rowKey]="row.key"
                   [rowLabel]="row.title"
                   [state]="deletion"
-                  deleteClass="settings-table__delete"
                   confirmLabelClass="settings-table__confirm-label"
                   (deleteRequested)="deletion.request(row.key)"
                   (deleteConfirmed)="confirmDelete(row)"

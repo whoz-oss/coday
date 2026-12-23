@@ -2,6 +2,7 @@ package io.whozoss.agentos.delegation
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -143,12 +144,12 @@ class DelegationToolRuntimeSpec :
                 task: String,
                 userId: UUID,
                 modelName: String?,
-            ): CaseRuntime {
+            ): CaseLiveView {
                 val user = Actor("user", "User", ActorRole.USER)
                 runtime.addUserMessage(user, listOf(MessageContent.Text("@$agentName $task")))
                 if (strandedToolFirst) runtime.enqueueCommand(listOf(MessageContent.Text("@$agentName go on")))
                 launcher.launch { runtime.run() }
-                return runtime
+                return runtime.liveView
             }
 
             override fun resumeSubCase(
@@ -158,7 +159,7 @@ class DelegationToolRuntimeSpec :
                 task: String,
                 userId: UUID,
                 allowedAgents: List<String>,
-            ): CaseRuntime = error("not used")
+            ): CaseLiveView = error("not used")
 
             override fun interruptCase(caseId: UUID) {
                 interrupted++

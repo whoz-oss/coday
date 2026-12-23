@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugin
 
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.pf4j.PluginManager
 import org.pf4j.PluginState
@@ -52,7 +53,8 @@ class PluginService(
             logger.info("Plugin unloaded: $pluginId")
             true
         } catch (e: Exception) {
-            logger.error("Failed to unload plugin '$pluginId': ${e.message}", e)
+            // Plugin ids are ours; the message of a PF4J failure quotes the jar path (OS user name): DEBUG only.
+            logger.errorSafe(e) { "Failed to unload plugin '$pluginId'" }
             false
         }
     }
@@ -74,7 +76,7 @@ class PluginService(
             loadPlugin(pluginPath)
             true
         } catch (e: Exception) {
-            logger.error("Failed to reload plugin '$pluginId': ${e.message}", e)
+            logger.errorSafe(e) { "Failed to reload plugin '$pluginId'" }
             false
         }
     }
@@ -89,7 +91,7 @@ class PluginService(
             logger.info("Plugin started: $pluginId")
             true
         } catch (e: Exception) {
-            logger.error("Failed to start plugin '$pluginId': ${e.message}", e)
+            logger.errorSafe(e) { "Failed to start plugin '$pluginId'" }
             false
         }
     }
@@ -104,7 +106,7 @@ class PluginService(
             logger.info("Plugin stopped: $pluginId")
             true
         } catch (e: Exception) {
-            logger.error("Failed to stop plugin '$pluginId': ${e.message}", e)
+            logger.errorSafe(e) { "Failed to stop plugin '$pluginId'" }
             false
         }
     }

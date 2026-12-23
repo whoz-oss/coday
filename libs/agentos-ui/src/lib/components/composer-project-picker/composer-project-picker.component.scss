@@ -77,42 +77,9 @@
   text-overflow: ellipsis;
 }
 
+// The remove button is a `dsIconButton` (sm): the class is a hook.
 .project-picker__remove {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-
-  .material-symbols-outlined {
-    font-size: 16px;
-  }
-
-  &:hover:not(:disabled) {
-    background: color-mix(in srgb, currentColor 14%, transparent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-
-  @media (pointer: coarse) {
-    width: 32px;
-    height: 32px;
-  }
 }
 
 // The popover: just above the chip, left-aligned with it. The list scrolls inside it.

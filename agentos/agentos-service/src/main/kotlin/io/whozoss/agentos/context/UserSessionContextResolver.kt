@@ -3,6 +3,7 @@ package io.whozoss.agentos.context
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextProvider
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -51,7 +52,9 @@ class UserSessionContextResolver(
                     namespaceId = namespaceId,
                 )
             }.getOrElse { e ->
-                logger.warn(e) {
+                // A UserContextProvider is a plugin that answers with user data (name, email, language): its failure
+                // can quote them. Class above DEBUG.
+                logger.warnSafe(e) {
                     "[UserSessionContextResolver] UserContextProvider threw unexpectedly" +
                         " for namespace=$namespaceId" +
                         " — treating as transient failure"

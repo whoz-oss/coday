@@ -19,7 +19,9 @@
     margin-top: 0.4rem;
     color: var(--color-text-secondary, #777);
   }
-  button,
+  // The close and retry buttons are `dsButton` / `dsIconButton`; only the file list (a list of rows, out of the button
+  // family) keeps its own button look.
+  nav button,
   input {
     font: inherit;
     color: inherit;
@@ -28,10 +30,10 @@
     border-radius: 6px;
     padding: 0.4rem;
   }
-  button {
+  nav button {
     cursor: pointer;
   }
-  button:hover {
+  nav button:hover {
     background: var(--color-bg-hover, #8882);
   }
   .diff-layout {

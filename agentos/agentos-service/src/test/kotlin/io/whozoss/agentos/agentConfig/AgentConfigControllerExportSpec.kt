@@ -37,7 +37,8 @@ class AgentConfigControllerExportSpec : StringSpec({
     val userService = mockk<UserService>(relaxed = true)
     val permissionService = mockk<PermissionService>(relaxed = true)
     val loopConfigGenerationService = mockk<io.whozoss.agentos.workflow.LoopConfigGenerationService>(relaxed = true)
-    val controller = AgentConfigController(service, agentService, userService, permissionService, yamlExportMapper(), loopConfigGenerationService)
+    val namespaceService = mockk<io.whozoss.agentos.namespace.NamespaceService>(relaxed = true)
+    val controller = AgentConfigController(service, agentService, userService, permissionService, namespaceService, yamlExportMapper(), loopConfigGenerationService)
 
     val namespaceId = UUID.randomUUID()
 

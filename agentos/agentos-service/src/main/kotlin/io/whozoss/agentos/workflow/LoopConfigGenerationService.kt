@@ -5,7 +5,9 @@ import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
 import io.whozoss.agentos.casePlugin.FreeCaseStarterTool
 import io.whozoss.agentos.generation.StructuredLlmClient
 import io.whozoss.agentos.generation.StructuredLlmResult
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.api.agentConfig.LoopConfigGenerationResult
+import io.whozoss.agentos.sdk.logging.forLog
 import io.whozoss.agentos.sdk.tool.StandardTool
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -122,8 +124,10 @@ class LoopConfigGenerationService(
 
             matches.isEmpty() -> {
                 val available = candidates.map { it.name }
-                logger.warn {
-                    "[LoopConfigGeneration] Tool '$searchToolName' not found for agent '${definition.name}' (available: $available)"
+                // The tool name comes from the request: its length above DEBUG, the name at DEBUG.
+                logger.warnSafe(detail = { "tool '$searchToolName' (available: ${available.forLog()})" }) {
+                    "[LoopConfigGeneration] Tool (name ${searchToolName.length} chars) not found for agent '${definition.name}' " +
+                        "(${available.size} available)"
                 }
                 LoopConfigGenerationResult(
                     loopConfig = null,
@@ -133,7 +137,10 @@ class LoopConfigGenerationService(
 
             else -> {
                 val names = matches.map { it.name }
-                logger.warn { "[LoopConfigGeneration] Tool '$searchToolName' is ambiguous for agent '${definition.name}': $names" }
+                logger.warnSafe(detail = { "tool '$searchToolName': ${names.forLog()}" }) {
+                    "[LoopConfigGeneration] Tool (name ${searchToolName.length} chars) is ambiguous for agent '${definition.name}' " +
+                        "(${names.size} matches)"
+                }
                 LoopConfigGenerationResult(
                     loopConfig = null,
                     warning = "Tool '$searchToolName' is ambiguous for agent '${definition.name}': $names. Use its prefixed name.",
@@ -234,7 +241,11 @@ class LoopConfigGenerationService(
             }
 
             chosenTool !in knownToolNames -> {
-                logger.warn { "[LoopConfigGeneration] Auto-select chose unknown tool '$chosenTool' (known: $knownToolNames)" }
+                // The tool name is what the LLM wrote: its length above DEBUG, the name at DEBUG. The warning below shows
+                // it to the user.
+                logger.warnSafe(detail = { "tool '$chosenTool' (known: ${knownToolNames.forLog()})" }) {
+                    "[LoopConfigGeneration] Auto-select chose an unknown tool (name ${chosenTool.length} chars)"
+                }
                 LoopConfigGenerationResult(
                     loopConfig = null,
                     rawResponse = llmResult.rawText,

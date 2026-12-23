@@ -17,30 +17,9 @@
   font-family: var(--font-heading, monospace);
   font-size: 11px;
 
+  // A `dsButton` (ghost): only its place in the bar is local.
   &__back {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     flex-shrink: 0;
-    padding: 2px 8px 2px 4px;
-    font: inherit;
-    cursor: pointer;
-    color: var(--color-text, #1d1d1f);
-    background: transparent;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
-    border-radius: var(--radius-md, 0);
-
-    .material-symbols-outlined {
-      font-size: 14px;
-    }
-
-    &:hover {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-    }
-
-    &:focus-visible {
-      @include ds.focus-ring;
-    }
   }
 
   &__trail {

@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
+import { ButtonDirective } from '@whoz-oss/design-system'
 
 /**
  * ListFooterComponent — "Load more" control shared by the cursor-paged lists: a count / loading /
@@ -19,7 +20,7 @@ import { MatIcon } from '@angular/material/icon'
  */
 @Component({
   selector: 'agentos-list-footer',
-  imports: [MatIcon],
+  imports: [ButtonDirective, MatIcon],
   templateUrl: './list-footer.component.html',
   styleUrl: './list-footer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -77,6 +77,7 @@
 
       <div class="delete-project-dialog__actions">
         <button
+          dsButton
           type="button"
           class="delete-project-dialog__button delete-project-dialog__button--cancel"
           [disabled]="deleting()"
@@ -86,6 +87,7 @@
         </button>
         @if (blocked()) {
           <button
+            dsButton
             type="button"
             class="delete-project-dialog__button delete-project-dialog__button--check"
             [disabled]="loading()"
@@ -96,6 +98,8 @@
         } @else if (preview()) {
           <!-- No delete while the preview loads or when it failed: there is nothing yet to confirm. -->
           <button
+            dsButton
+            variant="danger-solid"
             type="button"
             class="delete-project-dialog__button delete-project-dialog__button--danger"
             [disabled]="!canDelete()"

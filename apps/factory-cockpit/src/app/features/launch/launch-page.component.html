@@ -76,9 +76,9 @@
     @if (canChangeVersion()) {
       <div class="version">
         <button
-          mat-button
+          dsButton
+          variant="ghost"
           type="button"
-          class="sf-secondary"
           [attr.aria-expanded]="showVersions()"
           (click)="toggleVersions()"
           data-launch-change-version="true"
@@ -169,8 +169,8 @@
 
     <div class="form-actions">
       <button
-        mat-flat-button
-        class="sf-primary"
+        dsButton
+        variant="primary"
         type="submit"
         [disabled]="
           submitting() ||
@@ -188,7 +188,7 @@
         <mat-icon>{{ submitting() ? 'hourglass_top' : 'play_arrow' }}</mat-icon>
         {{ submitting() ? 'Launching…' : 'Launch run' }}
       </button>
-      <a mat-stroked-button class="sf-secondary" routerLink="/workstreams">Cancel</a>
+      <a dsButton routerLink="/workstreams">Cancel</a>
     </div>
   </form>
 </div>

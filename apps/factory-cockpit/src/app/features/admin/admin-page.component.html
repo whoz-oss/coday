@@ -14,7 +14,7 @@
         <div class="banner banner--warn" role="alert" data-admin-load-error>
           <mat-icon aria-hidden="true">cloud_off</mat-icon>
           <span>{{ message }}</span>
-          <button mat-stroked-button class="sf-secondary" type="button" (click)="load()" data-admin-retry>Retry</button>
+          <button dsButton type="button" (click)="load()" data-admin-retry>Retry</button>
         </div>
       } @else if (loading() && !settings()) {
         <div class="state" data-admin-loading>
@@ -40,7 +40,7 @@
               aria-describedby="max-parallel-runs-hint max-parallel-runs-error"
               data-max-parallel-runs
             />
-            <button mat-flat-button class="sf-primary" type="submit" [disabled]="!canSave()" data-admin-save>
+            <button dsButton variant="primary" type="submit" [disabled]="!canSave()" data-admin-save>
               {{ saving() ? 'Saving…' : 'Save' }}
             </button>
           </div>

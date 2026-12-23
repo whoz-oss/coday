@@ -26,6 +26,8 @@ import io.whozoss.agentos.exception.PromptResolutionException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.logging.withLogContext
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -177,8 +179,9 @@ class CaseServiceImpl(
      */
     private val turnSettledHooks: List<TurnSettledHook> =
         listOf(
-            TurnSettledHook { case, events, runtime ->
-                triggerNamingIfNeeded(case, events) { event -> runtime.emitEvent(event) }
+            TurnSettledHook { case, events, _ ->
+                val eventLog = activeRuntimes[case.id]?.eventLog
+                triggerNamingIfNeeded(case, events) { event -> eventLog?.emitTransient(event) }
             },
             TurnSettledHook { case, events, _ -> triggerSummaryIfNeeded(case, events) },
             roomCoordinator,
@@ -458,6 +461,12 @@ class CaseServiceImpl(
 
     override fun findActiveRuntime(caseId: UUID): CaseRuntime? = activeRuntimes[caseId]
 
+    override fun findLiveView(caseId: UUID): CaseLiveView? = activeRuntimes[caseId]?.liveView
+
+    override fun getOrLoadLiveView(caseId: UUID): CaseLiveView = getCaseRuntime(caseId).liveView
+
+    override fun getAllLiveViews(): List<CaseLiveView> = activeRuntimes.values.map { it.liveView }
+
     /**
      * Rehydrates a [CaseRuntime] for a case that exists on disk but has no live
      * runtime instance (e.g. after a restart or reconnection to a past case).
@@ -674,10 +683,10 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         postedContext: Map<String, Any?>?,
     ) {
-        val runtime = getCaseRuntime(caseId)
-        runtime.addHumanMessage(actor, content, postedContext)
+        val eventLog = getCaseRuntime(caseId).eventLog
+        eventLog.publishHumanMessage(actor, content, postedContext)
         roomCoordinator.onHumanMessage(findById(caseId), actor)
-        mentionService?.notifyMentions(caseId, runtime.namespaceId, actor, content)
+        mentionService?.notifyMentions(caseId, eventLog.namespaceId, actor, content)
     }
 
     /** A message without mode (legacy interaction): starts a turn, optionally re-running an earlier message. */
@@ -873,7 +882,9 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         error: PromptResolutionException,
     ) {
-        logger.warn(error) { "Prompt resolution failed for case $caseId: ${error.message}" }
+        // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
+        // DEBUG. It reaches the case through the WarnEvent below.
+        logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
         runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
         runtime.emitEvent(
             storeEvent(
@@ -1101,7 +1112,9 @@ class CaseServiceImpl(
                     }
 
                     else -> {
-                        logger.warn { "Agent '@$mentionedName' not found or not accessible, falling back to default" }
+                        // The mention is text typed by the user: its length above DEBUG, the name at DEBUG.
+                        logger.warn { "Unknown agent mention (${mentionedName.length} chars) for case $caseId, falling back to default" }
+                        logger.debug { "Agent '@$mentionedName' not found or not accessible" }
                         listOf(
                             WarnEvent(
                                 namespaceId = namespaceId,
@@ -1275,8 +1288,9 @@ class CaseServiceImpl(
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,
-                // a delegation reports a failed sub-case rather than an empty success).
-                logger.warn { "Case $caseId: ${e.message}" }
+                // a delegation reports a failed sub-case rather than an empty success). The message names our agent
+                // and model; it is the WarnEvent below that shows it.
+                logger.warn { "Case $caseId: agent $agentName cannot run in ADVANCED execution mode on its model" }
                 storeEvent(
                     WarnEvent(
                         namespaceId = runtime.namespaceId,
@@ -1305,17 +1319,16 @@ class CaseServiceImpl(
                         llmProvider = agent.llmProvider,
                         llmModel = agent.llmModel,
                     )
-                storeEvent(runningEvent).also { saved ->
-                    runtime.pushEvents(listOf(saved))
-                    runtime.emitEvent(saved)
-                }
+                storeEvent(runningEvent).also { saved -> runtime.eventLog.publishPersisted(saved) }
             }
 
             agent
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
-                    logger.error(error) { "Error in agent $agentName for case $caseId" }
+                    // The agent's failure can carry a provider body, a tool payload or a template value: status and
+                    // class above DEBUG. The WarnEvent below shows the message to the case.
+                    logger.errorSafe(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(
                             namespaceId = runtime.namespaceId,
@@ -1338,8 +1351,7 @@ class CaseServiceImpl(
                                 agentName = agent.name,
                             ),
                         )
-                    runtime.pushEvents(listOf(finishedEvent))
-                    runtime.emitEvent(finishedEvent)
+                    runtime.eventLog.publishPersisted(finishedEvent)
                 }.collect { event ->
                     // Enrich AgentFinishedEvent with accumulated LLM usage before persisting.
                     // The accumulator is populated by UsageTrackingChatModel as each LLM call
@@ -1356,10 +1368,10 @@ class CaseServiceImpl(
                             event
                         }
                     val saved = storeEvent(enriched)
-                    if (enriched.caseId == caseId && enriched !is TransientCaseEvent) {
-                        runtime.pushEvents(listOf(saved))
+                    when {
+                        enriched.caseId == caseId && enriched !is TransientCaseEvent -> runtime.eventLog.publishPersisted(saved)
+                        else -> runtime.eventLog.emitTransient(saved)
                     }
-                    runtime.emitEvent(saved)
                 }
             // If shouldContinue() is false at end of collect, the run was interrupted by a
             // kill request — the flow drained without exception but the agent was cut short.
@@ -1408,7 +1420,7 @@ class CaseServiceImpl(
                             )
                         }
                     }.onFailure { e ->
-                        logger.error(
+                        logger.errorSafe(
                             e,
                         ) { "[UsageRecord] Failed to write usage record for agent $agentName, case $caseId — run outcome unaffected" }
                     }
@@ -1502,7 +1514,7 @@ class CaseServiceImpl(
             newStatus == CaseStatus.IDLE && postProcess ->
                 activeRuntimes[caseId]?.let { runtime ->
                     val events = caseEventService.findByParent(caseId).effectiveConversation()
-                    turnSettledHooks.forEach { it.onTurnSettled(updated, events, runtime) }
+                    turnSettledHooks.forEach { it.onTurnSettled(updated, events, runtime.liveView) }
                 }
         }
 
@@ -1596,7 +1608,7 @@ class CaseServiceImpl(
     override fun isCostPaused(caseId: UUID): Boolean = usageConfig.enabled && runCostService?.isPaused(caseId) == true
 
     override fun recordActivity(caseId: UUID) {
-        activeRuntimes[caseId]?.recordActivity()
+        activeRuntimes[caseId]?.eventLog?.recordActivity()
     }
 
     override fun emitParentEvent(event: CaseEvent) {
@@ -1604,7 +1616,7 @@ class CaseServiceImpl(
             "emitParentEvent is reserved for sub-case observation events; got ${event.type}."
         }
         val saved = storeEvent(event)
-        activeRuntimes[event.caseId]?.emitEvent(saved)
+        activeRuntimes[event.caseId]?.eventLog?.emitTransient(saved)
     }
 
     override fun killCase(caseId: UUID) {
@@ -1714,7 +1726,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         allowedAgents: List<String>,
-    ): CaseRuntime {
+    ): CaseLiveView {
         // 1. Existence check (neutral message: does not confirm or deny ownership)
         val subCase =
             findById(subCaseId)
@@ -1765,7 +1777,7 @@ class CaseServiceImpl(
         if (gatedRuns == null) runtime.claimPending()
         launchRun(runtime)
         logger.info { "Sub-case $subCaseId resumed under parent $parentCaseId, agent=$agentName" }
-        return runtime
+        return runtime.liveView
     }
 
     @Transactional
@@ -1776,7 +1788,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         modelName: String?,
-    ): CaseRuntime {
+    ): CaseLiveView {
         val ancestorDepth = caseRepository.countAncestorDepth(parentCaseId)
         check(ancestorDepth < MAX_DELEGATION_DEPTH) {
             "Delegation depth limit ($MAX_DELEGATION_DEPTH) reached for case $parentCaseId. " +
@@ -1811,10 +1823,10 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
+            logger.errorSafe(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
+                    logger.warnSafe(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1824,7 +1836,7 @@ class CaseServiceImpl(
         runtime.addUserMessage(actor, listOf(MessageContent.Text(mentionedTask)))
         launchRun(runtime)
         logger.info { "Sub-case ${subCase.id} started under parent $parentCaseId, agent=$agentName (depth=${ancestorDepth + 1})" }
-        return runtime
+        return runtime.liveView
     }
 
     // ======================================================
@@ -1877,7 +1889,7 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                logger.warn(e) { "Error killing case $caseId during shutdown" }
+                logger.warnSafe(e) { "Error killing case $caseId during shutdown" }
             }
         }
         activeRuntimes.clear()
@@ -1944,7 +1956,7 @@ class CaseServiceImpl(
             shouldTrigger ->
                 scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                     coRunCatching { caseNamingService.nameCase(case, events, emitEvent) }
-                        .onFailure { e -> logger.error(e) { "[CaseNaming] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseNaming] Failed for case ${case.id}" } }
                 }
         }
     }
@@ -1967,7 +1979,7 @@ class CaseServiceImpl(
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                 try {
                     coRunCatching { summaryService.summarizeCase(case, events) }
-                        .onFailure { e -> logger.error(e) { "[CaseSummary] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseSummary] Failed for case ${case.id}" } }
                 } finally {
                     summariesInFlight.remove(case.id)
                 }

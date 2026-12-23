@@ -45,9 +45,25 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== skill.id) {
-                  <button type="button" [attr.aria-label]="'View ' + skill.name" (click)="inspect(skill)">View</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'View ' + skill.name"
+                    (click)="inspect(skill)"
+                  >
+                    View
+                  </button>
                   @if (!skill.readOnly) {
-                    <button type="button" [attr.aria-label]="'Edit ' + skill.name" (click)="edit(skill)">Edit</button>
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + skill.name"
+                      (click)="edit(skill)"
+                    >
+                      Edit
+                    </button>
                   }
                 }
                 @if (!skill.readOnly && skill.id) {
@@ -55,7 +71,6 @@
                     [rowKey]="skill.id"
                     [rowLabel]="skill.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(skill.id)"
                     (deleteConfirmed)="confirmDelete(skill)"

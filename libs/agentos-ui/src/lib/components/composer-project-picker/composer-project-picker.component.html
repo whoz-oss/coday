@@ -34,10 +34,10 @@
     </button>
     @if (selectedId() !== null) {
       <button
-        type="button"
+        dsIconButton
+        size="sm"
         class="project-picker__remove"
-        title="Remove the project: the case is created in the namespace"
-        aria-label="Remove the project: the case is created in the namespace"
+        label="Remove the project: the case is created in the namespace"
         [disabled]="disabled()"
         (click)="remove()"
       >

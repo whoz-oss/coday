@@ -5,6 +5,7 @@ import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.plugins.file.image.ImageProcessor
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
@@ -151,15 +152,15 @@ class ReadDocumentTool(
             )
         } catch (e: FileSystemException) {
             // NoSuchFileException/AccessDeniedException messages are the bare absolute
-            // server path, which must not reach the model.
-            logger.warn(e) { "readDocument failed to read '${params.filePath}'" }
+            // server path, which must not reach the model, nor a log above DEBUG.
+            logger.warnSafe(e, detail = { params.filePath }) { "readDocument failed to read the file" }
             ToolExecutionResult.error(
                 "File could not be read: ${params.filePath}",
                 errorType = "READ_ERROR",
                 errorMessage = e.javaClass.simpleName,
             )
         } catch (e: Exception) {
-            logger.warn(e) { "readDocument failed to read '${params.filePath}'" }
+            logger.warnSafe(e, detail = { params.filePath }) { "readDocument failed to read the file" }
             ToolExecutionResult.error(
                 "Error reading document: ${e.message}",
                 errorType = "READ_ERROR",
@@ -228,7 +229,7 @@ class ReadDocumentTool(
         } catch (e: InvalidOperationException) {
             // POI wraps open failures (e.g. permission denied) with the absolute server
             // path in the message; rethrow with the relative path only.
-            logger.warn(e) { "readDocument could not open '${params.filePath}'" }
+            logger.warnSafe(e, detail = { params.filePath }) { "readDocument could not open the file" }
             throw IllegalArgumentException("File could not be opened: ${params.filePath}")
         }
     }
@@ -392,8 +393,8 @@ class ReadDocumentTool(
         val bytes = runCatching { picture.data }.getOrNull() ?: return null
         val header = runCatching { ImageProcessor.readHeader(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
         if (header.width.toLong() * header.height > imageMaxSourcePixels) {
-            logger.warn {
-                "readDocument skipped an oversized embedded image (${header.width}x${header.height}) in $fileName"
+            logger.warnSafe(detail = { fileName }) {
+                "readDocument skipped an oversized embedded image (${header.width}x${header.height})"
             }
             return null
         }

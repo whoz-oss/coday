@@ -2,6 +2,7 @@ package io.whozoss.agentos.memory
 
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.project.ProjectService
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -29,7 +30,7 @@ class MemoryFileBackfill(
     fun onReady() {
         if (config.provisionFiles) {
             thread(name = "memory-file-backfill", isDaemon = true) {
-                runCatching { run() }.onFailure { logger.warn(it) { "The memory files backfill failed" } }
+                runCatching { run() }.onFailure { logger.warnSafe(it) { "The memory files backfill failed" } }
             }
         }
     }
@@ -42,7 +43,7 @@ class MemoryFileBackfill(
                 runCatching {
                     val namespaceFile = if (provisioner.ensureNamespaceMemory(namespace.id)) 1 else 0
                     namespaceFile + projectService.findByNamespace(namespace.id).count { provisioner.ensureProjectMemory(namespace.id, it.id) }
-                }.onFailure { logger.warn(it) { "The memory files backfill failed for namespace ${namespace.id}" } }
+                }.onFailure { logger.warnSafe(it) { "The memory files backfill failed for namespace ${namespace.id}" } }
                     .getOrDefault(0)
             }
         logger.info { "Memory files backfill: ${namespaces.size} namespace(s) checked, $created file(s) created" }

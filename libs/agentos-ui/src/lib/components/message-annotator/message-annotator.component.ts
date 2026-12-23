@@ -14,6 +14,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { rangeFromTextOffsets, rangeTextOffsets } from '../../services/exchange-passage'
 import {
   anchorFromRects,
@@ -152,7 +153,7 @@ function passageIn(container: HTMLElement, selection: Selection, range: Range): 
 @Component({
   selector: 'agentos-message-annotator',
   standalone: true,
-  imports: [SelectionComposerComponent],
+  imports: [ButtonDirective, SelectionComposerComponent],
   templateUrl: './message-annotator.component.html',
   styleUrl: './message-annotator.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

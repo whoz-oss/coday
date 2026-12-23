@@ -34,12 +34,11 @@
                   <option value="ADMIN">Admin</option>
                 </select>
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="project-members__remove"
-                  type="button"
-                  [title]="'Remove ' + member.label"
-                  [attr.aria-label]="'Remove ' + member.label"
+                  [label]="'Remove ' + member.label"
                   (click)="removeMember(member.userId)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -83,12 +82,11 @@
               <span class="project-members__role">guest</span>
               @if (canManage()) {
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="project-members__remove"
-                  type="button"
-                  [title]="'Remove ' + guest.label"
-                  [attr.aria-label]="'Remove ' + guest.label"
+                  [label]="'Remove ' + guest.label"
                   (click)="removeMember(guest.userId)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>

@@ -71,31 +71,6 @@
   flex-wrap: wrap;
 }
 
-.entity-card__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.0625rem 0.3rem;
-  border-radius: 999px;
-  font-size: 0.5625rem;
-  font-weight: 900;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: #ffffff;
-
-  &.badge-warning {
-    background: var(--color-warning, #ff9500);
-  }
-  &.badge-info {
-    background: var(--color-info, #5ac8fa);
-  }
-  &.badge-success {
-    background: var(--color-success, #34c759);
-  }
-  &.badge-error {
-    background: var(--color-error, #ff3b30);
-  }
-}
-
 .entity-card__actions {
   display: flex;
   align-items: center;

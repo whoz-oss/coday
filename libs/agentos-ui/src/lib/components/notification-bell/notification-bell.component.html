@@ -1,13 +1,12 @@
 <button
   #bellButton
-  type="button"
+  dsIconButton
+  [variant]="variant() === 'topbar' ? 'default' : 'outlined'"
+  size="sm"
   class="notification-bell__button"
-  [class.notification-bell__button--open]="isOpen()"
-  [class.notification-bell__button--topbar]="variant() === 'topbar'"
-  [attr.aria-label]="ariaLabel()"
+  [label]="ariaLabel()"
   aria-haspopup="dialog"
   [attr.aria-expanded]="isOpen()"
-  title="Notifications"
   (click)="toggle($event)"
 >
   <span class="material-symbols-outlined notification-bell__icon" aria-hidden="true">notifications</span>
@@ -30,6 +29,8 @@
     <div class="notification-bell__header">
       <span class="notification-bell__title">Notifications</span>
       <button
+        dsButton
+        variant="ghost"
         type="button"
         class="notification-bell__link-button"
         [disabled]="unreadCount() === 0"
@@ -49,6 +50,8 @@
                 <span class="notification-bell__group-count">{{ group.unreadCount }} unread</span>
               }
               <button
+                dsButton
+                variant="ghost"
                 type="button"
                 class="notification-bell__group-open"
                 [attr.aria-label]="'Open case ' + group.title"
@@ -57,10 +60,10 @@
                 Open case
               </button>
               <button
-                type="button"
+                dsIconButton
+                size="sm"
                 class="notification-bell__group-delete"
-                [attr.aria-label]="'Delete the notifications of ' + group.title"
-                title="Delete"
+                [label]="'Delete the notifications of ' + group.title"
                 (click)="deleteGroup(group)"
               >
                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
@@ -98,10 +101,10 @@
                 </span>
               </button>
               <button
-                type="button"
+                dsIconButton
+                size="sm"
                 class="notification-bell__item-delete"
-                [attr.aria-label]="'Delete notification ' + view.title"
-                title="Delete"
+                [label]="'Delete notification ' + view.title"
                 (click)="deleteEntry(view)"
               >
                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
@@ -116,7 +119,14 @@
       }
 
       @if (hasMore()) {
-        <button type="button" class="notification-bell__more" [disabled]="loading()" (click)="loadMore()">
+        <button
+          dsButton
+          variant="ghost"
+          type="button"
+          class="notification-bell__more"
+          [disabled]="loading()"
+          (click)="loadMore()"
+        >
           Load more
         </button>
       }

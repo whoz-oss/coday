@@ -64,6 +64,7 @@
 
       <div class="continue-case-dialog__actions">
         <button
+          dsButton
           class="continue-case-dialog__button continue-case-dialog__button--cancel"
           type="button"
           [disabled]="submitting()"
@@ -72,6 +73,8 @@
           Cancel
         </button>
         <button
+          dsButton
+          variant="primary"
           class="continue-case-dialog__button continue-case-dialog__button--confirm"
           type="button"
           [disabled]="submitting() || !selected()"

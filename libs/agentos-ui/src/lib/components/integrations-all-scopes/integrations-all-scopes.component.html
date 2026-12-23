@@ -58,14 +58,34 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (row.source === 'FILESYSTEM') {
-                  <button type="button" [attr.aria-label]="'View ' + row.config.name" (click)="view(row)">View</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'View ' + row.config.name"
+                    (click)="view(row)"
+                  >
+                    View
+                  </button>
                 } @else {
                   @if (deletion.confirmingId() !== row.key) {
-                    <button type="button" [attr.aria-label]="'Duplicate ' + row.config.name" (click)="duplicate(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Duplicate ' + row.config.name"
+                      (click)="duplicate(row)"
+                    >
                       Duplicate
                     </button>
                     @if (row.canEdit) {
-                      <button type="button" [attr.aria-label]="'Edit ' + row.config.name" (click)="edit(row)">
+                      <button
+                        dsButton
+                        variant="ghost"
+                        type="button"
+                        [attr.aria-label]="'Edit ' + row.config.name"
+                        (click)="edit(row)"
+                      >
                         Edit
                       </button>
                     }
@@ -75,7 +95,6 @@
                       [rowKey]="row.key"
                       [rowLabel]="row.config.name"
                       [state]="deletion"
-                      deleteClass="settings-table__delete"
                       confirmLabelClass="settings-table__confirm-label"
                       (deleteRequested)="deletion.request(row.key)"
                       (deleteConfirmed)="confirmDelete(row)"
@@ -83,7 +102,7 @@
                     />
                   }
                   @if (!row.canEdit && !row.canDelete) {
-                    <button type="button" disabled>Inherited</button>
+                    <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                   }
                 }
               </div>

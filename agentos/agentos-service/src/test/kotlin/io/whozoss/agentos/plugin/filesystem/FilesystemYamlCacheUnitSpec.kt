@@ -9,6 +9,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -342,7 +343,7 @@ class FilesystemYamlCacheUnitSpec :
             content
         }
 
-        "an unparsable file is reported once, with the whole parser message on one line" {
+        "an unparsable file is reported once, by name, with the parser message at DEBUG only" {
             val dir = tempDir()
             writeYaml(dir, "bad.yaml", "bad")
             val cache = FilesystemYamlCache(dir, jacksonLikeParser, ttl = Duration.ZERO)
@@ -351,7 +352,10 @@ class FilesystemYamlCacheUnitSpec :
 
             warnings shouldHaveSize 1
             warnings.single() shouldContain "bad.yaml"
-            warnings.single() shouldContain "Cannot deserialize value of type `ArrayList` at [Source: (File); line: 6, column: 5]"
+            // not the directory, which holds the OS user name, and not what Jackson quotes of the file
+            warnings.single() shouldNotContain dir.toString()
+            warnings.single() shouldNotContain "Cannot deserialize value of type"
+            warnings.single() shouldContain "RuntimeException"
         }
 
         "an unparsable file is reported again once it changed, and forgotten once it parses" {

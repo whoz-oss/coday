@@ -4,7 +4,7 @@
       <h1>Workflows</h1>
       <p class="sf-muted">Workflow definitions from the registry and the selected workstream's repository.</p>
     </div>
-    <a mat-flat-button class="sf-primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
+    <a dsButton variant="primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
     <mat-slide-toggle
       class="archived-toggle"
       data-show-archived
@@ -14,7 +14,7 @@
     >
       Archived workflows
     </mat-slide-toggle>
-    <button mat-stroked-button class="sf-secondary" (click)="load()" [disabled]="loading()">
+    <button dsButton (click)="load()" [disabled]="loading()">
       <mat-icon>refresh</mat-icon>
       Refresh
     </button>
@@ -106,14 +106,12 @@
               {{ definition.workflowType }}&#64;{{ definition.version }}
             </p>
             @if (isArchived(definition)) {
-              <span class="wf-card__archived" data-workflow-archived-badge>Archived</span>
+              <ds-tag class="wf-card__archived" variant="neutral" data-workflow-archived-badge>Archived</ds-tag>
             }
             <div class="wf-card__chips">
-              <span class="wf-chip" data-workflow-provenance>{{ provenance(definition) }}</span>
+              <ds-tag variant="neutral" data-workflow-provenance>{{ provenance(definition) }}</ds-tag>
               @if (isConflict(definition)) {
-                <span class="wf-chip wf-chip--conflict" data-workflow-conflict [title]="conflictHint(definition)"
-                  >Conflict</span
-                >
+                <ds-tag variant="warning" data-workflow-conflict [title]="conflictHint(definition)">Conflict</ds-tag>
               }
             </div>
             @if (isConflict(definition)) {

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.gradle
 
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.io.File
 import javax.xml.stream.XMLInputFactory
@@ -54,7 +55,8 @@ internal class XmlTestReportParser {
                 failures += parsed.details
             } catch (e: Exception) {
                 unreadable++
-                logger.warn { "Could not parse report ${report.name}: ${e.message}" }
+                // An XML parse error can quote the report (test names, assertion messages).
+                logger.warnSafe(e) { "Could not parse report ${report.name}" }
             }
         }
 

@@ -2,6 +2,8 @@
 // `:root[data-theme]`, scope contract in colors.scss). Single source of truth with the Coday client: nothing is copied here.
 @use 'apps/client/src/app/styles/colors';
 @use 'libs/design-system/src/styles' as ds;
+// Global primitives of the design system (dsButton, dsIconButton, dsControl…): plain CSS, included once, after the tokens.
+@use 'libs/design-system/src/styles/primitives';
 // The Angular Material theme and its overrides, mapped on the DS tokens (shared with the Coday client).
 @use 'libs/design-system/src/styles/material-adapter' as ds-material;
 // The icon font axes (Material Symbols Outlined, outlined by default, `ds-icon--filled` for a state), shared with the client.
@@ -10,10 +12,11 @@
 /*
  * Software Factory cockpit — global styles.
  *
- * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.btn, .input...:
- * ds.agentos-primitives, carried by <agentos-shell>), `ds-*` components. The Angular Material theme and its overrides
+ * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.input, .tag...:
+ * ds.agentos-primitives, carried by <agentos-shell>; dsButton / dsIconButton: the global primitives above), `ds-*`
+ * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
- * What remains here is what the cockpit alone needs: the `sf-*` utilities, banners, the four button variants and the
+ * What remains here is what the cockpit alone needs: the `sf-*` utilities, banners and the
  * user menu. Always var(--token) of the DS contract, never a color of its own.
  */
 
@@ -59,7 +62,7 @@ agentos-shell {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 
-  /* .btn, .btn-primary, .btn-icon, .input, .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
+  /* .input, .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
   @include ds.agentos-primitives;
 
   /* ─────────── Utilitaires ─────────── */
@@ -141,50 +144,12 @@ agentos-shell {
     --tone-text: var(--color-info-text);
   }
 
-  /* ─────────── Boutons ───────────
-   * The box and the default tones come from the shared Material adapter (libs/design-system/src/styles/_material-adapter.scss),
-   * which mirrors `.btn-primary` of agentos-ui. Primary: accent, accent-700 on hover. Secondary: transparent with a divider border. Danger: the
-   * `--red` tokens. Ghost: secondary text. */
-  .mat-mdc-unelevated-button.sf-primary:not(:disabled):hover {
-    --mat-button-filled-container-color: var(--color-accent-700);
-  }
-
-  .mat-mdc-outlined-button.sf-secondary {
-    background: transparent;
-  }
-
-  .mat-mdc-outlined-button.sf-danger {
-    --mat-button-outlined-label-text-color: var(--red);
-    --mat-button-outlined-outline-color: var(--red);
-    --mat-button-outlined-state-layer-color: var(--red);
-
-    &:not(:disabled):hover {
-      --mat-button-outlined-label-text-color: var(--red-deep);
-      --mat-button-outlined-outline-color: var(--red-deep);
-    }
-  }
-
-  /* The confirm button of a destructive dialog is a filled `sf-danger`. */
-  .mat-mdc-unelevated-button.sf-danger {
-    --mat-button-filled-container-color: var(--red);
-    --mat-button-filled-label-text-color: var(--color-text-on-accent);
-    --mat-button-filled-state-layer-color: var(--color-text-on-accent);
-
-    &:not(:disabled):hover {
-      --mat-button-filled-container-color: var(--red-deep);
-    }
-  }
-
-  .mat-mdc-button.sf-ghost {
-    --mat-button-text-label-text-color: var(--color-text-secondary);
-  }
-
   /* A destructive item of a menu (Remove): the panel lives in the CDK overlay, out of any component style scope. */
   .mat-mdc-menu-item.sf-menu-danger {
-    color: var(--red);
+    color: var(--color-error);
 
     .mat-icon {
-      color: var(--red);
+      color: var(--color-error);
     }
   }
 

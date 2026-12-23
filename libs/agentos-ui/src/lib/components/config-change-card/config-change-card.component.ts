@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import {
   ConfigChangeControllerService,
   ConfigChangeReportDto,
@@ -13,6 +14,7 @@ import {
   ConfigOperationViewDto,
   ConfigSecretInputDto,
 } from '@whoz-oss/agentos-api-client'
+import { StatusComponent, TagComponent } from '@whoz-oss/design-system'
 import { diffLines, DiffRow } from './field-diff'
 
 /** Label shown instead of the actions when the plan can no longer be applied. */
@@ -84,6 +86,7 @@ interface PendingSecret {
  */
 @Component({
   selector: 'agentos-config-change-card',
+  imports: [ButtonDirective, StatusComponent, TagComponent],
   templateUrl: './config-change-card.component.html',
   styleUrl: './config-change-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

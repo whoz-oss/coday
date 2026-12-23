@@ -27,7 +27,7 @@ import io.whozoss.agentos.authSetting.ApiKeyAuthSetting
 import io.whozoss.agentos.authSetting.BearerTokenAuthSetting
 import io.whozoss.agentos.authSetting.OAuthRegisteredAuthSetting
 import io.whozoss.agentos.caseEvent.CaseEventService
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.configAgent.ConfigToolGrantService
@@ -399,14 +399,14 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 every { aiProviderService.getById(aiProviderId) } returns provider
                 every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk(relaxed = true)
                 val manager = mockk<SubCaseManager>(relaxed = true)
-                val runtime = mockk<CaseRuntime>()
+                val runtime = mockk<CaseLiveView>()
                 val childId = UUID.randomUUID()
                 val status = MutableStateFlow(CaseStatus.RUNNING)
                 every { runtime.id } returns childId
-                every { runtime.statusFlow } returns status
+                every { runtime.status } returns status
                 every { runtime.activityCount } returns 0L
                 every { runtime.isToolRunning } returns false
-                every { runtime.isRunning() } returns false
+                every { runtime.isRunning } returns false
                 every { manager.startSubCase(any(), any(), any(), any(), any()) } returns runtime
                 every { manager.interruptCase(childId) } answers { status.value = CaseStatus.IDLE }
                 val agent = agentService.findAgentByName("timeout-parent", context, manager)

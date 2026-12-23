@@ -10,6 +10,7 @@ import io.whozoss.agentos.sdk.api.configChange.ConfigOperationResultDto
 import io.whozoss.agentos.sdk.api.configChange.ConfigResultStatus
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.user.User
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Component
@@ -65,7 +66,7 @@ class ConfigChangeAnswer(
         val actor = Actor(id = caller.id.toString(), displayName = displayName(caller), role = ActorRole.USER)
         return runCatching {
             caseService.addMessage(caseId = caseId, actor = actor, content = listOf(MessageContent.Text(text)), answerToEventId = questionId)
-        }.onFailure { logger.warn(it) { "[ConfigChange] could not answer question $questionId in case $caseId" } }
+        }.onFailure { logger.warnSafe(it) { "[ConfigChange] could not answer question $questionId in case $caseId" } }
             .isSuccess
     }
 

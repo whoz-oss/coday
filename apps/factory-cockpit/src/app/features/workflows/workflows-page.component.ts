@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { MatSlideToggleModule } from '@angular/material/slide-toggle'
+import { ButtonDirective, TagComponent } from '@whoz-oss/design-system'
 import { WorkflowDefinition, WorkflowDefinitionDiagnostic } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { blockedReasonLabel, provenanceLabel, sourceHashes } from '../../core/launch-definitions'
@@ -26,7 +26,7 @@ const REPOSITORY_UNAVAILABLE = 'WORKFLOW_REPOSITORY_UNAVAILABLE'
  */
 @Component({
   selector: 'sf-workflows-page',
-  imports: [RouterLink, MatButtonModule, MatIconModule, MatProgressSpinnerModule, MatSlideToggleModule],
+  imports: [RouterLink, ButtonDirective, MatIconModule, MatProgressSpinnerModule, MatSlideToggleModule, TagComponent],
   templateUrl: './workflows-page.component.html',
   styleUrl: './workflows-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
