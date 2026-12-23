@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("dev.nx.gradle.project-graph") version ("0.1.10")
     alias(libs.plugins.kotlin.jvm)
@@ -276,6 +278,47 @@ val checkJacksonAlignment by tasks.registering {
 
 tasks.named("check") { dependsOn(checkJacksonAlignment) }
 tasks.named("bootJar") { dependsOn(checkJacksonAlignment) }
+
+// ========================================
+// The boot JAR never holds the dev dataset (#2292)
+// ========================================
+// The dev dataset is the test fixtures of this module (package io.whozoss.agentosdev), loaded NEXT TO the boot JAR by the
+// dev stack. It must never be inside it: it would be published, released and run in production. `java-test-fixtures` makes
+// that easy to get wrong (one dependency line puts the fixtures on the runtime classpath), and nothing else would notice,
+// so the built JAR is opened and checked. Run by `check`, and after every `bootJar` (so CI and the release run it).
+val checkBootJarHasNoDevDataset by tasks.registering {
+    group = "verification"
+    description = "Fails when the boot JAR holds the dev dataset (io.whozoss.agentosdev) or the fixtures JAR."
+    val bootJarFile = tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar").flatMap { it.archiveFile }
+    inputs.file(bootJarFile)
+    doLast {
+        val offenders = mutableListOf<String>()
+        ZipFile(bootJarFile.get().asFile).use { zip ->
+            zip.entries().asSequence().forEach { entry ->
+                val name = entry.name
+                // BOOT-INF/classes/ is where the boot JAR keeps its own classes: the package is looked for after it.
+                val inClasses = name.removePrefix("BOOT-INF/classes/")
+                when {
+                    inClasses.startsWith("io/whozoss/agentosdev/") -> offenders += name
+                    // The fixtures JAR nested as a library.
+                    name.startsWith("BOOT-INF/lib/") && name.contains("test-fixtures") -> offenders += name
+                    // An auto-configuration list that registers the dataset, wherever it comes from.
+                    inClasses.startsWith("META-INF/spring/") && inClasses.endsWith("AutoConfiguration.imports") ->
+                        if (zip.getInputStream(entry).bufferedReader().use { it.readText() }.contains("io.whozoss.agentosdev")) {
+                            offenders += name
+                        }
+                }
+            }
+        }
+        check(offenders.isEmpty()) {
+            "The boot JAR holds the dev dataset (it must only be loaded next to it, see docs/dev-stack.md): " +
+                offenders.take(10).joinToString(", ") + (if (offenders.size > 10) " (+${offenders.size - 10} more)" else "")
+        }
+    }
+}
+
+tasks.named("check") { dependsOn(checkBootJarHasNoDevDataset) }
+tasks.named("bootJar") { finalizedBy(checkBootJarHasNoDevDataset) }
 
 // Neo4j 2026.x ships org.neo4j:neo4j-slf4j-provider which registers SLF4JLogBridge
 // as an SLF4J service provider. When it wins the ServiceLoader race over Logback,
