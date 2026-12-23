@@ -1,3 +1,4 @@
+import { HttpClient } from '@angular/common/http'
 import {
   ChangeDetectionStrategy,
   Component,
@@ -10,6 +11,7 @@ import {
   untracked,
 } from '@angular/core'
 import { Router } from '@angular/router'
+import { Subscription } from 'rxjs'
 import { Configuration, CaseEvent } from '@whoz-oss/agentos-api-client'
 import { DelegationPresentation } from '../models/delegation.models'
 import { describeDelegationActivity } from '../models/delegation-activity.models'
@@ -27,12 +29,14 @@ export class DelegationCardComponent {
   private readonly router = inject(Router)
   private readonly config = inject(Configuration)
   private readonly zone = inject(NgZone)
+  private readonly http = inject(HttpClient)
   protected readonly open = signal(false)
   protected readonly activity = signal<string[]>([])
   private readonly events = signal<CaseEvent[]>([])
   private readonly eventIds = new Set<string>()
   private eventsSubCaseId: string | null = null
   private source: EventSource | null = null
+  private historyFetch: Subscription | null = null
   protected readonly statusLabel = computed(() => this.delegation().status.replace('_', ' '))
   protected readonly lastEventSummary = computed(() => describeDelegationActivity(this.delegation(), this.events()))
   private readonly streamState = computed(
@@ -80,13 +84,14 @@ export class DelegationCardComponent {
   }
   private connect(subCaseId: string): void {
     const source = this.zone.runOutsideAngular(
-      // With its history, even though collapsing closes the stream and expanding replays it: a card
-      // opened on a sub-case already blocked must show what it is waiting on, and EventSource's own
-      // reconnection reuses this URL, so a stream without history would also lose whatever was sent
-      // while it reconnected (#1616).
-      () => new EventSource(`${this.config.basePath}/api/cases/${subCaseId}/events`)
+      // Without replay: the history is read by REST on every open of the stream. A card opened on a
+      // sub-case already blocked must show what it is waiting on, and EventSource's own reconnection
+      // reuses this URL and fires `open` again, so whatever was sent while it reconnected is fetched
+      // too (#1616). Opening first and fetching after leaves no gap between the two.
+      () => new EventSource(`${this.config.basePath}/api/cases/${subCaseId}/events?includePreviousEvents=false`)
     )
     this.source = source
+    source.onopen = () => this.zone.run(() => this.loadHistory(source, subCaseId))
     source.addEventListener('case-event', (message: MessageEvent<string>) => {
       if (this.source !== source) return
       try {
@@ -97,7 +102,23 @@ export class DelegationCardComponent {
       }
     })
   }
+  /** Merges the persisted events (oldest first) with the live ones: `addActivity` drops the ids already seen. */
+  private loadHistory(source: EventSource, subCaseId: string): void {
+    this.historyFetch?.unsubscribe()
+    this.historyFetch = this.http
+      .get<CaseEvent[]>(`${this.config.basePath}/api/case-events/by-parentId/${subCaseId}`)
+      .subscribe({
+        next: (events) => {
+          if (this.source !== source) return
+          for (const event of events) this.addActivity(event)
+        },
+        // The stream stays: the next `open` retries, and the live events keep coming meanwhile.
+        error: () => undefined,
+      })
+  }
   private disconnect(): void {
+    this.historyFetch?.unsubscribe()
+    this.historyFetch = null
     this.source?.close()
     this.source = null
   }

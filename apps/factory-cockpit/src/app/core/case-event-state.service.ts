@@ -1,6 +1,6 @@
 import { Injectable, InjectionToken, NgZone, OnDestroy, inject } from '@angular/core'
 import { HttpClient, HttpHeaders } from '@angular/common/http'
-import { BehaviorSubject, EMPTY, Observable, Subscription, catchError, switchMap, tap } from 'rxjs'
+import { BehaviorSubject, Observable, Subscription } from 'rxjs'
 import { RunEvent } from './models'
 import { generateCorrelationId } from './factory-api.service'
 import { formatClock } from './mappers/utils'
@@ -35,8 +35,9 @@ export const AGENTOS_API_ORIGIN = new InjectionToken<string>('AGENTOS_API_ORIGIN
  * Load state of the AgentOS case event feed.
  *
  * - `idle`    — no caseId active; Factory events are used.
- * - `loading` — REST history fetch in flight.
- * - `error`   — REST fetch failed; no AgentOS events available.
+ * - `loading` — waiting for the first REST history answer.
+ * - `error`   — the REST history could not be loaded (yet); the stream stays open and the next
+ *               (re)connection retries.
  * - `ready`   — history loaded; SSE may append live events.
  */
 export type CaseEventLoadState = 'idle' | 'loading' | 'error' | 'ready'
@@ -157,8 +158,13 @@ export function mapAgentOsEventToRunEvent(e: AgentOsCaseEvent): RunEvent | null 
  *
  * Lifecycle:
  *  1. Call `activate(caseId)` when a case is selected.
- *     → Fetches REST history, then opens SSE for live events.
- *     → Deduplicates by event `id` (REST history may overlap with SSE replay).
+ *     → Opens the SSE stream first, without replay (`includePreviousEvents=false`): it only
+ *       carries live events. On every `open` of the stream (first connection and each native
+ *       reconnection) the REST history is fetched and merged, which covers both the gap between
+ *       the subscription and the fetch and whatever was missed while reconnecting.
+ *     → Deduplicates by event `id` (history and live events overlap) and keeps the events in
+ *       timestamp order, since history may arrive after live events.
+ *     → A failed history fetch keeps the stream; the next `open` retries.
  *  2. Call `clear()` when the selection is removed.
  *     → Closes SSE, resets state to idle.
  *  3. `ngOnDestroy` closes any open SSE connection.
@@ -189,64 +195,48 @@ export class CaseEventStateService implements OnDestroy {
   readonly events$: Observable<RunEvent[]> = this._events$.asObservable()
 
   /**
-   * Set of event ids already loaded from the REST history.
-   * Used to skip SSE re-emissions of the same event (replay overlap).
+   * Set of event ids already merged (history or live), whether or not they map to a display row.
+   * Used to skip an event delivered twice (history fetch overlapping the live stream).
    */
   private readonly seenIds = new Set<string>()
 
-  /** Active pipeline subscription (REST fetch → SSE stream). */
-  private pipeline: Subscription | null = null
+  /** Displayed rows with the instant of their source event, kept in timestamp order. */
+  private rows: Array<{ at: number; event: RunEvent }> = []
+
+  /** Active SSE connection; also identifies the current activation (a replaced source is stale). */
+  private source: EventSource | null = null
+
+  /** In-flight history fetch of the active source, if any. */
+  private historyFetch: Subscription | null = null
 
   /**
    * Activate the service for a specific case.
    *
-   * Cancels any existing pipeline (previous case), resets state to `loading`,
-   * fetches the REST history, then opens the SSE stream for live events.
-   *
-   * If the REST fetch fails the state is set to `error` and no SSE is opened.
+   * Cancels any existing stream (previous case), resets state to `loading` and opens the SSE
+   * stream; the REST history is fetched each time the stream opens.
    */
   activate(caseId: string): void {
-    this.cancelPipeline()
+    this.cancelStream()
     this._state$.next('loading')
     this._events$.next([])
     this.seenIds.clear()
-
-    this.pipeline = this.fetchHistory(caseId)
-      .pipe(
-        tap((rawEvents) => {
-          const mapped = this.mapAndDeduplicate(rawEvents)
-          this._events$.next(mapped)
-          this._state$.next('ready')
-        }),
-        switchMap(() => this.openSse(caseId)),
-        tap((liveEvent) => {
-          if (this.seenIds.has(liveEvent.id)) return // already in history
-          this.seenIds.add(liveEvent.id)
-          const mapped = mapAgentOsEventToRunEvent(liveEvent)
-          if (mapped) {
-            this._events$.next([...this._events$.getValue(), mapped])
-          }
-        }),
-        catchError(() => {
-          this._state$.next('error')
-          return EMPTY
-        })
-      )
-      .subscribe()
+    this.rows = []
+    this.openSse(caseId)
   }
 
   /**
    * Deactivate: close SSE, reset to idle state.
    */
   clear(): void {
-    this.cancelPipeline()
+    this.cancelStream()
     this._state$.next('idle')
     this._events$.next([])
     this.seenIds.clear()
+    this.rows = []
   }
 
   ngOnDestroy(): void {
-    this.cancelPipeline()
+    this.cancelStream()
     this._state$.complete()
     this._events$.complete()
   }
@@ -274,40 +264,83 @@ export class CaseEventStateService implements OnDestroy {
     )
   }
 
-  private openSse(caseId: string): Observable<AgentOsCaseEvent> {
-    const url = this.agentOsUrl(`/api/agentos/api/cases/${encodeURIComponent(caseId)}/events`)
-    return new Observable<AgentOsCaseEvent>((subscriber) => {
-      const source = this.zone.runOutsideAngular(() => new EventSource(url))
+  /**
+   * Open the live stream, without replay: the history is the REST endpoint's job. An answer or
+   * event belonging to a replaced source (another case, or a re-activation) is ignored.
+   */
+  private openSse(caseId: string): void {
+    const path = `/api/agentos/api/cases/${encodeURIComponent(caseId)}/events?includePreviousEvents=false`
+    const source = this.zone.runOutsideAngular(() => new EventSource(this.agentOsUrl(path)))
+    this.source = source
 
-      const onEvent = (event: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(event.data as string) as AgentOsCaseEvent
-          this.zone.run(() => subscriber.next(parsed))
-        } catch {
-          // Malformed SSE frame: skip silently — do not kill the stream.
-        }
+    // Fired on the first connection and on every native reconnection: each one refetches.
+    source.onopen = () => {
+      this.zone.run(() => {
+        if (this.source === source) this.loadHistory(caseId, source)
+      })
+    }
+    source.addEventListener('case-event', (event: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(event.data as string) as AgentOsCaseEvent
+        this.zone.run(() => {
+          if (this.source === source) this.merge([parsed])
+        })
+      } catch {
+        // Malformed SSE frame: skip silently — do not kill the stream.
       }
+    })
+    // onerror: EventSource reconnects by design, and the next onopen refetches.
+    source.onerror = () => undefined
+  }
 
-      source.addEventListener('case-event', onEvent)
-      // onerror: EventSource reconnects by design — do not error the Observable.
-      source.onerror = () => undefined
-
-      return () => source.close()
+  /**
+   * Fetch the history and merge it. The first answer makes the state `ready`. A failure keeps the
+   * stream: it is the `error` state while nothing was loaded, and only logged once the feed is ready.
+   */
+  private loadHistory(caseId: string, source: EventSource): void {
+    this.historyFetch?.unsubscribe()
+    this.historyFetch = this.fetchHistory(caseId).subscribe({
+      next: (rawEvents) => {
+        if (this.source !== source) return
+        this.merge(rawEvents)
+        this._state$.next('ready')
+      },
+      error: (error: unknown) => {
+        if (this.source !== source) return
+        if (this._state$.getValue() === 'ready') {
+          console.warn('AgentOS case history refetch failed; the next reconnection retries', error)
+        } else {
+          this._state$.next('error')
+        }
+      },
     })
   }
 
-  private mapAndDeduplicate(rawEvents: AgentOsCaseEvent[]): RunEvent[] {
-    const result: RunEvent[] = []
-    for (const e of rawEvents) {
-      this.seenIds.add(e.id)
-      const mapped = mapAgentOsEventToRunEvent(e)
-      if (mapped) result.push(mapped)
+  /**
+   * Merge events (history or live) into the displayed rows: ids already seen are dropped, the others
+   * are inserted by timestamp, so history arriving after live events lands in its place.
+   */
+  private merge(rawEvents: AgentOsCaseEvent[]): void {
+    let changed = false
+    for (const raw of rawEvents) {
+      if (this.seenIds.has(raw.id)) continue
+      this.seenIds.add(raw.id)
+      const event = mapAgentOsEventToRunEvent(raw)
+      if (!event) continue
+      // An event without a valid timestamp goes last (NaN never compares as earlier).
+      const at = Date.parse(raw.timestamp ?? '')
+      let index = this.rows.length
+      while (index > 0 && this.rows[index - 1]!.at > at) index--
+      this.rows.splice(index, 0, { at, event })
+      changed = true
     }
-    return result
+    if (changed) this._events$.next(this.rows.map((row) => row.event))
   }
 
-  private cancelPipeline(): void {
-    this.pipeline?.unsubscribe()
-    this.pipeline = null
+  private cancelStream(): void {
+    this.historyFetch?.unsubscribe()
+    this.historyFetch = null
+    this.source?.close()
+    this.source = null
   }
 }
