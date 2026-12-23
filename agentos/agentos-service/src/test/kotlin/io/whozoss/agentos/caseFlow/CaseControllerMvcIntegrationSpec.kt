@@ -593,25 +593,29 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>() shouldBe emptyList()
         }
 
-        "POST /api/cases/{id}/messages with an unknown model returns 400 and stores nothing" {
+        "POST /api/cases/{id}/messages accepts a model that does not resolve, and refuses an unknown effort" {
             val ns = namespaceService.create(
                 Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-message-choice-unknown"),
             )
             createModel(ns.id, "BIG")
             val caseId = postCase(ns.id, "unknown choice")
 
-            mockMvc.perform(
-                post("/api/cases/$caseId/messages")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"content":"hello","modelName":"no-such-model"}"""),
-            ).andExpect(status().isBadRequest)
+            // An unknown effort is refused by the JSON binding, and nothing is stored.
             mockMvc.perform(
                 post("/api/cases/$caseId/messages")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{"content":"hello","reasoningEffort":"minimal"}"""),
             ).andExpect(status().isBadRequest)
-
             caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>() shouldBe emptyList()
+
+            // A model that no longer resolves never blocks a send: it is stored as sent, the run falls back.
+            mockMvc.perform(
+                post("/api/cases/$caseId/messages")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"content":"hello","modelName":"no-such-model"}"""),
+            ).andExpect(status().isOk)
+            caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>()
+                .map { it.chosenModelName } shouldBe listOf("no-such-model")
         }
 
         "POST /api/cases with an unknown model returns 400" {

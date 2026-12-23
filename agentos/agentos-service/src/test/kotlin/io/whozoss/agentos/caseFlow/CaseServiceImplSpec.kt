@@ -5014,6 +5014,123 @@ class CaseServiceImplSpec :
       service.getById(case.id).status shouldBe CaseStatus.IDLE
     }
 
+    "multi-command prompt: every turn keeps the model and effort chosen for the message that produced them" {
+      val multiPromptService =
+        mockk<PromptService>(relaxed = true) {
+          every { findEffective(any(), any()) } returns
+            listOf(
+              Prompt(
+                metadata = EntityMetadata(),
+                name = "multi-prompt",
+                content = listOf("resolved-1", "resolved-2", "resolved-3"),
+              ),
+            )
+        }
+
+      val modelsSeen = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, io.whozoss.agentos.sdk.aiProvider.ReasoningEffort?>>()
+      val countingAgent =
+        mockk<Agent> {
+          every { metadata } returns EntityMetadata(id = agentId)
+          every { name } returns agentName
+          every { id } returns agentId
+          every { llmProvider } returns "test-provider"
+          every { llmModel } returns "test-model"
+          every { run(any<List<CaseEvent>>(), any()) } answers {
+            val caseId = firstArg<List<CaseEvent>>().first().caseId
+            flow {
+              emit(
+                AgentFinishedEvent(
+                  namespaceId = namespaceId,
+                  caseId = caseId,
+                  agentId = agentId,
+                  agentName = agentName,
+                ),
+              )
+            }
+          }
+        }
+
+      val namespaceService =
+        mockk<NamespaceService> {
+          every { findById(namespaceId) } returns
+            Namespace(metadata = EntityMetadata(id = namespaceId), name = "test-namespace", defaultAgentName = agentName)
+          every { resolveRunCostThreshold(namespaceId) } returns null
+        }
+      val agentService =
+        mockk<AgentService> {
+          every { resolveAgentName(any(), any(), any()) } returns agentName
+          coEvery { findAgentByName(agentName, any(), any()) } answers {
+            val context = secondArg<io.whozoss.agentos.agent.AgentExecutionContext>()
+            modelsSeen.add(context.modelName to context.reasoningEffort)
+            countingAgent
+          }
+        }
+      val userService =
+        mockk<UserService> {
+          every { findById(userId) } returns activeUser
+          every { getById(userId) } returns activeUser
+        }
+      val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+      val service =
+        CaseServiceImpl(
+          agentService,
+          allowAllAgentConfigService,
+          AgentConfigProperties(),
+          InMemoryCaseRepository(),
+          events,
+          userService,
+          namespaceService,
+          caseConfig = CaseConfigProperties(),
+          limitsConfig = LimitsConfigProperties(),
+          permissionService = permissionService,
+          promptService = multiPromptService,
+          caseNamingService = noOpCaseNamingService,
+          usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
+          caseListUpdateBroadcaster = caseListUpdateBroadcaster,
+        )
+
+      try {
+        val case = service.create(Case(namespaceId = namespaceId))
+        val runtime = service.getCaseRuntime(case.id)
+        val scope = CoroutineScope(Dispatchers.IO)
+        val idleCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val awaiter =
+          scope.launch {
+            withTimeout(8_000) {
+              runtime.events
+                .filterIsInstance<CaseStatusEvent>()
+                .first { event ->
+                  when {
+                    event.status == CaseStatus.ERROR -> true
+                    event.status == CaseStatus.IDLE -> idleCount.incrementAndGet() >= 3
+                    else -> false
+                  }
+                }
+            }
+          }
+        awaitSubscribers(runtime)
+        service.addMessage(
+          caseId = case.id,
+          actor = userActor,
+          content = listOf(MessageContent.Text("/multi-prompt")),
+          modelName = "  BIG  ",
+          reasoningEffort = io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH,
+        )
+        awaiter.join()
+
+        // The message that starts the turn and the two commands queued behind it carry the same choice.
+        val userMessages =
+          events.findByParent(case.id).filterIsInstance<MessageEvent>().filter { it.actor.role == ActorRole.USER }
+        userMessages.map { it.chosenModelName } shouldBe listOf("BIG", "BIG", "BIG")
+        userMessages.map { it.chosenReasoningEffort } shouldBe
+          List(3) { io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH }
+        // ...and each of the three turns runs with it.
+        modelsSeen.toList() shouldBe List(3) { "BIG" to io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH }
+      } finally {
+        service.shutdown()
+      }
+    }
+
     // -------------------------------------------------------------------------
     // Prompt resolution failure: case must still reach IDLE
     // -------------------------------------------------------------------------

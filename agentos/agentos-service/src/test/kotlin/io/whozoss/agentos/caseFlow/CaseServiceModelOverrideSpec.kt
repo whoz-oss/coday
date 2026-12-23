@@ -90,16 +90,15 @@ class CaseServiceModelOverrideSpec :
             }
         }
 
-        "a model that no alias or API name answers to is refused, and nothing is stored" {
-            val fixture = ModelOverrideFixture()
+        "a model that no alias or API name answers to is accepted: stored as sent, carried to the run, never a 400" {
+            val fixture = ModelOverrideFixture(caseModel = "SMALL")
             try {
-                shouldThrow<BadRequestException> { fixture.postWithoutWaiting(modelName = "nope") }
-                shouldThrow<BadRequestException> {
-                    fixture.postWithoutWaiting(modelName = "nope", mode = CaseMessageMode.AGENT, agentName = "model-agent")
-                }
+                fixture.sendAndAwaitIdle(modelName = "nope")
+                fixture.sendAndAwaitIdle(modelName = "gone", mode = CaseMessageMode.AGENT, agentName = "model-agent")
 
-                fixture.userMessages() shouldBe emptyList()
-                fixture.modelsSeenByRuns shouldBe emptyList()
+                // The service hands the name over; AgentModelResolver then falls back to the agent's own model.
+                fixture.userMessages().map { it.chosenModelName } shouldBe listOf("nope", "gone")
+                fixture.modelsSeenByRuns shouldBe listOf("nope", "gone")
             } finally {
                 fixture.service.shutdown()
             }

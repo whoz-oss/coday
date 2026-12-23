@@ -601,7 +601,9 @@ class CaseServiceImpl(
      * first; the comments on passages, which read the conversation of the case, come last.
      *
      * An AGENT message that passes is guaranteed to carry a non-blank [agentName]. A [choice] that passes is
-     * carried by a new message that starts a turn, and names a known model.
+     * carried by a new message that starts a turn. Its model is not checked against the known models: a name that
+     * no longer resolves is stored as sent and the run falls back to the agent's own model, as it does for a case
+     * default that stopped resolving (see `AgentModelResolver`), so a stale choice never blocks a send.
      */
     private fun validateMessageRequest(
         caseId: UUID,
@@ -631,7 +633,6 @@ class CaseServiceImpl(
             mode != null && getById(caseId).status.isTerminal() ->
                 throw ResponseStatusException(HttpStatus.CONFLICT, "Reopen the case before posting messages")
         }
-        choice.modelName?.let { requireKnownModel(getById(caseId).namespaceId, it) }
         // After the checks that cost nothing: the comments read the conversation of the case.
         validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
     }

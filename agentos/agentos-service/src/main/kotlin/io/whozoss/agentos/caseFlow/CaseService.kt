@@ -167,8 +167,9 @@ interface CaseService : EntityService<Case, UUID> {
      *
      * [modelName] and [reasoningEffort] are the sender's choice for the agent turn this message starts: stored on
      * the message, they win over the case default (field by field) when the turn runs. [modelName] is an alias or
-     * an API model name, blank read as absent. Refused with `BadRequestException`, before anything is stored, when
-     * no model answers to [modelName], or when a choice comes with HUMAN [mode], [answerToEventId] or [rerunOf]
+     * an API model name, blank read as absent, and not checked against the known models: a name that no longer
+     * resolves is stored as sent and the run falls back to the agent's own model. Refused with `BadRequestException`,
+     * before anything is stored, when a choice comes with HUMAN [mode], [answerToEventId] or [rerunOf]
      * (a re-run copies the choice of the message it replaces).
      */
     fun addMessage(

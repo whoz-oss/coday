@@ -30,7 +30,8 @@ import java.util.UUID
  *
  * [modelName] (an alias or an API model name) and [reasoningEffort] are the choice of the sender for the agent
  * turn this message starts. They are stored on the message and win, field by field, over the case default and
- * over the agent's own settings; absent means no choice. An unknown [modelName] is refused with 400. Only a new
+ * over the agent's own settings; absent means no choice. [modelName] is not checked against the known models: a name
+ * that no longer resolves is stored as sent and the run falls back to the agent's own model. Only a new
  * message that starts an agent turn carries a choice: it is refused with 400 together with `mode` HUMAN,
  * [answerToEventId] or [rerunOf] (a re-run copies the choice of the message it replaces).
  */
