@@ -2,7 +2,10 @@ import { expect, Page, test } from '@playwright/test'
 
 // Scope contract of the skins (apps/client/src/app/styles/colors.scss): the tokens are declared on the root, so the AgentOS
 // shell, the pages outside it (/welcome) and the CDK overlay container (a child of <body>) all read the palette of the
-// active skin and mode. Checked on `--color-bg` for the six skin x mode combinations.
+// active skin and mode. Checked on `--color-bg` for the six skin x mode combinations. The Angular Material adapter
+// (libs/design-system/src/styles/_material-adapter.scss) is emitted on the root too: its `--mat-*` tokens must resolve to
+// the contract tokens of the skin in the overlay container and in the shell. The glass layer is gone (WZ-36923): the
+// Welcome card and the snackbar use the skin tokens.
 
 interface Combination {
   variant: 'industry' | 'terminal' | 'whoz-oss'
@@ -80,7 +83,54 @@ async function backgroundToken(page: Page, selector: string): Promise<string> {
     })
 }
 
-for (const combination of COMBINATIONS) {
+/** Material tokens of the adapter and the contract token they must resolve to (compared as values, not as hex). */
+const MATERIAL_PAIRS: ReadonlyArray<readonly [material: string, token: string]> = [
+  ['--mat-sys-primary', '--color-accent'],
+  ['--mat-dialog-container-color', '--color-modal-bg'],
+  ['--mat-snack-bar-supporting-text-color', '--color-text'],
+  ['--mat-snack-bar-container-color', '--color-surface'],
+  ['--mat-menu-container-color', '--color-surface'],
+  ['--mat-form-field-outlined-focus-outline-color', '--color-accent'],
+]
+
+/** Computed value of each Material token and of its contract token, on the first element matching the selector. */
+async function materialTokens(page: Page, selector: string, pairs: ReadonlyArray<readonly [string, string]>) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((element, names) => {
+      const style = getComputedStyle(element)
+      return names.map(([material, token]) => ({
+        material,
+        token,
+        materialValue: style.getPropertyValue(material).trim().toLowerCase(),
+        tokenValue: style.getPropertyValue(token).trim().toLowerCase(),
+      }))
+    }, pairs)
+}
+
+/**
+ * The Welcome card compared with a reference element painted by `--color-modal-bg` (the dialog surface of the skin):
+ * computed backgrounds, so the comparison is on values, not on hex. The reference is removed afterwards.
+ */
+async function welcomeCardSurface(page: Page): Promise<{ card: string; reference: string; backdropFilter: string }> {
+  return page.evaluate(() => {
+    const card = document.querySelector('.welcome__card')
+    if (!card) throw new Error('.welcome__card not found')
+    const reference = document.createElement('div')
+    reference.style.background = 'var(--color-modal-bg)'
+    document.querySelector('app-welcome')?.appendChild(reference)
+    const surface = {
+      card: getComputedStyle(card).backgroundColor,
+      reference: getComputedStyle(reference).backgroundColor,
+      backdropFilter: getComputedStyle(card).backdropFilter,
+    }
+    reference.remove()
+    return surface
+  })
+}
+
+for (const [index, combination] of COMBINATIONS.entries()) {
   test.describe(`${combination.variant} ${combination.mode}`, () => {
     test.beforeEach(async ({ page }) => {
       await prepare(page, combination)
@@ -105,6 +155,47 @@ for (const combination of COMBINATIONS) {
         }
       })
       expect(await backgroundToken(page, '.cdk-overlay-container')).toBe(combination.background)
+
+      // The Material adapter is on the root: a node of the overlay container reads the Material tokens of the skin.
+      await page.evaluate(() => {
+        const probe = document.createElement('div')
+        probe.className = 'material-probe'
+        document.querySelector('.cdk-overlay-container')?.appendChild(probe)
+      })
+      for (const pair of await materialTokens(page, '.cdk-overlay-container .material-probe', MATERIAL_PAIRS)) {
+        expect(pair.tokenValue, `${pair.token} is defined`).not.toBe('')
+        expect(pair.materialValue, `${pair.material} follows ${pair.token}`).toBe(pair.tokenValue)
+      }
+
+      // The glass layer is gone: no `--glass-bg` on the root, and the Welcome card is the dialog surface of the skin.
+      const glass = await page.locator('html').evaluate((element) => {
+        return getComputedStyle(element).getPropertyValue('--glass-bg').trim()
+      })
+      expect(glass).toBe('')
+      const surface = await welcomeCardSurface(page)
+      expect(surface.card).not.toBe('rgba(0, 0, 0, 0)')
+      expect(surface.card).toBe(surface.reference)
+      expect(surface.backdropFilter).toBe('none')
+    })
+
+    test('the Welcome page follows a theme change without reload', async ({ page }) => {
+      await page.goto('/welcome?preview=fresh')
+      await expect(page.locator('.welcome__card')).toBeVisible()
+
+      // Same document, next skin x mode: DsThemeService is the only writer of `<html data-theme>`, the page only inherits.
+      for (let step = 1; step <= COMBINATIONS.length; step++) {
+        const next = COMBINATIONS[(index + step) % COMBINATIONS.length]
+        if (!next) throw new Error('unknown combination')
+        await page.evaluate((dataTheme) => {
+          if (dataTheme === null) document.documentElement.removeAttribute('data-theme')
+          else document.documentElement.setAttribute('data-theme', dataTheme)
+        }, next.dataTheme)
+
+        expect(await backgroundToken(page, 'app-welcome'), `${next.variant} ${next.mode}`).toBe(next.background)
+        const surface = await welcomeCardSurface(page)
+        expect(surface.card).not.toBe('rgba(0, 0, 0, 0)')
+        expect(surface.card).toBe(surface.reference)
+      }
     })
 
     test('the AgentOS shell reads the skin', async ({ page }) => {
@@ -112,6 +203,12 @@ for (const combination of COMBINATIONS) {
       await expect(page.locator('agentos-shell')).toBeVisible()
 
       expect(await backgroundToken(page, 'agentos-shell')).toBe(combination.background)
+
+      const [dialog] = await materialTokens(page, 'agentos-shell', [
+        ['--mat-dialog-container-color', '--color-modal-bg'],
+      ])
+      expect(dialog?.tokenValue).not.toBe('')
+      expect(dialog?.materialValue).toBe(dialog?.tokenValue)
     })
   })
 }

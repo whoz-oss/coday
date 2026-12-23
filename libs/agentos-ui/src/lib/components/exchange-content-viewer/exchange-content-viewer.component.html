@@ -104,7 +104,7 @@
         <ds-spinner size="md" label="Loading content" />
       </div>
     } @else if (status() === 'error') {
-      <ds-empty-state icon="error_outline" title="Couldn't load this file" hint="The content could not be retrieved.">
+      <ds-empty-state icon="error" title="Couldn't load this file" hint="The content could not be retrieved.">
         <button class="exchange-content-viewer__cta" type="button" (click)="onDownload()">Download instead</button>
       </ds-empty-state>
     } @else if (textEditor()) {

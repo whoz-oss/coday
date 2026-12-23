@@ -9,6 +9,9 @@
  *
  * Why: the ports must be the same on every start and for every user, because the redirect URIs registered at OAuth
  * providers (allowlists) are tied to them. A taken port is an issue the user must solve, not something to work around.
+ *
+ * One exception, outside this module: `scripts/dev-stack.ts` picks a free agent block (4010..4990) ONCE, by holding the
+ * marker port (last port of the block), then passes it explicitly to every service, each of which stays strict.
  */
 
 import { describePortInUse, findPortOwner, isPortFree } from '../find-available-port'

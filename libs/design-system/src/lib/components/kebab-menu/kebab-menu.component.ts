@@ -25,6 +25,8 @@ export interface KebabMenuItem {
   label: string
   /** Optional Material icon name shown before the label. */
   icon?: string
+  /** Fills the icon glyph, for an icon whose filled form is a state, such as a favourite. */
+  iconFilled?: boolean
   /** Visual variant — 'danger' renders the item in error color, 'separator' renders a divider (label and key are ignored). */
   variant?: 'default' | 'danger' | 'separator'
   /** When true the item is shown but cannot be clicked. */

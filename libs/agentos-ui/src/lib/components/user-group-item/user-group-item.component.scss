@@ -5,8 +5,7 @@
   padding: 0.75rem 1rem;
   border-radius: 10px;
   border: 1px solid var(--color-border, rgba(0, 0, 0, 0.08));
-  background: var(--glass-bg, rgba(255, 255, 255, 0.72));
-  backdrop-filter: var(--glass-backdrop-blur, blur(20px));
+  background: var(--color-bg);
   transition:
     background 0.15s ease,
     border-color 0.15s ease;

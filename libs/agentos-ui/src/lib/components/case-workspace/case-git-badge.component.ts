@@ -12,11 +12,11 @@ import { pullRequestIndicator, WorkspaceView } from '../../services/case-workspa
       role="img"
       [style.color]="state.color"
     >
-      <span class="material-icons" aria-hidden="true">{{ state.icon }}</span>
+      <span class="material-symbols-outlined" aria-hidden="true">{{ state.icon }}</span>
     </span>
   }`,
   styles: [
-    ':host{display:inline-flex;flex-shrink:0}:host:empty{display:none}.git-state{display:inline-flex;align-items:center;gap:2px}.material-icons{font-size:16px}',
+    ':host{display:inline-flex;flex-shrink:0}:host:empty{display:none}.git-state{display:inline-flex;align-items:center;gap:2px}.material-symbols-outlined{font-size:16px}',
   ],
 })
 export class CaseGitBadgeComponent {

@@ -81,6 +81,14 @@ describe('DelegationCardComponent', () => {
     fixture.detectChanges()
   }
 
+  it('shows the status as a ds-status pill with the tone of the delegation status', () => {
+    update({ status: 'WAITING_USER' })
+
+    const pill = (fixture.nativeElement as HTMLElement).querySelector('.delegation-card__status')
+    expect(pill?.classList.contains('ds-status--waiting')).toBe(true)
+    expect(pill?.textContent?.trim()).toBe('WAITING USER')
+  })
+
   it('streams only while the card is expanded', () => {
     update()
 

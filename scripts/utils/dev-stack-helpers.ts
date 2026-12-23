@@ -1,0 +1,531 @@
+/**
+ * Pure helpers of the dev-stack launcher (scripts/dev-stack.ts). Kept free of `import.meta` and of any side effect so
+ * they can be unit-tested (scripts specs are compiled as CommonJS, see web-local-helpers.ts).
+ *
+ * Every port is derived from the port scheme (apps/server/src/lib/runtime/port-scheme.json): no port number is written
+ * here.
+ */
+
+import * as path from 'path'
+// Leaf module (imports only port-scheme.json): a relative import is the only way for this tooling project to share it,
+// hence the exception to the module boundaries rule.
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import { candidateBases, PORT_BLOCK_SIZE, portsFor } from '../../apps/server/src/lib/runtime/port-scheme'
+
+// Written as products: the port-literal guard (port-scheme-consistency.spec.ts) flags any 3xxx-5xxx number in code.
+const SECONDS_PER_MINUTE = 60
+const SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
+
+export const DEFAULT_TTL_SECONDS = SECONDS_PER_HOUR
+export const DEFAULT_START_TIMEOUT_SECONDS = 3 * SECONDS_PER_MINUTE
+
+export const SESSION_PREFIX = 'dev-'
+const FALLBACK_NAME = 'coday-dev'
+const MAX_NAME_LENGTH = 40
+
+/**
+ * The prefix is the identity of a stack: its tmux session is `dev-<prefix>` and its data live in
+ * `<repo>/.coday-dev/stacks/<prefix>`.
+ * Reduced to what tmux, a shell command line and a directory name take without surprise (tmux also rewrites `.` and
+ * `:` in session names; a `/` of a branch name becomes `-`). Idempotent: a sanitised prefix is returned unchanged, so
+ * the prefix printed in the JSON, replayed by `stop`, names the same stack again.
+ */
+export function sanitisePrefix(raw: string): string {
+  const sanitised = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_NAME_LENGTH)
+    .replace(/-+$/g, '')
+  return sanitised || FALLBACK_NAME
+}
+
+/** tmux session of the stack of `prefix`. */
+export const sessionName = (prefix: string): string => `${SESSION_PREFIX}${sanitisePrefix(prefix)}`
+
+/**
+ * Prefix to use when `--prefix` is absent: the current git branch, sanitised. Undefined when there is no usable branch
+ * (no git, unborn branch, detached HEAD, which `git rev-parse --abbrev-ref HEAD` prints as `HEAD`): the caller then asks
+ * for an explicit `--prefix`.
+ */
+export function defaultPrefix(branch: string | undefined): string | undefined {
+  const name = branch?.trim()
+  return name === undefined || name === '' || name === 'HEAD' ? undefined : sanitisePrefix(name)
+}
+
+/**
+ * The blocks agents may take: the dev blocks minus the first one, which stays free for the IntelliJ compound and
+ * `pnpm web:serve:dev` (their ports are written in config files that cannot follow a move).
+ */
+export function agentBlocks(): number[] {
+  return candidateBases('dev').slice(1)
+}
+
+/**
+ * Port a stack holds to reserve its block: the last port of the block, which no service uses. Whoever listens on it
+ * owns the block, so two launchers racing for the same block cannot both win.
+ */
+export function markerPort(base: number): number {
+  return base + PORT_BLOCK_SIZE - 1
+}
+
+/** Every port a service of the block listens on (the marker port is not one of them). */
+export function rolePorts(base: number): number[] {
+  return Object.values(portsFor(base))
+}
+
+/** Value of `name` in the output of `tmux show-environment` (`NAME=value`), undefined when unset or removed (`-NAME`). */
+export function parseTmuxEnvironment(output: string, name: string): string | undefined {
+  const prefix = `${name}=`
+  const line = output.split('\n').find((l) => l.startsWith(prefix))
+  return line === undefined ? undefined : line.slice(prefix.length).trim()
+}
+
+/**
+ * tmux environment variable set on the session of a stack when its block is reserved. `up` and `down` only ever stop a
+ * session that carries it: a `dev-*` session someone else created is left untouched.
+ */
+export const STACK_MARKER = 'CODAY_DEV_STACK'
+
+/** True when the output of `tmux show-environment -t <session> CODAY_DEV_STACK` says the session is a dev stack. */
+export const isStackSession = (showEnvironmentOutput: string): boolean =>
+  parseTmuxEnvironment(showEnvironmentOutput, STACK_MARKER) === '1'
+
+export interface CliOptions {
+  command: 'up' | 'down' | 'help'
+  prefix?: string
+  ttlSeconds: number
+  startTimeoutSeconds: number
+  build: boolean
+  fresh: boolean
+  /** `--agentos-data-dir`, as typed: the caller resolves it to an absolute path. */
+  agentosDataDir?: string
+}
+
+/**
+ * Arguments after the script name:
+ * `up|down [--prefix n] [--ttl d] [--start-timeout d] [--no-build] [--fresh] [--agentos-data-dir dir]`.
+ */
+export function parseArgs(argv: string[]): CliOptions {
+  const options: CliOptions = {
+    command: 'help',
+    ttlSeconds: DEFAULT_TTL_SECONDS,
+    startTimeoutSeconds: DEFAULT_START_TIMEOUT_SECONDS,
+    build: true,
+    fresh: false,
+  }
+  const valueFlags = ['--prefix', '--ttl', '--start-timeout', '--agentos-data-dir']
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string
+    if (arg === '--help' || arg === '-h') return { ...options, command: 'help' }
+    // `--flag=value` and `--flag value` are both accepted.
+    const equals = arg.startsWith('--') ? arg.indexOf('=') : -1
+    const flag = equals > 0 ? arg.slice(0, equals) : arg
+    if (flag === '--no-build') {
+      options.build = false
+    } else if (flag === '--fresh') {
+      options.fresh = true
+    } else if (valueFlags.includes(flag)) {
+      const value = equals > 0 ? arg.slice(equals + 1) : argv[++i]
+      if (value === undefined || value === '') throw new Error(`${flag} needs a value`)
+      if (flag === '--prefix') options.prefix = value
+      else if (flag === '--agentos-data-dir') options.agentosDataDir = value
+      else if (flag === '--ttl') options.ttlSeconds = parseDuration(value)
+      else options.startTimeoutSeconds = parseDuration(value)
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown option '${arg}'`)
+    } else if (options.command !== 'help') {
+      throw new Error(`Unexpected argument '${arg}'`)
+    } else if (arg === 'up' || arg === 'down') {
+      options.command = arg
+    } else {
+      throw new Error(`Unknown command '${arg}' (expected up or down)`)
+    }
+  }
+  return options
+}
+
+/** `2h`, `90m`, `30s`, `3600` (bare number = seconds), `0` -> seconds. */
+export function parseDuration(value: string): number {
+  const match = /^(\d+)([smh]?)$/.exec(value.trim())
+  if (!match) {
+    throw new Error(
+      `Invalid duration '${value}': expected a number of seconds or a number followed by s, m or h (e.g. 90m, 2h, 0)`
+    )
+  }
+  const unit = match[2]
+  const factor = unit === 'h' ? SECONDS_PER_HOUR : unit === 'm' ? SECONDS_PER_MINUTE : 1
+  return Number(match[1]) * factor
+}
+
+/** What a caller may point elsewhere than in the stack root. */
+export interface StackLayoutOverrides {
+  /** Absolute directory of the AgentOS database (`--agentos-data-dir`). The exchange stays in the stack root. */
+  agentosData?: string
+}
+
+const defaultAgentosData = (root: string): string => path.join(root, 'agentos', 'data', 'database')
+
+/** True when the AgentOS database is the one of the stack root, false when `--agentos-data-dir` targets another. */
+export const usesDefaultAgentosData = (layout: StackLayout): boolean =>
+  layout.agentosData === defaultAgentosData(layout.root)
+
+export interface StackLayout {
+  root: string
+  agentosPlugins: string
+  factoryPlugins: string
+  agentosData: string
+  agentosExchange: string
+  factoryData: string
+  logsDir: string
+}
+
+/**
+ * Everything a stack writes lives under `<repo>/.coday-dev/stacks/<prefix>`: inside the clone that runs it (the
+ * directory is gitignored, and goes away with the clone), one directory per prefix so two prefixes never share a Neo4j
+ * store. The `stacks/` level keeps the stacks apart from what the IntelliJ compound writes directly in
+ * `<repo>/.coday-dev` (agentos/data, factory/data, logs). It never touches `~/.coday`. The data directories are the
+ * ones of apps/server/src/lib/runtime/paths.ts. The prefix is sanitised here too (a no-op for an already sanitised
+ * one), so it can never escape `stacks/`.
+ */
+export function stackLayout(repo: string, prefix: string, overrides: StackLayoutOverrides = {}): StackLayout {
+  const root = path.join(repo, '.coday-dev', 'stacks', sanitisePrefix(prefix))
+  return {
+    root,
+    agentosPlugins: path.join(root, 'agentos', 'plugins'),
+    factoryPlugins: path.join(root, 'factory', 'plugins'),
+    agentosData: overrides.agentosData ?? defaultAgentosData(root),
+    agentosExchange: path.join(root, 'agentos', 'data', 'exchange'),
+    factoryData: path.join(root, 'factory', 'data', 'database'),
+    logsDir: path.join(root, 'logs'),
+  }
+}
+
+/**
+ * What `--fresh` deletes: the data of both services and the logs. The plugins directories are rebuilt on every start.
+ * An AgentOS database targeted with `--agentos-data-dir` is never deleted: only the exchange of the stack is, in its
+ * place.
+ */
+export const freshTargets = (layout: StackLayout): string[] => [
+  usesDefaultAgentosData(layout) ? path.join(layout.root, 'agentos', 'data') : layout.agentosExchange,
+  path.join(layout.root, 'factory', 'data'),
+  layout.logsDir,
+]
+
+export const logFile = (layout: StackLayout, service: string): string => path.join(layout.logsDir, `${service}.log`)
+
+export interface ServiceCommand {
+  window: string
+  cwd: string
+  env: Record<string, string>
+  argv: string[]
+}
+
+export interface ServiceCommandsInput {
+  /** The repository the stack runs: the clone that holds the `dev-stack` script. */
+  repo: string
+  base: number
+  layout: StackLayout
+  agentosJar: string
+  factoryJar: string
+  java: string
+}
+
+export const WINDOWS = ['agentos', 'factory', 'server'] as const
+
+/**
+ * argv of the build step of `up` (cwd: the repository). ONE Nx invocation builds what a stack runs: the AgentOS and
+ * Factory JARs (target `build-first-run-jars`, only the `web` project has it) and the two front apps (target `build`,
+ * which `client` and `factory-cockpit` have and `web` has not). `run-many` skips a project that lacks a target, so each
+ * project only runs the targets it owns.
+ */
+export const buildCommand = (): string[] => [
+  ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build'],
+  ...['-p', 'web', 'client', 'factory-cockpit'],
+]
+
+export interface FrontDistPaths {
+  /** Built Angular client, served by Express at `/`. */
+  client: string
+  /** Built Factory cockpit, served by Express at `/factory/`. */
+  cockpit: string
+}
+
+/**
+ * Where `nx build` leaves the two front apps (the `browser` directories), the same ones apps/web/index.js hands to a
+ * packaged Express as CODAY_CLIENT_PATH and CODAY_FACTORY_COCKPIT_PATH.
+ */
+export function frontDistPaths(repo: string): FrontDistPaths {
+  return {
+    client: path.join(repo, 'apps', 'client', 'dist', 'browser'),
+    cockpit: path.join(repo, 'apps', 'factory-cockpit', 'dist', 'browser'),
+  }
+}
+
+/** The `index.html` of each front build that does not exist (`exists` is `fs.existsSync`), to fail `--no-build` clearly. */
+export function missingFrontBuilds(repo: string, exists: (file: string) => boolean): string[] {
+  return Object.values(frontDistPaths(repo))
+    .map((dir) => path.join(dir, 'index.html'))
+    .filter((file) => !exists(file))
+}
+
+/**
+ * The three processes of a stack, in start order. Ports are passed explicitly to every one of them: each stays strict
+ * (a taken port fails it) and the launcher alone decides the block. The services run from their built JAR, so a stack
+ * does not depend on Gradle or on any other copy of the repository.
+ *
+ * No Angular dev server runs: Nx tracks a running continuous task (`client:serve`) per clone by task id, so a second
+ * stack of the same clone would only print `Waiting for client:serve:development in another nx process` and nothing
+ * would listen on its port. Express serves the BUILT apps instead, like a packaged coday-web (no BUILD_ENV, so it takes
+ * its static branch). No hot reload: after a front change, relaunch `up` with the same prefix.
+ */
+export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
+  const { repo, base, layout, agentosJar, factoryJar, java } = input
+  const p = portsFor(base)
+  const front = frontDistPaths(repo)
+  return [
+    {
+      window: 'agentos',
+      // The agentos directory, like bootRun: the repository agents/, aimodel/ and aiprovider/ YAML load from it.
+      cwd: path.join(repo, 'agentos'),
+      env: {
+        SERVER_PORT: String(p.agentos),
+        AGENTOS_PERSISTENCE_EMBEDDED_BOLT_PORT: String(p.bolt),
+        SPRING_NEO4J_URI: `bolt://localhost:${p.bolt}`,
+        AGENTOS_PERSISTENCE_DATA_DIR: layout.agentosData,
+        AGENTOS_EXCHANGE_MOUNT_ROOT: layout.agentosExchange,
+        AGENTOS_PLUGINS_DIR: layout.agentosPlugins,
+        AGENTOS_OAUTH_REDIRECT_URI: `http://localhost:${p.server}/oauth/callback`,
+        FACTORY_URL: `http://127.0.0.1:${p.factory}`,
+      },
+      argv: [java, '-jar', agentosJar, `--server.port=${p.agentos}`, '--server.address=127.0.0.1'],
+    },
+    {
+      window: 'factory',
+      cwd: path.join(repo, 'factory'),
+      env: {
+        AGENTOS_URL: `http://127.0.0.1:${p.agentos}`,
+        FACTORY_PERSISTENCE_DATA_DIR: layout.factoryData,
+        FACTORY_PLUGINS_DIR: layout.factoryPlugins,
+      },
+      argv: [
+        java,
+        '--enable-native-access=ALL-UNNAMED',
+        '-jar',
+        factoryJar,
+        `--server.port=${p.factory}`,
+        '--server.address=127.0.0.1',
+      ],
+    },
+    {
+      window: 'server',
+      cwd: repo,
+      env: {
+        AGENTOS_URL: `http://localhost:${p.agentos}`,
+        FACTORY_URL: `http://localhost:${p.factory}`,
+        PORT: String(p.server),
+        CODAY_PORT_BASE: String(base),
+        CODAY_CLIENT_PATH: front.client,
+        CODAY_FACTORY_COCKPIT_PATH: front.cockpit,
+        CODAY_NO_OPEN: '1',
+      },
+      // No `watch`: a change means relaunching `up` with the same prefix.
+      argv: ['pnpm', 'exec', 'tsx', 'apps/server/src/server.ts', '--configDir', layout.root],
+    },
+  ]
+}
+
+/** POSIX single-quoting: safe for any value, a quote included (`it's` -> `'it'\''s'`). */
+export const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+
+/** One shell string for tmux: `cd '<cwd>' && env K='v' ... <quoted argv>`. */
+export function shellCommand(command: Pick<ServiceCommand, 'cwd' | 'env' | 'argv'>): string {
+  const env = Object.entries(command.env).map(([key, value]) => `${key}=${shellQuote(value)}`)
+  const run = [...env, ...command.argv.map(shellQuote)].join(' ')
+  return `cd ${shellQuote(command.cwd)} && env ${run}`
+}
+
+/**
+ * argv of the ONE tmux invocation that creates a service window: the window, `remain-on-exit` and the log pipe are
+ * chained with tmux's own `;` separator (a separate argv element). Done in separate invocations, a command dying
+ * in between would lose its window (remain-on-exit is off by default) and its output.
+ */
+export function serviceWindowArgs(session: string, command: ServiceCommand, logPath: string): string[] {
+  const target = `${session}:${command.window}`
+  return [
+    ...['new-window', '-d', '-t', `${session}:`, '-n', command.window, shellCommand(command)],
+    ';',
+    ...['set-option', '-w', '-t', target, 'remain-on-exit', 'on'],
+    ';',
+    ...['pipe-pane', '-o', '-t', target, `cat >> ${shellQuote(logPath)}`],
+  ]
+}
+
+export type WindowState = 'alive' | 'dead' | 'missing'
+
+/**
+ * State of a service window from `tmux list-panes -t <session>:<window> -F '#{pane_dead}'`: a failing call means the
+ * window (or the session) is gone, `1` a pane kept by remain-on-exit after its command died.
+ */
+export function windowState(listPanesOk: boolean, paneDeadOutput: string): WindowState {
+  return !listPanesOk ? 'missing' : paneDeadOutput.trim() === '1' ? 'dead' : 'alive'
+}
+
+export interface ReadyCheck {
+  /** What is polled: a service, or one of the two apps Express serves (`client`, `cockpit`). Named in the error. */
+  service: 'agentos' | 'factory' | 'server' | 'client' | 'cockpit'
+  /** The window that runs it: its pane is tested for death, and it is the `failedService` (it has the log). */
+  window: (typeof WINDOWS)[number]
+  /** Must answer 2xx. */
+  url: string
+}
+
+/**
+ * What to poll to call a stack ready. `client` and `cockpit` are the built apps served by Express: they fail (500) when
+ * the dist of the app is missing, so a stack is only ready when it can really be opened.
+ */
+export function readyChecks(base: number): ReadyCheck[] {
+  const p = portsFor(base)
+  return [
+    { service: 'agentos', window: 'agentos', url: `http://127.0.0.1:${p.agentos}/management/health` },
+    { service: 'factory', window: 'factory', url: `http://127.0.0.1:${p.factory}/actuator/health` },
+    { service: 'server', window: 'server', url: `http://127.0.0.1:${p.server}/api/setup/status` },
+    { service: 'client', window: 'server', url: `http://127.0.0.1:${p.server}/` },
+    { service: 'cockpit', window: 'server', url: `http://127.0.0.1:${p.server}/factory/` },
+  ]
+}
+
+export interface ProcessEntry {
+  pid: number
+  ppid: number
+}
+
+/** Output of `ps -A -o pid=,ppid=`: one `<pid> <ppid>` pair per line, any other line is ignored. */
+export function parsePsTable(output: string): ProcessEntry[] {
+  return output.split('\n').flatMap((line) => {
+    const fields = line.trim().split(/\s+/)
+    const [pid, ppid] = fields.map(Number) as [number, number]
+    return fields.length === 2 && Number.isInteger(pid) && Number.isInteger(ppid) ? [{ pid, ppid }] : []
+  })
+}
+
+/** The roots and all their transitive children, each pid once (a cycle in the table cannot loop). */
+export function descendants(table: ProcessEntry[], roots: number[]): number[] {
+  const children = new Map<number, number[]>()
+  for (const { pid, ppid } of table) {
+    const siblings = children.get(ppid)
+    if (siblings) siblings.push(pid)
+    else children.set(ppid, [pid])
+  }
+  const seen = new Set<number>(roots)
+  const queue = [...seen]
+  for (let i = 0; i < queue.length; i++) {
+    for (const child of children.get(queue[i] as number) ?? []) {
+      if (!seen.has(child)) {
+        seen.add(child)
+        queue.push(child)
+      }
+    }
+  }
+  return queue
+}
+
+/** Pane pids of `tmux list-panes -s -F '#{window_name} #{pane_pid}'`, the pane of `excludedWindow` left out. */
+export function panePids(output: string, excludedWindow: string): number[] {
+  return output.split('\n').flatMap((line) => {
+    const [window, pid] = line.trim().split(/\s+/)
+    const value = Number(pid)
+    return window !== excludedWindow && Number.isInteger(value) && value > 0 ? [value] : []
+  })
+}
+
+/**
+ * argv the ttl runs to stop a stack: the same `down` a user types, so there is one way to stop it. Run with the
+ * repository of the stack as cwd (that is where `scripts/dev-stack.ts` is).
+ */
+export const stopCommand = (prefix: string): string[] => [
+  ...['pnpm', 'exec', 'tsx', 'scripts/dev-stack.ts', 'down', '--prefix', prefix],
+]
+
+export interface SummaryInput {
+  status: 'ready' | 'failed'
+  base: number
+  session: string
+  /** The sanitised prefix: the identity of the stack, repeated by `stop`. */
+  prefix: string
+  /** The repository the stack runs. */
+  repo: string
+  layout: StackLayout
+  /** Seconds, 0 = never expires. */
+  ttlSeconds: number
+  now: Date
+  failedService?: string
+  error?: string
+}
+
+/** The single JSON line `up` prints on stdout: what an agent needs to use, inspect and stop the stack. */
+export function summary(input: SummaryInput): Record<string, unknown> {
+  const { base, layout, session, prefix, repo } = input
+  // To run from the repository of the stack.
+  const stop = ['pnpm', 'dev:stack', 'down', '--prefix', shellQuote(prefix)].join(' ')
+  const p = portsFor(base)
+  const root = `http://localhost:${p.server}`
+  return {
+    status: input.status,
+    url: `${root}/`,
+    cockpitUrl: `${root}/factory/`,
+    block: base,
+    ports: {
+      server: p.server,
+      agentos: p.agentos,
+      factory: p.factory,
+      bolt: p.bolt,
+      marker: markerPort(base),
+    },
+    session,
+    windows: [...WINDOWS],
+    prefix,
+    repo,
+    dataDir: layout.root,
+    agentosData: layout.agentosData,
+    logs: layout.logsDir,
+    expiresAt: input.ttlSeconds > 0 ? new Date(input.now.getTime() + input.ttlSeconds * 1000).toISOString() : null,
+    // `down`, not `tmux kill-session`: a bare kill-session leaves the JVMs and other detached descendants running.
+    stop,
+    ...(input.failedService ? { failedService: input.failedService, log: logFile(layout, input.failedService) } : {}),
+    ...(input.error ? { error: input.error } : {}),
+  }
+}
+
+/**
+ * Source of the `node -e` program of the `supervisor` window. It holds the marker port for as long as the stack lives
+ * (exit 2 when the port is taken, so the launcher tries the next block) and, with a TTL, runs the stop command given in
+ * `STOP_COMMAND_JSON` (a JSON argv, cwd `STOP_CWD`) when it expires: an abandoned stack of an agent cleans itself up.
+ * The command is detached, so it outlives this window, and ends this process through kill-session; the final timer
+ * only exits if it never came.
+ */
+export function supervisorScript(): string {
+  return [
+    "const net = require('net')",
+    "const { spawn } = require('child_process')",
+    'const ttl = Number(process.env.TTL_SECONDS || 0)',
+    'const server = net.createServer()',
+    "server.on('error', () => process.exit(2))",
+    "server.listen(Number(process.env.MARKER_PORT), '127.0.0.1', () => {",
+    "  console.log('reserved')",
+    '  if (ttl > 0) {',
+    '    setTimeout(() => {',
+    '      try {',
+    "        const argv = JSON.parse(process.env.STOP_COMMAND_JSON || '[]')",
+    "        const options = { cwd: process.env.STOP_CWD, detached: true, stdio: 'ignore' }",
+    '        const child = spawn(argv[0], argv.slice(1), options)',
+    "        child.on('error', () => {})",
+    '        child.unref()',
+    '      } catch {}',
+    '      setTimeout(() => process.exit(0), 60000)',
+    '    }, ttl * 1000)',
+    '  }',
+    '})',
+  ].join('\n')
+}

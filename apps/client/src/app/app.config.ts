@@ -14,7 +14,7 @@ import { provideAnimations } from '@angular/platform-browser/animations'
 import { MAT_DIALOG_DEFAULT_OPTIONS } from '@angular/material/dialog'
 import { MAT_SNACK_BAR_DEFAULT_OPTIONS } from '@angular/material/snack-bar'
 import { provideApi } from '@whoz-oss/agentos-api-client'
-import { DsThemeService } from '@whoz-oss/design-system'
+import { DsThemeService, provideDsIcons } from '@whoz-oss/design-system'
 import { appRoutes } from './app.routes'
 import { loadCurrentUser } from './load-current-user'
 
@@ -81,6 +81,8 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       inject(DsThemeService)
     }),
+    // mat-icon renders Material Symbols Outlined, the one icon font (loaded by index.html).
+    provideDsIcons(),
     // MAT_SNACK_BAR_DEFAULT_OPTIONS registers the snackbar token without pulling
     // the full MatSnackBarModule into the root bundle — components that use
     // MatSnackBar will still get it via their own imports.

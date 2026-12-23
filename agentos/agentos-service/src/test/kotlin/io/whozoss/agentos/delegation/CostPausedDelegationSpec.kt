@@ -4,7 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,8 +18,8 @@ class CostPausedDelegationSpec :
         "human confirmation outlives the delegation budget and resumes the same delegation" {
             runTest {
                 val status = MutableStateFlow(CaseStatus.RUNNING)
-                val runtime = mockk<CaseRuntime>()
-                every { runtime.statusFlow } returns status
+                val runtime = mockk<CaseLiveView>()
+                every { runtime.status } returns status
                 every { runtime.activityCount } returns 0L
                 var paused = true
                 val result = async { awaitDelegationStatus(runtime, 1000) { paused } }
@@ -34,8 +34,8 @@ class CostPausedDelegationSpec :
 
         "a silent sub-case still expires when no confirmation is pending" {
             runTest {
-                val runtime = mockk<CaseRuntime>()
-                every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
+                val runtime = mockk<CaseLiveView>()
+                every { runtime.status } returns MutableStateFlow(CaseStatus.RUNNING)
                 every { runtime.activityCount } returns 0L
                 val result = async { awaitDelegationStatus(runtime, 1000) { false } }
                 advanceTimeBy(1001)

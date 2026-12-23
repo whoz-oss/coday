@@ -4,11 +4,9 @@ name: FACTORY_AUTHORING
 integrationType: HTTP_API
 description: "Factory workflow definition authoring: validate_definition, register_definition, list_definitions, get_definition. Never launches a run."
 autoGrant: false
+authSettingName: "FACTORY_TOKEN"
 parameters:
   baseUrl: "{{FACTORY_URL}}"
-  defaultHeaders:
-    X-Gateway-Token: "{{FACTORY_SECURITY_GATEWAY_TOKEN}}"
-    X-External-User-Id: "agentos"
   spec:
     url: "{{FACTORY_URL}}/api/factory/openapi/factory-authoring.yaml"
     refreshMinutes: 60

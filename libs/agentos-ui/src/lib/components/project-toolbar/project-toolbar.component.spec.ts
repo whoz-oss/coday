@@ -29,8 +29,9 @@ describe('ProjectToolbarComponent', () => {
   const icon = (name: string) => host().querySelector(`ds-icon-button[icon="${name}"]`)
   /** The star: its icon is bound with [icon], which writes no attribute, so it is found by its class. */
   const star = () => host().querySelector('.project-toolbar__star')
-  /** What the star shows, from the component: the bound icon is not an attribute of the element. */
-  const starIcon = () => (fixture.componentInstance['favorite']() ? 'star' : 'star_border')
+  /** What the star shows, from the DOM: its glyph is the same in both states, the FILL axis tells them apart. */
+  const starIcon = () => star()?.querySelector('mat-icon')?.textContent?.trim()
+  const starFilled = () => star()?.querySelector('mat-icon')?.classList.contains('ds-icon--filled')
   const press = (el: Element | null) => (el?.querySelector('button') as HTMLButtonElement).click()
   /** The entries of the 3-dot menu, as the bar gives them to it. */
   const menuKeys = () =>
@@ -140,11 +141,12 @@ describe('ProjectToolbarComponent', () => {
   })
 
   describe('the favorite star', () => {
-    it('is an icon of the bar, empty for a project that is not a favorite', () => {
+    it('is an icon of the bar, outlined for a project that is not a favorite', () => {
       render({ target: target({ favorite: false }) })
 
       expect(star()).not.toBeNull()
-      expect(starIcon()).toBe('star_border')
+      expect(starIcon()).toBe('star')
+      expect(starFilled()).toBe(false)
       expect(host().querySelector('.project-toolbar__star--active')).toBeNull()
     })
 
@@ -153,6 +155,7 @@ describe('ProjectToolbarComponent', () => {
 
       expect(star()).not.toBeNull()
       expect(starIcon()).toBe('star')
+      expect(starFilled()).toBe(true)
       expect(host().querySelector('.project-toolbar__star--active')).not.toBeNull()
     })
 

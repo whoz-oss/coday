@@ -147,7 +147,7 @@ describe('WorkstreamCardComponent', () => {
     })
 
     const header = host.querySelector('.workstream-head')
-    expect(header?.querySelector('sf-status-chip')).toBeNull()
+    expect(header?.querySelector('ds-status')).toBeNull()
     expect(header?.textContent).not.toContain('working')
   })
 

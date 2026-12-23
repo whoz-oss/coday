@@ -163,7 +163,7 @@ describe('RunCardComponent', () => {
 
     expect(host.querySelector('.state-label')?.textContent?.trim()).toBe('Running')
     expect(host.querySelector('.card')?.classList.contains('card--accent')).toBe(true)
-    expect(host.querySelector('sf-status-chip')).toBeNull()
+    expect(host.querySelector('ds-status')).toBeNull()
     expect(host.querySelectorAll('.state-label')).toHaveLength(1)
   })
 

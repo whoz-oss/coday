@@ -108,8 +108,8 @@ describe('project menu entries', () => {
       const add = projectMenuItems(target(), tree).find((item) => item.key === 'favorite')
       const remove = projectMenuItems(target({ favorite: true }), tree).find((item) => item.key === 'favorite')
 
-      expect(add).toMatchObject({ label: 'Add to favorites', icon: 'star_border' })
-      expect(remove).toMatchObject({ label: 'Remove from favorites', icon: 'star' })
+      expect(add).toMatchObject({ label: 'Add to favorites', icon: 'star', iconFilled: false })
+      expect(remove).toMatchObject({ label: 'Remove from favorites', icon: 'star', iconFilled: true })
     })
 
     it('calls the settings entry Details for a caller who cannot change them, Settings for one who can', () => {

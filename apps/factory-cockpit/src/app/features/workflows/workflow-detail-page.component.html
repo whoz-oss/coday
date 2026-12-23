@@ -54,7 +54,7 @@
               "
               data-delete-workflow
             >
-              <mat-icon>delete_outline</mat-icon
+              <mat-icon>delete</mat-icon
               >{{ deleting() ? 'Deleting…' : hasRepoCopy() ? 'Archive registry copy' : 'Delete workflow' }}
             </button>
           }
@@ -73,7 +73,7 @@
         }
         @if (archived()) {
           <p class="sf-muted" data-workflow-archived>
-            <span class="wf-archived-badge">Archived</span>
+            <ds-tag class="wf-archived" variant="neutral">Archived</ds-tag>
             Archived: hidden from the list by default and unavailable for new runs. Existing runs are unchanged. Edit it
             to save a new version.
           </p>
@@ -652,7 +652,7 @@
                 (click)="state.removeBlock()"
                 data-remove-block
               >
-                <mat-icon>delete_outline</mat-icon> Remove step and its connections
+                <mat-icon>delete</mat-icon> Remove step and its connections
               </button>
             }
           </fieldset>
