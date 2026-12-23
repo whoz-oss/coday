@@ -25,11 +25,11 @@ import java.util.UUID
  * resolve exclusively through the filesystem decorator. [canRead] is used on `getById` and on
  * `export`: whoever can read a skill can also export it as YAML.
  *
- * [canWrite] and [canDelete] are the mutation counterparts, used so that a write attempt on a
+ * [canMutateFilesystemBacked] is the mutation counterpart, used so that a write attempt on a
  * filesystem-backed skill reaches [SkillService]'s informative 400 instead of being masked as a
- * 404 by [io.whozoss.agentos.security.declarative.HideOnAccessDenied]. Unlike [canRead], they
- * authorize ONLY filesystem-backed skills, which keeps them strictly non-widening for persisted
- * ones — see [canMutateFilesystemBacked].
+ * 404 by [io.whozoss.agentos.security.declarative.HideOnAccessDenied]. Unlike [canRead], it
+ * authorizes ONLY filesystem-backed skills, which keeps it strictly non-widening for persisted
+ * ones.
  */
 @Component
 class SkillAuthorizationService(
@@ -57,31 +57,14 @@ class SkillAuthorizationService(
     }
 
     /**
-     * True when [userId] may update the FILESYSTEM-BACKED skill identified by [id].
-     *
-     * Used as the fallback branch of `PUT /api/skills/{id}`'s `@PreAuthorize`. Without it, a
-     * filesystem-backed skill (which has no Neo4j node, so `hasPermission(#id, 'Skill', 'WRITE')`
+     * True when [userId] may update or delete the FILESYSTEM-BACKED skill identified by [id]: the
+     * fallback branch of `PUT` and `DELETE /api/skills/{id}`'s `@PreAuthorize`. Without it, a
+     * filesystem-backed skill (which has no Neo4j node, so `hasPermission(#id, 'Skill', 'MAINTAIN')`
      * can never succeed) is rejected by the SpEL and `@HideOnAccessDenied` turns the refusal into
      * a bare 404 — hiding the informative 400 that [SkillService.update] raises for exactly this
      * case ("Filesystem-backed skill '...' is read-only through the API").
-     */
-    fun canWrite(
-        userId: String,
-        id: UUID,
-    ): Boolean = canMutateFilesystemBacked(userId, id, Action.WRITE)
-
-    /**
-     * True when [userId] may delete the FILESYSTEM-BACKED skill identified by [id].
      *
-     * The `DELETE /api/skills/{id}` counterpart of [canWrite]; see its documentation.
-     */
-    fun canDelete(
-        userId: String,
-        id: UUID,
-    ): Boolean = canMutateFilesystemBacked(userId, id, Action.DELETE)
-
-    /**
-     * Authorizes [action] on [id] against the OWNING NAMESPACE, but **only** for
+     * Authorizes MAINTAIN on [id] against the OWNING NAMESPACE, but **only** for
      * filesystem-backed skills.
      *
      * The `!skill.isFilesystemBacked -> false` guard is what makes this fallback strictly
@@ -92,22 +75,22 @@ class SkillAuthorizationService(
      * `namespaceId` property for a check on the graph edge, silently granting writes on a
      * persisted skill whose edge is missing.
      *
-     * Requires namespace WRITE/DELETE (not READ), so a plain namespace MEMBER still gets the 404
-     * and never learns that a file-backed skill exists; only a namespace ADMIN reaches the 400.
+     * Requires namespace MAINTAIN (not READ), the same threshold as the controller's own gate, so a plain
+     * namespace MEMBER still gets the 404 and never learns that a file-backed skill exists; a namespace
+     * MAINTAINER or ADMIN reaches the 400.
      *
      * A null [Skill.namespaceId] returns false (fail-closed): filesystem discovery is
      * namespace-scoped — [io.whozoss.agentos.skill.FilesystemSkillRepository.findPlatform] is
      * delegate-only — so a platform-level skill is never filesystem-backed and this branch is
      * unreachable in practice.
      */
-    private fun canMutateFilesystemBacked(
+    fun canMutateFilesystemBacked(
         userId: String,
         id: UUID,
-        action: Action,
     ): Boolean {
         val skill = skillService.findById(id, withRemoved = true) ?: return false
         if (!skill.isFilesystemBacked) return false
         val namespaceId = skill.namespaceId ?: return false
-        return permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), action)
+        return permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
     }
 }

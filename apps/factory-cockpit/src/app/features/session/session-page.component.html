@@ -162,19 +162,17 @@
         </div>
 
         @if (pRun.activeEscalation; as esc) {
-          <div class="escalation-banner" role="alert">
-            <div>
-              <strong>Run Escalation:</strong> {{ esc.question }}
-              <span class="sf-muted">({{ esc.reason }})</span>
-            </div>
-            <div class="escalation-actions">
+          <ds-notice tone="warning" icon="help" heading="Run escalation">
+            {{ esc.question }}
+            <span class="sf-muted">({{ esc.reason }})</span>
+            <ng-container ngProjectAs="[dsNoticeActions]">
               @for (opt of esc.options; track opt) {
                 <button dsButton (click)="onReplyRunEscalation(opt)">
                   {{ opt }}
                 </button>
               }
-            </div>
-          </div>
+            </ng-container>
+          </ds-notice>
         }
 
         <div class="fragment-chain">

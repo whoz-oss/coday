@@ -6,9 +6,13 @@ import {
   ConfigFileKindEnum,
   ConfigFileStateEnum,
   ConfigFileWriteResult,
+  MemberItemRoleEnum,
 } from '@whoz-oss/agentos-api-client'
+import { ActivatedRoute } from '@angular/router'
 import { of, throwError } from 'rxjs'
 import { ConfigFilesService } from '../../services/config-files.service'
+import { hasAtLeastRole } from '../namespace-settings-layout/namespace-settings-access'
+import { NamespaceRole, NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { ConfigFilePanelComponent } from './config-file-panel.component'
 
 describe('ConfigFilePanelComponent', () => {
@@ -49,11 +53,17 @@ describe('ConfigFilePanelComponent', () => {
   async function render(
     file: ConfigFile,
     service: Partial<Record<keyof ConfigFilesService, jest.Mock>> = {},
-    extra = {}
+    extra = {},
+    role: NamespaceRole = MemberItemRoleEnum.ADMIN
   ) {
     await TestBed.configureTestingModule({
       imports: [ConfigFilePanelComponent],
       providers: [
+        { provide: ActivatedRoute, useValue: { snapshot: { params: { namespaceId: 'ns-1' } } } },
+        {
+          provide: NamespaceRoleStateService,
+          useValue: { isAdminOfNamespace$: () => of(hasAtLeastRole(role, MemberItemRoleEnum.ADMIN)) },
+        },
         {
           provide: ConfigFilesService,
           useValue: {
@@ -255,5 +265,33 @@ describe('ConfigFilePanelComponent', () => {
     const { element } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, true))
 
     expect(element.querySelector('.config-file-panel__ignored')).toBeNull()
+  })
+
+  describe('by role', () => {
+    // A super-admin is an ADMIN of every namespace for the role state.
+    it('offers Write to file, and Discard, to an Admin or a Super Admin', async () => {
+      const { button } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, true), {}, {}, MemberItemRoleEnum.ADMIN)
+
+      expect(button('Write to file')).toBeDefined()
+      expect(button('Discard changes')).toBeDefined()
+    })
+
+    it.each([MemberItemRoleEnum.MAINTAINER, MemberItemRoleEnum.MEMBER, null])(
+      'hides Write to file, and why it is blocked, from a %s but keeps the diff and Discard',
+      async (role) => {
+        const reason = 'The parameter token holds a credential in clear.'
+        const { element, button } = await render(
+          entry(ConfigFileStateEnum.OVERRIDDEN, true),
+          { diff: jest.fn().mockReturnValue(of(diff({ cannotWrite: [reason] }))) },
+          {},
+          role
+        )
+
+        expect(button('Write to file')).toBeUndefined()
+        expect(element.textContent).not.toContain(reason)
+        expect(element.querySelectorAll('.config-file-panel__row').length).toBeGreaterThan(0)
+        expect(button('Discard changes')).toBeDefined()
+      }
+    )
   })
 })

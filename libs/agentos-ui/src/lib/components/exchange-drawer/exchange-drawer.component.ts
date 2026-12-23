@@ -43,6 +43,7 @@ import {
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
+  NoticeComponent,
   PanelSectionComponent,
   SidePanelComponent,
   SpinnerComponent,
@@ -96,12 +97,12 @@ interface ExchangeNameForm {
  *
  * Two scopes are rendered as sections:
  *   - Case files      — read + (when canWriteCase) upload / delete.
- *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin) upload / delete.
+ *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin or maintainer) upload / delete.
  *
  * Selecting a file swaps the list for the content viewer (narrow drawer); the viewer's back
  * button returns to the lists. In `page` mode (namespace settings) the lists and the viewer sit side by side, with no
  * header and no case section. A section is hidden entirely when not visible (forbidden →
- * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (retry banner) / empty
+ * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (notice with Retry) / empty
  * (empty-state) / ready (list).
  *
  * Kept presentational, OnPush, I/O in signals (decision #8).
@@ -115,6 +116,7 @@ interface ExchangeNameForm {
     IconButtonComponent,
     IconButtonDirective,
     KebabMenuComponent,
+    NoticeComponent,
     PanelSectionComponent,
     SidePanelComponent,
     SpinnerComponent,

@@ -7,28 +7,16 @@
   </header>
 
   @if (successMessage(); as message) {
-    <div class="banner banner--success" role="status" data-launch-success="true">
-      <mat-icon aria-hidden="true">check_circle</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice tone="success" icon="check_circle" data-launch-success="true">{{ message }}</ds-notice>
   }
   @if (errorMessage(); as message) {
-    <div class="banner banner--error" role="alert" data-launch-error="true">
-      <mat-icon aria-hidden="true">error</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice icon="error" data-launch-error="true">{{ message }}</ds-notice>
   }
   @if (definitionsError(); as message) {
-    <div class="banner banner--warn" role="alert" data-launch-definitions-error="true">
-      <mat-icon aria-hidden="true">warning</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice icon="cloud_off" data-launch-definitions-error="true">{{ message }}</ds-notice>
   }
   @if (launchTargetsError(); as message) {
-    <div class="banner banner--error" role="alert" data-launch-targets-error="true">
-      <mat-icon aria-hidden="true">error</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice icon="error" data-launch-targets-error="true">{{ message }}</ds-notice>
   }
 
   <form class="sf-panel launch-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>

@@ -277,7 +277,7 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             favoriteService.setFavorite(user.id.toString(), EntityType.CASE, case.id.toString(), true) shouldBe true
         }
 
-        "[:WATCHES] favorite flag survives a MEMBER-to-ADMIN promotion" {
+        "[:WATCHES] favorite flag survives a MEMBER-to-ADMIN role change" {
             val user = createUser()
             val namespace = createNamespace()
             val case = createCase(namespace.id)
@@ -296,15 +296,15 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             )
             favoriteIds(userId) shouldContain caseId
 
-            // Promote: [:MEMBER] is replaced by [:ADMIN]; the [:WATCHES] edge is separate and untouched.
-            permissionService.promoteMemberToAdmin(userId, EntityType.CASE, caseId)
+            // Role change: [:MEMBER] is replaced by [:ADMIN]; the [:WATCHES] edge is separate and untouched.
+            permissionService.grantPermission(userId, EntityType.CASE, caseId, PermissionRelation.ADMIN)
 
             val relations = favoriteService.listDirectRelations(userId, EntityType.CASE)
             relations[caseId]?.favorite shouldBe true
             relations[caseId]?.relation shouldBe PermissionRelation.ADMIN
         }
 
-        "[:WATCHES] favorite flag survives an ADMIN-to-MEMBER demotion" {
+        "[:WATCHES] favorite flag survives an ADMIN-to-MEMBER role change" {
             val user = createUser()
             val namespace = createNamespace()
             val case = createCase(namespace.id)
@@ -323,8 +323,8 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             )
             favoriteIds(userId) shouldContain caseId
 
-            // Demote: [:ADMIN] is replaced by [:MEMBER]; the [:WATCHES] edge is untouched.
-            permissionService.demoteAdminToMember(userId, EntityType.CASE, caseId)
+            // Role change: [:ADMIN] is replaced by [:MEMBER]; the [:WATCHES] edge is untouched.
+            permissionService.grantPermission(userId, EntityType.CASE, caseId, PermissionRelation.MEMBER)
 
             val relations = favoriteService.listDirectRelations(userId, EntityType.CASE)
             relations[caseId]?.favorite shouldBe true

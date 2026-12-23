@@ -79,31 +79,32 @@
   </header>
 
   @if (isLoading()) {
-    <div class="state-placeholder">
-      <mat-icon class="spin" aria-hidden="true">progress_activity</mat-icon>
-      @if (isAgentOsMode()) {
-        <span class="sf-muted">Loading AgentOS case events&hellip;</span>
-      } @else {
-        <span class="sf-muted">Loading events for this attempt&hellip;</span>
-      }
+    <div class="event-log__state">
+      <ds-spinner
+        size="md"
+        showLabel
+        [label]="isAgentOsMode() ? 'Loading AgentOS case events…' : 'Loading events for this attempt…'"
+      />
     </div>
   } @else if (isAgentOsError()) {
-    <div class="state-placeholder state-placeholder--error">
-      <mat-icon aria-hidden="true">cloud_off</mat-icon>
-      <span>Failed to load AgentOS events for this case.</span>
-      <span class="sf-muted">Factory evidence events are not shown when a case is selected.</span>
-    </div>
+    <ds-empty-state
+      tone="error"
+      icon="cloud_off"
+      heading="Failed to load AgentOS events for this case."
+      hint="Factory evidence events are not shown when a case is selected."
+    />
   } @else if (visible().length === 0) {
-    <div class="state-placeholder">
-      <mat-icon aria-hidden="true">inbox</mat-icon>
-      @if (isAgentOsMode()) {
-        <span class="sf-muted">No events recorded in the AgentOS case yet.</span>
-      } @else if (selectionContext()) {
-        <span class="sf-muted">No events recorded for this selection.</span>
-      } @else {
-        <span class="sf-muted">No events yet.</span>
-      }
-    </div>
+    <ds-empty-state
+      compact
+      icon="inbox"
+      [heading]="
+        isAgentOsMode()
+          ? 'No events recorded in the AgentOS case yet.'
+          : selectionContext()
+            ? 'No events recorded for this selection.'
+            : 'No events yet.'
+      "
+    />
   } @else {
     <cdk-virtual-scroll-viewport itemSize="33" class="viewport" role="log" aria-live="polite">
       <div *cdkVirtualFor="let e of visible()" class="ev" [class.ev--message]="e.type === 'agent_message'">

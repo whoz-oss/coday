@@ -8,7 +8,9 @@
     [query]="rowFilter.query()"
     (queryChange)="rowFilter.query.set($event)"
   />
-  <button dsButton variant="primary" type="button" (click)="openCreateForm()">New skill</button>
+  @if (canMaintain()) {
+    <button dsButton variant="primary" type="button" (click)="openCreateForm()">New skill</button>
+  }
 </ds-section-header>
 @if (deletion.error()) {
   <p class="settings-table__error" role="alert">{{ deletion.error() }}</p>
@@ -17,7 +19,11 @@
   <p class="settings-table__status" role="status">Loading skills…</p>
 } @else if (rows().length === 0) {
   <p class="settings-table__status">
-    No skills defined yet. Add one above, or drop a SKILL.md under the namespace config path.
+    @if (canMaintain()) {
+      No skills defined yet. Add one above, or drop a SKILL.md under the namespace config path.
+    } @else {
+      No skills defined yet.
+    }
   </p>
 } @else if (rowFilter.filteredRows().length === 0) {
   <p class="settings-table__status" role="status">No skills match the current filter.</p>
@@ -79,7 +85,7 @@
                   >
                     View
                   </button>
-                  @if (isMutable(row)) {
+                  @if (isMutable(row) && canMaintain()) {
                     <button
                       dsButton
                       variant="ghost"
@@ -91,7 +97,7 @@
                     </button>
                   }
                 }
-                @if (isMutable(row)) {
+                @if (isMutable(row) && canMaintain()) {
                   <agentos-row-delete-action
                     [rowKey]="row.key"
                     [rowLabel]="row.skill.name"

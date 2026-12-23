@@ -12,7 +12,7 @@ import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.compone
  * A thin container: the file manager is the exchange shell + drawer, in `page` mode (namespace only, split view).
  * It gets its own ExchangeStateService so that browsing here never moves the folder of a case drawer open elsewhere,
  * and the namespace from the route path instead of the `?ns` query param. Write actions follow the capability the
- * server computes (namespace admins write, members read).
+ * server computes (namespace admins and maintainers write, members read).
  */
 @Component({
   selector: 'agentos-namespace-files',

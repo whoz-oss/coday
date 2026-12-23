@@ -79,6 +79,19 @@ const STATUS_TONES: Record<string, { fill: string; text: string }> = {
   neutral: { fill: '--color-neutral-500', text: '--color-text-secondary' },
 }
 
+/**
+ * The four tinted tones of `ds-notice` (WZ-36928): the token of the fill (border and 12 % tint) and the token of the text,
+ * as written in notice.component.scss. The info text is the body text: the info hue is the tint, the border and the icon
+ * (`--color-info-text` is under 4.5:1 on an info tint in Industry light and Terminal light). The neutral tone has no tint:
+ * its text is `--color-text` on the page.
+ */
+const NOTICE_TONES: Record<string, { fill: string; text: string }> = {
+  error: { fill: '--color-error', text: '--color-error-strong' },
+  warning: { fill: '--color-warning', text: '--status-waiting-text' },
+  success: { fill: '--color-success', text: '--status-success-text' },
+  info: { fill: '--color-info', text: '--color-text' },
+}
+
 const NEUTRAL = 'var(--color-neutral-900)'
 const INVERSE = 'var(--color-text-inverse)'
 
@@ -307,6 +320,24 @@ describe('skin token resolution (colors.scss)', () => {
 
         it('the ds-tag outline text (--color-accent-700) is at least 4.5:1 on the page background', () => {
           expect(contrast(colour('--color-accent-700'), page())).toBeGreaterThanOrEqual(4.5)
+        })
+      })
+
+      describe('notice tones (ds-notice)', () => {
+        const page = (): string => resolve('--color-bg', own(), declarationsOf(rules, BASE_SELECTOR))
+        const colour = (token: string): string => resolve(token, own(), declarationsOf(rules, BASE_SELECTOR))
+
+        it.each(Object.entries(NOTICE_TONES))('%s text is at least 4.5:1 on the page background', (_tone, tokens) => {
+          expect(contrast(colour(tokens.text), page())).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it.each(Object.entries(NOTICE_TONES))('%s text is at least 4.5:1 on its own 12 % tint', (_tone, tokens) => {
+          const background = tint(colour(tokens.fill), page(), 0.12)
+          expect(contrast(colour(tokens.text), background)).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it('neutral text (--color-text) is at least 4.5:1 on the page background', () => {
+          expect(contrast(colour('--color-text'), page())).toBeGreaterThanOrEqual(4.5)
         })
       })
 

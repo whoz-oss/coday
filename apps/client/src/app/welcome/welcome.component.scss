@@ -50,17 +50,6 @@
     margin-bottom: 24px;
   }
 
-  // `?preview=fresh|nofresh`: reminds that the page is forced and does not leave for the app.
-  &__preview {
-    margin: 0 0 16px;
-    padding: 6px 12px;
-    border-radius: var(--radius-sm, 0);
-    font-size: 12px;
-    font-weight: 560;
-    color: var(--color-text-secondary);
-    background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-  }
-
   &__logo {
     display: grid;
     place-items: center;
@@ -88,16 +77,9 @@
     font-size: 14px;
   }
 
-  &__banner {
+  // A notice of the card (the `?preview=fresh|nofresh` reminder, the status error): layout only, the look is ds-notice.
+  &__notice {
     margin: 0 0 16px;
-    padding: 10px 14px;
-    border-radius: var(--radius-md, 0);
-    font-size: 13px;
-
-    &--error {
-      color: var(--color-error);
-      background: color-mix(in srgb, var(--color-error) 12%, transparent);
-    }
   }
 
   &__step {

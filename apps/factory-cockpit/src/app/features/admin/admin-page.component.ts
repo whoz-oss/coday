@@ -1,8 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import { MatIconModule } from '@angular/material/icon'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
-import { ButtonDirective, ControlDirective, FormFieldComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  FormFieldComponent,
+  NoticeComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { FactoryApiError } from '../../core/factory-api.service'
 import { RunConcurrencyStateService } from '../../core/run-concurrency-state.service'
 import { ShellState } from '../../core/shell-state'
@@ -22,8 +26,8 @@ import { GitHubKeysPanelComponent } from './github-keys-panel/github-keys-panel.
     ButtonDirective,
     ControlDirective,
     FormFieldComponent,
-    MatIconModule,
-    MatProgressSpinnerModule,
+    NoticeComponent,
+    SpinnerComponent,
     GitHubKeysPanelComponent,
   ],
   templateUrl: './admin-page.component.html',

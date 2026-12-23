@@ -42,7 +42,8 @@ import kotlin.io.path.writeText
 
 /**
  * [ConfigFileController] through the real permission chain (embedded Neo4j): the list is open to the
- * namespace's members, a diff requires WRITE on the config, like its YAML export.
+ * namespace's members, a diff requires MAINTAIN on an agent, skill or prompt and WRITE on an integration, like their
+ * YAML exports. The per-role matrix is in `NamespaceRoleMatrixIntegrationSpec`.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc

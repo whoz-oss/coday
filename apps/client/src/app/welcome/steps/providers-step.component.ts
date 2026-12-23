@@ -6,6 +6,7 @@ import {
   ControlDirective,
   FormFieldComponent,
   IconButtonDirective,
+  NoticeComponent,
 } from '@whoz-oss/design-system'
 import { ProviderId, SetupProviderInfo } from '../setup.models'
 import { SetupStateService } from '../setup-state.service'
@@ -38,7 +39,15 @@ const FALLBACK_PROVIDERS: SetupProviderInfo[] = [
  */
 @Component({
   selector: 'app-providers-step',
-  imports: [ButtonDirective, CheckDirective, ControlDirective, FormFieldComponent, IconButtonDirective, MatIcon],
+  imports: [
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FormFieldComponent,
+    IconButtonDirective,
+    MatIcon,
+    NoticeComponent,
+  ],
   templateUrl: './providers-step.component.html',
   styleUrls: ['./step.scss', './providers-step.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

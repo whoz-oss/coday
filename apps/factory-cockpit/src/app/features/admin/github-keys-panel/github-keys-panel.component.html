@@ -25,29 +25,27 @@
   </p>
 
   @if (loadError(); as message) {
-    <div class="banner banner--warn" role="alert" data-keys-load-error>
-      <mat-icon aria-hidden="true">cloud_off</mat-icon>
-      <span>{{ message }}</span>
-      <button dsButton type="button" (click)="reload()" data-keys-retry>Retry</button>
-    </div>
+    <ds-notice icon="cloud_off" data-keys-load-error>
+      {{ message }}
+      <button dsButton dsNoticeActions type="button" (click)="reload()" data-keys-retry>Retry</button>
+    </ds-notice>
   } @else if (loading() && rows().length === 0 && !feedback()) {
-    <div class="state" data-keys-loading>
-      <mat-progress-spinner diameter="32" mode="indeterminate" />
-      <span class="sf-muted">Loading the GitHub keys…</span>
-    </div>
+    <ds-spinner size="lg" showLabel label="Loading the GitHub keys…" data-keys-loading />
   } @else {
     @if (namespacesError(); as message) {
-      <div class="banner banner--warn" role="alert" data-namespaces-error>
-        <mat-icon aria-hidden="true">cloud_off</mat-icon>
-        <span>
-          The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until
-          the list loads; the keys and the existing assignments stay manageable.
-        </span>
-        <button dsButton type="button" (click)="reload()" data-namespaces-retry>Retry</button>
-      </div>
+      <ds-notice icon="cloud_off" data-namespaces-error>
+        The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until the
+        list loads; the keys and the existing assignments stay manageable.
+        <button dsButton dsNoticeActions type="button" (click)="reload()" data-namespaces-retry>Retry</button>
+      </ds-notice>
     }
     @if (rows().length === 0) {
-      <p class="empty" data-keys-empty>No GitHub key yet. Namespaces without a key cannot run GitHub PR checks.</p>
+      <ds-empty-state
+        compact
+        icon="key"
+        heading="No GitHub key yet. Namespaces without a key cannot run GitHub PR checks."
+        data-keys-empty
+      />
     } @else {
       <div class="table-wrap">
         <table class="keys" data-keys-table>
@@ -124,18 +122,14 @@
     }
 
     @if (keyless().length > 0) {
-      <div class="banner banner--warn" role="status" data-keyless>
-        <mat-icon aria-hidden="true">key_off</mat-icon>
-        <div>
-          <p class="keyless__title">Namespaces without a key</p>
-          <p class="keyless__list" data-keyless-list>
-            @for (target of keyless(); track target.key; let last = $last) {
-              <span data-keyless-item>{{ target.label }}{{ last ? '' : ', ' }}</span>
-            }
-          </p>
-          <p class="keyless__note">Their GitHub PR checks are refused until a key is assigned.</p>
-        </div>
-      </div>
+      <ds-notice tone="warning" icon="key_off" heading="Namespaces without a key" data-keyless>
+        <p class="keyless__list" data-keyless-list>
+          @for (target of keyless(); track target.key; let last = $last) {
+            <span data-keyless-item>{{ target.label }}{{ last ? '' : ', ' }}</span>
+          }
+        </p>
+        <p class="keyless__note">Their GitHub PR checks are refused until a key is assigned.</p>
+      </ds-notice>
     }
 
     @if (form(); as current) {
@@ -214,7 +208,7 @@
         </ds-fieldset>
 
         @if (formError(); as message) {
-          <p class="banner banner--error" role="alert" data-key-form-error>{{ message }}</p>
+          <ds-notice data-key-form-error>{{ message }}</ds-notice>
         }
 
         <div class="field__row">
@@ -227,19 +221,13 @@
     }
 
     @if (feedback(); as result) {
-      <div
-        class="banner"
-        [class.banner--success]="result.tone === 'success'"
-        [class.banner--error]="result.tone === 'error'"
-        [class.banner--warn]="result.tone === 'warn'"
-        role="alert"
+      <ds-notice
+        [tone]="feedbackTone(result.tone)"
+        [icon]="result.tone === 'success' ? 'check_circle' : result.tone === 'error' ? 'error' : 'warning'"
         data-keys-feedback
       >
-        <mat-icon aria-hidden="true">
-          {{ result.tone === 'success' ? 'check_circle' : result.tone === 'error' ? 'error' : 'warning' }}
-        </mat-icon>
-        <span>{{ result.text }}</span>
-      </div>
+        {{ result.text }}
+      </ds-notice>
     }
   }
 </section>

@@ -33,8 +33,6 @@ export interface NamespaceSectionView {
   cases: Case[] | null
   /** The git workspaces of the cases; the active section only, empty otherwise. */
   workspaces: Record<string, WorkspaceView>
-  /** Whether the caller may open the settings of this namespace. */
-  canConfigure: boolean
   /** Whether the Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   canSwitchListMode: boolean
   listMode: CaseListMode

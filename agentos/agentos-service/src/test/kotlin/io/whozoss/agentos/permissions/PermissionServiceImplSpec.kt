@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -502,5 +503,83 @@ class PermissionServiceImplSpec :
 
             result shouldBe setOf(id1, id2)
             verify(exactly = 1) { mockPermissionRepository.filterVisibleIds(userId, EntityType.AGENT_CONFIG, listOf(id1, id2), PermissionRelation.MEMBER) }
+        }
+
+        // ---------------------------------------------------------------------
+        // MAINTAINER / MAINTAIN
+        // ---------------------------------------------------------------------
+
+        val namespaceId = UUID.randomUUID().toString()
+
+        fun regularUser() =
+            User(
+                metadata = EntityMetadata(id = UUID.fromString(userId)),
+                externalId = "user@example.com",
+                email = "user@example.com",
+                isAdmin = false,
+            )
+
+        "every action maps to its one minimum relation" {
+            Action.READ.minimumRelation shouldBe PermissionRelation.MEMBER
+            Action.MAINTAIN.minimumRelation shouldBe PermissionRelation.MAINTAINER
+            Action.WRITE.minimumRelation shouldBe PermissionRelation.ADMIN
+            Action.DELETE.minimumRelation shouldBe PermissionRelation.ADMIN
+        }
+
+        "MAINTAIN on platform scope is denied to a non-super-admin and granted to a super-admin" {
+            every { mockUserService.findById(UUID.fromString(userId)) } returns regularUser()
+
+            permissionService.hasPermission(userId, EntityType.AGENT_CONFIG, null, Action.MAINTAIN) shouldBe false
+
+            every { mockUserService.findById(UUID.fromString(userId)) } returns regularUser().copy(isAdmin = true)
+            permissionService.hasPermission(userId, EntityType.AGENT_CONFIG, null, Action.MAINTAIN) shouldBe true
+        }
+
+        "listEntitiesForUser and filterVisibleIds use the same MAINTAIN mapping" {
+            every { mockPermissionRepository.listEntitiesForUser(userId, EntityType.NAMESPACE, PermissionRelation.MAINTAINER) } returns listOf(namespaceId)
+            every {
+                mockPermissionRepository.filterVisibleIds(userId, EntityType.AGENT_CONFIG, listOf("a"), PermissionRelation.MAINTAINER)
+            } returns setOf("a")
+
+            permissionService.listEntitiesForUser(userId, EntityType.NAMESPACE, Action.MAINTAIN) shouldBe listOf(namespaceId)
+            permissionService.filterVisibleIds(userId, EntityType.AGENT_CONFIG, listOf("a"), Action.MAINTAIN) shouldBe setOf("a")
+        }
+
+        "granting MAINTAINER on a Case or a UserGroup is refused with 422 before any write" {
+            listOf(EntityType.CASE, EntityType.USER_GROUP, EntityType.AGENT_CONFIG).forEach { type ->
+                shouldThrow<UnprocessableEntityException> {
+                    permissionService.grantPermission(userId, type, entityId, PermissionRelation.MAINTAINER)
+                }
+                shouldThrow<UnprocessableEntityException> {
+                    permissionService.applyShareBatch(type, entityId, listOf(userId to PermissionRelation.MAINTAINER))
+                }
+                // a batch that mixes a legal entry with MAINTAINER writes nothing at all
+                shouldThrow<UnprocessableEntityException> {
+                    permissionService.applyShareBatch(
+                        type,
+                        entityId,
+                        listOf(UUID.randomUUID().toString() to PermissionRelation.MEMBER, userId to PermissionRelation.MAINTAINER),
+                    )
+                }
+            }
+            verify(exactly = 0) { mockPermissionRepository.grantPermission(any(), any(), any(), any()) }
+            verify(exactly = 0) { mockPermissionRepository.applyShareBatch(any(), any(), any()) }
+        }
+
+        "granting MAINTAINER on a Namespace reaches the repository and clears the cache" {
+            every { mockPermissionRepository.grantPermission(userId, EntityType.NAMESPACE, namespaceId, PermissionRelation.MAINTAINER) } just Runs
+            every { mockPermissionCache.clear() } just Runs
+
+            permissionService.grantPermission(userId, EntityType.NAMESPACE, namespaceId, PermissionRelation.MAINTAINER)
+
+            verify(exactly = 1) { mockPermissionRepository.grantPermission(userId, EntityType.NAMESPACE, namespaceId, PermissionRelation.MAINTAINER) }
+            verify(exactly = 1) { mockPermissionCache.clear() }
+        }
+
+        "revoking and batch-revoking never need the MAINTAINER guard: null role passes on a Case" {
+            every { mockPermissionRepository.applyShareBatch(EntityType.CASE, entityId, listOf(userId to null)) } returns listOf(userId)
+            every { mockPermissionCache.clear() } just Runs
+
+            permissionService.applyShareBatch(EntityType.CASE, entityId, listOf(userId to null)) shouldBe listOf(userId)
         }
     })

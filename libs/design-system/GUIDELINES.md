@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -94,6 +94,47 @@ One field look, owned by the primitives; a page never draws a local one (`.field
 - **Sizes**: 14 px text (mono included), at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px, checkbox and radio rows included. There is no compact size: a denser field is a written exception of `strategy/ux.md`.
 - **A class kept on a `dsControl` is a hook or a layout rule** (flex, margin, width, min-width, max-width, align-self, order, grid): never padding, border, background, colour, font or height.
 - **Material fields** (`mat-form-field`, `mat-select`, `mat-checkbox`, `mat-slide-toggle`, `matInput`) stay where they are; no new one is added.
+
+## Feedback
+
+Three primitives, three meanings. A local banner, callout, placeholder or spinner is never drawn: `tools/design-tokens/src/feedback-family.spec.ts` fails on it.
+
+- `ds-notice` is **a message about the page or an action**, not tied to one field (a failed save, a warning, a done action, an information). It may offer recovery actions.
+- `ds-spinner` says **something is loading**; with `showLabel` it says what.
+- `ds-empty-state` says **there is nothing to show here** (empty, no match), or that the content could not be loaded (`tone="error"`), with optional actions.
+
+**`ds-notice` tones** (border: 40 % mix of the fill, background: 12 % mix, 3 px leading edge):
+
+| tone | fill | text | use |
+| --- | --- | --- | --- |
+| `error` (default) | `--color-error` | `--color-error-strong` | a failed load or save |
+| `warning` | `--color-warning` | `--status-waiting-text` | a real warning (unusable files, partial results, legacy contract) |
+| `success` | `--color-success` | `--status-success-text` | a done action |
+| `info` | `--color-info` | `--color-text` | an informational note |
+| `neutral` | none (`--color-divider`, `--color-neutral-500` edge) | `--color-text` | a plain explanation |
+
+`icon` is an optional decorative ligature (`cloud_off` for a failed load, `error`, `warning`, `check_circle`, `info`, or the icon of the cause): when a screen uses icons on its notices, all its notices have one. `heading` is an optional bold first line. Recovery actions (Retry, Reload…) are projected with the `dsNoticeActions` attribute (`<ng-container ngProjectAs="[dsNoticeActions]">` for several) and laid out under the text. Inline content (text, `<span class="ds-mono">`) stays in normal flow. `--color-info-text` is for info text on the page only, never on an info tint.
+
+**Roles and announcements** (one rule, no live region inside another):
+
+| what | role |
+| --- | --- |
+| `ds-notice` error | `alert` |
+| `ds-notice` warning, success, info, neutral | `status` |
+| `ds-notice [announce]="false"` (a static explanation present with the page) | none |
+| `ds-spinner` | `status`, `aria-live="polite"`, name = `label` |
+| `ds-spinner decorative` (inside an element that already announces or is `aria-hidden`) | none, `aria-hidden` |
+| `ds-empty-state` / `tone="error"` | `status` / `alert` |
+
+A notice is rendered by an `@if` of the consumer, so it is announced once when it appears; never re-create it on a timer.
+
+**`ds-spinner`**: `size` `sm` / `md` / `lg`, `label`, `showLabel` (prints the label next to the circle), `decorative`. Under `prefers-reduced-motion` it turns slowly (1.6 s) instead of stopping.
+
+**`ds-empty-state`**: `heading` (the main message; never `title`, which printed a native tooltip), `hint`, `icon`, `tone` (`neutral` or `error`), `compact` (a panel or a card). Actions are projected content.
+
+**Snackbars** stay on the shared Material adapter: a snackbar is for a transient confirmation of the user's own action, never the only copy of an error that needs an action (use `ds-notice`), and it is opened without `panelClass`.
+
+A class kept on a `ds-*` host is a layout hook only (margin, gap, flex, alignment), never a look.
 
 ## Adding a New Component
 

@@ -5,8 +5,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { FactoryApiError, generateCorrelationId } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchContext } from '../../core/mappers'
@@ -30,14 +29,15 @@ export interface RelaunchRunDialogResult {
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
-    MatProgressSpinnerModule,
+    NoticeComponent,
+    SpinnerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2 mat-dialog-title>Relaunch run</h2>
     <mat-dialog-content>
       @if (loading()) {
-        <mat-spinner diameter="32" aria-label="Loading run context" />
+        <ds-spinner size="lg" label="Loading run context" />
       }
       @if (context(); as source) {
         <div data-relaunch-context>
@@ -68,7 +68,7 @@ export interface RelaunchRunDialogResult {
         </mat-form-field>
       </form>
       @if (error(); as message) {
-        <p role="alert" data-relaunch-error>{{ message }}</p>
+        <ds-notice data-relaunch-error>{{ message }}</ds-notice>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">

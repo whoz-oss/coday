@@ -1,36 +1,18 @@
 // The backdrop, surface, title and actions are drawn by `ds-dialog`; the name field is a `dsControl`.
 
-.delete-project-dialog__lead,
-.delete-project-dialog__status,
-.delete-project-dialog__unaffected,
-.delete-project-dialog__more {
+// Outside the notice: the status line keeps its own look.
+.delete-project-dialog__status {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
   color: var(--color-text-secondary);
 }
 
-.delete-project-dialog__lead {
-  color: var(--color-text);
-}
-
-// What goes with the project: the loud part of the dialog, so that nobody confirms without reading it.
-.delete-project-dialog__warning,
-.delete-project-dialog__blocked {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
-  background: color-mix(in srgb, var(--color-error) 6%, transparent);
-}
-
-.delete-project-dialog__blocked-lead {
+// Inside a ds-notice: layout only, the size and the colour come from the notice.
+.delete-project-dialog__lead,
+.delete-project-dialog__unaffected,
+.delete-project-dialog__more {
   margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text);
 }
 
 .delete-project-dialog__consequences,
@@ -40,9 +22,6 @@
   gap: 0.25rem;
   margin: 0;
   padding-left: 1.25rem;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text);
 }
 
 .delete-project-dialog__confirm {

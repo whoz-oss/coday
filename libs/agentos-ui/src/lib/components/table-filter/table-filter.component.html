@@ -11,13 +11,7 @@
     autocomplete="off"
   />
   @if (query()) {
-    <button
-      dsIconButton
-      size="sm"
-      class="table-filter__clear"
-      label="Clear filter"
-      (click)="queryChange.emit('')"
-    >
+    <button dsIconButton size="sm" class="table-filter__clear" label="Clear filter" (click)="queryChange.emit('')">
       <span class="material-symbols-outlined" aria-hidden="true">close</span>
     </button>
   }

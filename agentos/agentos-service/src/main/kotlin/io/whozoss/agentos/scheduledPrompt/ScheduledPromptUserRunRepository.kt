@@ -41,7 +41,7 @@ interface ScheduledPromptUserRunRepository {
      * Resolves all non-removed Users that are deployment targets of [agentConfigId] in
      * [namespaceId] via two paths:
      * 1. UserGroup deployment (`AgentConfig -[:DEPLOYED_TO]-> UserGroup <-[:MEMBER|ADMIN]- User`)
-     * 2. Namespace deployment (`AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|ADMIN]- User`)
+     * 2. Namespace deployment (`AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|MAINTAINER|ADMIN]- User`)
      *
      * Super-admins are excluded unless they are also members of a deployed group/namespace.
      *

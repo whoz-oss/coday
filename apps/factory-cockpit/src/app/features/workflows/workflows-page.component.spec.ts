@@ -270,7 +270,7 @@ describe('WorkflowsPageComponent', () => {
       const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
       const { host } = await setup(api)
       const panel = query<HTMLElement>(host, '[data-workflow-diagnostics]')
-      expect(panel.getAttribute('role')).toBe('alert')
+      expect(panel.getAttribute('role')).toBe('status')
       const rows = panel.querySelectorAll('[data-workflow-diagnostic]')
       expect(rows).toHaveLength(1)
       expect(rows[0].textContent).toContain('factory/workflows/broken/1.0.0.json')
@@ -308,7 +308,7 @@ describe('WorkflowsPageComponent', () => {
 
         const section = info(host)
         expect(section.getAttribute('role')).toBe('status')
-        expect(section.classList).toContain('banner--info')
+        expect(section.classList).toContain('ds-notice--info')
         expect(section.textContent).toContain(`Coday (${NS})`)
         expect(section.textContent).toContain('could not be loaded')
         expect(section.textContent).toContain('remain available')
@@ -329,7 +329,7 @@ describe('WorkflowsPageComponent', () => {
         const { host } = await setup(api, null, [[NS, 'Coday']])
 
         const panel = query<HTMLElement>(host, '[data-workflow-diagnostics]')
-        expect(panel.getAttribute('role')).toBe('alert')
+        expect(panel.getAttribute('role')).toBe('status')
         const rows = panel.querySelectorAll('[data-workflow-diagnostic]')
         expect(rows).toHaveLength(1)
         expect(rows[0].textContent).toContain('WORKFLOW_FILE_INVALID_JSON')

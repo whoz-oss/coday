@@ -52,7 +52,7 @@ import io.whozoss.agentos.sdk.api.common.GetByIdsRequest as SdkGetByIdsRequest
  *
  * **Scope dispatch on POST** — inferred from `(body.namespaceId, body.userId)`:
  * - `(null, null)`   → platform (Super Admin only)
- * - `(ns, null)`     → namespace-scoped (WRITE on namespace)
+ * - `(ns, null)`     → namespace-scoped (MAINTAIN on namespace)
  * - `(null, user)`   → user-global (authenticated only)
  * - `(ns, user)`     → user × namespace (READ on namespace)
  *
@@ -196,7 +196,7 @@ class PromptController(
                 "| body.namespaceId | body.userId      | scope           | required permission        |\n" +
                 "|------------------|------------------|-----------------|----------------------------|\n" +
                 "| null             | null             | platform        | Super Admin only           |\n" +
-                "| present          | null             | namespace       | WRITE on the namespace     |\n" +
+                "| present          | null             | namespace       | MAINTAIN on the namespace  |\n" +
                 "| null             | <currentUser.id> | user-global     | authenticated only         |\n" +
                 "| present          | <currentUser.id> | user×namespace  | READ on the namespace      |\n\n" +
                 "`body.userId` must equal the authenticated user\'s id when supplied. " +
@@ -245,7 +245,7 @@ class PromptController(
     }
 
     @PutMapping("/{id}", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     override fun update(
         @PathVariable id: UUID,
@@ -258,7 +258,7 @@ class PromptController(
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     @ResponseStatus(HttpStatus.NO_CONTENT)
     override fun delete(
@@ -285,7 +285,7 @@ class PromptController(
                 "an agent, add `@agentName` at the start of the content to preserve that targeting in the file.",
     )
     @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     fun export(
         @PathVariable id: UUID,

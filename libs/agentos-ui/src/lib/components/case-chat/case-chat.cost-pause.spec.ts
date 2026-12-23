@@ -5,12 +5,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import {
   Case,
+  CaseEvent,
   Configuration,
+  CumulativeUsageControllerService,
   MessageEvent as CaseMessageEvent,
   RunCostControllerService,
   RunCostDto,
   UsageConfigurationControllerService,
-  UsageRecordControllerService,
   User,
   VoiceMessageControllerService,
 } from '@whoz-oss/agentos-api-client'
@@ -27,6 +28,7 @@ import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { CostPauseCardComponent } from '../cost-pause-card/cost-pause-card.component'
 import { CaseChatComponent } from './case-chat.component'
+import { latestContextUsage } from './turn-metrics'
 
 const CASE_ID = 'c-1'
 
@@ -51,12 +53,12 @@ const paused = (): RunCostDto => ({
 })
 
 const totals = {
-  recordCount: 1,
   inputTokens: 100,
   outputTokens: 50,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   totalTokens: 150,
+  liveTokens: 0,
   cost: 12,
   unknownCostCount: 0,
 }
@@ -172,8 +174,8 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
         },
         { provide: RunCostControllerService, useValue: costs },
         {
-          provide: UsageRecordControllerService,
-          useValue: { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) },
+          provide: CumulativeUsageControllerService,
+          useValue: { cumulativeUsage: jest.fn().mockReturnValue(of(totals)) },
         },
       ],
     })
@@ -360,6 +362,32 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
 
     expect(controls()).not.toBeNull()
     expect(document.activeElement).not.toBe(continueButton())
+  })
+
+  it('feeds the usage strip with the live context of the running case, else with the latest finished turn', async () => {
+    // Not a running chat: the live figures come with the run-cost response, and a polling interval on real timers
+    // would keep the fixture from ever being stable.
+    await openChat()
+    const contextUsage = () => (fixture.componentInstance as any).contextUsage()
+
+    // No AgentFinishedEvent yet: the live figures of the run are the gauge.
+    await respond({ ...notPaused(), liveContextTokens: 50_000, liveContextWindow: 200_000 })
+    expect(contextUsage()).toEqual({ usedTokens: 50_000, windowTokens: 200_000, ratio: 0.25 })
+
+    // The turn is over: the live figures are gone, the gauge keeps the value of the finished event.
+    fixture.componentInstance['events'].set([
+      {
+        id: 'f-1',
+        type: 'AgentFinishedEvent',
+        timestamp: '2026-11-03T10:00:01.000Z',
+        contextTokens: 42_000,
+        contextWindow: 200_000,
+      } as unknown as CaseEvent,
+    ])
+    await refreshAfterAnswer('answer-1')
+    await respond({ ...notPaused(), active: false })
+    expect(contextUsage()).toEqual(latestContextUsage(fixture.componentInstance['events']()))
+    expect(contextUsage()).toEqual({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
   })
 
   it('stops polling the run cost when the chat is destroyed', async () => {

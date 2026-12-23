@@ -16,14 +16,6 @@
     color: var(--color-text-secondary);
     line-height: 1.5;
   }
-  &__error {
-    margin: 0;
-    padding: 10px 14px;
-    border-radius: var(--radius-md, 0);
-    font-size: 13px;
-    color: var(--color-error);
-    background: color-mix(in srgb, var(--color-error) 12%, transparent);
-  }
   &__actions {
     display: flex;
     justify-content: space-between;
