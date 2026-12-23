@@ -110,13 +110,11 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
     init {
 
-        "two collaborative MVC readers receive passive messages and unavailable invocation is denied without AI" {
+        "two MVC readers of the same case receive passive messages and unavailable invocation is denied without AI" {
             val ns = namespaceService.create(Namespace(name = "collaborative-two-readers"))
             val case = caseService.create(Case(namespaceId = ns.id, title = "Team smoke"))
             val readers = List(2) {
-                mockMvc.perform(get("/api/cases/${case.id}/events")
-                    .param("includePreviousEvents", "true")
-                    .param("collaborative", "true"))
+                mockMvc.perform(get("/api/cases/${case.id}/events"))
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
                     .andReturn()
             }

@@ -113,7 +113,7 @@ class CaseAgentRoomController(
         summary = "List the hands raised in a case",
         description =
             "GET /api/cases/{caseId}/hand-raises: the invited agents that currently have their hand up, oldest " +
-                "first. The same list is pushed on the `case-hand-raises` frame of the collaborative event stream.",
+                "first. The same list is pushed on the `case-hand-raises` frame of the event stream.",
     )
     @GetMapping("/{caseId}/hand-raises")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")

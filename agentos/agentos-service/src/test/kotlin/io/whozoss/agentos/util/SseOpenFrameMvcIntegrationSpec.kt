@@ -3,6 +3,10 @@ package io.whozoss.agentos.util
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -35,6 +39,12 @@ class SseOpenFrameMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired
     lateinit var mockMvc: MockMvc
 
+    @Autowired
+    lateinit var namespaceService: NamespaceService
+
+    @Autowired
+    lateinit var caseService: CaseService
+
     /** Opens [path] as EventSource does; the result holds what the client has received once the handler returned. */
     private fun open(path: String): MvcResult =
         mockMvc
@@ -62,6 +72,13 @@ class SseOpenFrameMvcIntegrationSpec : SuperAdminCallerSpec() {
 
         "GET /api/namespaces/{namespaceId}/case-invalidation sends its status and headers when the handler returns" {
             open("/api/namespaces/${UUID.randomUUID()}/case-invalidation").shouldHaveAnsweredAtOnce()
+        }
+
+        "GET /api/cases/{caseId}/events sends its status and headers when the handler returns" {
+            val ns = namespaceService.create(Namespace(name = "sse-open-frame"))
+            val case = caseService.create(Case(namespaceId = ns.id, title = "Open frame"))
+
+            open("/api/cases/${case.id}/events").shouldHaveAnsweredAtOnce()
         }
     }
 }

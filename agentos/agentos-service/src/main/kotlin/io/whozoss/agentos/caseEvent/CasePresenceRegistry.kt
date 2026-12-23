@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Who is looking at a shared case right now, process-local.
  *
- * Each open collaborative event stream of a case ([CaseEventSseController]) is one connection, tied to the user
+ * Each open event stream of a case ([CaseEventSseController]) is one connection, tied to the user
  * who opened it. A user with the case open in two tabs holds two connections but is present once: [usersOf]
  * answers distinct users. Closing one tab leaves the user present as long as another stays open.
  *
