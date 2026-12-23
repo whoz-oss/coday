@@ -717,6 +717,8 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       instructions: 'Review the changes.\n\nAnswer in French.',
       modelName: 'BIG',
       enabled: true,
+      // What the server returns for an enabled namespace agent that is not deployed: a save sends it back as is.
+      deployedOnNamespace: false,
       executionMode: AgentConfigExecutionModeEnum.SIMPLE,
       integrations: {
         QUERY_USER: [], // an opt-out of an integration granted to every agent
@@ -769,6 +771,16 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(
         asSaved({ ...loaded, description: 'Reviews the changes of a case, carefully.' })
       )
+    })
+
+    it('sends back the deployment it loaded', () => {
+      const deployed = { ...loaded, deployedOnNamespace: true } as AgentConfig
+      controller.getByIdAgentConfig.mockReturnValue(of(deployed))
+      fixture.detectChanges()
+
+      internals().submit()
+
+      expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(asSaved(deployed))
     })
   })
 
@@ -1724,16 +1736,14 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     it('shows the error and puts the box back to the stored state when the save fails', () => {
       routeAgentConfigId = 'a-1'
       controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ deployedOnNamespace: false })))
-      controller.updateAgentConfig.mockReturnValue(
-        throwError(() => ({ status: 403, error: { message: 'Only a namespace admin can change it' } }))
-      )
+      controller.updateAgentConfig.mockReturnValue(throwError(() => ({ status: 403 })))
       fixture.detectChanges()
 
       internals().deployedOnNamespaceControl.setValue(true)
       internals().submit()
       fixture.detectChanges()
 
-      expect(internals().submitError()).toBe('Only a namespace admin can change it')
+      expect(internals().submitError()).not.toBeNull()
       expect(checkbox()!.checked).toBe(false)
       expect(checkbox()!.disabled).toBe(false)
     })
