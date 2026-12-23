@@ -1157,11 +1157,8 @@ class DefaultAgentOsExecutionAdapterTest {
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("$baseUrl/api/cases"))
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
-        adapter.createOrRecoverExecution("ns-1", "wf-1", "step-1", "user-1", "attempt-1", null, "case-1")
-
-        // the stream is live-only: nothing in it, the connection is held open
-        sseServer.enqueue(FakeAgentOsSseServer.Script(holdAfterMs = 1_000))
-        // the durable history of the completed turn comes from the REST catch-up of the first connection
+        // the durable history of the completed turn comes from the REST catch-up of the first connection;
+        // every expectation is declared before the first request (MockRestServiceServer refuses later ones)
         server.expect(requestTo(eventsUrl))
             .andRespond(
                 withSuccess(
@@ -1173,6 +1170,10 @@ class DefaultAgentOsExecutionAdapterTest {
                     MediaType.APPLICATION_JSON,
                 ),
             )
+        adapter.createOrRecoverExecution("ns-1", "wf-1", "step-1", "user-1", "attempt-1", null, "case-1")
+
+        // the stream is live-only: nothing in it, the connection is held open
+        sseServer.enqueue(FakeAgentOsSseServer.Script(holdAfterMs = 1_000))
 
         // A free-text turn output is observation evidence, never an
         // authoritative success (that requires a structured capability submission).
