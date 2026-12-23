@@ -54,7 +54,16 @@
             <input type="checkbox" [formControl]="enabledControl" />
             Enabled
           </label>
-          <p class="ds-hint ds-indent">Disabled agents are excluded from namespace resolution.</p>
+          <p class="ds-hint ds-indent">
+            Disabled agents are excluded from namespace resolution meaning they cannot be used in the namespace
+            regardless of user group configuration.
+          </p>
+          @if (!isPlatformMode) {
+            <label dsCheck>
+              <input type="checkbox" [formControl]="deployedOnNamespaceControl" />
+              Deployed at namespace-level (bypass all user groups)
+            </label>
+          }
         </div>
 
         <ds-form-field label="Description" controlId="agent-config-description">

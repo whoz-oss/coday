@@ -122,6 +122,19 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 - Beta limit of the Factory opt-in: the activity of a sub-case is relayed to its parent only in memory (`CaseRuntime.recordActivity`, no event), so it does not reach the SSE stream the Factory follows and does not renew the inactivity budget of the step. A long delegation without any event in the step case can make the Factory stop the step. Lifting the beta needs that activity to be observable on the parent stream.
 - Not covered: `FreeCaseStarter` (integration `CASE`) still starts independent cases. It is granted per agent, on purpose.
 
+## Namespace deployment of an agent
+
+An agent is deployed directly on its namespace when an edge `(a:AgentConfig)-[:DEPLOYED_TO]->(n:Namespace)` exists. Resolution (`findDeployedByNamespaceIdAndUserId`) then offers the agent to every member of the namespace, whatever their user groups. An agent defined in a file of the namespace (`isFilesystemOnly`) is implicitly deployed and has no edge.
+
+Two entry points write the edge, both ending in `NamespaceService.deployAgents` / `undeployAgents`: the batch endpoints `POST /api/namespaces/{id}/deploy-agents` and `/undeploy-agents`, and the optional field `deployedOnNamespace` of `AgentConfigDto`, on `/api/agent-configs`. Rules of the field:
+
+- Read on every response for a namespace agent, `null` for a platform agent (which can be deployed on many namespaces, so a single value has no meaning).
+- Create: deploys only when `true` and `enabled` is `true`; absent or `false` does not deploy.
+- Update: `true` deploys, `false` undeploys, absent (`null`) keeps the current state, so a client that does not know the field cannot erase a deployment.
+- A disabled agent is never left deployed: a save whose resulting `enabled` is `false`, and `POST /{id}/disable`, undeploy it. Enabling, by `PUT` or by `POST /{id}/enable`, never deploys it again: it stays undeployed until an admin deploys it.
+- Changing the value needs Namespace WRITE (namespace ADMIN), else 403 (`AccessDeniedException`), checked before any write. Sending the current value back needs nothing more than the `PUT` itself.
+- Every actual change writes one `INFO` line `[AgentConfig] user <id> changed namespace deployment of agent <id> in namespace <id>: <old>-><new> at <instant>`, ids only. AgentOS has no audit store: this line is the audit trail. The batch endpoints write none.
+
 ## Case listing and the namespace setting for admins
 
 Three endpoints list the cases of a namespace, with different reach (none of them changed by the setting below):
