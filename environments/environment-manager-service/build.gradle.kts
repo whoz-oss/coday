@@ -9,14 +9,14 @@ kotlin { jvmToolchain(libs.versions.java.get().toInt()) }
 tasks.bootJar { archiveFileName.set("environment-manager-service.jar") }
 
 dependencies {
-    implementation(project(":environment-contract"))
-    implementation("whoz-oss.environments:environment-sdk:1.0.0")
+    implementation(libs.environment.contract)
+    implementation(libs.environment.sdk)
     implementation(libs.pf4j) { exclude(group = "org.slf4j", module = "slf4j-reload4j") }
     implementation(libs.spring.boot.starter.web)
     implementation(libs.kotlin.reflect)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.spring.boot.starter.test)
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 tasks.test {

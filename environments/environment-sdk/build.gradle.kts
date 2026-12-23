@@ -4,7 +4,7 @@ plugins {
     `maven-publish`
 }
 group = "whoz-oss.environments"
-version = "1.0.0"
+version = libs.versions.environments.get()
 kotlin { jvmToolchain(libs.versions.java.get().toInt()) }
 java { withSourcesJar() }
 dependencies { compileOnlyApi(libs.pf4j) }

@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "environment-contract",
+  "projectType": "library",
+  "sourceRoot": "environments/environment-contract/src",
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "./environments/gradlew -p environments/environment-contract build" }
+    }
+  }
+}

@@ -2,6 +2,12 @@
 
 AgentOS and the Environment Manager are independent PF4J hosts. Neither the Manager nor the Gateway is required to run ordinary AgentOS integrations. No infrastructure provider is installed or selected by default. The [optional Docker reference provider](environment-docker-plugin/README.md) is a separate build, not a dependency of the services or their tests.
 
+## Gradle and IntelliJ
+
+Use JDK 25 and reload the `environments` Gradle project. If it is not already linked, link `environments/settings.gradle.kts` once, not the individual modules. The composite includes the SDK, shared contract, both services and the optional provider. Each included build also works independently and uses `environments/gradle/libs.versions.toml`.
+
+From the repository root, run `./environments/gradlew -p environments projects` to list builds or `./environments/gradlew -p environments build` to check and assemble them. This builds the provider JAR without installing it or contacting a daemon. External provider integration tests remain opt-in.
+
 ## Local quick start
 
 From a checkout with the normal Coday development prerequisites installed, `pnpm nx run web:local` runs AgentOS without infrastructure. For the optional signed pilot use **`pnpm nx run web:environments`** instead. It builds the local application and plugins, starts the optional local Compose distribution when authorized, then launches the same web stack. To use a separately deployed provider, set `AGENTOS_ENV_GATEWAY` to its trusted HTTPS origin and provision the corresponding verification key on its Manager; the launcher skips local deployment. No manual exports are needed once your provider and catalogue are configured. Do not run both commands concurrently.
@@ -14,7 +20,7 @@ The standard local pilot reuses `~/.coday-environments/{agentos.key,agentos.key.
 
 ## Provider authors
 
-`environment-sdk` is a standalone Gradle build. From the repository root run `./factory/gradlew -p environments/environment-sdk publishToMavenLocal` or include it directly in your provider's settings:
+`environment-sdk` is a standalone Gradle build. From the repository root run `./environments/gradlew -p environments :environment-sdk:publishToMavenLocal` or include it directly in your provider's settings:
 
 ```kotlin
 System.getenv("ENVIRONMENT_SDK_PATH")?.let { includeBuild(it) }
@@ -50,7 +56,7 @@ manager:
       options: {}
 ```
 
-Build `./factory/gradlew -p environments/environment-manager-service bootJar` and start `java -jar environments/environment-manager-service/build/libs/environment-manager-service.jar --spring.config.additional-location=file:/absolute/path/catalogue.yml`. `MANAGER_PLUGINSDIRECTORY` overrides the plugin path. The diagnostic service binds to 127.0.0.1:7701 by default. `/health` tests startup. Protected routes deny access without a verifier. Keep the control API private and separate from the Gateway entrypoint.
+Build `./environments/gradlew -p environments :environment-manager-service:bootJar` and start `java -jar environments/environment-manager-service/build/libs/environment-manager-service.jar --spring.config.additional-location=file:/absolute/path/catalogue.yml`. `MANAGER_PLUGINSDIRECTORY` overrides the plugin path. The diagnostic service binds to 127.0.0.1:7701 by default. `/health` tests startup. Protected routes deny access without a verifier. Keep the control API private and separate from the Gateway entrypoint.
 
 `pnpm nx run environments:test` runs the Manager and Gateway suites including a real PF4J fixture without an external runtime. Providers supply a JAR only. No deployment script is discovered or executed. To run optional, trusted provider contract tests pass `-PproviderTests` and `-PproviderPlugins` directories to the Manager `providerTest` task; tag tests `provider`.
 

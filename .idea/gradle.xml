@@ -17,6 +17,11 @@
                   <project path="$PROJECT_DIR$/agentos/agentos-datetime-plugin" />
                 </projects>
               </build>
+              <build path="$PROJECT_DIR$/agentos/agentos-environment-plugin" name="agentos-environment-plugin">
+                <projects>
+                  <project path="$PROJECT_DIR$/agentos/agentos-environment-plugin" />
+                </projects>
+              </build>
               <build path="$PROJECT_DIR$/agentos/agentos-file-plugin" name="agentos-file-plugin">
                 <projects>
                   <project path="$PROJECT_DIR$/agentos/agentos-file-plugin" />
@@ -86,6 +91,7 @@
             <option value="$PROJECT_DIR$/agentos" />
             <option value="$PROJECT_DIR$/agentos/agentos-bash-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-datetime-plugin" />
+            <option value="$PROJECT_DIR$/agentos/agentos-environment-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-file-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-git" />
             <option value="$PROJECT_DIR$/agentos/agentos-git-plugin" />
@@ -98,6 +104,52 @@
             <option value="$PROJECT_DIR$/agentos/agentos-sdk" />
             <option value="$PROJECT_DIR$/agentos/agentos-service" />
             <option value="$PROJECT_DIR$/agentos/agentos-tmux-plugin" />
+          </set>
+        </option>
+      </GradleProjectSettings>
+      <GradleProjectSettings>
+        <compositeConfiguration>
+          <compositeBuild compositeDefinitionSource="SCRIPT">
+            <builds>
+              <build path="$PROJECT_DIR$/environments/environment-contract" name="environment-contract">
+                <projects>
+                  <project path="$PROJECT_DIR$/environments/environment-contract" />
+                </projects>
+              </build>
+              <build path="$PROJECT_DIR$/environments/environment-docker-plugin" name="environment-docker-plugin">
+                <projects>
+                  <project path="$PROJECT_DIR$/environments/environment-docker-plugin" />
+                </projects>
+              </build>
+              <build path="$PROJECT_DIR$/environments/environment-gateway-service" name="environment-gateway-service">
+                <projects>
+                  <project path="$PROJECT_DIR$/environments/environment-gateway-service" />
+                </projects>
+              </build>
+              <build path="$PROJECT_DIR$/environments/environment-manager-service" name="environment-manager-service">
+                <projects>
+                  <project path="$PROJECT_DIR$/environments/environment-manager-service" />
+                  <project path="$PROJECT_DIR$/environments/environment-manager-service/test-provider" />
+                </projects>
+              </build>
+              <build path="$PROJECT_DIR$/environments/environment-sdk" name="environment-sdk">
+                <projects>
+                  <project path="$PROJECT_DIR$/environments/environment-sdk" />
+                </projects>
+              </build>
+            </builds>
+          </compositeBuild>
+        </compositeConfiguration>
+        <option name="externalProjectPath" value="$PROJECT_DIR$/environments" />
+        <option name="modules">
+          <set>
+            <option value="$PROJECT_DIR$/environments" />
+            <option value="$PROJECT_DIR$/environments/environment-contract" />
+            <option value="$PROJECT_DIR$/environments/environment-docker-plugin" />
+            <option value="$PROJECT_DIR$/environments/environment-gateway-service" />
+            <option value="$PROJECT_DIR$/environments/environment-manager-service" />
+            <option value="$PROJECT_DIR$/environments/environment-manager-service/test-provider" />
+            <option value="$PROJECT_DIR$/environments/environment-sdk" />
           </set>
         </option>
       </GradleProjectSettings>
