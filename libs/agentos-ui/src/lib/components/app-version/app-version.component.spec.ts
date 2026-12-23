@@ -50,12 +50,28 @@ describe('AppVersionComponent', () => {
     expect(line(fixture).title).toBe('AgentOS 0.0.0-workstream-forge.12')
   })
 
-  it('has a generic tooltip when there is no full version', () => {
+  it('says in the tooltip that the version is unknown, since the rail can cut the line', () => {
     label.set('version unknown')
     fullVersion.set(null)
     const fixture = render()
 
     expect(line(fixture).textContent?.trim()).toBe('version unknown')
+    expect(line(fixture).title).toBe('AgentOS version unknown')
+  })
+
+  it('keeps the raw value in the tooltip when the label is unknown but a version was returned', () => {
+    label.set('version unknown')
+    fullVersion.set('dev')
+    const fixture = render()
+
+    expect(line(fixture).title).toBe('AgentOS dev')
+  })
+
+  it('has a generic tooltip only before the answer', () => {
+    label.set(null)
+    fullVersion.set(null)
+    const fixture = render()
+
     expect(line(fixture).title).toBe('AgentOS version')
   })
 

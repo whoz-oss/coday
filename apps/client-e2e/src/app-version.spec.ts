@@ -117,7 +117,10 @@ test.describe('desktop sidebar', () => {
     await openHome(page)
 
     await expect(page.locator('agentos-shell-sidebar agentos-app-version p')).toHaveText('version unknown')
-    await expect(
+    await expect(page.locator('agentos-shell-sidebar agentos-app-version p')).toHaveAttribute(
+      'title',
+      'AgentOS version unknown'
+    )    await expect(
       page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'A case in the list' })
     ).toBeVisible()
   })

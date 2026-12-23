@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { AppVersionStateService } from '../../services/app-version-state.service'
+import { AppVersionStateService, VERSION_UNKNOWN_LABEL } from '../../services/app-version-state.service'
 
 /**
  * The release version of the running AgentOS, as a line of selectable text (`v3.52.0`, or `version unknown`).
  *
- * Presentational: the state service reads the version once per page load. The full version, which tells a workstream
- * prerelease apart, is in the tooltip.
+ * Presentational: the state service reads the version once per page load. The tooltip always carries the full text,
+ * since the 56px rail can cut the line: the full version (which tells a workstream prerelease apart), or
+ * `AgentOS version unknown`, or `AgentOS version` before the answer.
  */
 @Component({
   selector: 'agentos-app-version',
@@ -22,7 +23,8 @@ export class AppVersionComponent {
   protected readonly label = this.state.label
   protected readonly tooltip = computed(() => {
     const full = this.state.fullVersion()
-    return full ? `AgentOS ${full}` : 'AgentOS version'
+    if (full) return `AgentOS ${full}`
+    return this.label() === VERSION_UNKNOWN_LABEL ? `AgentOS ${VERSION_UNKNOWN_LABEL}` : 'AgentOS version'
   })
 
   constructor() {
