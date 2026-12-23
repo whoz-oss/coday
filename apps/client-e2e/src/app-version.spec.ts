@@ -116,11 +116,10 @@ test.describe('desktop sidebar', () => {
     await mockBackend(page, { status: 500 })
     await openHome(page)
 
-    await expect(page.locator('agentos-shell-sidebar agentos-app-version p')).toHaveText('version unknown')
-    await expect(page.locator('agentos-shell-sidebar agentos-app-version p')).toHaveAttribute(
-      'title',
-      'AgentOS version unknown'
-    )    await expect(
+    const line = page.locator('agentos-shell-sidebar agentos-app-version p')
+    await expect(line).toHaveText('version unknown')
+    await expect(line).toHaveAttribute('title', 'AgentOS version unknown')
+    await expect(
       page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'A case in the list' })
     ).toBeVisible()
   })
