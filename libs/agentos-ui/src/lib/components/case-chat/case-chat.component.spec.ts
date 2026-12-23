@@ -2761,10 +2761,15 @@ describe('CaseChatComponent — submit with attachments', () => {
         return ref
       }
 
-      it('asks nothing while no agent is addressed', () => {
+      it("asks for the default agent, with the composer's choice, while no agent is addressed", () => {
         const ref = sharedChat()
 
-        expect(effectiveQuery()).toBeNull()
+        expect(effectiveQuery()).toEqual({
+          namespaceId: 'ns-1',
+          agentName: null,
+          modelName: null,
+          reasoningEffort: null,
+        })
         ref.destroy()
       })
 
