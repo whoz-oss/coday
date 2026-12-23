@@ -2,6 +2,7 @@ package io.whozoss.agentos.aiModel
 
 import io.whozoss.agentos.namespace.NamespaceNode
 import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -29,7 +30,7 @@ import java.util.UUID
  * [ModelPricing] is stored as four flat scalar properties — Neo4j nodes cannot hold
  * nested objects. [toDomain] / [fromDomain] assemble / disassemble the object.
  *
- * [reasoningEffort] is stored as its enum name string and round-tripped via [ReasoningEffort.valueOf].
+ * [reasoningEffort] and [api] are stored as their enum name string and round-tripped via `valueOf`.
  */
 @Node("AiModel")
 data class AiModelNode(
@@ -53,6 +54,7 @@ data class AiModelNode(
     val reasoningEffort: String? = null,
     // Nullable on purpose: nodes persisted before this property existed have none, and read as false.
     val supportsAdvancedExecution: Boolean? = null,
+    val api: String? = null,
     // EntityMetadata fields
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
@@ -99,6 +101,7 @@ data class AiModelNode(
             pricing = pricing,
             reasoningEffort = reasoningEffort?.let(ReasoningEffort::valueOf),
             supportsAdvancedExecution = supportsAdvancedExecution ?: false,
+            api = api?.let(ModelApi::valueOf),
         )
     }
 
@@ -122,6 +125,7 @@ data class AiModelNode(
                 pricingCacheWrite = model.pricing?.cacheWrite,
                 reasoningEffort = model.reasoningEffort?.name,
                 supportsAdvancedExecution = model.supportsAdvancedExecution,
+                api = model.api?.name,
                 created = model.metadata.created,
                 createdBy = model.metadata.createdBy,
                 modified = model.metadata.modified,

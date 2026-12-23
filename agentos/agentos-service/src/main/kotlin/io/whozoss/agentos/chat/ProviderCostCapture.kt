@@ -128,7 +128,11 @@ object ProviderCostCapture : KLogging() {
     }
 
     private fun usageOf(json: ByteArray): JsonNode? =
-        runCatching { mapper.readTree(json).path("usage") }.getOrElse {
+        runCatching {
+            val root = mapper.readTree(json)
+            // The last event of a Responses stream holds the whole response.
+            root.path("usage").takeIf { it.isObject } ?: root.path("response").path("usage")
+        }.getOrElse {
             logger.debug { "Provider response is not readable JSON; reported cost ignored" }
             null
         }

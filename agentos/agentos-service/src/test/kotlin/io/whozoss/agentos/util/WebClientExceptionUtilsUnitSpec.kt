@@ -1,5 +1,6 @@
 package io.whozoss.agentos.util
 
+import com.openai.errors.OpenAIIoException
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -13,7 +14,9 @@ import org.springframework.ai.retry.TransientAiException
 import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.function.client.WebClientResponseException
 import reactor.core.Exceptions
+import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletionException
 
 /**
  * Builds a [WebClientResponseException] with a JSON body.
@@ -326,5 +329,22 @@ class WebClientExceptionUtilsUnitSpec : StringSpec({
     "sanitizeProviderBody keeps a body of exactly the limit and truncates beyond it" {
         sanitizeProviderBody("x".repeat(4_000)) shouldBe "x".repeat(4_000)
         sanitizeProviderBody("x".repeat(4_001)) shouldBe "x".repeat(4_000) + "…[truncated]"
+    }
+
+    // -----------------------------------------------------------------------
+    // Provider SDKs (the HTTP errors and the failed streams are covered on the wire by OpenAiResponsesWireSpec)
+    // -----------------------------------------------------------------------
+
+    "a lost connection tells the URL and the reason, and may be retried" {
+        val lost = OpenAIIoException("Stream failed", IOException("unexpected end of stream"))
+
+        val result = CompletionException(ProviderCallException("http://gateway/v1/responses", null, lost)).unwrapToProviderAiException()
+
+        result.shouldBeInstanceOf<TransientAiException>()
+        result.message shouldBe "No complete answer from POST http://gateway/v1/responses: unexpected end of stream"
+    }
+
+    "a failure that is not the provider's is not converted" {
+        ProviderCallException(null, null, IllegalArgumentException("bad schema")).unwrapToProviderAiException() shouldBe null
     }
 })

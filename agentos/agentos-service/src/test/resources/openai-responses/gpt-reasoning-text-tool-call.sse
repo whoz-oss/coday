@@ -1,0 +1,138 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"created_at":1,"id":"resp_1","model":"openai/gpt-6.1-terra","object":"response","status":"in_progress","output":[]}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","sequence_number":1,"response":{"created_at":1,"id":"resp_1","model":"openai/gpt-6.1-terra","object":"response","status":"in_progress","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item_id":"","item":{"id":"","type":"reasoning","status":"in_progress","summary":[]}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":106,"output_index":0,"item_id":"","item":{"id":"","type":"reasoning","encrypted_content":"encrypted-reasoning","status":"completed","summary":[{"text":"**Sorting City Names**\n\nI'm figuring out how to sort the cities based on their vowel counts. Beirut has three vowels (B e i r u t), Salzburg has two (S a l z b u r g), and Oslo also has two (O s l o). To sort them, I’ll assume ascending order by the number of vowels, but for the ones with ties, I'll use reverse alphabetical order. So, Salzburg comes first, then Oslo, and Beirut will be third. I only need to call Oslo.","type":"summary_text"}]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":107,"output_index":1,"item_id":"","item":{"id":"","type":"message","role":"assistant","status":"in_progress","content":[]}}
+
+event: response.content_part.added
+data: {"type":"response.content_part.added","sequence_number":108,"item_id":"","output_index":1,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":108,"item_id":"","output_index":1,"content_index":0,"delta":"Sal","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":109,"item_id":"","output_index":1,"content_index":0,"delta":"zburg","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":110,"item_id":"","output_index":1,"content_index":0,"delta":" and","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":111,"item_id":"","output_index":1,"content_index":0,"delta":" Oslo","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":112,"item_id":"","output_index":1,"content_index":0,"delta":" each","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":113,"item_id":"","output_index":1,"content_index":0,"delta":" have","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":114,"item_id":"","output_index":1,"content_index":0,"delta":" two","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":115,"item_id":"","output_index":1,"content_index":0,"delta":" vowels","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":116,"item_id":"","output_index":1,"content_index":0,"delta":";","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":117,"item_id":"","output_index":1,"content_index":0,"delta":" Salzburg","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":118,"item_id":"","output_index":1,"content_index":0,"delta":" comes","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":119,"item_id":"","output_index":1,"content_index":0,"delta":" first","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":120,"item_id":"","output_index":1,"content_index":0,"delta":" in","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":121,"item_id":"","output_index":1,"content_index":0,"delta":" reverse","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":122,"item_id":"","output_index":1,"content_index":0,"delta":" alphabetical","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":123,"item_id":"","output_index":1,"content_index":0,"delta":" order","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":124,"item_id":"","output_index":1,"content_index":0,"delta":".","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":125,"item_id":"","output_index":1,"content_index":0,"delta":" Beirut","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":126,"item_id":"","output_index":1,"content_index":0,"delta":" has","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":127,"item_id":"","output_index":1,"content_index":0,"delta":" three","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":128,"item_id":"","output_index":1,"content_index":0,"delta":",","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":129,"item_id":"","output_index":1,"content_index":0,"delta":" so","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":130,"item_id":"","output_index":1,"content_index":0,"delta":" Oslo","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":131,"item_id":"","output_index":1,"content_index":0,"delta":" is","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":132,"item_id":"","output_index":1,"content_index":0,"delta":" second","logprobs":[]}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":133,"item_id":"","output_index":1,"content_index":0,"delta":".","logprobs":[]}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","sequence_number":134,"item_id":"","output_index":1,"text":"Salzburg and Oslo each have two vowels; Salzburg comes first in reverse alphabetical order. Beirut has three, so Oslo is second.","logprobs":null}
+
+event: response.content_part.done
+data: {"type":"response.content_part.done","sequence_number":135,"item_id":"","output_index":1,"content_index":0,"part":{"type":"output_text","text":"Salzburg and Oslo each have two vowels; Salzburg comes first in reverse alphabetical order. Beirut has three, so Oslo is second.","annotations":[]}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":136,"output_index":1,"item_id":"","item":{"id":"","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Salzburg and Oslo each have two vowels; Salzburg comes first in reverse alphabetical order. Beirut has three, so Oslo is second.","annotations":[]}]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":137,"output_index":2,"item_id":"","item":{"id":"","type":"function_call","status":"in_progress","arguments":"","call_id":"call_0oVJ8U4WTENlBfdqyYH3hpFr","name":"get_weather"}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":138,"item_id":"","output_index":2,"delta":""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":139,"item_id":"","output_index":2,"delta":"{\""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":140,"item_id":"","output_index":2,"delta":"city"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":141,"item_id":"","output_index":2,"delta":"\":\""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":142,"item_id":"","output_index":2,"delta":"Os"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":143,"item_id":"","output_index":2,"delta":"lo"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":144,"item_id":"","output_index":2,"delta":"\"}"}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","sequence_number":145,"item_id":"","output_index":2,"delta":"{\"city\":\"Oslo\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":146,"output_index":2,"item_id":"","item":{"id":"","type":"function_call","status":"completed","arguments":"{\"city\":\"Oslo\"}","call_id":"call_0oVJ8U4WTENlBfdqyYH3hpFr","name":"get_weather"}}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":147,"response":{"created_at":1,"id":"resp_1","model":"openai/gpt-6.1-terra","object":"response","status":"completed","output":[{"id":"","type":"reasoning","encrypted_content":"encrypted-reasoning","status":"completed","summary":[{"text":"**Sorting City Names**\n\nI'm figuring out how to sort the cities based on their vowel counts. Beirut has three vowels (B e i r u t), Salzburg has two (S a l z b u r g), and Oslo also has two (O s l o). To sort them, I’ll assume ascending order by the number of vowels, but for the ones with ties, I'll use reverse alphabetical order. So, Salzburg comes first, then Oslo, and Beirut will be third. I only need to call Oslo.","type":"summary_text"}]},{"id":"","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Salzburg and Oslo each have two vowels; Salzburg comes first in reverse alphabetical order. Beirut has three, so Oslo is second.","annotations":[]}]},{"id":"","type":"function_call","status":"completed","arguments":"{\"city\":\"Oslo\"}","call_id":"call_0oVJ8U4WTENlBfdqyYH3hpFr","name":"get_weather"}],"usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":176,"output_tokens_details":{"reasoning_tokens":122},"total_tokens":296,"cost":0.001}}}
+

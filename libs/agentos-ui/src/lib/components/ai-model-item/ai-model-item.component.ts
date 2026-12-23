@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core'
 import { AiModel } from '@whoz-oss/agentos-api-client'
 import { BlueprintDirective, IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { MODEL_API_LABELS } from '../../services/chat-model.utils'
 
 /**
  * AiModelItemComponent — presentational component for a single AI model card.
@@ -29,6 +30,7 @@ export class AiModelItemComponent {
   readonly deleteRequested = output<AiModel>()
   readonly editRequested = output<AiModel>()
 
+  protected readonly apiLabels = MODEL_API_LABELS
   protected readonly pendingDelete = signal(false)
 
   protected readonly menuItems: KebabMenuItem[] = [

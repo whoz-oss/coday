@@ -6895,6 +6895,8 @@ components:
           format: uuid
         alias:
           type: string
+        api:
+          $ref: "#/components/schemas/ModelApi"
         apiModelName:
           type: string
           minLength: 1
@@ -9038,6 +9040,11 @@ components:
       - startsAgentTurn
       - timestamp
       - type
+    ModelApi:
+      type: string
+      enum:
+      - CHAT_COMPLETIONS
+      - RESPONSES
     ModelPricing:
       type: object
       properties:

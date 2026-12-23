@@ -68,6 +68,7 @@ class AiModelController(
                     pricing = resource.pricing,
                     reasoningEffort = resource.reasoningEffort,
                     supportsAdvancedExecution = resource.supportsAdvancedExecution ?: false,
+                    api = resource.api,
                 )
             },
         )
@@ -118,6 +119,7 @@ class AiModelController(
                     pricing = resource.pricing,
                     reasoningEffort = resource.reasoningEffort,
                     supportsAdvancedExecution = resource.supportsAdvancedExecution ?: existing.supportsAdvancedExecution,
+                    api = resource.api,
                 ),
             ).let(::toDto)
     }
@@ -164,4 +166,5 @@ internal fun toDto(entity: AiModel) =
         pricing = entity.pricing,
         reasoningEffort = entity.reasoningEffort,
         supportsAdvancedExecution = entity.supportsAdvancedExecution,
+        api = entity.api,
     )

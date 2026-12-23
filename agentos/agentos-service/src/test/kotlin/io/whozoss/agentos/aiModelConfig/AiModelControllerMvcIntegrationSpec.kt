@@ -1,6 +1,7 @@
 package io.whozoss.agentos.aiModelConfig
 
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
@@ -90,6 +91,21 @@ class AiModelControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                         .content("""{ "aiProviderId": "${parent.id}", "apiModelName": "gpt-6-astra", "reasoningEffort": "XHIGH" }"""),
                 ).andExpect(status().isCreated)
                 .andExpect(jsonPath("$.reasoningEffort").value("XHIGH"))
+        }
+
+        "the api of a model is created, read back, and cleared by a PUT without it" {
+            val parent = createParentAiProvider(apiType = AiApiType.OpenAI)
+            val body = """"aiProviderId": "${parent.id}", "apiModelName": "gpt-6-astra""""
+            mockMvc
+                .perform(post("/api/ai-models").contentType(MediaType.APPLICATION_JSON).content("""{ $body, "api": "RESPONSES" }"""))
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.api").value("RESPONSES"))
+
+            val id = aiModelService.findByParent(parent.id).single().id
+            mockMvc
+                .perform(put("/api/ai-models/$id").contentType(MediaType.APPLICATION_JSON).content("{ $body }"))
+                .andExpect(status().isOk)
+            aiModelService.findById(id)?.api shouldBe null
         }
 
         "POST /api/ai-models with an unknown reasoning effort returns 400" {

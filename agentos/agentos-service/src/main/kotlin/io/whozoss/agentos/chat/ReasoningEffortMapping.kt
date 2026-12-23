@@ -64,4 +64,4 @@ internal fun OllamaChatOptions.Builder.applyReasoningEffort(effort: ReasoningEff
         else -> thinkHigh()
     }
 
-private fun ReasoningEffort.wireValue(): String = name.lowercase()
+internal fun ReasoningEffort.wireValue(): String = name.lowercase()

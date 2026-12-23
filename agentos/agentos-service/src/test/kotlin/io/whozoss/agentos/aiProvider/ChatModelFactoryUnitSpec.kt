@@ -12,15 +12,15 @@ import io.whozoss.agentos.chat.ChatModelFactory
 import io.whozoss.agentos.chat.sentTo
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
-import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
 import org.springframework.ai.ollama.api.OllamaChatOptions
 import org.springframework.ai.ollama.api.ThinkOption
-import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions
 import java.time.Duration
 
 class ChatModelFactoryUnitSpec :
@@ -37,10 +37,11 @@ class ChatModelFactoryUnitSpec :
                     modelName = "gpt-4",
                     temperature = 0.7,
                     maxCompletionTokens = null,
+                    api = ModelApi.CHAT_COMPLETIONS,
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<OpenAiChatModel>()
+            model.options.shouldBeInstanceOf<OpenAiChatOptions>()
         }
 
         "createChatModel should create OpenAI chat model with null apiKey" {
@@ -50,10 +51,11 @@ class ChatModelFactoryUnitSpec :
                     baseUrl = null,
                     apiKey = null,
                     modelName = "gpt-4",
+                    api = ModelApi.CHAT_COMPLETIONS,
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<OpenAiChatModel>()
+            model.options.shouldBeInstanceOf<OpenAiChatOptions>()
         }
 
         "createChatModel should create Anthropic chat model" {
@@ -68,7 +70,7 @@ class ChatModelFactoryUnitSpec :
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<AnthropicChatModel>()
+            model.options.shouldBeInstanceOf<AnthropicChatOptions>()
         }
 
         "createChatModel should create Gemini chat model" {
@@ -96,7 +98,7 @@ class ChatModelFactoryUnitSpec :
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<OpenAiChatModel>()
+            model.options.shouldBeInstanceOf<OpenAiChatOptions>()
         }
 
         "createChatModel vLLM without apiKey does not throw" {
@@ -109,7 +111,7 @@ class ChatModelFactoryUnitSpec :
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<OpenAiChatModel>()
+            model.options.shouldBeInstanceOf<OpenAiChatOptions>()
         }
 
         "createChatModel should use null temperature and fall back to default" {
@@ -121,10 +123,11 @@ class ChatModelFactoryUnitSpec :
                     modelName = "gpt-4o",
                     temperature = null,
                     maxCompletionTokens = null,
+                    api = ModelApi.CHAT_COMPLETIONS,
                 )
 
             model.shouldNotBeNull()
-            model.shouldBeInstanceOf<OpenAiChatModel>()
+            model.options.shouldBeInstanceOf<OpenAiChatOptions>()
         }
 
         listOf(AiApiType.OpenAI, AiApiType.vLLM).forEach { apiType ->
@@ -153,8 +156,42 @@ class ChatModelFactoryUnitSpec :
         }
 
         "OpenAI default base URL targets the public API v1 endpoint" {
-            val model = factory.createChatModel(AiApiType.OpenAI, null, "test", "test")
+            val model = factory.createChatModel(AiApiType.OpenAI, null, "test", "test", api = ModelApi.CHAT_COMPLETIONS)
             (model.options as OpenAiChatOptions).baseUrl shouldBe "https://api.openai.com/v1"
+        }
+
+        // -------------------------------------------------------------------------
+        // API of an OpenAI provider
+        // -------------------------------------------------------------------------
+
+        data class Route(
+            val baseUrl: String?,
+            val model: String,
+            val api: ModelApi?,
+            val expected: ModelApi,
+        )
+
+        listOf(
+            Route(null, "gpt-5", null, ModelApi.RESPONSES),
+            Route("https://api.openai.com", "gpt-5", null, ModelApi.RESPONSES),
+            Route("https://EU.api.openai.com/v1/", "gpt-5", null, ModelApi.RESPONSES),
+            Route("https://api.openai.com.example.org/v1", "gpt-5", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://router.eu.requesty.ai/v1", "openai/gpt-5", null, ModelApi.RESPONSES),
+            Route("https://router.requesty.ai", "vertex/gemini-3.8-flash", null, ModelApi.RESPONSES),
+            Route("https://router.requesty.ai/v1", "bedrock/Claude-sonnet-4-5", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://router.requesty.ai/v1", "policy/anthropic-first", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://gateway.example.org/v1", "gpt-5", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://api.openai.com", "gpt-5", ModelApi.CHAT_COMPLETIONS, ModelApi.CHAT_COMPLETIONS),
+            Route("https://gateway.example.org/v1", "gpt-5", ModelApi.RESPONSES, ModelApi.RESPONSES),
+            Route("https://router.requesty.ai/v1", "anthropic/claude-sonnet-4-5", ModelApi.RESPONSES, ModelApi.RESPONSES),
+        ).forEach { (baseUrl, model, api, expected) ->
+            "$model at ${baseUrl ?: "the default URL"}, set to ${api ?: "Auto"}, is called through $expected" {
+                val options = factory.createChatModel(AiApiType.OpenAI, baseUrl, "key", model, api = api).options
+                when (expected) {
+                    ModelApi.RESPONSES -> options.shouldBeInstanceOf<OpenAiResponsesChatOptions>()
+                    ModelApi.CHAT_COMPLETIONS -> options.shouldBeInstanceOf<OpenAiChatOptions>()
+                }
+            }
         }
 
         // -------------------------------------------------------------------------

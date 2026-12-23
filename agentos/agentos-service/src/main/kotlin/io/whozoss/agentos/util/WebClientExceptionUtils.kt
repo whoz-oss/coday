@@ -1,7 +1,11 @@
 package io.whozoss.agentos.util
 
+import com.anthropic.errors.AnthropicException
+import com.openai.errors.OpenAIException
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import kotlinx.coroutines.CancellationException
 import mu.KotlinLogging
+import org.springframework.ai.openai.responses.OpenAiResponsesException
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.retry.TransientAiException
 import org.springframework.web.reactive.function.client.WebClientResponseException
@@ -21,14 +25,18 @@ private const val MASK = "***"
 /** Separates the status line from the provider body in the propagated message. */
 private const val BODY_PREFIX = " — provider response: "
 
+/** The HTTP status of an answer that failed while it was streamed. */
+private const val STREAMED = 200
+
 /**
  * Unwraps the throwable chain (Reactor envelope + cause chain) looking for a
- * [WebClientResponseException] that signals a provider-side HTTP error on a
- * streaming call.
+ * [WebClientResponseException] or a [ProviderCallException] that signals a
+ * provider-side error on a streaming call.
  *
  * Returns:
  * - [NonTransientAiException] for 4xx responses (the request is faulty — retrying is useless).
- * - [TransientAiException] for 5xx responses (provider-side failure — may be retried).
+ * - [TransientAiException] for 5xx responses (provider-side failure — may be retried), and for an answer that was cut
+ *   or failed while it was streamed.
  * - `null` for anything else, including [CancellationException] (which must never be swallowed).
  *
  * The message is `"<status> from <method> <uri>"`. When [exposeBody] is true and the provider answered with a
@@ -52,6 +60,51 @@ fun Throwable.unwrapToProviderAiException(exposeBody: Boolean = false): Exceptio
     val unwrapped = Exceptions.unwrap(this)
     return findWebClientException(unwrapped, exposeBody)
         ?: findWebClientException(this, exposeBody)
+        ?: causeChain().filterIsInstance<ProviderCallException>().firstOrNull()?.toProviderAiException(exposeBody)
+}
+
+/**
+ * A failed call through a provider SDK: the [url] it went to, null when nothing was sent, and the [api] chosen for the
+ * model, null for a provider type that has only one.
+ */
+internal class ProviderCallException(
+    val url: String?,
+    val api: ModelApi?,
+    override val cause: Throwable,
+) : RuntimeException(cause.message, cause)
+
+/** The SDK messages start with the status. An error inside the stream of an answer has the 200 of that answer. */
+private val SDK_STATUS = Regex("""^(\d{3}): """)
+
+/** The codes of an error inside a stream that sending the request again would not solve. */
+private val REJECTED_CODE = Regex("context_length_exceeded|invalid_")
+
+/** A 400 that names an endpoint, e.g. "only supported in v1/responses and not in v1/chat/completions". */
+private val ENDPOINT = Regex("""/(responses|chat/completions)\b""")
+
+/**
+ * The failure of a provider SDK as a Spring AI exception, with the same message as for a [WebClientResponseException].
+ * Null when the cause is not one: a bug of ours must not read as a provider failure.
+ */
+private fun ProviderCallException.toProviderAiException(exposeBody: Boolean): Exception? {
+    val error =
+        cause.causeChain().firstOrNull { it is OpenAIException || it is AnthropicException || it is OpenAiResponsesException }
+            ?: return null
+    val text = error.message.orEmpty()
+    val status = if (error is OpenAiResponsesException) STREAMED else SDK_STATUS.find(text)?.groupValues?.get(1)?.toInt()
+    val wrongApi = api != null && (status == 404 || status == 405 || (status == 400 && ENDPOINT.containsMatchIn(text)))
+    val message =
+        buildString {
+            when (status) {
+                null -> append("No complete answer from POST $url: ${(error.cause ?: error).message}")
+                STREAMED -> append("Error inside the answer from POST $url")
+                else -> append("$status from POST $url")
+            }
+            if (wrongApi) append(" — this model is called through the $api API: if the provider does not have it, change the API of the model")
+            if (exposeBody && status != null) append(BODY_PREFIX + sanitizeProviderBody(text.replace(SDK_STATUS, "")))
+        }
+    val rejected = status in 400..499 || (error is OpenAiResponsesException && REJECTED_CODE.containsMatchIn(error.code.orEmpty()))
+    return if (rejected) NonTransientAiException(message, this) else TransientAiException(message, this)
 }
 
 /** Returns the first [WebClientResponseException] in the bounded [causeChain] as a Spring AI exception. */

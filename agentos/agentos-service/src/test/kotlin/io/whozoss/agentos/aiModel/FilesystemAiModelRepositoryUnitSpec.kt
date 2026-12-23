@@ -12,6 +12,7 @@ import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Files
@@ -103,6 +104,17 @@ class FilesystemAiModelRepositoryUnitSpec :
                 ).findAllForNamespace(namespaceId)
 
             models.associate { it.alias to it.supportsAdvancedExecution } shouldBe mapOf("BIG" to false, "ADVANCED" to true)
+        }
+
+        "reads api from the file, Auto when the key is absent" {
+            val responsesYaml = bigYaml.replace("alias: BIG", "alias: RESPONSES") + "\napi: RESPONSES"
+            val models =
+                repo(
+                    configDir("BIG.yaml" to bigYaml, "RESPONSES.yaml" to responsesYaml),
+                    namespaceProviders = listOf(provider("requesty")),
+                ).findAllForNamespace(namespaceId)
+
+            models.associate { it.alias to it.api } shouldBe mapOf("BIG" to null, "RESPONSES" to ModelApi.RESPONSES)
         }
 
         "keeps a stable id across reads" {
