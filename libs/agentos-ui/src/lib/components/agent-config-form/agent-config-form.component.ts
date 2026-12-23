@@ -37,6 +37,7 @@ import { DS_PAGE_KIT, TagComponent } from '@whoz-oss/design-system'
 import { catchError, forkJoin, map, Observable, of } from 'rxjs'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { IntegrationConfigStateService } from '../../services/integration-config-state.service'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import {
   ALL_SKILLS_SELECTOR,
   grantsAllSkills,
@@ -60,6 +61,14 @@ import { ConfigFileTagComponent } from '../config-file-status/config-file-tag.co
 
 /** Convenience alias for the generated enum. */
 type ExecutionMode = AgentConfigExecutionModeEnum
+
+/**
+ * An agent config as the API sends it, with the namespace deployment the backend now carries
+ * (`AgentConfigDto.deployedOnNamespace`: null for a platform agent, absent from an older server).
+ *
+ * Declared here until the generated client is regenerated from the OpenAPI spec and carries the field itself.
+ */
+type AgentConfigWithDeployment = AgentConfig & { deployedOnNamespace?: boolean | null }
 
 /**
  * Longest agent instructions the form accepts, in characters.
@@ -218,6 +227,7 @@ export class AgentConfigFormComponent implements OnInit {
   private readonly integrationTypeController = inject(IntegrationTypeControllerService)
   private readonly skillState = inject(SkillStateService)
   private readonly aiModelState = inject(AiModelStateService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
 
   /**
    * namespaceId from the route, or undefined when operating in platform mode
@@ -260,6 +270,8 @@ export class AgentConfigFormComponent implements OnInit {
     }),
     // A new agent is enabled unless the user unticks it; edit mode overwrites it with the stored value.
     enabled: new FormControl<boolean>(true, { nonNullable: true }),
+    // Deployed directly on the namespace, whatever the user groups. Never set on a new agent; see syncDeploymentLock.
+    deployedOnNamespace: new FormControl<boolean>(false, { nonNullable: true }),
     loopConfig: new FormControl<string | null>(null, { validators: [AgentConfigFormComponent.jsonValidator] }),
   })
 
@@ -329,6 +341,58 @@ export class AgentConfigFormComponent implements OnInit {
 
   protected get enabledControl() {
     return this.form.controls.enabled
+  }
+
+  protected get deployedOnNamespaceControl() {
+    return this.form.controls.deployedOnNamespace
+  }
+
+  /** Whether the user may change the namespace deployment: a namespace admin, in namespace mode only. */
+  private canEditDeployment = false
+
+  constructor() {
+    // A platform agent can be deployed on many namespaces, so a single box has no meaning there.
+    if (!this.isPlatformMode) {
+      this.namespaceRole
+        .isAdminOfNamespace$(this.namespaceId!)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((isAdmin) => {
+          this.canEditDeployment = isAdmin
+          this.syncDeploymentLock()
+        })
+    }
+    this.enabledControl.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.syncDeploymentLock())
+    this.syncDeploymentLock()
+  }
+
+  /**
+   * Keeps the deployment box consistent with what the server will accept.
+   *
+   * A disabled agent is never left deployed, so unticking Enabled unticks the box and locks it at once, without a
+   * save. Ticking Enabled again unlocks it for an admin but does not tick it back: a re-enabled agent stays
+   * undeployed until an admin deploys it again. Everyone else sees it read-only.
+   *
+   * Uses enable() / disable() on the control rather than a `[disabled]` attribute, which Angular ignores next to a
+   * `[formControl]`.
+   */
+  private syncDeploymentLock(): void {
+    const control = this.deployedOnNamespaceControl
+    if (!this.enabledControl.value) {
+      control.setValue(false, { emitEvent: false })
+      control.disable({ emitEvent: false })
+    } else if (this.canEditDeployment) {
+      control.enable({ emitEvent: false })
+    } else {
+      control.disable({ emitEvent: false })
+    }
+  }
+
+  /** The deployment of the last saved agent: false for a new one, and for one saved disabled. */
+  private savedDeployment(): boolean {
+    const saved = this.existingConfig
+    return saved != null && (saved.enabled ?? true) && saved.deployedOnNamespace === true
   }
 
   protected get loopConfigControl() {
@@ -549,7 +613,7 @@ export class AgentConfigFormComponent implements OnInit {
   )
 
   /** Kept for the update payload (preserves server-side fields). */
-  private existingConfig: AgentConfig | null = null
+  private existingConfig: AgentConfigWithDeployment | null = null
 
   ngOnInit(): void {
     this.defaultsController
@@ -614,6 +678,8 @@ export class AgentConfigFormComponent implements OnInit {
           this.executionModeControl.setValue(mode)
           this.delegationTimeoutControl.setValue(config.delegationTimeoutSeconds ?? null)
           this.enabledControl.setValue(config.enabled ?? true)
+          this.deployedOnNamespaceControl.setValue(this.savedDeployment())
+          this.syncDeploymentLock()
           this.loopConfigControl.setValue(config.loopConfig != null ? JSON.stringify(config.loopConfig, null, 2) : null)
           const allIntegrations = [...platformIntegrations, ...namespaceIntegrations]
           this.integrationRows.set(this.buildIntegrationRows(allIntegrations, config.integrations ?? undefined))
@@ -1190,6 +1256,10 @@ export class AgentConfigFormComponent implements OnInit {
       // Keep advancedExecution for backward compat with older backend versions.
       advancedExecution: this.executionModeControl.value === AgentConfigExecutionModeEnum.ADVANCED,
       enabled: this.enabledControl.value,
+      // Read from .value, which a disabled control still holds. A platform agent has no namespace to deploy on.
+      deployedOnNamespace: this.isPlatformMode
+        ? undefined
+        : this.enabledControl.value && this.deployedOnNamespaceControl.value,
       subAgents: this.buildSubAgentsPayload(),
       skillSelectors: this.buildSkillSelectorsPayload(),
       delegationTimeoutSeconds: this.delegationTimeoutControl.value,
@@ -1205,6 +1275,9 @@ export class AgentConfigFormComponent implements OnInit {
       error: (err: unknown) => {
         this.isSubmitting.set(false)
         this.submitError.set(AgentConfigFormComponent.serverMessage(err))
+        // The save did not happen: the box goes back to what is stored, not what the user ticked.
+        this.deployedOnNamespaceControl.setValue(this.enabledControl.value && this.savedDeployment())
+        this.syncDeploymentLock()
       },
     })
   }

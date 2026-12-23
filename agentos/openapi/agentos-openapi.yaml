@@ -6632,6 +6632,15 @@ components:
             \ override."
           exclusiveMinimum: 0
           minimum: 1
+        deployedOnNamespace:
+          type: boolean
+          description: "Whether the agent is deployed directly on its namespace, which\
+            \ makes it available to every member of the namespace whatever their user\
+            \ groups. Read: null for a platform agent. Create: true deploys only an\
+            \ enabled agent; absent or false does not deploy. Update: true deploys,\
+            \ false undeploys, null keeps the current state; a save that leaves the\
+            \ agent disabled always undeploys. Changing it needs namespace ADMIN (403\
+            \ otherwise)."
         description:
           type: string
         enabled:
