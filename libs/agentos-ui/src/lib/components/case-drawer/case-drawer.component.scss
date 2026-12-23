@@ -441,6 +441,7 @@
     // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
     // mobile mode (32px buttons) can change it without a specificity fight.
+    /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
     margin-block: var(--case-actions-bleed, -12px);
   }
 

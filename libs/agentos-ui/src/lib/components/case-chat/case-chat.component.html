@@ -50,10 +50,10 @@
             aria-label="Run cost threshold"
           />
           <button type="button" class="case-chat__header-edit-save" title="Save" (click)="commitEdit()">
-            <span class="material-icons" aria-hidden="true">check</span>
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
           </button>
           <button type="button" class="case-chat__header-edit-cancel" title="Cancel" (click)="cancelEdit()">
-            <span class="material-icons" aria-hidden="true">close</span>
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </div>
       } @else {
@@ -88,7 +88,7 @@
           </button>
           @if (projectName(); as project) {
             <span class="case-chat__header-project" [title]="'Project: ' + project">
-              <span class="material-icons" aria-hidden="true">folder</span>
+              <span class="material-symbols-outlined" aria-hidden="true">folder</span>
               {{ project }}
             </span>
           }
@@ -103,7 +103,7 @@
                 [disabled]="isGuest()"
                 (click)="onInvitedAgentsClick()"
               >
-                <span class="material-icons" aria-hidden="true">smart_toy</span>
+                <span class="material-symbols-outlined" aria-hidden="true">smart_toy</span>
                 {{ invitedAgents().length }}
               </button>
             }
@@ -167,7 +167,8 @@
         @if (!isPhone()) {
           <!-- Star -->
           <ds-icon-button
-            [icon]="activeCase()?.favorite ? 'star' : 'star_border'"
+            icon="star"
+            [iconFilled]="!!activeCase()?.favorite"
             variant="default"
             [title]="activeCase()?.favorite ? 'Remove from favorites' : 'Add to favorites'"
             class="case-chat__header-star"
@@ -207,7 +208,7 @@
     >
       @if (attachments.isDragOver()) {
         <div class="case-chat__drop-overlay" aria-hidden="true">
-          <span class="material-icons">upload_file</span>
+          <span class="material-symbols-outlined">upload_file</span>
           <span>Drop files to attach</span>
         </div>
       }
@@ -557,7 +558,7 @@
               } @else if (item.kind === 'handoff') {
                 <!-- A person gave the floor to an agent that raised its hand: a compact marker of the room, not a bubble. -->
                 <div class="case-chat__handoff" role="status">
-                  <span class="material-icons case-chat__handoff-icon" aria-hidden="true">pan_tool</span>
+                  <span class="material-symbols-outlined case-chat__handoff-icon" aria-hidden="true">pan_tool</span>
                   <span class="case-chat__handoff-text">
                     <strong>{{ handoffGiver(item.event) }}</strong> gave the floor to
                     <strong>{{ item.handRaise.agentName }}</strong>
@@ -692,7 +693,7 @@
                   [title]="yieldFloorTitle()"
                   (click)="yieldFloor(hand)"
                 >
-                  <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
+                  <span class="material-symbols-outlined case-chat__hand-icon" aria-hidden="true">pan_tool</span>
                   <span class="case-chat__hand-text">
                     <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
                     <span class="case-chat__hand-reason"> &mdash; {{ hand.reason }}</span>
@@ -714,10 +715,10 @@
                   [attr.aria-label]="'Dismiss the hand of ' + hand.agentName"
                   (click)="dismissHandRaise(hand)"
                 >
-                  <span class="material-icons" aria-hidden="true">close</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
               } @else {
-                <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
+                <span class="material-symbols-outlined case-chat__hand-icon" aria-hidden="true">pan_tool</span>
                 <span class="case-chat__hand-text">
                   <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
                   <span class="case-chat__hand-reason"> &mdash; {{ hand.reason }}</span>
@@ -885,12 +886,12 @@
     @if (isGuestAuthor(actor)) {
       <span class="case-chat__guest-tag">(Guest)</span>
       <span
-        class="material-icons case-chat__guest-info"
+        class="material-symbols-outlined case-chat__guest-info"
         role="img"
         tabindex="0"
         [title]="guestInfo"
         [attr.aria-label]="guestInfo"
-        >info_outline</span
+        >info</span
       >
     }
   </span>
@@ -900,7 +901,7 @@
 <ng-template #agentAuthor let-label="label" let-model="model">
   <span class="case-chat__agent-author">
     <span class="case-chat__agent-avatar" aria-hidden="true">
-      <span class="material-icons">smart_toy</span>
+      <span class="material-symbols-outlined">smart_toy</span>
     </span>
     <span class="case-chat__role-label">
       {{ label }}
@@ -923,7 +924,7 @@
           [attr.aria-label]="openFileTitle(file)"
           (click)="openExchangeFile(file)"
         >
-          <span class="material-icons" aria-hidden="true">open_in_new</span>
+          <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
           <span class="case-chat__tool-call-open-name">{{ fileLabel(file) }}</span>
         </button>
       }
@@ -951,9 +952,9 @@
         @if (!call.response) {
           <span class="case-chat__tool-call-spinner"></span>
         } @else if (call.response.success) {
-          <span class="material-icons case-chat__tool-call-icon--success">check_circle</span>
+          <span class="material-symbols-outlined case-chat__tool-call-icon--success">check_circle</span>
         } @else {
-          <span class="material-icons case-chat__tool-call-icon--error">error</span>
+          <span class="material-symbols-outlined case-chat__tool-call-icon--error">error</span>
         }
       </span>
       <span class="case-chat__tool-call-name">{{ toolCallLabel(call) }}</span>

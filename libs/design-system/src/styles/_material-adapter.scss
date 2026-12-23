@@ -1,15 +1,84 @@
 @use '@angular/material' as mat;
 
 /*
- * Angular Material overrides of the factory cockpit, mapped on the AgentOS contract tokens (colors.scss) so that Material
- * components look like agentos-ui: page / card background, divider borders, accent for the selected / focused state,
- * text tokens, radii from the skin.
+ * Angular Material adapter: the only place where Angular Material meets the design system.
  *
- * Included once, INSIDE `agentos-shell` (styles.scss): the tokens only exist there, and the CDK overlays (dialogs, select
- * panels, menus, tooltips) are hosted in that element too (core/shell-overlay-container.ts), so they inherit these
- * overrides. Token names are the ones of Angular Material 22 (`--mat-<component>-<name>`), written here without prefix.
+ * It maps the Material M3 system roles and the component tokens (`--mat-<component>-<name>`, the only names that Angular
+ * Material 22 reads) onto the contract tokens of agentos-ui (libs/agentos-ui/src/styles/_contract.scss), so that dialogs,
+ * snackbars, menus, form fields and the other raw Material components follow the active skin and mode in both apps.
+ *
+ * Where to include it: ONCE, inside `html { }` of the global stylesheet of an app. The skin tokens are declared on the
+ * root (`:root` / `:root[data-theme]`), so the Material tokens emitted on `html` resolve with the active skin and are
+ * inherited by everything, including the CDK overlays that live under `<body>` and the pages outside `agentos-shell`.
+ *
+ *   html {
+ *     @include ds-material.adapter($density: 0);
+ *   }
+ *
+ * `$density` is the choice of the app (Coday client 0, factory cockpit -1).
+ *
+ * Limit: the `ds-*` components own their look. When a Material component needs another value, the `ds-*` component sets
+ * the `--mat-*` token it needs on its own host, which wins over this inherited value (see ds-icon-button, ds-drawer).
+ * The adapter only gives the defaults of raw Material components. A local deviation is such a host-level `--mat-*`, or
+ * a business variant of the app (the cockpit `sf-*` buttons): never a second `mat.theme` or `mat.*-overrides`.
+ *
+ * How to remove it: delete the `@include` line of each app and this file. No token source (colors.scss) and no business
+ * rule lives here; Material falls back to its own theme.
+ *
+ * Rules: never a literal colour, never a colour fallback, never a legacy MDC token name (Angular Material 22 reads only `--mat-*`;
+ * the design-token lint reports the others).
+ * Not forwarded by `_index.scss`: every component stylesheet that uses the barrel would load `@angular/material`.
  */
-@mixin overrides {
+
+// The M3 system roles read by every Material component that has no component override, mapped on the contract tokens.
+// Unmapped roles keep the azure palette of `mat.theme` (they are not used by the components of the two apps).
+$_system-roles: (
+  primary: var(--color-accent),
+  on-primary: var(--color-text-on-accent),
+  primary-container: var(--color-accent-100),
+  on-primary-container: var(--color-accent-800),
+  surface: var(--color-bg),
+  on-surface: var(--color-text),
+  on-surface-variant: var(--color-text-secondary),
+  surface-container-lowest: var(--color-surface),
+  surface-container-low: var(--color-surface),
+  surface-container: var(--color-surface),
+  surface-container-high: var(--color-surface),
+  surface-container-highest: var(--color-surface),
+  outline: var(--color-neutral-500),
+  outline-variant: var(--color-divider),
+  error: var(--color-error),
+  on-error: var(--color-text-on-error),
+  error-container: var(--color-error-bg),
+  on-error-container: var(--color-error-strong),
+  inverse-surface: var(--color-neutral-900),
+  inverse-on-surface: var(--color-bg),
+);
+
+@mixin adapter($density: 0) {
+  @include mat.elevation-classes();
+
+  @include mat.theme(
+    (
+      color: mat.$azure-palette,
+      typography: (
+        plain-family: 'var(--font-body), system-ui, sans-serif',
+        brand-family: 'var(--font-heading), system-ui, sans-serif',
+      ),
+      density: $density,
+    ),
+    $_system-roles
+  );
+
+  // Visible keyboard focus on Material controls, every skin and mode (strategy/ux.md).
+  @include mat.strong-focus-indicators(
+    (
+      border-color: var(--color-focus-ring),
+      border-width: 2px,
+      border-radius: var(--radius-sm, 0),
+    )
+  );
+
   @include mat.toolbar-overrides(
     (
       container-background-color: var(--color-bg),
@@ -141,6 +210,15 @@
     )
   );
 
+  @include mat.snack-bar-overrides(
+    (
+      container-color: var(--color-surface),
+      container-shape: var(--radius-md, 0),
+      supporting-text-color: var(--color-text),
+      button-color: var(--color-accent),
+    )
+  );
+
   /* Inverse surface: dark on a light page, light on a dark one. */
   @include mat.tooltip-overrides(
     (
@@ -238,8 +316,8 @@
   );
 
   /*
-   * Buttons: the box of `.btn-primary` of agentos-ui (34px, heading font 600, pill radius, accent). The four
-   * `sf-*` variants (styles.scss) only change the tones.
+   * Buttons: the box of `.btn-primary` of agentos-ui (34px, heading font 600, pill radius, accent). The cockpit `sf-*`
+   * variants (its styles.scss) only change the tones.
    */
   @include mat.button-overrides(
     (
@@ -274,4 +352,27 @@
       text-label-text-tracking: 0.04em,
     )
   );
+
+  /* Structure of Material elements, shared by both apps. */
+
+  /* Remove inline baseline spacing without changing Material labels or arrow positioning. */
+  .mat-mdc-form-field.mat-form-field-appearance-outline .mat-mdc-select {
+    display: block;
+
+    .mat-mdc-select-trigger {
+      display: flex;
+    }
+  }
+
+  /* Overlay surfaces. */
+  .mat-mdc-dialog-surface {
+    border: 1px solid var(--color-modal-border);
+  }
+  .mat-mdc-menu-panel,
+  .mat-mdc-select-panel {
+    border: 1px solid var(--color-divider);
+  }
+  .cdk-overlay-backdrop.cdk-overlay-backdrop-showing {
+    background: var(--color-overlay);
+  }
 }

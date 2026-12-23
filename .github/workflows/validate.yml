@@ -79,6 +79,26 @@ jobs:
             echo "No affected npm package"
           fi
 
+      # Design token guardrails (WZ-36917 DS 01, turned on by WZ-36918 DS 02): count the literal colours, the colour
+      # fallbacks and the undefined tokens of every component stylesheet, per Nx project (tools/design-tokens/README.md).
+      # A violation that is not in tools/design-tokens/baseline.json fails the step (--fail-on-new); the existing debt stays
+      # listed in the report. Exit 2 only if the tool itself crashes.
+      - name: Design token report (blocking on new violations)
+        if: ${{ !cancelled() }}
+        run: node tools/design-tokens/src/report.cjs --json design-tokens-report.json --fail-on-new
+
+      # The baseline (tools/design-tokens/baseline.json) can only go down: any new entry or higher count fails here.
+      - name: Design token baseline must not grow
+        run: node tools/design-tokens/src/check-baseline.cjs --base origin/${GITHUB_BASE_REF}
+
+      - name: Upload the design token report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-tokens-report
+          path: design-tokens-report.json
+          if-no-files-found: ignore
+
   validate-jvm:
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}

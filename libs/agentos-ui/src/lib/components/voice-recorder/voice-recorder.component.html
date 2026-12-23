@@ -12,7 +12,7 @@
   </div>
 } @else if (state() === states.SENDING) {
   <div class="voice-recorder voice-recorder--sending" role="status">
-    <!-- A CSS spinner: the app loads the classic Material Icons font, which has no `progress_activity` glyph. -->
+    <!-- A CSS spinner, kept as the recorder's own animation. -->
     <span class="voice-recorder__spinner" aria-hidden="true"></span>
     <span class="voice-recorder__hint">Sending and transcribing…</span>
   </div>

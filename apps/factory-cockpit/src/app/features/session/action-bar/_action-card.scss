@@ -39,10 +39,10 @@
     font-size: 12px;
   }
   .action-feedback--conflict {
-    color: var(--sf-warning-text);
+    color: var(--status-waiting-text);
   }
   .action-feedback--error {
-    color: var(--sf-error-text);
+    color: var(--color-error-strong);
   }
   .action-row {
     display: flex;

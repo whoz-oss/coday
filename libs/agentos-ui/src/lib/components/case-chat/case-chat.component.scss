@@ -94,7 +94,7 @@
   font-size: 12px;
   color: var(--color-text-secondary);
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 14px;
   }
 
@@ -151,7 +151,7 @@
   white-space: nowrap;
   cursor: pointer;
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 14px;
   }
 
@@ -339,7 +339,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 16px;
   }
 
@@ -417,7 +417,7 @@
   cursor: pointer;
   color: var(--color-text-secondary);
 
-  .material-icons {
+  .material-symbols-outlined {
     font-size: 16px;
   }
 
@@ -680,7 +680,7 @@
     background: var(--color-accent-200);
     color: var(--color-accent-800);
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 14px;
     }
   }
@@ -1053,7 +1053,7 @@
     display: inline-flex;
     align-items: center;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 14px;
     }
 
@@ -1094,7 +1094,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-mono, monospace);
+    font-family: var(--font-code, monospace);
     font-size: 0.65rem;
     color: var(--color-text-tertiary);
   }
@@ -1232,7 +1232,7 @@
     font-size: 11px;
     cursor: pointer;
 
-    .material-icons {
+    .material-symbols-outlined {
       flex: none;
       font-size: 13px;
     }

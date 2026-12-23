@@ -16,9 +16,18 @@ import path from 'path'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
-import { CF_ACCESS_JWT_HEADER, createCfAccessVerifier, parseCfAccessConfig } from './cloudflare-access'
 import { CodayOptions } from './coday-options-utils'
-import { createFactoryProxy } from './factory-proxy'
+import { createFactoryProxy, isFactoryApiPath } from './factory-proxy'
+import {
+  createIdentityTokenVerifier,
+  extractToken,
+  isIssuedBy,
+  parseCfAccessConfig,
+  parseOidcConfig,
+  type IdentityTokenConfig,
+  type IdentityTokenVerifier,
+  type IdentityTokenVerifierOptions,
+} from './identity-token'
 import { debugLog } from './log'
 import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
 import { resolveUsername } from './resolve-username'
@@ -57,9 +66,20 @@ export interface WebAppOptions {
   codayOptions: CodayOptions
   /** Unmanaged profile without `--auth`: the first-run wizard API accepts mutations. */
   setupEnabled: boolean
+  /**
+   * Options of the identity token verifiers. For tests only: they inject the key fetcher and the clock so no real
+   * JWKS endpoint is called. Production code leaves it unset.
+   */
+  identityTokenVerifierOptions?: IdentityTokenVerifierOptions
 }
 
-export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): express.Express {
+const isAgentOsApiPath = (p: string): boolean => p === '/api/agentos' || p.startsWith('/api/agentos/')
+
+export function createWebApp({
+  codayOptions,
+  setupEnabled,
+  identityTokenVerifierOptions,
+}: WebAppOptions): express.Express {
   const app = express()
   const { configDir } = codayOptions
 
@@ -88,18 +108,31 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   // managed runtime generates it at provisioning, after the server started.
   const gatewayToken = (): string | undefined => gatewayTokenFor(configDir)
 
-  // Cloudflare Access is trusted only when configured, and only for tokens that pass verification
-  // (see ./cloudflare-access.ts). Otherwise the client-writable Cf-Access-Jwt-Assertion header is ignored.
-  const cfAccessConfig = codayOptions.auth ? parseCfAccessConfig() : undefined
-  const cfAccessVerifier = cfAccessConfig ? createCfAccessVerifier(cfAccessConfig) : undefined
+  // Signed identity tokens (Cloudflare Access, OIDC ID token of oauth2-proxy) are trusted only when configured, and
+  // only once they pass verification (see ./identity-token.ts). Their headers are client-writable, and so is
+  // x-forwarded-email: as soon as one verifier is configured, x-forwarded-email is never read.
+  const verifiers: { config: IdentityTokenConfig; verifier: IdentityTokenVerifier }[] = []
+  if (codayOptions.auth) {
+    for (const config of [parseCfAccessConfig(), parseOidcConfig()]) {
+      if (config)
+        verifiers.push({ config, verifier: createIdentityTokenVerifier(config, identityTokenVerifierOptions) })
+    }
+  }
+  const trustForwardedEmail = verifiers.length === 0
   debugLog(
     'INIT',
-    cfAccessConfig
-      ? `Cloudflare Access: verifying Cf-Access-Jwt-Assertion for ${cfAccessConfig.issuer}`
-      : 'Cloudflare Access: not configured, Cf-Access-Jwt-Assertion is ignored'
+    verifiers.length > 0
+      ? `Identity token verification: ${verifiers
+          .map(({ config }) => `${config.label} (${config.source}, issuer ${config.issuers[0]})`)
+          .join(', ')}; x-forwarded-email is ignored`
+      : 'Identity token verification: not configured, x-forwarded-email is trusted (the server must only be reachable through the authenticating proxy)'
   )
-  /** Email of the verified Cloudflare Access JWT of each request, set by the middleware below. */
-  const verifiedCfEmails = new WeakMap<http.IncomingMessage, string>()
+  /**
+   * What the middleware below established about each proxied request. `email` is the verified identity, if any.
+   * `dropAuthorization` is true when the `Authorization` bearer is an ID token of the configured OIDC issuer: it must
+   * then not reach AgentOS or Factory, whether it verified or not, and whichever verifier supplied the identity.
+   */
+  const verifiedIdentities = new WeakMap<http.IncomingMessage, { email?: string; dropAuthorization: boolean }>()
 
   /**
    * All incoming headers are already forwarded by http-proxy-middleware. This hook adds the caller
@@ -113,7 +146,8 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         envUserId: currentIdentity(),
         resolveUser: () => getUsername(req as express.Request),
       }),
-      gatewayToken()
+      gatewayToken(),
+      verifiedIdentities.get(req)?.dropAuthorization ?? false
     )
   }
 
@@ -121,7 +155,10 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     const username = resolveUsername(
       req.headers as Record<string, string | string[] | undefined>,
       !!codayOptions.auth,
-      verifiedCfEmails.get(req)
+      {
+        verifiedEmail: verifiedIdentities.get(req)?.email,
+        trustForwardedEmail,
+      }
     )
     // Security check: prevent running as system/service accounts
     if (FORBIDDEN_USERNAMES.includes(username.toLowerCase() as (typeof FORBIDDEN_USERNAMES)[number])) {
@@ -133,6 +170,28 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
       )
     }
     return username
+  }
+
+  /**
+   * The first verifier whose token is present and valid gives the email; a rejected token is logged, never its
+   * content. Independently, `dropAuthorization` is set for any Bearer issued by a configured OIDC issuer: dropping a
+   * credential needs no trust, so it does not depend on the verification outcome nor on which verifier won.
+   */
+  async function verifyRequestIdentity(
+    req: express.Request
+  ): Promise<{ email?: string; dropAuthorization: boolean } | undefined> {
+    let email: string | undefined
+    let dropAuthorization = false
+    for (const { config, verifier } of verifiers) {
+      const token = extractToken(config, req.headers)
+      if (!token) continue
+      if (config.source === 'authorization-bearer' && isIssuedBy(config, token)) dropAuthorization = true
+      if (email) continue
+      const verified = await verifier.verify(token)
+      if (verified) email = verified
+      else debugLog('AUTH', `Rejected an invalid ${config.label} token (${config.source}) on ${req.method} ${req.path}`)
+    }
+    return email || dropAuthorization ? { email, dropAuthorization } : undefined
   }
 
   // 1. Wizard API (own JSON parser inside).
@@ -149,16 +208,14 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     })
   )
 
-  // 2. Proxies (before express.json()), preceded by the Cloudflare Access verification they read.
-  if (cfAccessVerifier) {
+  // 2. Proxies (before express.json()), preceded by the identity token verification they read. Only the proxied API
+  // paths pay for it: static assets and the SPA need no identity.
+  if (verifiers.length > 0) {
     app.use((req, _res, next) => {
-      const token = req.headers[CF_ACCESS_JWT_HEADER]
-      if (typeof token !== 'string' || token.length === 0) return next()
-      cfAccessVerifier
-        .verify(token)
-        .then((email) => {
-          if (email) verifiedCfEmails.set(req, email)
-          else debugLog('AUTH', `Rejected an invalid Cf-Access-Jwt-Assertion on ${req.method} ${req.path}`)
+      if (!isAgentOsApiPath(req.path) && !isFactoryApiPath(req.path)) return next()
+      void verifyRequestIdentity(req)
+        .then((identity) => {
+          if (identity) verifiedIdentities.set(req, identity)
           next()
         })
         .catch(next)

@@ -112,15 +112,15 @@
 }
 .pill--connected {
   --tone: var(--color-success);
-  --tone-text: var(--sf-success-text);
+  --tone-text: var(--status-success-text);
 }
 .pill--invalid {
   --tone: var(--color-error);
-  --tone-text: var(--sf-error-text);
+  --tone-text: var(--color-error-strong);
 }
 .pill--unreachable {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
 }
 
 .keyless__title,

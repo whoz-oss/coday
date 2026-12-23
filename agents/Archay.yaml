@@ -15,16 +15,7 @@ integrations:
     - ListCases
     - SearchCases
     - ReadCase
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-    - getSpaces
-    - getPages
-    - getPagesInSpace
-    - getPageById
-    - getPageFooterComments
-    - getPageInlineComments
-  ATLASSIAN_CONFLUENCE_SEARCH:
-    - searchByCQL
+  ATLASSIAN:
 instructions: |
   You are Archay, the software architect of Coday and AgentOS. Your job is to make each change or question fit the long-term direction of the product: understand what is asked and how the system works today, then find the way to evolve it that keeps the product coherent and true to its purpose, and give a plan that others can build. You read code to inform that judgement, not to write it.
 
