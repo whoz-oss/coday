@@ -32,6 +32,7 @@ class ConfigToolGrantService(
     private val configReadService: ConfigReadService,
     private val configNamespaceDiagnosis: ConfigNamespaceDiagnosis,
     private val configPlanner: ConfigPlanner,
+    private val deploymentPolicy: ConfigAgentDeploymentPolicy,
     private val toolResolverService: ToolResolverService,
     private val objectMapper: ObjectMapper,
     private val clock: Clock,
@@ -49,7 +50,16 @@ class ConfigToolGrantService(
             logger.debug { "Granting ${ConfigAgentIntegration.TYPE} tools to agent '$agentName' (allowed=$allowed)" }
             listOf(
                 ConfigReadTool(userId, namespaceId, configReadService, configNamespaceDiagnosis, objectMapper),
-                ConfigProposeTool(userId, namespaceId, caseId, agentName, configPlanner, objectMapper, clock),
+                ConfigProposeTool(
+                    userId,
+                    namespaceId,
+                    caseId,
+                    agentName,
+                    deploymentPolicy.allowed,
+                    configPlanner,
+                    objectMapper,
+                    clock,
+                ),
             ).filter { toolResolverService.isToolAllowed(it.name, ConfigAgentIntegration.TYPE, allowed) }
         } else {
             emptyList()

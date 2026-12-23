@@ -128,6 +128,8 @@ An agent is deployed directly on its namespace when an edge `(a:AgentConfig)-[:D
 
 Two entry points write the edge, both ending in `NamespaceService.deployAgents` / `undeployAgents`: the batch endpoints `POST /api/namespaces/{id}/deploy-agents` and `/undeploy-agents`, and the optional field `deployedOnNamespace` of `AgentConfigDto`, on `/api/agent-configs`. Rules of the field:
 
+The config agent reaches these two entry points through `ApiBeanConfigWriter` only when `agentos.config-agent.allow-agent-deployment` is `true` (see `config-agent.md`); an admin's manual deployment never reads that setting.
+
 - Read on every response for a namespace agent, `null` for a platform agent (which can be deployed on many namespaces, so a single value has no meaning).
 - Create: deploys only when `true` and `enabled` is `true`; absent or `false` does not deploy.
 - Update: `true` deploys, `false` undeploys, absent (`null`) keeps the current state, so a client that does not know the field cannot erase a deployment.

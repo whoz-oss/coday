@@ -23,6 +23,7 @@ class ConfigProposeTool(
     private val namespaceId: UUID,
     private val caseId: UUID?,
     private val agentName: String,
+    private val allowAgentDeployment: Boolean,
     private val configPlanner: ConfigPlanner,
     private val objectMapper: ObjectMapper,
     private val clock: Clock,
@@ -69,7 +70,12 @@ class ConfigProposeTool(
         the namespace to deploy on (default: this one). UPDATE NAMESPACE changes a namespace's settings.
         Configure and diagnose AgentOS only with these tools, never through its REST API, a shell or a browser: if a change
         is out of their reach, tell the user what is missing instead.
-        """.trimIndent()
+        """.trimIndent().let { text ->
+            when {
+                allowAgentDeployment -> text
+                else -> text.replace(NEW_AGENT_DEPLOYMENT, NEW_AGENT_NOT_DEPLOYED).replace(DEPLOY_SCOPE, UNDEPLOY_SCOPE)
+            }
+        }
 
     override val inputSchema: String =
         """
@@ -176,6 +182,15 @@ class ConfigProposeTool(
                 )
             }
 
+            is PlanningResult.Refused -> {
+                ToolExecutionResult.error(
+                    "Agent deployment is not allowed for agents on this platform, nothing was submitted to the user:\n" +
+                        result.reasons.joinToString("\n") { "- $it" } +
+                        result.errors.takeIf { it.isNotEmpty() }?.let { "\nAlso fix:\n" + it.joinToString("\n") { e -> "- $e" } }.orEmpty(),
+                    errorType = AGENT_DEPLOYMENT_NOT_ALLOWED,
+                )
+            }
+
             is PlanningResult.Planned -> {
                 throw AgentInterrupt.AwaitAnswer(
                     question = questionText(result.plan),
@@ -197,6 +212,16 @@ class ConfigProposeTool(
         }
 
     companion object {
+        /** Non-retryable `errorType` of a proposal that deploys an agent while the platform does not allow it. */
+        const val AGENT_DEPLOYMENT_NOT_ALLOWED = "AGENT_DEPLOYMENT_NOT_ALLOWED"
+
+        /** The sentences of [description] that assume an agent can deploy (as trimmed), and what replaces them when it cannot. */
+        private const val NEW_AGENT_DEPLOYMENT = "'deployTo': NAMESPACE so members can\nuse it, or NONE."
+        private const val NEW_AGENT_NOT_DEPLOYED =
+            "'deployTo': NONE. Deploying an agent (DEPLOY, deployTo NAMESPACE, deployedOnNamespace true) is reserved to the " +
+                "namespace admin on this platform: never propose it, tell the user to deploy the agent manually."
+        private const val DEPLOY_SCOPE = "DEPLOY and UNDEPLOY take the same scope"
+        private const val UNDEPLOY_SCOPE = "UNDEPLOY takes the same scope"
         fun describe(op: PlannedOperation): String {
             val subject = op.target?.name ?: ConfigJson.nameOf(op.kind, op.value)
             return "${op.ref}: ${op.action} ${op.kind} $subject".trimEnd()

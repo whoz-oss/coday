@@ -9,4 +9,10 @@ sealed interface PlanningResult {
     data class Invalid(
         val errors: List<String>,
     ) : PlanningResult
+
+    /** The proposal asks for something the platform does not let an agent do: not to be retried as is. */
+    data class Refused(
+        val reasons: List<String>,
+        val errors: List<String> = emptyList(),
+    ) : PlanningResult
 }

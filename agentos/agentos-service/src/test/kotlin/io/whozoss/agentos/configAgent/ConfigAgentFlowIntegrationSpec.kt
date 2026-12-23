@@ -57,6 +57,7 @@ import org.springframework.context.annotation.Primary
 import org.springframework.http.MediaType
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -82,6 +83,8 @@ import kotlin.concurrent.thread
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
 @ActiveProfiles("test", "embedded-neo4j")
+// This spec covers the behaviour when the platform lets the config agent deploy agents (the shipped default is false).
+@TestPropertySource(properties = ["agentos.config-agent.allow-agent-deployment=true"])
 @Import(EmbeddedNeo4jTestConfiguration::class, ConfigAgentFlowIntegrationSpec.MovableClockConfiguration::class)
 class ConfigAgentFlowIntegrationSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
