@@ -1,11 +1,14 @@
 package io.whozoss.agentosdev.dataset
 
-import org.slf4j.LoggerFactory
+import io.whozoss.agentos.memory.MemoryFileProvisioner
+import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.user.UserService
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
-import org.springframework.context.event.EventListener
 
 /**
  * Dev dataset, loaded next to the unchanged AgentOS boot JAR (#2292).
@@ -13,23 +16,30 @@ import org.springframework.context.event.EventListener
  * Lives in the `testFixtures` source set and in a package outside `io.whozoss.agentos`, so that neither the boot JAR
  * nor the component scan of the application can ever see it. It is registered only as an auto-configuration
  * (`META-INF/spring/...AutoConfiguration.imports`) and only active with `agentos.dev-dataset.enabled=true`.
- *
- * Spike: no dataset content yet, only a log line proving the class was loaded and the event delivered.
  */
 @AutoConfiguration
 @ConditionalOnProperty("agentos.dev-dataset.enabled", havingValue = "true")
+@EnableConfigurationProperties(DevDatasetProperties::class)
 class DevDatasetAutoConfiguration {
     @Bean
-    fun devDatasetLoader(): DevDatasetLoader = DevDatasetLoader()
-}
+    fun devDataset(
+        properties: DevDatasetProperties,
+        namespaceService: NamespaceService,
+        permissionService: PermissionService,
+        userService: UserService,
+        memoryFileProvisioner: MemoryFileProvisioner,
+        @Value("\${agentos.bootstrap.admin-external-id:}") configuredAdminExternalId: String,
+        @Value("\${user.name:admin}") jvmUserName: String,
+    ): DevDataset =
+        DevDataset(
+            properties,
+            namespaceService,
+            permissionService,
+            userService,
+            memoryFileProvisioner,
+            DevDataset.adminExternalId(configuredAdminExternalId, jvmUserName),
+        )
 
-class DevDatasetLoader {
-    @EventListener(ApplicationReadyEvent::class)
-    fun onReady() {
-        log.info("[DevDataset] loaded")
-    }
-
-    private companion object {
-        val log = LoggerFactory.getLogger(DevDatasetLoader::class.java)
-    }
+    @Bean
+    fun devDatasetLoader(dataset: DevDataset): DevDatasetLoader = DevDatasetLoader(dataset)
 }
