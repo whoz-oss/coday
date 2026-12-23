@@ -253,6 +253,31 @@ class GitCommandRunnerSpec :
             shouldThrow<GitCommandException> { runner.assertNoHostileLocalConfig(repository.resolve(".git")) }
         }
 
+        "a custom merge driver is refused for merging only, in local and worktree configuration" {
+            val repository = newRepository()
+            runner.assertNoMergeDrivers(repository.resolve(".git"))
+
+            rawGit(repository, "config", "merge.synthetic-secret.driver", "synthetic-secret %O %A %B")
+            rawGit(repository, "config", "merge.synthetic-secret.name", "a name is harmless")
+            val error = shouldThrow<GitCommandException> { runner.assertNoMergeDrivers(repository.resolve(".git")) }
+            error.message!!.contains("synthetic-secret") shouldBe false
+            // Every other Git tool keeps working in such a repository.
+            runner.assertNoHostileLocalConfig(repository.resolve(".git"))
+        }
+
+        "a custom merge driver in worktree-specific configuration is refused" {
+            val repository = newRepository()
+            val worktree = Files.createTempDirectory("agentos-git-merge-driver-").resolve("linked")
+            rawGit(repository, "worktree", "add", "--quiet", "--detach", worktree.toString())
+            rawGit(repository, "config", "extensions.worktreeConfig", "true")
+            val administrative = repository.resolve(".git/worktrees/linked")
+            runner.assertNoMergeDrivers(administrative)
+
+            rawGit(worktree, "config", "--worktree", "merge.synthetic-secret.driver", "synthetic-secret")
+
+            shouldThrow<GitCommandException> { runner.assertNoMergeDrivers(administrative) }
+        }
+
         "a clean managed clone passes the hostile configuration check" {
             val repository = newRepository()
 

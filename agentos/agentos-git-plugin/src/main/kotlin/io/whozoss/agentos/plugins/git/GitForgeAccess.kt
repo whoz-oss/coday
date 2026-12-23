@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.git
 
 import io.whozoss.agentos.git.core.GitCredentials
+import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.git.core.GitHubApi
 import io.whozoss.agentos.git.core.GitHubRepository
 import io.whozoss.agentos.sdk.auth.CredentialProvider
@@ -8,15 +9,22 @@ import io.whozoss.agentos.sdk.credential.CredentialType
 import java.net.HttpURLConnection
 
 /**
- * The identity of the user running the case, as the GIT integration's auth setting provides it.
+ * The identity of the user running the case, as the GIT integration's auth setting provides it, and the
+ * agent running the tool.
  *
  * Push and pull requests use this user's own credentials; there is no fallback to another account.
- * Commits are authored as the same person.
+ * Commits are attributed by one rule: the **author** is the run initiator in a case Git workspace (the
+ * service injects it, see [CommitAuthor]) or the user running the case elsewhere, and the **committer**
+ * is the executing agent. Neither is ever supplied by the model.
  */
 internal class GitForgeAccess(
     private val credentialProvider: CredentialProvider?,
     private val userExternalId: String?,
     private val gitHub: GitHubApi,
+    /** The agent running the tools, from the runtime's tool context; null when no agent runs them. */
+    private val agentName: String? = null,
+    /** Domain of the committer email of an agent. */
+    private val committerEmailDomain: String = GitExecutionProperties().agentCommitterEmailDomain,
 ) {
     data class Identity(val name: String, val email: String)
 
@@ -62,8 +70,53 @@ internal class GitForgeAccess(
         return Identity(email, email)
     }
 
-    private companion object {
+    /**
+     * The author of a commit: the run initiator of a workspace, refused when the service could not resolve
+     * one, or the user running the case outside a workspace (see [identity]).
+     */
+    fun author(
+        author: CommitAuthor,
+        repositoryUrl: String,
+    ): Identity =
+        when (author) {
+            is CommitAuthor.Initiator -> author.identity
+                ?: throw GitToolException(
+                    "Cannot attribute the commit: the run initiator of this workspace has no usable identity (name and email)",
+                )
+            CommitAuthor.RunningUser -> identity(repositoryUrl)
+        }
+
+    /**
+     * The committer of a commit: the agent running the tool, under its own name and an address of the
+     * configured agent domain. Refused when no agent runs the tool or its name leaves nothing usable.
+     */
+    fun committer(): Identity {
+        val name = agentName?.filterNot { it.isISOControl() || it == '<' || it == '>' }?.trim().orEmpty()
+        val slug = name.lowercase().replace(NOT_IN_EMAIL, "-").trim('-', '.')
+        if (name.isEmpty() || slug.isEmpty()) throw GitToolException("Cannot attribute the commit: no agent is running this tool")
+        return Identity(name, "$slug@$committerEmailDomain")
+    }
+
+    companion object {
         /** Forges accept any username with a token as password; this one keeps the token out of logs. */
-        const val TOKEN_USERNAME = "x-access-token"
+        private const val TOKEN_USERNAME = "x-access-token"
+
+        private val NOT_IN_EMAIL = Regex("[^a-z0-9._-]+")
+
+        /**
+         * An identity from a name and an email, or null unless both are present and usable as Git identity:
+         * no control character, no angle bracket, and an `@` in the email.
+         */
+        fun identityOrNull(
+            name: String?,
+            email: String?,
+        ): Identity? {
+            val cleanName = name?.trim()?.takeIf { it.isNotEmpty() && it.none { c -> unsafe(c) } }
+            val cleanEmail =
+                email?.trim()?.takeIf { it.isNotEmpty() && '@' in it && it.none { c -> unsafe(c) || c.isWhitespace() } }
+            return if (cleanName != null && cleanEmail != null) Identity(cleanName, cleanEmail) else null
+        }
+
+        private fun unsafe(c: Char) = c.isISOControl() || c == '<' || c == '>'
     }
 }

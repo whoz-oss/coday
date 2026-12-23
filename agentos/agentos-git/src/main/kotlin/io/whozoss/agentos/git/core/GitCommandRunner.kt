@@ -165,6 +165,32 @@ class GitCommandRunner(
         worktreeConfigFiles(common).forEach { file -> assertNoHostileConfigEntries(listOf("--file", file.toString()), gitDir) }
     }
 
+    /**
+     * Reject a custom merge driver (`merge.<name>.driver`) in the repository or worktree configuration: a
+     * `.gitattributes` `merge=<name>` would make `git merge` run that program with the service account.
+     * Kept apart from [assertNoHostileLocalConfig] so that a repository with a merge driver keeps every other
+     * Git tool; only merging is refused. Values are never copied into the failure message.
+     */
+    fun assertNoMergeDrivers(gitDir: Path) {
+        val common = commonGitDirectory(gitDir)
+        val scopes = listOf(listOf("--local")) + worktreeConfigFiles(common).map { listOf("--file", it.toString()) }
+        scopes.forEach { scope ->
+            val result = run(
+                GitInvocation(
+                    args = listOf("config") + scope + listOf("--no-includes", "-z", "--name-only", "--get-regexp", MERGE_DRIVER_PATTERN),
+                    gitDir = gitDir,
+                ),
+            )
+            when {
+                result is GitCommandResult.Completed && result.exitCode == CONFIG_KEY_NOT_FOUND && !result.truncated -> Unit
+                result is GitCommandResult.Completed && result.successful && !result.truncated -> throw GitCommandException(
+                    "Repository configuration defines custom merge drivers. Inspect the repository configuration before retrying.",
+                )
+                else -> throw GitCommandException("Cannot inspect the local Git configuration; refusing to proceed")
+            }
+        }
+    }
+
     private fun assertNoHostileConfigEntries(
         scope: List<String>,
         gitDir: Path,
@@ -409,6 +435,9 @@ class GitCommandRunner(
             "^(include\\.path|includeif\\..*\\.path|filter\\..*\\.(clean|smudge|process)|diff\\.(external|.*\\.(command|textconv)))$"
 
         private const val WORKTREE_CONFIG = "config.worktree"
+
+        /** A custom merge driver: the program `git merge` runs for a path whose attributes name it. */
+        private const val MERGE_DRIVER_PATTERN = "^merge\\..*\\.driver$"
 
         /** Read, write and execute for the service user only: the support directory holds the askpass helper. */
         private const val OWNER_ONLY = "rwx------"

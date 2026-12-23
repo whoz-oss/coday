@@ -25,6 +25,7 @@ import java.time.Duration
  * - AGENTOS_GIT_MAX_OUTPUT_CHARS
  * - AGENTOS_GIT_ALLOWED_REMOTE_PROTOCOLS
  * - AGENTOS_GIT_ALLOW_PRIVATE_REMOTE_HOSTS
+ * - AGENTOS_GIT_AGENT_COMMITTER_EMAIL_DOMAIN
  *
  * | Property | Env var | Default | Purpose |
  * | --- | --- | --- | --- |
@@ -35,6 +36,7 @@ import java.time.Duration
  * | `maxOutputChars` | `AGENTOS_GIT_MAX_OUTPUT_CHARS` | `100000` | Cap on captured stdout/stderr per stream (git keeps the start, the setup command keeps the end) |
  * | `allowedRemoteProtocols` | `AGENTOS_GIT_ALLOWED_REMOTE_PROTOCOLS` | `https` | Transports managed operations may use |
  * | `allowPrivateRemoteHosts` | `AGENTOS_GIT_ALLOW_PRIVATE_REMOTE_HOSTS` | `false` | Permit RFC1918/loopback remotes (self-hosted forge) |
+ * | `agentCommitterEmailDomain` | `AGENTOS_GIT_AGENT_COMMITTER_EMAIL_DOMAIN` | `agents.agentos.invalid` | Domain of the Git committer email of an agent (`<agent>@<domain>`) |
  */
 @ConfigurationProperties(prefix = "agentos.git")
 data class GitExecutionProperties(
@@ -74,4 +76,9 @@ data class GitExecutionProperties(
      * GitLab reachable from the AgentOS instance.
      */
     val allowPrivateRemoteHosts: Boolean = false,
+    /**
+     * Domain of the email recorded as Git committer when an agent commits: `<agent-slug>@<domain>`.
+     * The default is under `.invalid`, reserved by RFC 2606, so the address is never routable.
+     */
+    val agentCommitterEmailDomain: String = "agents.agentos.invalid",
 )

@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer
 import io.kotest.core.annotation.EnabledIf
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -25,6 +26,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -93,7 +95,7 @@ class GitToolsSpec :
             val workspace get() = GitWorkspace(context, runner, networkTimeout)
         }
 
-        fun managed(repositoryUrl: String? = null): Fixture {
+        fun managed(repositoryUrl: String? = null, initiator: CommitAuthor = CommitAuthor.RunningUser): Fixture {
             val root = Files.createTempDirectory("agentos-git-tools-")
             val seed = Files.createDirectories(root.resolve("seed"))
             git(seed, "init", "--quiet", "--initial-branch=main")
@@ -112,6 +114,7 @@ class GitToolsSpec :
                 commonGitDir = common,
                 repositoryUrl = repositoryUrl ?: origin.toUri().toString(),
                 mainBranch = "main",
+                initiator = initiator,
             )
             return Fixture(origin, worktree, common, context)
         }
@@ -123,7 +126,8 @@ class GitToolsSpec :
             data = mapOf("token" to value),
         )
 
-        fun access(credential: Credential? = token()) = GitForgeAccess(credential?.let { { it } }, "dev@example.com", gitHub)
+        fun access(credential: Credential? = token(), agentName: String? = "Sway") =
+            GitForgeAccess(credential?.let { { it } }, "dev@example.com", gitHub, agentName)
 
         /** The tools by their name without the integration prefix. */
         fun List<StandardTool<*>>.byName(): Map<String, StandardTool<*>> = associateBy { it.name.removePrefix("git__") }
@@ -481,5 +485,207 @@ class GitToolsSpec :
             val fixture = managed()
             tools(fixture).call("git_create_pull_request", GitCreatePullRequestTool.Input(title = "Fix")).output shouldContain
                 "github.com repositories"
+        }
+
+        // --- Attribution: author = run initiator, committer = executing agent -----------------------
+
+        val ada = CommitAuthor.Initiator(GitForgeAccess.Identity("Ada Lovelace", "ada@example.com"))
+        val grace = CommitAuthor.Initiator(GitForgeAccess.Identity("Grace Hopper", "grace@example.com"))
+        val adaAndSway = "Ada Lovelace <ada@example.com>|Sway <sway@agents.agentos.invalid>"
+        val pair = "--format=%an <%ae>|%cn <%ce>"
+
+        /** A second worktree of the same common repository, as a concurrent run of the namespace has. */
+        fun addWorktree(fixture: Fixture, name: String, initiator: CommitAuthor): GitWorkspaceContext {
+            val directory = fixture.worktree.parent.parent.resolve(name).resolve(name)
+            git(fixture.common, "worktree", "add", "--quiet", "--detach", directory.toString(), "main")
+            return fixture.context.copy(
+                workingDirectory = directory,
+                gitDir = fixture.common.resolve("worktrees").resolve(name),
+                initiator = initiator,
+            )
+        }
+
+        /** Commits upstream on origin's main branch, from another clone. */
+        fun pushUpstream(fixture: Fixture, file: String, content: String) {
+            val clone = Files.createTempDirectory("agentos-git-tools-upstream-")
+            git(clone, "clone", "--quiet", fixture.origin.toString(), ".")
+            clone.resolve(file).writeText(content)
+            git(clone, "add", ".")
+            git(clone, "-c", "user.name=Other", "-c", "user.email=other@example.com", "commit", "--quiet", "-m", "upstream $file")
+            git(clone, "push", "--quiet", "origin", "main")
+        }
+
+        "in a workspace a commit is authored by the run initiator and committed by the agent, without asking the forge" {
+            val fixture = managed(repositoryUrl = "https://github.com/whoz-oss/coday.git", initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/attribution"))
+            fixture.worktree.resolve("attribution.txt").writeText("attribution\n")
+
+            val result = tools.call("git_commit", GitCommitTool.Input("Attribute"))
+
+            result.success shouldBe true
+            result.output shouldContain "(author Ada Lovelace, committer Sway)"
+            git(fixture.worktree, "log", "-1", pair) shouldBe adaAndSway
+            // The author is the initiator, never the account behind the running user's token.
+            calls.isEmpty() shouldBe true
+        }
+
+        "identities written in the shared configuration do not change the attribution, and nothing is written there" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            listOf(
+                "author.name" to "Mallory", "author.email" to "mallory@example.com",
+                "committer.name" to "Mallory", "committer.email" to "mallory@example.com",
+                "user.name" to "Mallory", "user.email" to "mallory@example.com",
+            ).forEach { (key, value) -> git(fixture.common, "config", key, value) }
+            val before = Files.readAllBytes(fixture.common.resolve("config"))
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/planted"))
+            fixture.worktree.resolve("planted.txt").writeText("planted\n")
+
+            tools.call("git_commit", GitCommitTool.Input("Planted")).success shouldBe true
+
+            git(fixture.worktree, "log", "-1", pair) shouldBe adaAndSway
+            Files.readAllBytes(fixture.common.resolve("config")).contentEquals(before) shouldBe true
+        }
+
+        "concurrent runs sharing a repository each keep their own attribution and the shared configuration" {
+            val first = managed(initiator = ada)
+            val second = addWorktree(first, "second", grace)
+            val before = Files.readAllBytes(first.common.resolve("config"))
+            val executor = Executors.newFixedThreadPool(2)
+            try {
+                fun commits(context: GitWorkspaceContext, agent: String) =
+                    executor.submit(
+                        Runnable {
+                            val forgeAccess = access(agentName = agent)
+                            val workspace = GitWorkspace(context, runner, networkTimeout)
+                            repeat(5) { index ->
+                                context.workingDirectory.resolve("file-$index.txt").writeText("$agent $index\n")
+                                workspace.commit(
+                                    "Commit $index",
+                                    emptyList(),
+                                    forgeAccess.author(context.initiator, context.repositoryUrl),
+                                    forgeAccess.committer(),
+                                )
+                            }
+                        },
+                    )
+                listOf(commits(first.context, "Sway"), commits(second, "Reviewer")).forEach { it.get(60, TimeUnit.SECONDS) }
+            } finally {
+                executor.shutdownNow()
+            }
+
+            git(first.worktree, "log", "-5", pair).lines().toSet() shouldBe setOf(adaAndSway)
+            git(second.workingDirectory, "log", "-5", pair).lines().toSet() shouldBe
+                setOf("Grace Hopper <grace@example.com>|Reviewer <reviewer@agents.agentos.invalid>")
+            Files.readAllBytes(first.common.resolve("config")).contentEquals(before) shouldBe true
+        }
+
+        "a merge commit carries the same attribution as an ordinary commit" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/merge"))
+            fixture.worktree.resolve("local.txt").writeText("local\n")
+            tools.call("git_commit", GitCommitTool.Input("Local work"))
+            pushUpstream(fixture, "upstream.txt", "upstream\n")
+
+            tools.call("git_merge").output shouldContain "Fetch 'main' first"
+            tools.call("git_fetch").success shouldBe true
+            val merged = tools.call("git_merge", GitMergeTool.Input(message = "Merge main"))
+
+            merged.success shouldBe true
+            git(fixture.worktree, "log", "-1", pair) shouldBe adaAndSway
+            git(fixture.worktree, "log", "-1", "--format=%s") shouldBe "Merge main"
+            git(fixture.worktree, "rev-list", "--parents", "-n", "1", "HEAD").split(" ") shouldHaveSize 3
+            fixture.worktree.resolve("upstream.txt").exists() shouldBe true
+        }
+
+        "a conflicting merge stays in progress until it is concluded by a commit without paths, with the same attribution" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/conflict"))
+            fixture.worktree.resolve("README.md").writeText("local\n")
+            tools.call("git_commit", GitCommitTool.Input("Local README"))
+            pushUpstream(fixture, "README.md", "upstream\n")
+            tools.call("git_fetch")
+
+            val conflicted = tools.call("git_merge")
+
+            conflicted.success shouldBe false
+            conflicted.output shouldContain "README.md"
+            tools.call("git_commit", GitCommitTool.Input("Partial", listOf("README.md"))).output shouldContain "A merge is in progress"
+            tools.call("git_commit", GitCommitTool.Input("Unresolved")).output shouldContain "Conflicts remain in: README.md"
+            tools.call("git_merge").output shouldContain "already in progress"
+
+            fixture.worktree.resolve("README.md").writeText("resolved\n")
+            tools.call("git_commit", GitCommitTool.Input("Merge main, keep both")).success shouldBe true
+
+            git(fixture.worktree, "log", "-1", pair) shouldBe adaAndSway
+            git(fixture.worktree, "rev-list", "--parents", "-n", "1", "HEAD").split(" ") shouldHaveSize 3
+        }
+
+        "a merge in progress can be abandoned, restoring the branch" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/abort"))
+            fixture.worktree.resolve("README.md").writeText("local\n")
+            tools.call("git_commit", GitCommitTool.Input("Local README"))
+            val head = git(fixture.worktree, "rev-parse", "HEAD")
+            pushUpstream(fixture, "README.md", "upstream\n")
+            tools.call("git_fetch")
+            tools.call("git_merge").success shouldBe false
+
+            tools.call("git_merge", GitMergeTool.Input(abort = true)).success shouldBe true
+
+            git(fixture.worktree, "rev-parse", "HEAD") shouldBe head
+            git(fixture.worktree, "status", "--porcelain") shouldBe ""
+            tools.call("git_merge", GitMergeTool.Input(abort = true)).output shouldContain "No merge is in progress"
+        }
+
+        "a merge driver planted in the repository configuration is never run" {
+            val fixture = managed(initiator = ada)
+            val tools = tools(fixture)
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/driver"))
+            val marker = fixture.worktree.parent.resolve("driver-fired")
+            fixture.worktree.resolve(".gitattributes").writeText("*.txt merge=evil\n")
+            tools.call("git_commit", GitCommitTool.Input("Attributes"))
+            git(fixture.common, "config", "merge.evil.driver", "touch '$marker'; false")
+            pushUpstream(fixture, "README.md", "upstream\n")
+            tools.call("git_fetch")
+
+            val refused = tools.call("git_merge")
+
+            refused.success shouldBe false
+            refused.output shouldContain "custom merge drivers"
+            marker.exists() shouldBe false
+        }
+
+        "without a resolvable initiator or agent nothing is staged and no commit is made" {
+            val fixture = managed(initiator = CommitAuthor.Initiator(null))
+            fixture.worktree.resolve("unattributed.txt").writeText("unattributed\n")
+            val head = git(fixture.worktree, "rev-parse", "HEAD")
+            val noInitiator = tools(fixture)
+            noInitiator.call("git_create_branch", GitCreateBranchTool.Input("feature/unattributed"))
+
+            noInitiator.call("git_commit", GitCommitTool.Input("No initiator")).output shouldContain "no usable identity"
+            noInitiator.call("git_merge").output shouldContain "no usable identity"
+            val noAgent = tools(managed(initiator = ada).also { it.worktree.resolve("x.txt").writeText("x\n") }, access(agentName = null))
+            noAgent.call("git_create_branch", GitCreateBranchTool.Input("feature/no-agent"))
+            noAgent.call("git_commit", GitCommitTool.Input("No agent")).output shouldContain "no agent is running this tool"
+
+            git(fixture.worktree, "rev-parse", "HEAD") shouldBe head
+            git(fixture.worktree, "status", "--porcelain") shouldBe "?? unattributed.txt"
+        }
+
+        "outside a Git workspace the author stays the user running the case and the committer is the agent" {
+            val fixture = managed()
+            val clone = cloneOf(fixture)
+            val tools = gitTools("git", configured(clone, mapOf("repositoryUrl" to fixture.origin.toUri().toString())), access(), gitHub).byName()
+            tools.call("git_create_branch", GitCreateBranchTool.Input("feature/configured-attribution"))
+            clone.resolve("configured.txt").writeText("configured\n")
+
+            tools.call("git_commit", GitCommitTool.Input("Configured")).success shouldBe true
+
+            git(clone, "log", "-1", pair) shouldBe "dev@example.com <dev@example.com>|Sway <sway@agents.agentos.invalid>"
         }
     })

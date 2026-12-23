@@ -1,6 +1,9 @@
 package io.whozoss.agentos.plugins.git
 
-/** Stage and commit changes as the user running the case. */
+/**
+ * Stage and commit changes. The author and the committer are never inputs: in a case Git workspace the
+ * author is the run initiator and the committer the running agent.
+ */
 internal class GitCommitTool(
     prefix: String,
     private val workspace: GitWorkspace,
@@ -10,8 +13,10 @@ internal class GitCommitTool(
 
     override val description: String =
         """
-        Commit changes of the repository on the current branch, authored as the user running the case.
+        Commit changes of the repository on the current branch. In a case Git workspace the commit is authored by
+        the user who started the run and committed by the running agent; neither can be chosen.
         Stages and commits only the given paths, or every change when none is given. Refused on a detached HEAD.
+        While a merge is in progress, it concludes the merge: give no paths.
         """.trimIndent()
 
     override val paramType: Class<Input> = Input::class.java
@@ -33,7 +38,10 @@ internal class GitCommitTool(
         val message = input?.message?.takeIf { it.isNotBlank() } ?: throw GitToolException("A commit message is required")
         val branch = workspace.requireBranch("commit")
         val paths = input.paths.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
-        val commit = workspace.commit(message, paths, access.identity(workspace.repositoryUrl))
-        return "Committed $commit on $branch"
+        // Both identities are resolved before anything is staged: an unresolved one refuses the commit.
+        val author = access.author(workspace.commitAuthor, workspace.repositoryUrl)
+        val committer = access.committer()
+        val commit = workspace.commit(message, paths, author, committer)
+        return "Committed $commit on $branch (author ${author.name}, committer ${committer.name})"
     }
 }

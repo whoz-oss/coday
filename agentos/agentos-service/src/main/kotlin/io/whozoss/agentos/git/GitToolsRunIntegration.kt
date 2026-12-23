@@ -9,6 +9,7 @@ import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.git.core.GitToolParameters
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.permissions.Action
+import io.whozoss.agentos.user.UserService
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -27,6 +28,12 @@ import java.util.UUID
  * equipped family, a `GIT`
  * integration is an ordinary one and reaches the run as configured, as it does on an instance
  * without `agentos.git.workspaces.enabled`, where this customizer is not installed.
+ *
+ * The same context names the **run initiator**, the Git author of the commits made in the workspace: the
+ * creator of the family's root case ([CaseResourceBinding.familyUserId]), resolved from the user records.
+ * It is independent of the user running the current step, so a retry, a replay or a continuation by someone
+ * else keeps the attribution. The author values are always removed from saved parameters, then written only
+ * when the initiator is resolved: a saved value can never stand for it.
  */
 @Component
 @Order(RunIntegrationCustomizerOrder.GIT_TOOLS)
@@ -35,6 +42,7 @@ class GitToolsRunIntegration(
     private val workspaces: CaseWorkspaceResolver,
     private val access: CaseWorkspaceAccess,
     private val exchangeStorageService: ExchangeStorageService,
+    private val users: UserService,
 ) : RunIntegrationCustomizer {
     override fun customize(
         configs: List<IntegrationConfig>,
@@ -65,6 +73,20 @@ class GitToolsRunIntegration(
             GitToolParameters.COMMON_GIT_DIR to common.toString(),
             GitToolParameters.REPOSITORY_URL to settings.repositoryUrl,
             GitToolParameters.MAIN_BRANCH to settings.mainBranch,
+        ) + initiatorParameters(binding.familyUserId)
+    }
+
+    /**
+     * The run initiator as a Git identity, or nothing when it cannot be resolved: no creator (a scheduled
+     * prompt, an agent-started family), an unknown user, or no usable name and email. The email is the user's
+     * own, else the external id when that is an address. The plugin then refuses to commit.
+     */
+    private fun initiatorParameters(initiatorId: UUID?): Map<String, String> {
+        val initiator = initiatorId?.let { users.findById(it) } ?: return emptyMap()
+        val email = listOf(initiator.email, initiator.externalId).map { it.trim() }.firstOrNull { '@' in it } ?: return emptyMap()
+        return mapOf(
+            GitToolParameters.COMMIT_AUTHOR_NAME to initiator.displayName(),
+            GitToolParameters.COMMIT_AUTHOR_EMAIL to email,
         )
     }
 
@@ -78,6 +100,9 @@ class GitToolsRunIntegration(
                 is ObjectNode -> saved.deepCopy()
                 else -> if (saved.isNull) JsonNodeFactory.instance.objectNode() else return null
             }
+        // A saved value must never stand for the initiator: drop it, then write the resolved one if any.
+        parameters.remove(GitToolParameters.COMMIT_AUTHOR_NAME)
+        parameters.remove(GitToolParameters.COMMIT_AUTHOR_EMAIL)
         values.forEach { (key, value) -> parameters.put(key, value) }
         return config.copy(parameters = parameters)
     }

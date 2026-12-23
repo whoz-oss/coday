@@ -104,6 +104,56 @@ class GitForgeAccessSpec :
             }
         }
 
+        "the committer is the running agent, under an address of the configured agent domain" {
+            fun committer(agentName: String?, domain: String? = null) =
+                (if (domain == null) GitForgeAccess(null, null, GitHubApi(), agentName) else GitForgeAccess(null, null, GitHubApi(), agentName, domain)).committer()
+
+            forAll(
+                row("Sway", GitForgeAccess.Identity("Sway", "sway@agents.agentos.invalid")),
+                row("  Code Reviewer ", GitForgeAccess.Identity("Code Reviewer", "code-reviewer@agents.agentos.invalid")),
+                row("Léa <bot>", GitForgeAccess.Identity("Léa bot", "l-a-bot@agents.agentos.invalid")),
+                row("a\nb\u0000", GitForgeAccess.Identity("ab", "ab@agents.agentos.invalid")),
+                row("Release.Manager_2", GitForgeAccess.Identity("Release.Manager_2", "release.manager_2@agents.agentos.invalid")),
+            ) { name, expected ->
+                committer(name) shouldBe expected
+            }
+            committer("Sway", "bots.example.com") shouldBe GitForgeAccess.Identity("Sway", "sway@bots.example.com")
+        }
+
+        "without an agent whose name leaves a usable address, no committer is made up" {
+            forAll(row<String?>(null), row(""), row("   "), row("<>"), row("é"), row("..")) { name ->
+                shouldThrow<GitToolException> { GitForgeAccess(null, null, GitHubApi(), name).committer() }.message shouldBe
+                    "Cannot attribute the commit: no agent is running this tool"
+            }
+        }
+
+        "the author of a workspace is its run initiator, never the user running the case" {
+            val initiator = GitForgeAccess.Identity("Ada Lovelace", "ada@example.com")
+            val running = access(bearer(), "dev@example.com")
+
+            running.author(CommitAuthor.Initiator(initiator), "https://github.com/acme/repo.git") shouldBe initiator
+            running.author(CommitAuthor.RunningUser, "https://gitlab.example.com/acme/repo.git") shouldBe
+                GitForgeAccess.Identity("dev@example.com", "dev@example.com")
+            shouldThrow<GitToolException> { running.author(CommitAuthor.Initiator(null), "https://github.com/acme/repo.git") }.message shouldBe
+                "Cannot attribute the commit: the run initiator of this workspace has no usable identity (name and email)"
+        }
+
+        "an injected identity must have a name and an email without control characters or angle brackets" {
+            GitForgeAccess.identityOrNull(" Ada ", " ada@example.com ") shouldBe GitForgeAccess.Identity("Ada", "ada@example.com")
+            forAll(
+                row<String?, String?>(null, "ada@example.com"),
+                row("Ada", null),
+                row("", "ada@example.com"),
+                row("Ada", "ada.example.com"),
+                row("Ada <x>", "ada@example.com"),
+                row("Ada\nInjected", "ada@example.com"),
+                row("Ada", "ada@example.com>"),
+                row("Ada", "ada @example.com"),
+            ) { name, email ->
+                GitForgeAccess.identityOrNull(name, email) shouldBe null
+            }
+        }
+
         "outside GitHub the author is the user's email, and a user without one cannot commit" {
             val gitLab = "https://gitlab.example.com/acme/repo.git"
 
