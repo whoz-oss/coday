@@ -3192,15 +3192,20 @@ describe('CaseChatComponent — submit with attachments', () => {
         }
       })
 
-      it('cannot change the settings while the agent runs, even with an agent addressed', () => {
+      it('keeps the settings inert while the agent runs, even with an agent typed', () => {
         const { ref, chip } = render()
         try {
           addressAgent(ref)
           ref.instance['isRunning'].set(true)
           ref.changeDetectorRef.detectChanges()
 
-          expect(chip().disabled).toBe(false)
+          // A running turn makes the recipient the team, and the chip follows the recipient.
+          expect(chip().disabled).toBe(true)
           expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+          // The routing stays visible: the pill next to the input reads Team while the turn runs.
+          const host = ref.location.nativeElement as HTMLElement
+          const label = host.querySelector('agentos-recipient-pill .recipient-pill__label')
+          expect(label?.textContent?.trim()).toBe('Team')
         } finally {
           ref.destroy()
         }
