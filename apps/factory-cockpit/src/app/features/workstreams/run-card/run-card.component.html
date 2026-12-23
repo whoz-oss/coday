@@ -115,7 +115,7 @@
       <button dsIconButton label="More actions" [matMenuTriggerFor]="menu" data-run-menu>
         <mat-icon aria-hidden="true">more_vert</mat-icon>
       </button>
-      <mat-menu #menu="matMenu">
+      <mat-menu #menu="matMenu" class="ds-menu-panel">
         @for (item of v.menuItems; track item) {
           @switch (item) {
             @case ('trace') {
@@ -139,7 +139,7 @@
               </button>
             }
             @case ('remove') {
-              <button mat-menu-item class="sf-menu-danger" (click)="action.emit('remove')">
+              <button mat-menu-item data-variant="danger" (click)="action.emit('remove')">
                 <mat-icon aria-hidden="true">delete</mat-icon>Remove
               </button>
             }

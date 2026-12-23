@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsMenu`, `dsMenuItem`, `dsMenuSeparator`, `ds-kebab-menu`, `ds-option-list`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -135,6 +135,36 @@ A notice is rendered by an `@if` of the consumer, so it is announced once when i
 **Snackbars** stay on the shared Material adapter: a snackbar is for a transient confirmation of the user's own action, never the only copy of an error that needs an action (use `ds-notice`), and it is opened without `panelClass`.
 
 A class kept on a `ds-*` host is a layout hook only (margin, gap, flex, alignment), never a look.
+
+## Menus and lists
+
+Four roles, four primitives. A local menu or list look is never drawn: `tools/design-tokens/src/menu-list-family.spec.ts` fails on a hand-written `role="menu"`, on a `mat-menu` without `ds-menu-panel`, on a hand-made `dl` and on the removed copies.
+
+| role | primitive | use |
+| --- | --- | --- |
+| menu (`role="menu"`, items `menuitem` / `menuitemcheckbox` / `menuitemradio`) | `ds-kebab-menu` | the actions of a row |
+| menu | `<mat-menu class="ds-menu-panel">` | a Material menu with a custom trigger or links (cockpit) |
+| menu | `dsMenu` + `dsMenuItem` + `dsMenuSeparator` | an in-place menu whose host owns the open state and the position (user menus) |
+| listbox (`role="listbox"`, `option`) | `ds-option-list` | one choice among several; `aria-activedescendant`, the host may drive it |
+| list | a native `ul` / `ol` | content: no keyboard, no role |
+| definition list | `dl[dsDefinitionList]` | read-only label / value pairs |
+
+- **Never mix them**: no button inside a `menuitem` or an `option`, no `role="menu"` written by hand, no universal list component.
+- **One look for both menu engines**: the Material panel and the in-place `.ds-menu` read the same mixins of `_primitives.scss` (surface, divider border, medium radius, large shadow, 4 px padding; items 36 px, 44 px with a coarse pointer, 14 px text). A group label is `.ds-menu-label`, a trailing state text `.ds-menu-item__meta`, a trailing check `.ds-menu-item__check`, the destructive item of a Material menu `data-variant="danger"`.
+- **A toggle in a menu** is `[checked]` on a `dsMenuItem` (`menuitemcheckbox` + `aria-checked`); a choice among several is `role="menuitemradio"` + `aria-checked` on a `mat-menu-item`. The trigger of an in-place menu has `aria-haspopup="menu"` and `aria-expanded`.
+- **A class kept on a `dsMenu` host is a layout rule** (position, inset, z-index, transform, min-width, max-height, overflow, margin), never a look.
+
+| key | `dsMenu` | `ds-option-list` |
+| --- | --- | --- |
+| focus on open | first enabled item | the listbox takes the focus (the options never do; `aria-activedescendant`) |
+| ArrowDown / ArrowUp | next / previous item, wrapping | next / previous option, clamped |
+| Home / End | first / last item | first / last option |
+| Enter / Space | the native click of the item | pick the active option |
+| Escape | `dismissed`, stops there (a drawer or dialog around it stays open) | left to the host |
+| Tab | `dismissed`, the focus moves on | left to the host |
+| on close | the focus goes back to the trigger if it was in the menu | the host decides |
+
+The listboxes that are not on `ds-option-list` yet (the composer autocompletes) are frozen by the guard and tracked in WZ-36976.
 
 ## Adding a New Component
 

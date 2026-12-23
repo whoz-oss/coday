@@ -16,8 +16,8 @@
  * ds.agentos-primitives, carried by <agentos-shell>; dsButton / dsIconButton: the global primitives above), `ds-*`
  * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
- * What remains here is what the cockpit alone needs: the `sf-*` utilities and the
- * user menu. Always var(--token) of the DS contract, never a color of its own.
+ * What remains here is what the cockpit alone needs: the `sf-*` utilities and the identity header of the user menu.
+ * Always var(--token) of the DS contract, never a color of its own.
  */
 
 html {
@@ -105,15 +105,6 @@ agentos-shell {
     min-width: 0;
   }
 
-  /* A destructive item of a menu (Remove): the panel lives in the CDK overlay, out of any component style scope. */
-  .mat-mdc-menu-item.sf-menu-danger {
-    color: var(--color-error);
-
-    .mat-icon {
-      color: var(--color-error);
-    }
-  }
-
   /* The topbar user menu (shell.component.html): read-only identity header, then mode and theme radio items. */
   .sf-user-menu__identity {
     display: flex;
@@ -152,17 +143,6 @@ agentos-shell {
     font-size: 12.5px;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .sf-user-menu__label {
-    padding: 8px 16px 4px;
-    font-size: 11px;
-    text-transform: uppercase;
-    color: var(--color-text-secondary);
-  }
-  .sf-user-menu__check {
-    margin-left: auto;
-    margin-right: 0;
-    color: var(--color-accent);
   }
 }
 

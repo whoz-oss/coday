@@ -454,7 +454,7 @@ describe('RunCardComponent', () => {
         'Copy run id',
         'Remove',
       ])
-      expect(menuItem('Remove')?.classList.contains('sf-menu-danger')).toBe(true)
+      expect(menuItem('Remove')?.getAttribute('data-variant')).toBe('danger')
       expect(menuItem('Factory trace')?.getAttribute('href')).toBe('/sessions/wf-1?namespaceId=ns-uuid-1')
     })
 

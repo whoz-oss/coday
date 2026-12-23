@@ -1,8 +1,7 @@
 @if (notificationsSupported) {
   <button
-    class="shell-user-menu__item"
-    [class.shell-user-menu__item--active]="browserNotifications.enabled()"
-    type="button"
+    dsMenuItem
+    [checked]="browserNotifications.enabled()"
     title="Browser pop-ups on this device while AgentOS is open and the Companion is closed. Your notifications stay in the inbox. Choose which ones in your user settings."
     (click)="browserNotifications.toggle()"
   >
@@ -22,18 +21,13 @@
     </svg>
     Alerts on this device
     @if (browserNotifications.enabled()) {
-      <span class="shell-user-menu__item-badge">On</span>
+      <span class="ds-menu-item__meta">On</span>
     }
   </button>
 }
 
 @if (companionSupported) {
-  <button
-    class="shell-user-menu__item"
-    [class.shell-user-menu__item--active]="companionPip.companionEnabled()"
-    type="button"
-    (click)="companionPip.toggle()"
-  >
+  <button dsMenuItem [checked]="companionPip.companionEnabled()" (click)="companionPip.toggle()">
     <svg
       width="15"
       height="15"
@@ -50,7 +44,7 @@
     </svg>
     Companion
     @if (companionPip.companionEnabled()) {
-      <span class="shell-user-menu__item-badge">On</span>
+      <span class="ds-menu-item__meta">On</span>
     }
   </button>
 }

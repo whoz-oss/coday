@@ -1,15 +1,14 @@
 ///
 /// Coday Design System — Interactive Element Mixins
 ///
-/// Captures the interaction patterns established in ActionCard (chips,
-/// icon buttons, menu items) and shared focus / reset utilities.
+/// Captures the interaction patterns established in ActionCard (chips) and shared focus / reset utilities.
 ///
 /// Usage:
 ///   @use 'libs/design-system/src/styles' as ds;
 ///   .my-chip    { @include ds.chip; }
-///   .my-item    { @include ds.menu-item; }
 ///
 /// Buttons are NOT mixins: a text button is `dsButton`, an icon button is `dsIconButton` (styles/_primitives.scss).
+/// Neither is a menu item: it is `dsMenuItem` (styles/_primitives.scss).
 ///
 
 // ── Chip / pill ───────────────────────────────────────────────────────────────
@@ -40,50 +39,6 @@
     background: var(--color-bg-hover);
     border-color: var(--color-neutral-500);
   }
-}
-
-// ── Menu item ─────────────────────────────────────────────────────────────────
-
-/// Dropdown / contextual menu item.
-/// Source: .ac__menu-item in action-card.component.scss
-/// Apply the `--danger` modifier class for destructive actions:
-///   `<button class="my-item my-item--danger">`
-@mixin menu-item {
-  @include button-reset;
-
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm, 0);
-  font-family: var(--font-body);
-  font-size: 14.5px;
-  font-weight: 500;
-  color: var(--color-text);
-  text-align: left;
-  transition: background 100ms ease;
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-
-  // Danger / destructive action variant — apply as a modifier class
-  &--danger {
-    color: var(--color-error);
-
-    &:hover {
-      background: color-mix(in srgb, var(--color-error) 10%, transparent);
-    }
-  }
-}
-
-/// Menu separator — thin horizontal rule between menu item groups.
-/// Source: .ac__menu-sep in action-card.component.scss
-@mixin menu-separator {
-  height: 1px;
-  background: var(--color-divider);
-  margin: 4px;
-  border: none;
 }
 
 // ── Accessibility utilities ───────────────────────────────────────────────────

@@ -1,15 +1,7 @@
-import {
-  AfterViewInit,
-  ChangeDetectionStrategy,
-  Component,
-  EventEmitter,
-  Input,
-  Output,
-  ViewChild,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core'
 import { MatDivider } from '@angular/material/divider'
 import { MatIcon } from '@angular/material/icon'
-import { MatMenu, MatMenuModule } from '@angular/material/menu'
+import { MatMenuModule } from '@angular/material/menu'
 import { IconButtonDirective } from '../icon-button/icon-button.directive'
 
 /**
@@ -41,8 +33,8 @@ export interface KebabMenuItem {
  * Purely presentational: receives items as input, emits the selected item key.
  * No routing, no service injection, no business logic.
  *
- * CSS contract: relies on --color-error from the host theme.
- * The danger variant is styled via a global class injected through MatMenu panelClass.
+ * The panel look is the global `.ds-menu-panel` of styles/_primitives.scss (shared with every Material menu); the
+ * danger variant is `[data-variant='danger']` on the item.
  *
  * The trigger is a native `<button dsIconButton>` (the reference icon button): this component adds the menu
  * responsibility only and delegates the look. Layouts that need a bigger trigger set `--ds-icon-button-size` on it.
@@ -61,7 +53,7 @@ export interface KebabMenuItem {
   styleUrl: './kebab-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class KebabMenuComponent implements AfterViewInit {
+export class KebabMenuComponent {
   @Input({ required: true }) items!: KebabMenuItem[]
 
   /** Accessible name and tooltip of the trigger button. Say what the menu acts on when several are shown. */
@@ -80,12 +72,6 @@ export class KebabMenuComponent implements AfterViewInit {
 
   /** Emits when the menu has closed, after the focus went back to the trigger. */
   @Output() closed = new EventEmitter<void>()
-
-  @ViewChild('menu') private menu!: MatMenu
-
-  ngAfterViewInit(): void {
-    this.menu.panelClass = 'ds-kebab-panel'
-  }
 
   protected onItemClick(key: string): void {
     this.itemSelected.emit(key)

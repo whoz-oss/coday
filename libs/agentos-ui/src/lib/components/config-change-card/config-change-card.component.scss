@@ -131,25 +131,6 @@
     padding-left: 0.9rem;
   }
 
-  &__fields {
-    display: grid;
-    grid-template-columns: minmax(6rem, max-content) 1fr;
-    gap: 0.25rem 0.75rem;
-    margin: 0;
-    font-size: 0.8rem;
-
-    dt {
-      color: var(--color-text-secondary, #6e6e73);
-    }
-
-    dd {
-      margin: 0;
-      min-width: 0;
-      color: var(--color-text, #1d1d1f);
-      word-break: break-word;
-    }
-  }
-
   &__op-error {
     margin: 0;
     font-size: 0.8rem;

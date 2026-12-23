@@ -9,14 +9,17 @@
   ></div>
 
   <div
+    dsMenu
+    aria-label="User menu"
     class="shell-user-menu__overlay"
     [class.shell-user-menu__overlay--topbar]="variant() === 'topbar'"
     [class.shell-user-menu__overlay--mobile]="variant() === 'mobile'"
     [class.shell-user-menu__overlay--compact]="variant() === 'compact'"
     [style.top.px]="variant() === 'compact' ? fixedTop() : null"
     [style.left.px]="variant() === 'compact' ? fixedLeft() : null"
+    (dismissed)="onClose($event)"
   >
-    <button class="shell-user-menu__item" type="button" (click)="onNavigate('/agentos/user')">
+    <button dsMenuItem (click)="onNavigate('/agentos/user')">
       <svg
         width="15"
         height="15"
@@ -35,7 +38,7 @@
     </button>
 
     @if (isAdmin()) {
-      <button class="shell-user-menu__item" type="button" (click)="onNavigate('/agentos/admin')">
+      <button dsMenuItem (click)="onNavigate('/agentos/admin')">
         <svg
           width="15"
           height="15"
@@ -55,9 +58,9 @@
       </button>
     }
 
-    <div class="shell-user-menu__separator"></div>
+    <div dsMenuSeparator></div>
 
-    <button class="shell-user-menu__item" type="button" (click)="onNavigate('/agentos/namespaces')">
+    <button dsMenuItem (click)="onNavigate('/agentos/namespaces')">
       <svg
         width="15"
         height="15"
@@ -77,12 +80,7 @@
       Namespaces
     </button>
 
-    <button
-      class="shell-user-menu__item"
-      [class.shell-user-menu__item--active]="showToolCalls()"
-      type="button"
-      (click)="onToolCallsToggle()"
-    >
+    <button dsMenuItem [checked]="showToolCalls()" (click)="onToolCallsToggle()">
       <svg
         width="15"
         height="15"
@@ -99,15 +97,15 @@
       </svg>
       Tool calls
       @if (showToolCalls()) {
-        <span class="shell-user-menu__item-badge">On</span>
+        <span class="ds-menu-item__meta">On</span>
       }
     </button>
 
     <!-- Light / Dark toggle: hidden for a variant that supports a single mode, where there is nothing to switch to -->
     @if (canToggleMode()) {
-      <div class="shell-user-menu__separator"></div>
+      <div dsMenuSeparator></div>
 
-      <button class="shell-user-menu__item" type="button" (click)="onThemeToggle()">
+      <button dsMenuItem (click)="onThemeToggle()">
         @if (isDark()) {
           <svg
             width="15"
@@ -146,7 +144,7 @@
     }
 
     @if (toggles.hasAnyItem) {
-      <div class="shell-user-menu__separator"></div>
+      <div dsMenuSeparator></div>
     }
 
     <agentos-companion-device-toggles #toggles />

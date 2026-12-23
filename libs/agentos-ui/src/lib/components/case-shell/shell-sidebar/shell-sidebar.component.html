@@ -291,7 +291,14 @@
       <div class="shell-sidebar__bottom">
         <!-- User button -->
         <div class="shell-sidebar__user-menu">
-          <button class="shell-sidebar__user-btn" type="button" title="User menu" (click)="menuToggled.emit($event)">
+          <button
+            class="shell-sidebar__user-btn"
+            type="button"
+            title="User menu"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="menuOpen()"
+            (click)="menuToggled.emit($event)"
+          >
             <!-- Initials square -->
             <span class="shell-sidebar__user-avatar">
               <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '??'" />
@@ -512,6 +519,8 @@
         type="button"
         class="shell-sidebar__user-avatar-btn"
         title="User menu"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="menuOpen()"
         (click)="onCompactUserBtnClick($event)"
       >
         <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />

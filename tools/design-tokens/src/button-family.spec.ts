@@ -42,7 +42,7 @@ const read = (file: string): string => fs.readFileSync(path.join(REPO_ROOT, file
 /** A tag opening, quote-aware so that a `>` inside `(click)="a > b"` does not end it. */
 const TAG = (name: string): RegExp => new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'g')
 
-const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bmat-menu-item\b|\bmatMenuItem\b/
+const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bdsMenuItem\b|\bmat-menu-item\b|\bmatMenuItem\b/
 
 /**
  * The buttons that are NOT text or icon buttons of this family, by class, with the family they belong to. This map is the
@@ -84,8 +84,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'project-tree__item': ROW,
   'ds-disclosure__header': ROW,
   'ds-segmented__option': 'segmented control option (selection controls family)',
-  'shell-user-menu__item': 'menu item (menus and lists family)',
-  'mobile-drawer__user-menu-item': 'menu item (menus and lists family)',
   block: 'timeline block of the cockpit (row of a chart)',
   'ev-message-button': 'event-log row (menus and lists family)',
   'ev-diagnostic-button': 'event-log row (menus and lists family)',

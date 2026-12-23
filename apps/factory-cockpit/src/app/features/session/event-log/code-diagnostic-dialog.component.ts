@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
-import { ButtonDirective, DsStatusTone, StatusComponent } from '@whoz-oss/design-system'
+import { ButtonDirective, DefinitionListDirective, DsStatusTone, StatusComponent } from '@whoz-oss/design-system'
 import { RunEvent } from '../../../core/models'
 
 export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
@@ -20,7 +20,7 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
 /** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-code-diagnostic-dialog',
-  imports: [ButtonDirective, MatDialogModule, StatusComponent],
+  imports: [ButtonDirective, DefinitionListDirective, MatDialogModule, StatusComponent],
   template: `
     <h2 mat-dialog-title id="code-diagnostic-title">{{ data.verification || 'Code verification' }}</h2>
     <mat-dialog-content aria-labelledby="code-diagnostic-title">
@@ -79,10 +79,10 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
       @if (technicalEntries.length) {
         <section>
           <h3>Technical details</h3>
-          <dl>
+          <dl dsDefinitionList>
             @for (entry of technicalEntries; track entry[0]) {
               <dt>{{ entry[0] }}</dt>
-              <dd>{{ entry[1] }}</dd>
+              <dd class="ds-mono">{{ entry[1] }}</dd>
             }
           </dl>
         </section>
@@ -110,8 +110,7 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
       margin: 6px 0;
     }
     pre,
-    .mono,
-    dd {
+    .mono {
       font-family: var(--font-heading);
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -130,19 +129,6 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
       color: var(--status-waiting-text);
       font-size: 11px;
       font-weight: 500;
-    }
-    dl {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-      gap: 6px 12px;
-      margin: 0;
-      font-size: 12px;
-    }
-    dt {
-      color: var(--color-text-secondary);
-    }
-    dd {
-      margin: 0;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,

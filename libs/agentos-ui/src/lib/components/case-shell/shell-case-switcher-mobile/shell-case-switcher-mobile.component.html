@@ -284,31 +284,45 @@
               aria-label="Close user menu"
               (click)="userMenuOpen.set(false)"
             ></button>
-            <div class="mobile-drawer__user-menu">
-              <div class="mobile-drawer__user-menu-section">
-                <button class="mobile-drawer__user-menu-item" type="button" (click)="onMenuNavigate('/agentos/user')">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    style="color: var(--color-neutral-600)"
-                  >
-                    <circle cx="12" cy="8" r="4" />
-                    <path d="M20 21a8 8 0 0 0-16 0" />
-                  </svg>
-                  User settings
-                </button>
-                <button
-                  class="mobile-drawer__user-menu-item"
-                  type="button"
-                  (click)="onMenuNavigate('/agentos/namespaces')"
+            <div dsMenu aria-label="User menu" class="mobile-drawer__user-menu" (dismissed)="userMenuOpen.set(false)">
+              <button dsMenuItem (click)="onMenuNavigate('/agentos/user')">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
                 >
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M20 21a8 8 0 0 0-16 0" />
+                </svg>
+                User settings
+              </button>
+              <button dsMenuItem (click)="onMenuNavigate('/agentos/namespaces')">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="7" height="7" x="3" y="3" />
+                  <rect width="7" height="7" x="14" y="3" />
+                  <rect width="7" height="7" x="14" y="14" />
+                  <rect width="7" height="7" x="3" y="14" />
+                </svg>
+                Namespaces
+              </button>
+              @if (isAdmin()) {
+                <button dsMenuItem (click)="onMenuNavigate('/agentos/admin')">
                   <svg
                     width="16"
                     height="16"
@@ -319,21 +333,36 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                     aria-hidden="true"
-                    style="color: var(--color-neutral-600)"
                   >
-                    <rect width="7" height="7" x="3" y="3" />
-                    <rect width="7" height="7" x="14" y="3" />
-                    <rect width="7" height="7" x="14" y="14" />
-                    <rect width="7" height="7" x="3" y="14" />
+                    <path
+                      d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"
+                    />
                   </svg>
-                  Namespaces
+                  Administration
                 </button>
-                @if (isAdmin()) {
-                  <button
-                    class="mobile-drawer__user-menu-item"
-                    type="button"
-                    (click)="onMenuNavigate('/agentos/admin')"
-                  >
+              }
+              <button dsMenuItem [checked]="showToolCalls()" (click)="onMenuToolCallsToggle()">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M9 18l6-6-6-6" />
+                  <path d="M4 6h8M4 12h5M4 18h8" />
+                </svg>
+                Tool calls
+                <span class="ds-menu-item__meta">{{ showToolCalls() ? 'On' : 'Off' }}</span>
+              </button>
+              @if (canToggleMode()) {
+                <div dsMenuSeparator></div>
+                <button dsMenuItem [checked]="isDark()" (click)="onMenuThemeToggle()">
+                  @if (!isDark()) {
                     <svg
                       width="16"
                       height="16"
@@ -344,88 +373,45 @@
                       stroke-linecap="round"
                       stroke-linejoin="round"
                       aria-hidden="true"
-                      style="color: var(--color-neutral-600)"
                     >
-                      <path
-                        d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"
-                      />
+                      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
                     </svg>
-                    Administration
-                  </button>
-                }
-                <button class="mobile-drawer__user-menu-item" type="button" (click)="onMenuToolCallsToggle()">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    style="color: var(--color-neutral-600)"
-                  >
-                    <path d="M9 18l6-6-6-6" />
-                    <path d="M4 6h8M4 12h5M4 18h8" />
-                  </svg>
-                  Tool calls
-                  <span style="flex: 1"></span>
-                  <span class="mobile-drawer__user-menu-hint">{{ showToolCalls() ? 'On' : 'Off' }}</span>
+                  } @else {
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="4" />
+                      <path d="M12 2v2" />
+                      <path d="M12 20v2" />
+                      <path d="m4.93 4.93 1.41 1.41" />
+                      <path d="m17.66 17.66 1.41 1.41" />
+                      <path d="M2 12h2" />
+                      <path d="M20 12h2" />
+                      <path d="m6.34 17.66-1.41 1.41" />
+                      <path d="m19.07 4.93-1.41 1.41" />
+                    </svg>
+                  }
+                  Dark mode
+                  <span class="ds-menu-item__meta">{{ isDark() ? 'On' : 'Off' }}</span>
                 </button>
-              </div>
-              @if (canToggleMode()) {
-                <div class="mobile-drawer__user-menu-sep"></div>
-                <div class="mobile-drawer__user-menu-section">
-                  <button class="mobile-drawer__user-menu-item" type="button" (click)="onMenuThemeToggle()">
-                    @if (!isDark()) {
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                        style="color: var(--color-neutral-600)"
-                      >
-                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-                      </svg>
-                    } @else {
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                        style="color: var(--color-neutral-600)"
-                      >
-                        <circle cx="12" cy="12" r="4" />
-                        <path d="M12 2v2" />
-                        <path d="M12 20v2" />
-                        <path d="m4.93 4.93 1.41 1.41" />
-                        <path d="m17.66 17.66 1.41 1.41" />
-                        <path d="M2 12h2" />
-                        <path d="M20 12h2" />
-                        <path d="m6.34 17.66-1.41 1.41" />
-                        <path d="m19.07 4.93-1.41 1.41" />
-                      </svg>
-                    }
-                    Dark mode
-                    <span style="flex: 1"></span>
-                    <span class="mobile-drawer__user-menu-hint">{{ isDark() ? 'On' : 'Off' }}</span>
-                  </button>
-                </div>
               }
             </div>
           }
-          <button class="mobile-drawer__user-btn" type="button" (click)="userMenuOpen.set(!userMenuOpen())">
+          <button
+            class="mobile-drawer__user-btn"
+            type="button"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="userMenuOpen()"
+            (click)="userMenuOpen.set(!userMenuOpen())"
+          >
             <span class="mobile-drawer__user-avatar">
               <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials()" />
             </span>

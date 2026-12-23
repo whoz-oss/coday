@@ -251,9 +251,9 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     ): HTMLButtonElement | undefined {
       root(fixture).querySelector<HTMLButtonElement>('.mobile-drawer__user-btn')!.click()
       fixture.detectChanges()
-      return Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('.mobile-drawer__user-menu-item')).find(
-        (item) => item.textContent?.includes(label)
-      )
+      return Array.from(
+        root(fixture).querySelectorAll<HTMLButtonElement>('.mobile-drawer__user-menu .ds-menu-item')
+      ).find((item) => item.textContent?.includes(label))
     }
 
     it('opens the user settings page from "User settings"', () => {
