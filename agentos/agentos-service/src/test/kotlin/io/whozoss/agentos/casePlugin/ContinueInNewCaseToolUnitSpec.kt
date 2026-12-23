@@ -357,7 +357,7 @@ class ContinueInNewCaseToolUnitSpec :
         }
 
         "the output schema declares what the tool returns" {
-            val properties = ContinueInNewCaseTool.OUTPUT_SCHEMA["properties"].fieldNames().asSequence().toList()
+            val properties = ContinueInNewCaseTool.OUTPUT_SCHEMA["properties"].propertyNames().asSequence().toList()
 
             properties shouldBe listOf("caseId", "reference", "title", "namespaceId", "namespaceName", "copiedFiles", "created")
         }
