@@ -371,9 +371,14 @@ a.agentos-case-ref {
   background: transparent;
   color: var(--color-accent);
   font: inherit;
-  font-size: 0.85em;
+  font-size: t.$text-body;
   cursor: pointer;
   user-select: none;
+
+  // Touch: an activatable area of at least 44px (the bar is already full width).
+  @media (pointer: coarse) {
+    min-height: 2.75rem;
+  }
 
   &:hover {
     background: var(--color-bg-hover);

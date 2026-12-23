@@ -127,6 +127,15 @@ describe('MarkdownRendererService code blocks', () => {
       expect(toggle(exact)?.textContent).toBe(`Show all ${LONG} lines`)
     })
 
+    it('labels a block whose code ends with an empty line with the count of its source lines', () => {
+      const el = mount(fence(LONG).replace(/\n```$/, '\n\n```'), { collapseLongCode: true })
+      // marked renders the code text followed by one newline, which is not a line (see codeLineCount).
+      const expected = codeLineCount(el.querySelector('pre')?.textContent ?? '')
+      expect(expected).toBeGreaterThanOrEqual(LONG)
+      expect(toggle(el)?.textContent).toBe(`Show all ${expected} lines`)
+      expect(toggle(el)?.getAttribute('data-code-lines')).toBe(`${expected}`)
+    })
+
     it('expands and collapses on click, updating aria-expanded and the label', async () => {
       const el = mount(fence(LONG), { collapseLongCode: true })
       await click(toggle(el) as HTMLElement)
