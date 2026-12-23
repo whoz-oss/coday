@@ -5,7 +5,6 @@ import { CompanionPipService } from '../../../services/companion-pip.service'
 import { ShellUserMenuComponent } from './shell-user-menu.component'
 
 @Component({
-  standalone: true,
   imports: [ShellUserMenuComponent],
   template: `
     <agentos-shell-user-menu

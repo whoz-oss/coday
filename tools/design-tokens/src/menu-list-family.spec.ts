@@ -226,4 +226,67 @@ describe('one menu look and one menu behaviour, no local copy', () => {
     expect(directive('menu/menu-item.directive.ts')).toContain("selector: 'button[dsMenuItem], a[dsMenuItem]'")
     expect(directive('menu/menu-separator.directive.ts')).toContain("selector: '[dsMenuSeparator]'")
   })
+
+  // ── 9: the danger label colour reaches a Material item (compiled CSS of both apps) ──
+  //
+  // Material colours the label from `--mat-menu-item-label-text-color` in a (0,1,0) rule. A `color` written on
+  // `.ds-menu-panel .mat-mdc-menu-item` (0,2,0) would beat it, and the danger variant, which only sets the token,
+  // would lose its red label.
+
+  describe.each([
+    ['client', 'apps/client/src/styles.scss'],
+    ['factory-cockpit', 'apps/factory-cockpit/src/styles.scss'],
+  ])('compiled global stylesheet of %s', (_app, file) => {
+    jest.setTimeout(60_000)
+
+    let rules: Array<{ selectors: string[]; decls: Array<{ prop: string; value: string }> }>
+
+    beforeAll(() => {
+      const { compile, Logger } = require('sass')
+      const { parse } = require('postcss')
+      const css: string = compile(path.join(REPO_ROOT, file), {
+        loadPaths: [
+          REPO_ROOT,
+          path.join(REPO_ROOT, 'libs'),
+          path.join(REPO_ROOT, 'libs/design-system/src'),
+          path.join(REPO_ROOT, 'node_modules'),
+        ],
+        logger: Logger.silent,
+      }).css
+      rules = []
+      parse(css).walkRules((rule: any) => {
+        const decls: Array<{ prop: string; value: string }> = []
+        rule.each((child: any) => {
+          if (child.type === 'decl') decls.push({ prop: child.prop, value: child.value })
+        })
+        rules.push({ selectors: String(rule.selector).split(',').map((s) => s.trim().replace(/["']/g, '')), decls })
+      })
+    })
+
+    /** The rules of the Material panel whose subject (last compound selector) is a Material menu item. */
+    const itemRules = () =>
+      rules.filter((rule) =>
+        rule.selectors.some((selector) => {
+          if (!selector.includes('.ds-menu-panel')) return false
+          const subject = selector.split(/[\s>+~]+/).pop() ?? ''
+          return /\.mat-mdc-menu-item(?![\w-])/.test(subject)
+        })
+      )
+
+    it('writes no color on a .ds-menu-panel Material item: the label takes it from the Material token', () => {
+      expect(itemRules().length).toBeGreaterThan(0)
+      const offenders = itemRules().flatMap((rule) =>
+        rule.decls.filter((decl) => decl.prop === 'color').map(() => rule.selectors.join(', '))
+      )
+      expect(offenders).toEqual([])
+    })
+
+    it('sets the danger label colour through the Material token, on the danger item', () => {
+      const danger = itemRules().filter((rule) => rule.selectors.some((s) => s.endsWith('[data-variant=danger]')))
+      expect(danger.flatMap((rule) => rule.decls)).toContainEqual({
+        prop: '--mat-menu-item-label-text-color',
+        value: 'var(--color-error)',
+      })
+    })
+  })
 })

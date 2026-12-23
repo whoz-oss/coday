@@ -555,7 +555,6 @@ input[type='password'].ds-control {
   min-height: 36px;
   padding: 0 10px;
   border-radius: var(--radius-sm, 0);
-  color: var(--color-text);
   font-family: var(--font-body);
   font-size: t.$text-body;
   font-weight: 500;
@@ -583,10 +582,13 @@ input[type='password'].ds-control {
   @include -menu-surface;
 }
 
+// The item colour is NOT in the shared mixin: a Material item takes its label colour from
+// `--mat-menu-item-label-text-color` (so the danger variant can change it), a dsMenuItem from `color` below.
 .ds-menu-item {
   margin: 0;
   border: 0;
   background: transparent;
+  color: var(--color-text);
   cursor: pointer;
 
   @include -menu-item;

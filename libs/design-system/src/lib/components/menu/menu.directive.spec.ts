@@ -6,14 +6,12 @@ import { MenuDirective } from './menu.directive'
 
 @Component({
   selector: 'ds-test-child-item',
-  standalone: true,
   imports: [MenuItemDirective],
   template: `<button id="child-item" dsMenuItem>Child</button>`,
 })
 class ChildItemComponent {}
 
 @Component({
-  standalone: true,
   imports: [MenuDirective, MenuItemDirective, MenuSeparatorDirective, ChildItemComponent],
   template: `
     <div id="outer" (keydown)="outerKeydowns = outerKeydowns + 1">

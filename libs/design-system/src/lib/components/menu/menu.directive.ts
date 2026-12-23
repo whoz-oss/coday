@@ -16,6 +16,8 @@ const ITEM_SELECTOR = '[role^="menuitem"]:not([disabled]):not([aria-disabled="tr
  *
  * Focus: on creation the first item takes the focus. On destruction the focus goes back to the element that had it at
  * creation (the trigger), only if the focus was still in the menu or nowhere (body): a click elsewhere keeps its focus.
+ * The focus goes back to the trigger when the trigger had it; a keyboard opening always gives it (a browser that does
+ * not focus a button on click, such as Safari, leaves the focus nowhere to go back to, as for `ds-dialog`).
  *
  * @example
  * @if (open()) {

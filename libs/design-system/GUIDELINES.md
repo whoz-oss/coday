@@ -164,6 +164,8 @@ Four roles, four primitives. A local menu or list look is never drawn: `tools/de
 | Tab | `dismissed`, the focus moves on | left to the host |
 | on close | the focus goes back to the trigger if it was in the menu | the host decides |
 
+The focus goes back to the trigger when the trigger had it; a keyboard opening always gives it (a browser that does not focus a button on click, such as Safari, leaves nothing to go back to, as for `ds-dialog`).
+
 The listboxes that are not on `ds-option-list` yet (the composer autocompletes) are frozen by the guard and tracked in WZ-36976.
 
 ## Adding a New Component
