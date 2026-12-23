@@ -125,12 +125,7 @@
     flex-shrink: 0;
   }
 
-  // The clear buttons of the filters are `dsIconButton` laid out by ds-search-field: the classes are hooks.
-  &__search-clear,
-  &__compact-search-clear {
-    flex-shrink: 0;
-  }
-
+  // The clear buttons of the filters are `dsIconButton`, laid out by ds-search-field: the classes are hooks only.
   &__search-field,
   &__compact-search-field {
     flex: 1 1 auto;

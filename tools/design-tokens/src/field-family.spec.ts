@@ -123,9 +123,15 @@ const EXEMPT_FILES: Readonly<Record<string, string>> = {
 
 const R1_ALLOWED = [/^flex(-.*)?$/, /^margin(-.*)?$/, /^align-self$/, /^order$/, /^grid-.*$/, /^max-width$/]
 
+// Placement of an in-row editor over the line it replaces (WZ-36966): position, offsets, a centring translate, z-index.
+const R1_PLACEMENT = [/^inset(-.*)?$/, /^(top|bottom|left|right)$/, /^z-index$/]
+
 function isAllowedDeclaration(prop: string, value: string): boolean {
   const v = value.trim()
   if (R1_ALLOWED.some((pattern) => pattern.test(prop))) return true
+  if (R1_PLACEMENT.some((pattern) => pattern.test(prop))) return true
+  if (prop === 'position' && (v === 'absolute' || v === 'relative')) return true
+  if (prop === 'transform' && /^translateY\(-?\d+%\)$/.test(v)) return true
   if (prop === 'width' && (v === '100%' || v === 'auto')) return true
   if (prop === 'min-width' && v === '0') return true
   return false

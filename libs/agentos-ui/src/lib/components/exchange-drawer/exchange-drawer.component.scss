@@ -271,10 +271,7 @@
   border: 0;
 }
 
-// The filter clear is a `dsIconButton` (sm) laid out by ds-search-field: the class is a hook.
-.exchange-drawer__filter-clear {
-  flex: none;
-}
+// The filter clear is a `dsIconButton` (sm) laid out by ds-search-field: the class is only a hook (specs select it).
 
 // Bar of the checked files, projected in the footer of the panel (which pins it under the sections).
 .exchange-drawer__selection-bar {

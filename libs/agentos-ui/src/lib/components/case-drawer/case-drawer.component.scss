@@ -447,23 +447,33 @@
     pointer-events: none;
   }
 
-  // Takes the place, and the flex share, of __select so the row keeps its layout.
-  // Relative so the validation message can anchor to it.
+  // Takes the place, and the flex share, of __select. It keeps the height of the title line it replaces (the
+  // zero-width ::before has the font of __name), so the row keeps its height while renaming; the field (a
+  // dsControl, about 42px desktop / 44px touch) is laid over it, centred, and bleeds into the row padding.
+  // Relative so the field and the validation message anchor to it.
   &__edit {
     position: relative;
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
+
+    &::before {
+      content: '\200b';
+      font-size: 15px; // same as __name
+      font-weight: 400;
+    }
   }
 
-  // A dsControl (32px high): only the layout is set here. The negative block margin lets the field grow outward
-  // into the row's own vertical padding (8px), so the row keeps its height when the editor opens and the list below
-  // does not shift.
+  // A dsControl: layout only. Out of flow (see __edit).
   &__name-input {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
     width: 100%;
     min-width: 0;
-    margin-block: -6px;
   }
 
   // Out of flow: rows are laid out in a scrolling list, so an in-flow message would grow the
@@ -506,11 +516,6 @@
 
   .case-tree-node__select {
     align-self: stretch;
-  }
-
-  // The row has no vertical padding here: the field keeps its 44px height without bleeding.
-  .case-tree-node__name-input {
-    margin-block: 0;
   }
 
   // Small in the layout (12px), 44px high; the touch target is widened out of flow by ::before.

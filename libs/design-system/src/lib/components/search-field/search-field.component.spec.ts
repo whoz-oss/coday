@@ -7,7 +7,7 @@ import { SearchFieldComponent } from './search-field.component'
   imports: [SearchFieldComponent, ControlDirective],
   template: `
     <ds-search-field id="field">
-      <input dsControl id="inner" type="search" aria-label="Filter" />
+      <input dsControl id="inner" type="search" aria-label="Filter" (keydown.escape)="escapes = escapes + 1" />
       @if (query()) {
         <button type="button" id="clear" dsSearchFieldClear>x</button>
       }
@@ -17,6 +17,7 @@ import { SearchFieldComponent } from './search-field.component'
   `,
 })
 class HostComponent {
+  escapes = 0
   readonly query = signal('')
 }
 
@@ -71,12 +72,11 @@ describe('SearchFieldComponent', () => {
     expect(byId('inner').compareDocumentPosition(clear) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('does not handle keys itself (the page owns Escape and clear)', () => {
-    const { byId } = render()
-    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  it('lets the page own the keys: Escape on the projected input reaches its handler exactly once', () => {
+    const { fixture, byId } = render()
 
-    byId('inner').dispatchEvent(event)
+    byId('inner').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
 
-    expect(event.defaultPrevented).toBe(false)
+    expect(fixture.componentInstance.escapes).toBe(1)
   })
 })

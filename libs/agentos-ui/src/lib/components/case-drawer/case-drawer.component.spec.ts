@@ -1626,6 +1626,19 @@ describe('CaseDrawerComponent', () => {
       expect(host(ref).querySelector('.case-tree-node__select')).toBeNull()
     })
 
+    it('keeps the editor inside its wrapper, so the field is placed over the title line and never sizes the row', () => {
+      const ref = makeComponentRef([CASE_A])
+
+      pickRename(ref, ref.instance['rootItems']()[0])
+      render(ref)
+
+      const row = host(ref).querySelector('.case-tree-node__row')!
+      const input = row.querySelector('.case-tree-node__name-input')!
+      expect(input.parentElement?.classList).toContain('case-tree-node__edit')
+      expect(input.parentElement?.parentElement).toBe(row)
+      expect(row.querySelector('.case-tree-node__select')).toBeNull()
+    })
+
     it('commits through the template wiring on blur', () => {
       const ref = makeComponentRef([CASE_A])
       const emitted: Array<{ id: string; title: string }> = []

@@ -59,11 +59,8 @@
   min-width: 80px;
 }
 
-// The clear and create buttons are `dsIconButton` (sm): the classes are hooks.
-.entity-list__search-clear {
-  flex-shrink: 0;
-}
-
+// The clear and create buttons are `dsIconButton` (sm): the classes are hooks (the clear one is laid out by
+// ds-search-field).
 .entity-list__create-btn {
   flex-shrink: 0;
 }
