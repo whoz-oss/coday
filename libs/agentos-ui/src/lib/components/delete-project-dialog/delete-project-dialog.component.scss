@@ -14,25 +14,6 @@
   color: var(--color-text, #1d1d1f);
 }
 
-// What goes with the project: the loud part of the dialog, so that nobody confirms without reading it.
-.delete-project-dialog__warning,
-.delete-project-dialog__blocked {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--color-error, #d70015) 40%, transparent);
-  background: color-mix(in srgb, var(--color-error, #d70015) 6%, transparent);
-}
-
-.delete-project-dialog__blocked-lead {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
-}
-
 .delete-project-dialog__consequences,
 .delete-project-dialog__list {
   display: flex;
@@ -40,9 +21,6 @@
   gap: 0.25rem;
   margin: 0;
   padding-left: 1.25rem;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
 }
 
 .delete-project-dialog__confirm {

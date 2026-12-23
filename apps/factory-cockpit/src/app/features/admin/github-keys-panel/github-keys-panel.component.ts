@@ -2,12 +2,15 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { FormsModule } from '@angular/forms'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import {
   ButtonDirective,
   DsStatusTone,
   dsDialogSize,
+  EmptyStateComponent,
   IconButtonDirective,
+  NoticeComponent,
+  NoticeTone,
+  SpinnerComponent,
   StatusComponent,
 } from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
@@ -97,7 +100,16 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, ButtonDirective, IconButtonDirective, MatIconModule, MatProgressSpinnerModule, StatusComponent],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    IconButtonDirective,
+    MatIconModule,
+    NoticeComponent,
+    SpinnerComponent,
+    EmptyStateComponent,
+    StatusComponent,
+  ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -219,8 +231,13 @@ export class GitHubKeysPanelComponent {
   protected readonly selectedTargetKeys = signal<string[]>([])
   protected readonly formError = signal<string | null>(null)
 
-  /** Result of the last test / delete / save: a banner under the table. */
+  /** Result of the last test / delete / save: a notice under the table. */
   protected readonly feedback = signal<Feedback | null>(null)
+
+  /** The `ds-notice` tone of a feedback tone (`warn` is the `warning` tone). */
+  protected feedbackTone(tone: Feedback['tone']): NoticeTone {
+    return tone === 'warn' ? 'warning' : tone
+  }
 
   protected readonly editedKey = computed(() => {
     const form = this.form()

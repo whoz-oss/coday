@@ -1,12 +1,13 @@
 @switch (phase()) { @case ('pending') {
 <div class="app-loader" role="status" aria-live="polite">
-  <div class="spinner"></div>
+  <ds-spinner size="lg" decorative />
   <p>Loading Coday…</p>
 </div>
 } @case ('failed') {
-<div class="app-loader app-loader--error" role="alert">
-  <p>Coday could not load this page.</p>
-  <button dsButton type="button" (click)="reload()">Reload</button>
+<div class="app-loader app-loader--error">
+  <ds-empty-state tone="error" icon="error" heading="Coday could not load this page.">
+    <button dsButton type="button" (click)="reload()">Reload</button>
+  </ds-empty-state>
 </div>
 } }
 <router-outlet></router-outlet>

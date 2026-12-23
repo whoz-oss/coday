@@ -413,7 +413,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(host, '[data-key-save]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--warn')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--warning')).toBe(true)
       expect(feedback.textContent).toContain('could not be reached')
     })
 
@@ -875,7 +875,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(row(host, 'k1'), '[data-key-delete]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--error')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--error')).toBe(true)
       expect(feedback.textContent).toContain('GITHUB_KEY_NOT_FOUND')
     })
   })
@@ -889,7 +889,7 @@ describe('GitHubKeysPanelComponent', () => {
 
       expect(api.testGitHubKey).toHaveBeenCalledWith('k1')
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--success')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--success')).toBe(true)
       expect(feedback.textContent).toContain('“Team A” is connected as @octocat')
     })
 
@@ -904,7 +904,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(row(host, 'k1'), '[data-key-test]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--error')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--error')).toBe(true)
       expect(feedback.textContent).toContain('HTTP 401')
     })
   })

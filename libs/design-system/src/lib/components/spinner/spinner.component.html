@@ -1,3 +1,12 @@
-<span [class]="'ds-spinner ds-spinner--' + size()" role="status" aria-live="polite" [attr.aria-label]="label() || null">
+<span
+  [class]="'ds-spinner ds-spinner--' + size()"
+  [attr.role]="decorative() ? null : 'status'"
+  [attr.aria-live]="decorative() ? null : 'polite'"
+  [attr.aria-label]="decorative() || showLabel() ? null : label() || null"
+  [attr.aria-hidden]="decorative() ? 'true' : null"
+>
   <span class="ds-spinner__circle" aria-hidden="true"></span>
+  @if (showLabel() && !decorative()) {
+    <span class="ds-spinner__label">{{ label() }}</span>
+  }
 </span>

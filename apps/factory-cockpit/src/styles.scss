@@ -16,7 +16,7 @@
  * ds.agentos-primitives, carried by <agentos-shell>; dsButton / dsIconButton: the global primitives above), `ds-*`
  * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
- * What remains here is what the cockpit alone needs: the `sf-*` utilities, banners and the
+ * What remains here is what the cockpit alone needs: the `sf-*` utilities and the
  * user menu. Always var(--token) of the DS contract, never a color of its own.
  */
 
@@ -103,45 +103,6 @@ agentos-shell {
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-  }
-
-  /* Banners (launch, admin, workflows): a tone, a tinted background, a border of the same tone. */
-  .banner {
-    --tone: var(--color-neutral-500);
-    --tone-text: var(--color-text);
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: var(--radius-md, 0);
-    border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
-    border-left-width: 3px;
-    background: color-mix(in srgb, var(--tone) 12%, transparent);
-    color: var(--tone-text);
-    font-size: 13.5px;
-    font-weight: 600;
-
-    mat-icon {
-      width: 18px;
-      height: 18px;
-      font-size: 18px;
-    }
-  }
-  .banner--success {
-    --tone: var(--color-success);
-    --tone-text: var(--status-success-text);
-  }
-  .banner--error {
-    --tone: var(--color-error);
-    --tone-text: var(--color-error-strong);
-  }
-  .banner--warn {
-    --tone: var(--color-warning);
-    --tone-text: var(--status-waiting-text);
-  }
-  .banner--info {
-    --tone: var(--color-info);
-    --tone-text: var(--color-info-text);
   }
 
   /* A destructive item of a menu (Remove): the panel lives in the CDK overlay, out of any component style scope. */

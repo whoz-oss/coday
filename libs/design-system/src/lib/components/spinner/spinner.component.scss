@@ -1,3 +1,5 @@
+@use '../../../styles/scale' as t;
+
 :host {
   display: inline-flex;
 }
@@ -6,6 +8,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 10px;
 
   --ds-spinner-size: 1.5rem;
   --ds-spinner-thickness: 2px;
@@ -29,12 +32,18 @@
 .ds-spinner__circle {
   box-sizing: border-box;
   display: block;
+  flex: none;
   width: var(--ds-spinner-size);
   height: var(--ds-spinner-size);
   border-radius: 50%;
-  border: var(--ds-spinner-thickness) solid var(--color-border, rgba(0, 0, 0, 0.15));
-  border-top-color: var(--color-primary, #007aff);
+  border: var(--ds-spinner-thickness) solid var(--color-divider);
+  border-top-color: var(--color-accent);
   animation: ds-spinner-spin 0.7s linear infinite;
+}
+
+.ds-spinner__label {
+  color: var(--color-text-secondary);
+  font-size: t.$text-small;
 }
 
 @keyframes ds-spinner-spin {

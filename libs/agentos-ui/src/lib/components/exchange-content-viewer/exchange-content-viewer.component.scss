@@ -163,17 +163,8 @@
   pointer-events: none;
 }
 
-.exchange-content-viewer__save-error {
-  margin: 0;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.8125rem;
-  color: var(--color-error, #ff3b30);
-  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+.exchange-content-viewer__notice {
   flex-shrink: 0;
-}
-
-.exchange-content-viewer__link {
-  margin-left: 0.5rem;
 }
 
 // Floating popover anchored under the selection: composer, waiting line, then the proposal card.
@@ -318,7 +309,6 @@
   border-radius: 8px;
   background: #ffffff;
 }
-
 
 .exchange-content-viewer__center {
   display: flex;
