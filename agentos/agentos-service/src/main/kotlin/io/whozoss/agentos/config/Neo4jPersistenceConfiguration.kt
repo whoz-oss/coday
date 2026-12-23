@@ -133,6 +133,7 @@ import java.time.ZoneOffset
         "io.whozoss.agentos.credential",
         "io.whozoss.agentos.scheduledPrompt",
         "io.whozoss.agentos.usage",
+        "io.whozoss.agentos.chatbridge",
     ],
 )
 class Neo4jPersistenceConfiguration {

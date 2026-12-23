@@ -22,6 +22,7 @@ data class ChatBridgeEvent(
     val identity: Identity? = null,
     val input: Input? = null,
     val tenant: Tenant? = null,
+    val conversation: Conversation? = null,
 ) {
     /** The email is the only thing used to find the user. */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -34,6 +35,22 @@ data class ChatBridgeEvent(
     data class Tenant(
         val id: String? = null,
     )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Conversation(
+        val channel: String? = null,
+        val conversationId: String? = null,
+        val threadId: String? = null,
+        val newThreadId: String? = null,
+    ) {
+        /** The only bridge-aware part of the key: a reply's `threadId` equals the `newThreadId` of the message it answers. */
+        fun keyParts(): List<String?>? =
+            present(conversationId)?.let { listOf(present(channel), it, present(threadId) ?: present(newThreadId)) }
+
+        fun opensThread(): Boolean = present(newThreadId) != null
+
+        private fun present(value: String?): String? = value?.takeUnless { it.isBlank() }
+    }
 
     /** Only a `TEXT` input is answered. */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -63,12 +80,14 @@ data class ChatBridgeEvent(
     }
 }
 
-/** The answer posted back for one event: one part, `sequence` 0 and `last` true. */
+/** The answer posted back for one event: one part, `sequence` 0 and `last` true. [thread] is left out when null: the bridge rejects `"thread":null`. */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 data class AnswerCallback(
     val eventId: String,
     val sequence: Int = 0,
     val last: Boolean = true,
     val answers: List<Answer>,
+    val thread: Boolean? = null,
 ) {
     /** [answerId] is the case id; a refusal sent before any case exists has none. */
     @JsonInclude(JsonInclude.Include.NON_NULL)

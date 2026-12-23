@@ -157,6 +157,7 @@ class Neo4jSchemaInitializer(
                 "prompt_id_unique" to "Prompt",
                 "usage_record_id_unique" to "UsageRecord",
                 "skill_id_unique" to "Skill",
+                "chatbridge_conversation_id_unique" to "ChatBridgeConversation",
             )
 
         // CaseEvent base label + one entry per subtype derived from the canonical enum.
