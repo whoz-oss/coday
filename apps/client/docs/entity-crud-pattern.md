@@ -62,7 +62,7 @@ A single `FooFormComponent` handles both create and edit. The mode is determined
 |---|---|
 | `name` | Primary label displayed in bold — usually `entity.name`, or `firstname + lastname` for a user |
 | `description` | Secondary line — type, email, technical identifier |
-| `badges` | Status or category visuals (warning/info/success/error) — use sparingly |
+| `badges` | State visuals (`ds-status` tones) — use sparingly |
 | `groupKey` / `groupLabel` | For grouped lists (e.g. models grouped by provider). Omit for a flat list |
 
 ## References

@@ -6096,9 +6096,9 @@ class CaseServiceImplSpec :
           val runtime =
             service.resumeSubCase(subCase.id, parent.id, agentName, "more work", userId, listOf(agentName))
 
-          runtime.statusFlow.value shouldBe CaseStatus.PENDING
+          runtime.status.value shouldBe CaseStatus.PENDING
           testScheduler.advanceUntilIdle()
-          runtime.statusFlow.value shouldBe CaseStatus.IDLE
+          runtime.status.value shouldBe CaseStatus.IDLE
         } finally {
           service.shutdown()
         }

@@ -14,6 +14,12 @@ private val VALID_WINDOW_NAME = Regex("^[a-zA-Z0-9_.+-]+$")
 /** Timeout in seconds for any single tmux subprocess call. */
 private const val TMUX_TIMEOUT_SECONDS = 30L
 
+/** Number of lines `logs` reads when the caller does not ask for a number. */
+private const val DEFAULT_LOG_LINES = 200
+
+/** Upper bound of the `lines` parameter of `logs`. */
+private const val MAX_LOG_LINES = 2000
+
 /**
  * Tool that manages long-running processes in persistent tmux sessions.
  *
@@ -48,7 +54,7 @@ class TmuxTool(
           Use the optional 'window' parameter to give the new window a name.
         - close-window <session> <window>: close a specific window within a session (window param required)
         - send <session> <command>: send a command to a running window (defaults to active window)
-        - logs <session>: read recent output from a window (defaults to active window, last ~200 lines)
+        - logs <session>: read recent output from a window (defaults to active window, last ~200 lines by default, 'lines' up to 2000)
 
         The optional 'window' parameter targets a specific window within a session.
         It accepts either a 0-based index ("0", "1", ...) or a window name.
@@ -92,6 +98,12 @@ class TmuxTool(
                 "command": {
                     "type": "string",
                     "description": "Command to run (required for start, new-window, and send actions)."
+                },
+                "lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2000,
+                    "description": "Number of last lines to read for logs (default 200, maximum 2000)."
                 }
             },
             "additionalProperties": false
@@ -103,6 +115,7 @@ class TmuxTool(
         val session: String? = null,
         val window: String? = null,
         val command: String? = null,
+        val lines: Int? = null,
     )
 
     private enum class Action {
@@ -124,14 +137,18 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when (val session = input.session) {
-                    null -> ToolExecutionResult.error("session is required for action 'status'", errorType = "INVALID_INPUT")
-                    else ->
+                    null -> {
+                        ToolExecutionResult.error("session is required for action 'status'", errorType = "INVALID_INPUT")
+                    }
+
+                    else -> {
                         tool
                             .runTmux("has-session", "-t", session)
                             .fold(
                                 onSuccess = { ToolExecutionResult.success("running") },
                                 onFailure = { ToolExecutionResult.success("stopped") },
                             )
+                    }
                 }
         },
         START {
@@ -140,8 +157,14 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when {
-                    input.session == null -> ToolExecutionResult.error("session is required for action 'start'", errorType = "INVALID_INPUT")
-                    input.command == null -> ToolExecutionResult.error("command is required for action 'start'", errorType = "INVALID_INPUT")
+                    input.session == null -> {
+                        ToolExecutionResult.error("session is required for action 'start'", errorType = "INVALID_INPUT")
+                    }
+
+                    input.command == null -> {
+                        ToolExecutionResult.error("command is required for action 'start'", errorType = "INVALID_INPUT")
+                    }
+
                     else -> {
                         val newSessionArgs =
                             buildList {
@@ -171,14 +194,18 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when (val session = input.session) {
-                    null -> ToolExecutionResult.error("session is required for action 'stop'", errorType = "INVALID_INPUT")
-                    else ->
+                    null -> {
+                        ToolExecutionResult.error("session is required for action 'stop'", errorType = "INVALID_INPUT")
+                    }
+
+                    else -> {
                         tool
                             .runTmux("kill-session", "-t", session)
                             .fold(
                                 onSuccess = { ToolExecutionResult.success("Session '$session' killed") },
                                 onFailure = { ToolExecutionResult.error("Session '$session' not found", errorType = "SESSION_NOT_FOUND") },
                             )
+                    }
                 }
         },
         NEW_WINDOW {
@@ -187,8 +214,14 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when {
-                    input.session == null -> ToolExecutionResult.error("session is required for action 'new-window'", errorType = "INVALID_INPUT")
-                    input.command == null -> ToolExecutionResult.error("command is required for action 'new-window'", errorType = "INVALID_INPUT")
+                    input.session == null -> {
+                        ToolExecutionResult.error("session is required for action 'new-window'", errorType = "INVALID_INPUT")
+                    }
+
+                    input.command == null -> {
+                        ToolExecutionResult.error("command is required for action 'new-window'", errorType = "INVALID_INPUT")
+                    }
+
                     else -> {
                         val args =
                             buildList {
@@ -199,13 +232,15 @@ class TmuxTool(
                         val createResult = tool.runTmux(*args.toTypedArray())
                         val windowDesc = if (input.window != null) "'${input.window}'" else "a new window"
                         when {
-                            createResult.isFailure ->
+                            createResult.isFailure -> {
                                 ToolExecutionResult.error(
                                     "Failed to create window in session '${input.session}': ${createResult.exceptionOrNull()?.message}",
                                     errorType = "COMMAND_FAILED",
                                     errorMessage = createResult.exceptionOrNull()?.message,
                                 )
-                            else ->
+                            }
+
+                            else -> {
                                 tool
                                     .runTmux("send-keys", "-t", tool.buildTarget(input.session, input.window), input.command, "Enter")
                                     .fold(
@@ -218,6 +253,7 @@ class TmuxTool(
                                             )
                                         },
                                     )
+                            }
                         }
                     }
                 }
@@ -228,14 +264,24 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when {
-                    input.session == null -> ToolExecutionResult.error("session is required for action 'close-window'", errorType = "INVALID_INPUT")
-                    input.window == null -> ToolExecutionResult.error("window is required for action 'close-window'", errorType = "INVALID_INPUT")
+                    input.session == null -> {
+                        ToolExecutionResult.error("session is required for action 'close-window'", errorType = "INVALID_INPUT")
+                    }
+
+                    input.window == null -> {
+                        ToolExecutionResult.error("window is required for action 'close-window'", errorType = "INVALID_INPUT")
+                    }
+
                     else -> {
                         val target = tool.buildTarget(input.session, input.window)
                         tool
                             .runTmux("kill-window", "-t", target)
                             .fold(
-                                onSuccess = { ToolExecutionResult.success("Window '${input.window}' in session '${input.session}' closed") },
+                                onSuccess = {
+                                    ToolExecutionResult.success(
+                                        "Window '${input.window}' in session '${input.session}' closed",
+                                    )
+                                },
                                 onFailure = { e ->
                                     ToolExecutionResult.error(
                                         "Failed to close window '${input.window}' in session '${input.session}': ${e.message}",
@@ -253,11 +299,14 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when (val session = input.session) {
-                    null -> ToolExecutionResult.error("session is required for action 'logs'", errorType = "INVALID_INPUT")
+                    null -> {
+                        ToolExecutionResult.error("session is required for action 'logs'", errorType = "INVALID_INPUT")
+                    }
+
                     else -> {
                         val target = tool.buildTarget(session, input.window)
                         tool
-                            .runTmux("capture-pane", "-t", target, "-p", "-S", "-200")
+                            .runTmux(*tool.logsArgs(target, input.lines).toTypedArray())
                             .fold(
                                 onSuccess = { output -> ToolExecutionResult.success(output) },
                                 onFailure = { ToolExecutionResult.error("Session '$session' not found", errorType = "SESSION_NOT_FOUND") },
@@ -271,15 +320,26 @@ class TmuxTool(
                 tool: TmuxTool,
             ): ToolExecutionResult =
                 when {
-                    input.session == null -> ToolExecutionResult.error("session is required for action 'send'", errorType = "INVALID_INPUT")
-                    input.command == null -> ToolExecutionResult.error("command is required for action 'send'", errorType = "INVALID_INPUT")
+                    input.session == null -> {
+                        ToolExecutionResult.error("session is required for action 'send'", errorType = "INVALID_INPUT")
+                    }
+
+                    input.command == null -> {
+                        ToolExecutionResult.error("command is required for action 'send'", errorType = "INVALID_INPUT")
+                    }
+
                     else -> {
                         val target = tool.buildTarget(input.session, input.window)
                         tool
                             .runTmux("send-keys", "-t", target, input.command, "Enter")
                             .fold(
                                 onSuccess = { ToolExecutionResult.success("Command sent to session '${input.session}'") },
-                                onFailure = { ToolExecutionResult.error("Session '${input.session}' not found", errorType = "SESSION_NOT_FOUND") },
+                                onFailure = {
+                                    ToolExecutionResult.error(
+                                        "Session '${input.session}' not found",
+                                        errorType = "SESSION_NOT_FOUND",
+                                    )
+                                },
                             )
                     }
                 }
@@ -295,15 +355,31 @@ class TmuxTool(
         }
     }
 
-    override suspend fun execute(input: Input?, context: ToolContext): ToolExecutionResult {
+    override suspend fun execute(
+        input: Input?,
+        context: ToolContext,
+    ): ToolExecutionResult {
         val validationError =
             when {
-                input == null -> "Input is required"
-                input.session != null && !VALID_SESSION_NAME.matches(input.session) ->
+                input == null -> {
+                    "Input is required"
+                }
+
+                input.session != null && !VALID_SESSION_NAME.matches(input.session) -> {
                     "Invalid session name '${input.session}'. Only alphanumeric characters, hyphens and underscores are allowed."
-                input.window != null && !VALID_WINDOW_NAME.matches(input.window) ->
+                }
+
+                input.window != null && !VALID_WINDOW_NAME.matches(input.window) -> {
                     "Invalid window name '${input.window}'. Only alphanumeric characters, hyphens, underscores, dots and plus signs are allowed."
-                else -> null
+                }
+
+                input.lines != null && input.lines !in 1..MAX_LOG_LINES -> {
+                    "Invalid lines ${input.lines}. It must be between 1 and $MAX_LOG_LINES."
+                }
+
+                else -> {
+                    null
+                }
             }
         if (validationError != null) return ToolExecutionResult.error(validationError, errorType = "INVALID_INPUT")
         val action =
@@ -311,6 +387,12 @@ class TmuxTool(
                 ?: return ToolExecutionResult.error("Unknown action: ${input.action}", errorType = "INVALID_INPUT")
         return action.execute(input, this)
     }
+
+    /** Arguments of the `capture-pane` that reads the last [lines] lines of [target] ([DEFAULT_LOG_LINES] when null). */
+    internal fun logsArgs(
+        target: String,
+        lines: Int?,
+    ): List<String> = listOf("capture-pane", "-t", target, "-p", "-S", "-${lines ?: DEFAULT_LOG_LINES}")
 
     /**
      * Builds a tmux target string: `session` when window is null, `session:window` otherwise.
@@ -349,5 +431,4 @@ class TmuxTool(
             if (exitCode != 0) throw RuntimeException(output.trim().ifBlank { "tmux exited with code $exitCode" })
             output
         }
-
 }

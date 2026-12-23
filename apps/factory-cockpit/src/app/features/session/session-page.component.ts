@@ -15,6 +15,7 @@ import { MatButtonModule } from '@angular/material/button'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { StatusComponent, TagComponent } from '@whoz-oss/design-system'
 import { MatDialog } from '@angular/material/dialog'
 import {
   RelaunchRunDialogComponent,
@@ -26,7 +27,6 @@ import { FactoryRun, TimelineBlock } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
 import { DurationPipe, TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
 import { MetricChipComponent } from '../../shared/ui/metric-chip.component'
-import { StatusChipComponent } from '../../shared/ui/status-chip.component'
 import {
   ActionBarComponent,
   AgentQuestionAnswerIntent,
@@ -40,6 +40,7 @@ import {
 import { AgentTimelineComponent } from './agent-timeline/agent-timeline.component'
 import { EventLogComponent } from './event-log/event-log.component'
 import { SessionPageState } from './session-page.state'
+import { parentRunStatusTone } from './parent-run-status'
 import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-definition-diagram.component'
 
 @Component({
@@ -50,7 +51,8 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     MatButtonModule,
     MatExpansionModule,
     MatIconModule,
-    StatusChipComponent,
+    StatusComponent,
+    TagComponent,
     MetricChipComponent,
     ActionBarComponent,
     AgentTimelineComponent,
@@ -78,6 +80,7 @@ export class SessionPageComponent implements OnDestroy {
   private readonly pageState = inject(SessionPageState)
 
   protected readonly effectiveRunId = computed(() => this.routeRunId() || this.runId())
+  protected readonly parentRunStatusTone = parentRunStatusTone
   protected readonly session = this.pageState.session
   protected readonly parentRun = this.pageState.parentRun
   protected readonly run = this.pageState.run

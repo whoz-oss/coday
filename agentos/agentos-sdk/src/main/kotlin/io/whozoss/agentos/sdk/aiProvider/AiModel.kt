@@ -22,9 +22,12 @@ import java.util.UUID
  * [alias] is an optional stable contract name (e.g. "SMALL", "BIG") that agent definitions
  * can reference without knowing the underlying model.
  *
- * [priority] controls resolution order when multiple configs share the same alias or apiName
- * within a namespace. Higher value wins. Defaults to 0 — all configs are equal unless
- * explicitly prioritised. Ties are broken by insertion order (first created wins).
+ * A model is resolved by alias first, then by apiName as a fallback, among the models visible
+ * in the namespace (namespace-scoped and platform). Scope wins first: a namespace-scoped model
+ * beats a platform model whatever their priorities. Among candidates of the same scope (in
+ * practice, models of different providers exposing the same alias, since an alias is unique per
+ * provider), the higher [priority] wins. Defaults to 0. Ties at equal scope and priority follow
+ * the repository's list order (by apiName).
  *
  * [maxCompletionTokens] limits the number of tokens the model may generate in a single
  * response (i.e. the output / completion side). It does **not** control the total context
@@ -35,9 +38,9 @@ import java.util.UUID
  * Null keeps the provider default. Two configs may share an [apiModelName] with different
  * efforts as long as their aliases differ, which is how an agent picks an effort level.
  *
- * Uniqueness constraints enforced by [AiModelConfigServiceImpl]:
- * - (aiProviderId, apiName) must be unique
- * - (aiProviderId, alias) must be unique when alias is non-null
+ * Uniqueness enforced by `AiModelServiceImpl`: only (aiProviderId, alias) must be unique,
+ * when alias is non-null. Several models may share an [apiModelName] under one provider
+ * (e.g. different temperatures or efforts) as long as their aliases differ.
  *
  * Parent: AiProvider (via []).
  */

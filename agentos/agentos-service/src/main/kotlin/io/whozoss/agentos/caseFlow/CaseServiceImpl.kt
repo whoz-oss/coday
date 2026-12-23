@@ -179,8 +179,9 @@ class CaseServiceImpl(
      */
     private val turnSettledHooks: List<TurnSettledHook> =
         listOf(
-            TurnSettledHook { case, events, runtime ->
-                triggerNamingIfNeeded(case, events) { event -> runtime.emitEvent(event) }
+            TurnSettledHook { case, events, _ ->
+                val eventLog = activeRuntimes[case.id]?.eventLog
+                triggerNamingIfNeeded(case, events) { event -> eventLog?.emitTransient(event) }
             },
             TurnSettledHook { case, events, _ -> triggerSummaryIfNeeded(case, events) },
             roomCoordinator,
@@ -460,6 +461,12 @@ class CaseServiceImpl(
 
     override fun findActiveRuntime(caseId: UUID): CaseRuntime? = activeRuntimes[caseId]
 
+    override fun findLiveView(caseId: UUID): CaseLiveView? = activeRuntimes[caseId]?.liveView
+
+    override fun getOrLoadLiveView(caseId: UUID): CaseLiveView = getCaseRuntime(caseId).liveView
+
+    override fun getAllLiveViews(): List<CaseLiveView> = activeRuntimes.values.map { it.liveView }
+
     /**
      * Rehydrates a [CaseRuntime] for a case that exists on disk but has no live
      * runtime instance (e.g. after a restart or reconnection to a past case).
@@ -676,10 +683,10 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         postedContext: Map<String, Any?>?,
     ) {
-        val runtime = getCaseRuntime(caseId)
-        runtime.addHumanMessage(actor, content, postedContext)
+        val eventLog = getCaseRuntime(caseId).eventLog
+        eventLog.publishHumanMessage(actor, content, postedContext)
         roomCoordinator.onHumanMessage(findById(caseId), actor)
-        mentionService?.notifyMentions(caseId, runtime.namespaceId, actor, content)
+        mentionService?.notifyMentions(caseId, eventLog.namespaceId, actor, content)
     }
 
     /** A message without mode (legacy interaction): starts a turn, optionally re-running an earlier message. */
@@ -1312,10 +1319,7 @@ class CaseServiceImpl(
                         llmProvider = agent.llmProvider,
                         llmModel = agent.llmModel,
                     )
-                storeEvent(runningEvent).also { saved ->
-                    runtime.pushEvents(listOf(saved))
-                    runtime.emitEvent(saved)
-                }
+                storeEvent(runningEvent).also { saved -> runtime.eventLog.publishPersisted(saved) }
             }
 
             agent
@@ -1347,8 +1351,7 @@ class CaseServiceImpl(
                                 agentName = agent.name,
                             ),
                         )
-                    runtime.pushEvents(listOf(finishedEvent))
-                    runtime.emitEvent(finishedEvent)
+                    runtime.eventLog.publishPersisted(finishedEvent)
                 }.collect { event ->
                     // Enrich AgentFinishedEvent with accumulated LLM usage before persisting.
                     // The accumulator is populated by UsageTrackingChatModel as each LLM call
@@ -1365,10 +1368,10 @@ class CaseServiceImpl(
                             event
                         }
                     val saved = storeEvent(enriched)
-                    if (enriched.caseId == caseId && enriched !is TransientCaseEvent) {
-                        runtime.pushEvents(listOf(saved))
+                    when {
+                        enriched.caseId == caseId && enriched !is TransientCaseEvent -> runtime.eventLog.publishPersisted(saved)
+                        else -> runtime.eventLog.emitTransient(saved)
                     }
-                    runtime.emitEvent(saved)
                 }
             // If shouldContinue() is false at end of collect, the run was interrupted by a
             // kill request — the flow drained without exception but the agent was cut short.
@@ -1511,7 +1514,7 @@ class CaseServiceImpl(
             newStatus == CaseStatus.IDLE && postProcess ->
                 activeRuntimes[caseId]?.let { runtime ->
                     val events = caseEventService.findByParent(caseId).effectiveConversation()
-                    turnSettledHooks.forEach { it.onTurnSettled(updated, events, runtime) }
+                    turnSettledHooks.forEach { it.onTurnSettled(updated, events, runtime.liveView) }
                 }
         }
 
@@ -1605,7 +1608,7 @@ class CaseServiceImpl(
     override fun isCostPaused(caseId: UUID): Boolean = usageConfig.enabled && runCostService?.isPaused(caseId) == true
 
     override fun recordActivity(caseId: UUID) {
-        activeRuntimes[caseId]?.recordActivity()
+        activeRuntimes[caseId]?.eventLog?.recordActivity()
     }
 
     override fun emitParentEvent(event: CaseEvent) {
@@ -1613,7 +1616,7 @@ class CaseServiceImpl(
             "emitParentEvent is reserved for sub-case observation events; got ${event.type}."
         }
         val saved = storeEvent(event)
-        activeRuntimes[event.caseId]?.emitEvent(saved)
+        activeRuntimes[event.caseId]?.eventLog?.emitTransient(saved)
     }
 
     override fun killCase(caseId: UUID) {
@@ -1723,7 +1726,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         allowedAgents: List<String>,
-    ): CaseRuntime {
+    ): CaseLiveView {
         // 1. Existence check (neutral message: does not confirm or deny ownership)
         val subCase =
             findById(subCaseId)
@@ -1774,7 +1777,7 @@ class CaseServiceImpl(
         if (gatedRuns == null) runtime.claimPending()
         launchRun(runtime)
         logger.info { "Sub-case $subCaseId resumed under parent $parentCaseId, agent=$agentName" }
-        return runtime
+        return runtime.liveView
     }
 
     @Transactional
@@ -1785,7 +1788,7 @@ class CaseServiceImpl(
         task: String,
         userId: UUID,
         modelName: String?,
-    ): CaseRuntime {
+    ): CaseLiveView {
         val ancestorDepth = caseRepository.countAncestorDepth(parentCaseId)
         check(ancestorDepth < MAX_DELEGATION_DEPTH) {
             "Delegation depth limit ($MAX_DELEGATION_DEPTH) reached for case $parentCaseId. " +
@@ -1833,7 +1836,7 @@ class CaseServiceImpl(
         runtime.addUserMessage(actor, listOf(MessageContent.Text(mentionedTask)))
         launchRun(runtime)
         logger.info { "Sub-case ${subCase.id} started under parent $parentCaseId, agent=$agentName (depth=${ancestorDepth + 1})" }
-        return runtime
+        return runtime.liveView
     }
 
     // ======================================================

@@ -166,39 +166,6 @@
   }
 }
 
-// ── Status tag ────────────────────────────────────────────────────────────────
-
-/// Inline status tag — bordered, uppercase, heading font.
-/// Used in case-drawer tree nodes, case-chat header badge, compact tooltip.
-/// Apply status-specific color via modifier classes (--running, --error, etc.).
-@mixin status-tag {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-sm, 0);
-  font-size: 9.5px;
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  padding: 1px 6px;
-  color: var(--status-idle-text);
-
-  &--running {
-    color: var(--color-accent-700);
-  }
-  &--error {
-    color: var(--red-deep);
-  }
-  &--pending {
-    color: var(--status-pending-text);
-  }
-  &--killed {
-    color: var(--status-killed-text);
-  }
-}
-
 // ── Confirm danger button (standalone) ───────────────────────────────────────
 
 /// Standalone destructive confirm button — solid red, heading font.
