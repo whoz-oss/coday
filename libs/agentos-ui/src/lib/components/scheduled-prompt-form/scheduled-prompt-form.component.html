@@ -39,8 +39,19 @@
 
       <!-- Agent Config (required, immutable post-creation) -->
       @if (isEditMode()) {
-        <ds-form-field label="Agent Config" required hint="Agent Config cannot be changed after creation.">
-          <input dsControl type="text" [value]="resolveAgentConfigName(agentConfigIdControl.value)" readonly />
+        <ds-form-field
+          label="Agent Config"
+          controlId="sp-agent-config-readonly"
+          required
+          hint="Agent Config cannot be changed after creation."
+        >
+          <input
+            dsControl
+            id="sp-agent-config-readonly"
+            type="text"
+            [value]="resolveAgentConfigName(agentConfigIdControl.value)"
+            readonly
+          />
         </ds-form-field>
       } @else if (availableAgentConfigs().length === 0) {
         <ds-form-field label="Agent Config" required>

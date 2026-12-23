@@ -4,21 +4,9 @@
   gap: 6px;
 }
 
+// The skin select is a `dsControl` (`ds-control--auto` for its width): the class is a hook, the look is the primitive's.
 .ds-theme-picker__skin {
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
-  border-radius: var(--radius-md, 0);
-  background: var(--color-surface, #dcdcde);
-  color: var(--color-text, #1d1f20);
-  font-family: var(--font-body, sans-serif);
-  font-size: 13px;
-  cursor: pointer;
-  outline: none;
-
-  &:focus-visible {
-    border-color: var(--color-accent, #5980a6);
-  }
+  flex: none;
 }
 
 // The mode button is a `dsIconButton` (outlined, round, sm): the class is a hook.

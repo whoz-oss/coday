@@ -163,6 +163,38 @@ describe('WorkflowDetailPageComponent', () => {
     })
   })
 
+  it('edits a block name and a routing mode through labelled ds-controls, and marks the draft dirty', async () => {
+    const api = createApi()
+    const route = createRoute('', '')
+    const { host, fixture } = await setup(api, {
+      ...route,
+      snapshot: { ...route.snapshot, data: { create: true } },
+    } as Partial<ActivatedRoute>)
+    fixture.componentInstance.state.loadDiscovery()
+    fixture.detectChanges()
+    query<HTMLButtonElement>(host, '[data-add-block]').click()
+    fixture.detectChanges()
+    const agent = query<HTMLSelectElement>(host, '[data-block-agent]')
+    agent.value = 'Dev'
+    agent.dispatchEvent(new Event('change'))
+    fixture.detectChanges()
+
+    const name = query<HTMLInputElement>(host, '[data-block-name]')
+    expect(name.classList).toContain('ds-control')
+    expect(host.querySelector(`label[for="${name.id}"]`)?.textContent).toContain('Block name')
+    edit(host, '[data-block-name]', 'Renamed block')
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.name).toBe('Renamed block')
+    expect(fixture.componentInstance.state.dirty()).toBe(true)
+
+    const mode = query<HTMLSelectElement>(host, '[data-route-mode]')
+    mode.value = 'single'
+    mode.dispatchEvent(new Event('change'))
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.decision?.mode).toBe('single')
+    expect(query<HTMLInputElement>(host, '[data-route-name="0"]').id).toBe('wf-route-name-0')
+  })
+
   it('adds a code step through the closed verifier select without a command field', async () => {
     const api = createApi({
       createWorkflowDefinition: jest

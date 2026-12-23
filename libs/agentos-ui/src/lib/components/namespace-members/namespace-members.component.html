@@ -39,6 +39,7 @@
 
       @if (isSuperAdmin()) {
         <ds-autocomplete-input
+          label="Add a member"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"

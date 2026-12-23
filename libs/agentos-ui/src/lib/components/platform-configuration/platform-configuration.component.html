@@ -12,8 +12,8 @@
 </ds-section-header>
 <div class="settings-table__toolbar">
   <select
-    class="ds-control"
-    style="width: auto"
+    dsControl
+    class="ds-control--auto"
     aria-label="Filter by source"
     [value]="source()"
     (change)="source.set($any($event.target).value)"
@@ -23,8 +23,8 @@
     <option [value]="Source.PROPERTY">Spring properties</option>
   </select>
   <select
-    class="ds-control"
-    style="width: auto"
+    dsControl
+    class="ds-control--auto"
     aria-label="Filter by state"
     [value]="status()"
     (change)="status.set($any($event.target).value)"

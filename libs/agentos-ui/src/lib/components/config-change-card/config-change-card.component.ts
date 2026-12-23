@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective } from '@whoz-oss/design-system'
 import {
   ConfigChangeControllerService,
   ConfigChangeReportDto,
@@ -86,7 +86,7 @@ interface PendingSecret {
  */
 @Component({
   selector: 'agentos-config-change-card',
-  imports: [ButtonDirective, StatusComponent, TagComponent],
+  imports: [ButtonDirective, ControlDirective, StatusComponent, TagComponent],
   templateUrl: './config-change-card.component.html',
   styleUrl: './config-change-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

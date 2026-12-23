@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`, `ds-autocomplete-input`, `ds-json-schema-form`, `ds-slider`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -82,6 +82,18 @@ Two primitives, two meanings:
 - The label (the projected text) is mandatory: a status is never shown by colour alone. The icon is optional and decorative (`aria-hidden`); `spin` is for an activity in progress only.
 - The mapping from business statuses to tones is a typed table in the consumer (`Record<BusinessStatus, DsStatusTone>`), next to the page or the utils that own the status, with a spec that checks every value. Never put a business status in the design system.
 - The contrast of the seven tones (text on the page and on its tint, six skin x mode) is checked by `tools/design-tokens/src/skin-tokens.spec.ts`; a tone that fails is a token question for the designer, not a local override.
+
+## Form fields
+
+One field look, owned by the primitives; a page never draws a local one (`.field`, `__input`, `__label`, `context-field`…): `tools/design-tokens/src/field-family.spec.ts` fails on a native `<input>`, `<select>` or `<textarea>` that is not in the family, and on the removed local copies.
+
+- **Which primitive**: text, number, select, textarea = the native element with `dsControl` inside `<ds-form-field>`; checkbox, radio, switch = the native input inside `<label dsCheck>`; a group of related controls = `<ds-fieldset>` (`variant="plain"` for a short group in a dialog or a small form) or a `ds-form-field` without `controlId`; a short exclusive choice = `ds-segmented`; ordered steps = `ds-slider`; search-as-you-type = `ds-autocomplete-input`; schema-driven = `ds-json-schema-form`. The native element keeps carrying the behaviour (`formControl`, `ngModel`, `[value]` / `(input)`, `name`, `required`).
+- **What the field wires** (`DS_FORM_FIELD`, read by `dsControl`): the label targets the control (`controlId` = the control `id`); `aria-describedby` lists the hint and the error currently shown (the field generates the ids, `hintId` / `errorId` are optional); `aria-invalid="true"` while an error is shown; `aria-required="true"` from `required`; the error is `role="alert"`. A label without `controlId` labels a group (`role="group"` + `aria-labelledby`).
+- **Never write `aria-describedby` / `aria-invalid` on a control inside a field.** Outside a field, or for one row of a group, use the `dsControl` inputs `invalid` and `describedBy`.
+- **States**: `required` (asterisk `aria-hidden`), `disabled` and `readonly` use the native attributes (`.ds-control:disabled`, `[readonly]`); `<ds-fieldset disabled>` disables everything inside. Focus is `--color-focus-ring` on every control, checkbox and radio.
+- **Sizes**: 14 px text (mono included), at least 32 px high on desktop and 44 px with a coarse pointer or below 760 px, checkbox and radio rows included. There is no compact size: a denser field is a written exception of `strategy/ux.md`.
+- **A class kept on a `dsControl` is a hook or a layout rule** (flex, margin, width, min-width, max-width, align-self, order, grid): never padding, border, background, colour, font or height.
+- **Material fields** (`mat-form-field`, `mat-select`, `mat-checkbox`, `mat-slide-toggle`, `matInput`) stay where they are; no new one is added.
 
 ## Adding a New Component
 

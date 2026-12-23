@@ -23,36 +23,37 @@
         </div>
       } @else if (settings(); as current) {
         <form class="field" (ngSubmit)="save()">
-          <label for="max-parallel-runs">Maximum parallel workflow runs</label>
-          <div class="field__row">
-            <input
-              id="max-parallel-runs"
-              name="maxParallelRuns"
-              type="number"
-              step="1"
-              inputmode="numeric"
-              [min]="current.min"
-              [max]="current.max"
-              [ngModel]="draft()"
-              (ngModelChange)="onValueChange($event)"
-              [disabled]="saving()"
-              [attr.aria-invalid]="validation() ? 'true' : null"
-              aria-describedby="max-parallel-runs-hint max-parallel-runs-error"
-              data-max-parallel-runs
-            />
-            <button dsButton variant="primary" type="submit" [disabled]="!canSave()" data-admin-save>
-              {{ saving() ? 'Saving…' : 'Save' }}
-            </button>
-          </div>
-          <p class="sf-muted" id="max-parallel-runs-hint" data-admin-hint>
-            Default: {{ current.defaultMaxParallelRuns }} · allowed {{ current.min }}–{{ current.max }}. Extra runs wait
-            in the queue.
-          </p>
-          <p id="max-parallel-runs-error" class="field__error" role="alert" data-admin-validation>
-            {{ validation() }}
-          </p>
+          <ds-form-field
+            label="Maximum parallel workflow runs"
+            controlId="max-parallel-runs"
+            hintId="max-parallel-runs-hint"
+            errorId="max-parallel-runs-error"
+            [hint]="hintText()"
+            [error]="validation() || null"
+          >
+            <div class="field__row">
+              <input
+                dsControl
+                class="ds-control--narrow"
+                id="max-parallel-runs"
+                name="maxParallelRuns"
+                type="number"
+                step="1"
+                inputmode="numeric"
+                [min]="current.min"
+                [max]="current.max"
+                [ngModel]="draft()"
+                (ngModelChange)="onValueChange($event)"
+                [disabled]="saving()"
+                data-max-parallel-runs
+              />
+              <button dsButton variant="primary" type="submit" [disabled]="!canSave()" data-admin-save>
+                {{ saving() ? 'Saving…' : 'Save' }}
+              </button>
+            </div>
+          </ds-form-field>
           @if (current.updatedBy || current.updatedAt) {
-            <p class="sf-muted" data-admin-updated>
+            <p class="ds-hint" data-admin-updated>
               Last changed
               @if (current.updatedBy) {
                 by {{ current.updatedBy }}

@@ -264,21 +264,21 @@
     gap: 0.5rem;
     margin: 0;
     padding: 0.6rem 0.75rem 0.75rem;
-    border: 1px solid var(--color-warning, #b25000);
-    border-radius: 8px;
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius-md, 0);
 
     legend {
       padding: 0 0.25rem;
       font-size: 0.85rem;
       font-weight: 500;
-      color: var(--color-text, #1d1d1f);
+      color: var(--color-text);
     }
   }
 
   &__secret-for {
     font-size: 0.75rem;
     font-weight: 400;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__secret-label {
@@ -293,22 +293,12 @@
     align-items: center;
     gap: 0.5rem;
     font-size: 0.85rem;
+  }
 
-    input {
-      flex: 1 1 12rem;
-      min-height: 32px;
-      padding: 0.35rem 0.6rem;
-      border: 1px solid var(--color-border, rgba(0, 0, 0, 0.15));
-      border-radius: 8px;
-      background: var(--color-surface, #ffffff);
-      color: var(--color-text, #1d1d1f);
-      font: inherit;
-
-      &:focus-visible {
-        outline: 2px solid var(--color-primary, #0071e3);
-        outline-offset: 2px;
-      }
-    }
+  // A `dsControl`: only its place in the row is local.
+  &__secret-input {
+    flex: 1 1 12rem;
+    min-width: 0;
   }
 
   &__report {
@@ -329,14 +319,9 @@
     gap: 0.5rem;
   }
 
+  // A `dsControl` textarea: the class is a hook, the look is the primitive's.
   &__comment {
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.15));
-    border-radius: 8px;
-    background: var(--color-surface, #ffffff);
-    color: var(--color-text, #1d1d1f);
-    font: inherit;
-    resize: vertical;
+    min-width: 0;
   }
 
   &__actions {

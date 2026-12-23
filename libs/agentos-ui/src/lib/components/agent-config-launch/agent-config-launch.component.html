@@ -11,22 +11,20 @@
     case is started per search result.
   </p>
 
-  <ds-form-field label="Loop configuration (JSON)" controlId="agent-loop-payload">
+  <ds-form-field
+    label="Loop configuration (JSON)"
+    controlId="agent-loop-payload"
+    [error]="payloadControl.invalid ? 'Invalid JSON — please fix the syntax.' : null"
+  >
     <textarea
       dsControl
       mono
       id="agent-loop-payload"
-      class="agent-config-launch__textarea"
-      [class.agent-config-launch__textarea--invalid]="payloadControl.invalid"
       rows="15"
       [formControl]="payloadControl"
-      [attr.aria-invalid]="payloadControl.invalid"
       spellcheck="false"
       autocomplete="off"
     ></textarea>
-    @if (payloadControl.invalid) {
-      <p class="agent-config-launch__error" role="alert">Invalid JSON — please fix the syntax.</p>
-    }
   </ds-form-field>
 
   @if (launchError()) {

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
+import { ControlDirective } from '../control/control.directive'
 import { IconButtonDirective } from '../icon-button/icon-button.directive'
 
 export interface MemberRoleOption {
@@ -14,7 +15,7 @@ export interface MemberRoleOption {
  */
 @Component({
   selector: 'ds-member-row',
-  imports: [IconButtonDirective, MatIcon],
+  imports: [ControlDirective, IconButtonDirective, MatIcon],
   template: `
     <div class="ds-member">
       <div class="ds-member__info">
@@ -24,7 +25,8 @@ export interface MemberRoleOption {
         }
       </div>
       <select
-        class="ds-control ds-member__role"
+        dsControl
+        class="ds-control--auto ds-member__role"
         [attr.aria-label]="'Role of ' + label()"
         (change)="onRoleChange($event)"
       >

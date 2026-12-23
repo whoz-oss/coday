@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective, FormFieldComponent } from '@whoz-oss/design-system'
 import { SetupStateService } from '../setup-state.service'
 
 const MIN_KEY_LENGTH = 8
@@ -12,7 +12,7 @@ const MIN_KEY_LENGTH = 8
  */
 @Component({
   selector: 'app-user-keys-step',
-  imports: [ButtonDirective],
+  imports: [ButtonDirective, ControlDirective, FormFieldComponent],
   templateUrl: './user-keys-step.component.html',
   styleUrls: ['./step.scss', './user-keys-step.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

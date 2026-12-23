@@ -5,8 +5,12 @@ import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import {
   ButtonDirective,
+  CheckDirective,
+  ControlDirective,
   DsStatusTone,
   dsDialogSize,
+  FieldsetComponent,
+  FormFieldComponent,
   IconButtonDirective,
   StatusComponent,
 } from '@whoz-oss/design-system'
@@ -97,7 +101,18 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, ButtonDirective, IconButtonDirective, MatIconModule, MatProgressSpinnerModule, StatusComponent],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FieldsetComponent,
+    FormFieldComponent,
+    IconButtonDirective,
+    MatIconModule,
+    MatProgressSpinnerModule,
+    StatusComponent,
+  ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

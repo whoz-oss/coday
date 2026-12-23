@@ -62,6 +62,20 @@ describe('StepContextFormComponent', () => {
     expect(host().textContent).toContain('Enter between 1 and 4000 characters.')
   })
 
+  it('wires the label, the counter and the error to the textarea', () => {
+    fixture.componentRef.setInput('required', true)
+    type('   ')
+    const textarea = host().querySelector('textarea') as HTMLTextAreaElement
+    textarea.dispatchEvent(new Event('blur'))
+    fixture.detectChanges()
+
+    const error = host().querySelector('.ds-error') as HTMLElement
+    expect(host().querySelector('label')?.getAttribute('for')).toBe(textarea.id)
+    expect(textarea.getAttribute('aria-invalid')).toBe('true')
+    expect(textarea.getAttribute('aria-describedby')).toContain(error.id)
+    expect(textarea.getAttribute('aria-describedby')).toContain('step-context-help-build')
+  })
+
   it('disables every form while any command is in flight and relabels only the busy one', () => {
     fixture.componentRef.setInput('inFlightStepId', 'deploy')
     expect((host().querySelector('textarea') as HTMLTextAreaElement).disabled).toBe(true)

@@ -89,7 +89,6 @@
               type="text"
               aria-label="External ID or email of the member to add"
               placeholder="Enter external ID or email…"
-              [attr.aria-invalid]="!!memberInputError()"
               [value]="memberInputValue()"
               (input)="onMemberInputChange($any($event.target).value)"
               (keydown)="onMemberInputKeydown($event)"

@@ -1,4 +1,4 @@
-// The backdrop, surface, title and actions are drawn by `ds-dialog`.
+// The backdrop, surface, title and actions are drawn by `ds-dialog`; the name field is a `dsControl`.
 
 .delete-project-dialog__lead,
 .delete-project-dialog__status,
@@ -7,11 +7,11 @@
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
 .delete-project-dialog__lead {
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 // What goes with the project: the loud part of the dialog, so that nobody confirms without reading it.
@@ -21,16 +21,16 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.75rem;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--color-error, #d70015) 40%, transparent);
-  background: color-mix(in srgb, var(--color-error, #d70015) 6%, transparent);
+  border-radius: var(--radius-md, 0);
+  border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
+  background: color-mix(in srgb, var(--color-error) 6%, transparent);
 }
 
 .delete-project-dialog__blocked-lead {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .delete-project-dialog__consequences,
@@ -42,43 +42,23 @@
   padding-left: 1.25rem;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .delete-project-dialog__confirm {
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .delete-project-dialog__name {
   overflow-wrap: anywhere;
 }
 
-.delete-project-dialog__input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.2));
-  border-radius: 8px;
-  background: var(--color-bg, #ffffff);
-  color: var(--color-text, #1d1d1f);
-  font-size: 0.875rem;
-
-  &:focus-visible {
-    outline: 2px solid var(--color-error, #d70015);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    opacity: 0.6;
-  }
-}
-
 .delete-project-dialog__error {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-error, #d70015);
+  color: var(--color-error-strong);
 }
 // The buttons are `dsButton` (secondary / danger-solid); the __button classes are hooks for the specs.

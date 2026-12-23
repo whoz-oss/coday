@@ -15,7 +15,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
-import { TagComponent } from '@whoz-oss/design-system'
+import { ControlDirective, FormFieldComponent, TagComponent } from '@whoz-oss/design-system'
 import { finalize, skip, take } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { ButtonDirective, dsDialogSize } from '@whoz-oss/design-system'
@@ -42,6 +42,8 @@ export function formatJson(value: unknown): string {
   imports: [
     FormsModule,
     ButtonDirective,
+    ControlDirective,
+    FormFieldComponent,
     MatCheckboxModule,
     MatIconModule,
     MatProgressSpinnerModule,

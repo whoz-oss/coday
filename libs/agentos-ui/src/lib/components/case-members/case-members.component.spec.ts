@@ -207,11 +207,13 @@ describe('CaseMembersComponent', () => {
       expect(labels).toEqual(['Save', 'Cancel'])
     })
 
-    it('gives the add fields the compact look', () => {
+    it('labels the add fields', () => {
       const fixture = render(false)
 
-      const fields = fixture.nativeElement.querySelectorAll('ds-autocomplete-input .autocomplete-container--compact')
-      expect(fields).toHaveLength(3)
+      const labels = Array.from(
+        fixture.nativeElement.querySelectorAll('ds-autocomplete-input input') as NodeListOf<HTMLInputElement>
+      ).map((input) => input.getAttribute('aria-label'))
+      expect(labels).toEqual(['Add a member', 'Invite someone outside the namespace', 'Invite an agent'])
     })
   })
 

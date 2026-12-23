@@ -149,19 +149,22 @@
             <p class="action-prompt">{{ label }}</p>
           }
           @if (group.actions[0]; as first) {
-            <label class="context-label" [for]="'guidance-' + group.id"> Guidance for the next cycle (optional) </label>
-            <textarea
-              class="context-field"
-              [id]="'guidance-' + group.id"
-              [attr.maxlength]="guidanceMaxLength"
-              [attr.aria-describedby]="'guidance-help-' + group.id"
-              [disabled]="decidingCorrectionInteractionId() !== null"
-              [value]="draftFor(group.id)"
-              (input)="onGuidanceInput(group.id, $event)"
-            ></textarea>
-            <span class="context-help" [id]="'guidance-help-' + group.id">
-              {{ draftFor(group.id).length }} / {{ guidanceMaxLength }} characters
-            </span>
+            <ds-form-field
+              label="Guidance for the next cycle (optional)"
+              [controlId]="'guidance-' + group.id"
+              [hintId]="'guidance-help-' + group.id"
+              [hint]="draftFor(group.id).length + ' / ' + guidanceMaxLength + ' characters'"
+            >
+              <textarea
+                dsControl
+                [id]="'guidance-' + group.id"
+                rows="4"
+                [attr.maxlength]="guidanceMaxLength"
+                [disabled]="decidingCorrectionInteractionId() !== null"
+                [value]="draftFor(group.id)"
+                (input)="onGuidanceInput(group.id, $event)"
+              ></textarea>
+            </ds-form-field>
             <div class="action-row">
               @for (action of group.actions; track action.type) {
                 <button
@@ -239,8 +242,10 @@
               </div>
             } @else {
               <input
+                dsControl
                 class="reply-text"
                 type="text"
+                aria-label="Your answer"
                 [attr.list]="question.questionType === 'OPEN_CHOICE' ? 'options-' + question.questionEventId : null"
                 placeholder="Your answer"
                 [disabled]="answeringQuestionId() !== null"
@@ -338,8 +343,10 @@
           </div>
           @if (showsCommentBox(interactionFor(action))) {
             <input
+              dsControl
               class="reply-text"
               type="text"
+              [attr.aria-label]="commentPlaceholder(interactionFor(action))"
               [placeholder]="commentPlaceholder(interactionFor(action))"
               [disabled]="replyingInteraction() !== null"
               [value]="draftFor(action.interactionId ?? '')"

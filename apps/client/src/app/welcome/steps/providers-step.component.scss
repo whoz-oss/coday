@@ -42,18 +42,9 @@
     align-items: center;
     gap: 10px;
   }
+  // A `dsCheck` row: only its place is local.
   &__toggle {
-    display: flex;
-    align-items: center;
-    gap: 10px;
     flex: 1;
-    cursor: pointer;
-
-    input {
-      width: 18px;
-      height: 18px;
-      accent-color: var(--color-accent);
-    }
   }
   &__name {
     font-weight: 620;
@@ -76,10 +67,6 @@
     font-size: 13px;
     color: var(--color-text-secondary);
   }
-}
-
-a {
-  color: var(--color-link);
 }
 
 @media (prefers-reduced-motion: reduce) {

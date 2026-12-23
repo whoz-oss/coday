@@ -1,95 +1,27 @@
-.ds-field {
+// Layout only: the fields are drawn by the design-system primitives (ds-form-field, dsControl, dsCheck).
+.ds-json-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.375rem;
 
-  &__label {
-    font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--color-text, #1d1d1f);
-  }
-
-  &__required {
-    color: var(--color-error, #d32f2f);
-    margin-left: 2px;
-  }
-
-  &__description {
-    font-size: 0.75rem;
-    color: var(--color-text-secondary, #6e6e73);
-    margin: 0;
-  }
-
-  &__input,
-  &__select,
-  &__textarea {
-    width: 100%;
-    padding: 6px 10px;
-    border: 1px solid var(--color-border, #d1d1d6);
-    border-radius: 6px;
-    background: var(--color-bg-secondary, #f5f5f7);
-    color: var(--color-text, #1d1d1f);
-    font-size: 0.875rem;
-    font-family: inherit;
-    box-sizing: border-box;
-    transition: border-color 0.15s ease;
-
-    &:focus {
-      outline: none;
-      border-color: var(--color-primary, #007aff);
-    }
-  }
-
-  &__textarea {
-    font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-    font-size: 0.8125rem;
-    resize: vertical;
-    background: var(--color-code-bg, #f5f5f7);
-  }
-
-  &__checkbox-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  &__checkbox {
-    width: 16px;
-    height: 16px;
-    cursor: pointer;
-    accent-color: var(--color-primary, #007aff);
-    flex-shrink: 0;
-  }
-
-  &__checkbox-label {
-    font-size: 0.875rem;
-    color: var(--color-text, #1d1d1f);
-  }
-
-  &__array {
+  &__array,
+  &__map,
+  &__options {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
 
-  &__array-row {
+  &__array-row,
+  &__map-row {
     display: flex;
     align-items: center;
     gap: 6px;
   }
 
-  &__input--array-item {
+  &__array-item {
     flex: 1;
-  }
-
-  &__input--duplicate {
-    border-color: var(--color-error, #d32f2f);
-  }
-
-  &__checkbox-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    min-width: 0;
   }
 
   // The remove button is a `dsIconButton` (sm, danger): the class is a hook.
@@ -97,11 +29,15 @@
     flex-shrink: 0;
   }
 
-  &__array-object-card {
-    border: 1px solid var(--color-border-light, #e5e5ea);
-    border-radius: 8px;
+  &__array-object-card,
+  &__nested {
     padding: 12px;
-    background: var(--color-bg-secondary, #f5f5f7);
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-md, 0);
+    background: var(--color-surface-muted);
+  }
+
+  &__array-object-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -114,26 +50,14 @@
   }
 
   &__array-object-title {
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
     font-weight: 500;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   // "Add" is a `dsButton` (ghost): only its place is local.
   &__array-add {
     align-self: flex-start;
-  }
-
-  &__map {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  &__map-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
 
   &__map-key {
@@ -144,12 +68,5 @@
   &__map-value {
     flex: 1;
     min-width: 0;
-  }
-
-  &__nested {
-    border: 1px solid var(--color-border-light, #e5e5ea);
-    border-radius: 8px;
-    padding: 12px;
-    background: var(--color-bg-secondary, #f5f5f7);
   }
 }
