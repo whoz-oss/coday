@@ -276,6 +276,91 @@
     text-wrap: wrap;
     overflow-wrap: anywhere;
   }
+
+  // Syntax highlighting (highlight.js classes, written by the markdown renderer of agentos-ui). No highlight.js theme is
+  // imported: every colour is a skin token pulled toward --color-text, so the six skins and both modes stay readable on
+  // the block surface. A token, not a colour, carries each role; the roles below are the only place that maps them.
+  --ds-code-keyword: color-mix(in srgb, var(--color-accent-700) 80%, var(--color-text));
+  --ds-code-string: color-mix(in srgb, var(--status-success-text) 70%, var(--color-text));
+  --ds-code-number: color-mix(in srgb, var(--status-pending-text) 60%, var(--color-text));
+  --ds-code-type: color-mix(in srgb, var(--color-code-text) 60%, var(--color-text));
+  --ds-code-attr: color-mix(in srgb, var(--color-info-text) 70%, var(--color-text));
+  --ds-code-comment: var(--color-text-secondary);
+  --ds-code-addition: var(--ds-code-string);
+  --ds-code-deletion: var(--status-failed-text);
+
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-doctag {
+    color: var(--ds-code-keyword);
+  }
+
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-selector-attr,
+  .hljs-template-tag {
+    color: var(--ds-code-string);
+  }
+
+  .hljs-number,
+  .hljs-literal,
+  .hljs-symbol,
+  .hljs-bullet {
+    color: var(--ds-code-number);
+  }
+
+  .hljs-title,
+  .hljs-section,
+  .hljs-name,
+  .hljs-selector-id,
+  .hljs-selector-class {
+    color: var(--ds-code-keyword);
+    font-weight: 600;
+  }
+
+  .hljs-type,
+  .hljs-built_in,
+  .hljs-class {
+    color: var(--ds-code-type);
+  }
+
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-property,
+  .hljs-variable,
+  .hljs-template-variable,
+  .hljs-params {
+    color: var(--ds-code-attr);
+  }
+
+  .hljs-comment,
+  .hljs-quote {
+    color: var(--ds-code-comment);
+    font-style: italic;
+  }
+
+  .hljs-meta,
+  .hljs-subst {
+    color: var(--color-text-secondary);
+  }
+
+  .hljs-addition {
+    color: var(--ds-code-addition);
+    background: var(--color-success-bg);
+  }
+
+  .hljs-deletion {
+    color: var(--ds-code-deletion);
+    background: var(--color-error-bg);
+  }
+
+  .hljs-emphasis {
+    font-style: italic;
+  }
+
+  .hljs-strong {
+    font-weight: 600;
+  }
 }
 
 // A reference to a case in rendered markdown (`agentos://case/<uuid>`): a compact chip that opens the case. Global like

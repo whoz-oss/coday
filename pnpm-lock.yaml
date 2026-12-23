@@ -45,6 +45,9 @@ catalogs:
     glob:
       specifier: 11.1.0
       version: 11.1.0
+    highlight.js:
+      specifier: 11.11.1
+      version: 11.11.1
     marked:
       specifier: 16.4.0
       version: 16.4.0
@@ -496,6 +499,9 @@ importers:
       dompurify:
         specifier: 'catalog:'
         version: 3.3.1
+      highlight.js:
+        specifier: 'catalog:'
+        version: 11.11.1
       marked:
         specifier: 'catalog:'
         version: 16.4.0
