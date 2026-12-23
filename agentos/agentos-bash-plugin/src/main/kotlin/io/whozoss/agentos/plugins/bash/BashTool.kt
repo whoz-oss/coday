@@ -37,6 +37,7 @@ class BashTool(
     private val integrationConfig: BashIntegrationConfig,
     configName: String? = null,
     private val auth: BashRunAuth = BashRunAuth.NONE,
+    private val executor: io.whozoss.agentos.sdk.tool.WorkspaceExecutor? = null,
 ) : StandardTool<BashTool.Input> {
     private val isParameterised: Boolean = toolConfig.command.contains(PARAMETERS_PLACEHOLDER)
 
@@ -111,18 +112,21 @@ class BashTool(
                 )
             }
 
-        val workDir = resolveWorkingDirectory()
         val timeout = toolConfig.timeoutSeconds ?: integrationConfig.defaultTimeoutSeconds
-
-        logger.debug { "Executing tool '${toolConfig.name}' in ${workDir.absolutePath} (timeout: ${timeout}s)" }
-
-        val result =
-            BashCommandExecutor.execute(
-                command = resolvedCommand,
-                workingDirectory = workDir,
-                timeoutSeconds = timeout,
-                environment = variables?.values ?: emptyMap(),
-            )
+        val result = if (executor == null) {
+            BashCommandExecutor.execute(resolvedCommand, resolveWorkingDirectory(), timeout, environment = variables?.values ?: emptyMap())
+        } else {
+            val directory = "/workspace" + (toolConfig.path?.let { "/$it" } ?: "")
+            try {
+                val response = executor.execute(resolvedCommand, directory, timeout)
+                if (response.timedOut) BashExecutionResult.Timeout(timeout)
+                else BashExecutionResult.Completed(response.exitCode, response.stdout, response.stderr)
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                BashExecutionResult.Error("Sandbox execution failed or was denied. No local fallback.")
+            }
+        }
         return when (result) {
             is BashExecutionResult.Completed ->
                 when {

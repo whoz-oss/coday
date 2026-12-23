@@ -9,7 +9,8 @@ import io.whozoss.agentos.plugins.http.config.HttpApiConfigParser
 import io.whozoss.agentos.plugins.http.openapi.ToolNaming
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
-import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.sdk.tool.EnvironmentConsumer
+import io.whozoss.agentos.sdk.tool.EnvironmentOperation
 import mu.KLogging
 import org.pf4j.Extension
 import java.util.UUID
@@ -31,7 +32,8 @@ import java.util.UUID
 @Extension
 class HttpApiToolProvider @JvmOverloads constructor(
     private val services: () -> HttpApiPluginServices = { HttpApiPluginHolder.services },
-) : ToolPlugin {
+) : EnvironmentConsumer {
+    override val requiredCapability = EnvironmentOperation.HTTP
 
     override val integrationType: String = INTEGRATION_TYPE
 

@@ -250,6 +250,10 @@ class IntegrationConfigServiceImpl(
         scopedAccessPolicy.requireAccess(caller, EntityType.INTEGRATION_CONFIG, existing, Action.WRITE)
         scopedAccessPolicy.requireAdminForPlatform(caller, "IntegrationConfig", existing)
         scopePolicy.requireScopeAllowed(userId = existing.userId, integrationType = existing.integrationType)
+        if (existing.environmentName != null && changes.environmentName == null &&
+            environments?.allowsDirectUnbind(existing.integrationType) != true) {
+            throw UnprocessableEntityException("Create a separate integration for local execution; sandbox bindings cannot be cleared")
+        }
         // id, namespaceId, userId and integrationType are preserved from the persisted row —
         // this is the mass-assignment guard, now a business rule owned by the service.
         return update(
@@ -420,8 +424,9 @@ class IntegrationConfigServiceImpl(
                 require(target != null && target.integrationType == EnvironmentIntegration.TYPE && target.id != entity.id) {
                     "Select an existing ENVIRONMENT of this namespace"
                 }
-                EnvironmentIntegration.validate(target)
-                requireNotNull(environments).resolve(requireNotNull(target.parameters))
+                val capabilities = requireNotNull(environments)
+                EnvironmentIntegration.checkBinding(entity, target, capabilities.operation(entity.integrationType))
+                capabilities.resolve(requireNotNull(target.parameters))
             }
         } catch (e: IllegalArgumentException) {
             throw UnprocessableEntityException(e.message ?: "Invalid environment binding")

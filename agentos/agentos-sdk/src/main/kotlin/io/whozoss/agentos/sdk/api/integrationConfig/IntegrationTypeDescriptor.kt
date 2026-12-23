@@ -52,4 +52,5 @@ data class IntegrationTypeDescriptor(
                 "server rejects the flag on any other type with HTTP 422.",
     )
     val autoGrantable: Boolean = false,
+    val environmentCapability: String? = null,
 )

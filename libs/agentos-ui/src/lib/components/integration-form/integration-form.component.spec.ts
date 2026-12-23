@@ -112,7 +112,17 @@ function setup(
         provide: IntegrationConfigStateService,
         useValue: {
           setNamespace: jest.fn(),
-          vm$: of({ namespace: [{ name: 'PRIVATE_APP', namespaceId: 'ns-1', integrationType: 'ENVIRONMENT' }] }),
+          vm$: of({
+            namespace: [
+              { name: 'PRIVATE_APP', namespaceId: 'ns-1', integrationType: 'ENVIRONMENT' },
+              {
+                name: 'WORK',
+                namespaceId: 'ns-1',
+                integrationType: 'ENVIRONMENT',
+                parameters: { capability: 'EXECUTION' },
+              },
+            ],
+          }),
           getById: jest.fn().mockReturnValue(
             of({
               id: 'integration-1',
@@ -124,7 +134,16 @@ function setup(
           ),
         },
       },
-      { provide: IntegrationTypeControllerService, useValue: { listTypesIntegrationType: () => of([]) } },
+      {
+        provide: IntegrationTypeControllerService,
+        useValue: {
+          listTypesIntegrationType: () =>
+            of([
+              { type: 'HTTP_API', environmentCapability: 'HTTP' },
+              { type: 'BASH', environmentCapability: 'EXECUTION' },
+            ]),
+        },
+      },
       { provide: AuthSettingControllerService, useValue: { listAuthSetting } },
       { provide: UserStateService, useValue: { currentUser: () => ({ id: 'user-1' }) } },
       { provide: NamespaceRoleStateService, useValue: { isAdminOfNamespace$: () => of(true) } },
@@ -144,10 +163,20 @@ it('offers a namespace environment for HTTP and removes the competing authentica
   fixture.detectChanges()
   const select: HTMLSelectElement = fixture.nativeElement.querySelector('#integration-environment')
   expect(select.textContent).toContain('PRIVATE_APP')
+  expect(select.textContent).not.toContain('WORK')
   select.value = 'PRIVATE_APP'
   select.dispatchEvent(new Event('change'))
   fixture.detectChanges()
   expect(fixture.nativeElement.querySelector('#integration-auth-setting')).toBeNull()
+})
+
+it('offers only execution environments to compatible consumers', () => {
+  const { fixture } = setup({ scope: 'namespace', owner: { namespaceId: 'ns-1', userId: null } }, 'create')
+  fixture.componentInstance['typeControl'].setValue('BASH')
+  fixture.detectChanges()
+  const select = fixture.nativeElement.querySelector('#integration-environment')
+  expect(select.textContent).toContain('WORK')
+  expect(select.textContent).not.toContain('PRIVATE_APP')
 })
 
 describe.each(cases)('IntegrationFormComponent $scope authentication', (testCase) => {

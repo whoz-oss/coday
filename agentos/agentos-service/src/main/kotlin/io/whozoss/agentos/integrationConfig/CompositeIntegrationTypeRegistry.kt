@@ -42,6 +42,7 @@ class CompositeIntegrationTypeRegistry(
                 .replace('_', ' '),
             description = "Configuration for the ${plugin.integrationType} integration.",
             configSchema = schema,
+            environmentCapability = (plugin as? io.whozoss.agentos.sdk.tool.EnvironmentConsumer)?.requiredCapability?.name,
             // Derived from the single source of truth rather than restated here, so adding a type to
             // autoGrantableTypes surfaces its toggle in the UI with no further change.
             autoGrantable = integrationsProperties.isAutoGrantable(plugin.integrationType),

@@ -27,6 +27,21 @@ class EnvironmentGrantSpec : StringSpec({
         EnvironmentGrant.Rule(ns, it, "example", "Operator")
     }.toSet(), pair.private)
 
+    "execution requires a separate exact policy, matching capability and no host credentials" {
+        val sandbox = environment.copy(parameters = JsonNodeFactory.instance.objectNode().put("profile", "example").put("capability", "EXECUTION"))
+        val bash = consumer.copy(integrationType = "BASH")
+        val rules = EnvironmentGrant.parsePolicy(listOf("$ns|PILOT|example|Operator|EXECUTION"))
+        val grants = EnvironmentGrant(rules, pair.private)
+        grants.executor(bash, context, listOf(sandbox), resolver)
+        shouldThrow<IllegalArgumentException> { policy.executor(bash, context, listOf(sandbox), resolver) }
+        shouldThrow<IllegalArgumentException> { grants.bind(consumer, context, listOf(environment), resolver) }
+        shouldThrow<IllegalArgumentException> { grants.bind(bash.copy(environmentName = null), context) }
+        shouldThrow<IllegalArgumentException> { grants.executor(bash, context, listOf(environment), resolver) }
+        shouldThrow<IllegalArgumentException> { grants.executor(bash, context.copy(agentName = "Other"), listOf(sandbox), resolver) }
+        shouldThrow<IllegalArgumentException> { grants.executor(bash.copy(authSettingName = "HOST"), context, listOf(sandbox), resolver) }
+        shouldThrow<IllegalArgumentException> { EnvironmentGrant.parsePolicy(listOf("$ns|PILOT|example|Operator|ALL")) }
+    }
+
     "missing configuration is optional and a broken key disables only environment access" {
         val warnings = mutableListOf<String>()
         EnvironmentGrant.fromEnvironment(emptyMap()) { warnings.add(it) } shouldBe null

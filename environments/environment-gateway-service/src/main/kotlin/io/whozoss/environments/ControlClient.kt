@@ -46,6 +46,18 @@ internal class ControlClient(private val mapper: ObjectMapper) : EnvironmentCont
         return response.body()
     }
 
+    fun execute(auth: String, profile: String, body: ByteArray): ByteArray {
+        require(profile.matches(Regex("[a-z][a-z0-9-]{0,40}")))
+        val request = HttpRequest.newBuilder(URI(manager + ControlApi.EXECUTIONS + "/$profile"))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body)).header("Content-Type", "application/json")
+            .header("Authorization", auth).header(ControlApi.SERVICE_HEADER, secret)
+            .timeout(Duration.ofSeconds(115)).build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        if (response.statusCode() != 200) throw ControlFailure(response.statusCode())
+        check(response.body().size <= ControlApi.MAX_RESULT_BYTES)
+        return response.body()
+    }
+
     override fun acquire(auth: String, profile: String, method: String): Lease {
         val json = mapper.readTree(send(auth, profile, "", "POST", method))
         val base = json.path("basePath").asText()

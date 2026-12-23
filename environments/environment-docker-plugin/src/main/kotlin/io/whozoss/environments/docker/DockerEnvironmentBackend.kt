@@ -11,9 +11,66 @@ internal class DockerEnvironmentBackend(
     private val mapper: ObjectMapper,
     private val config: ProviderContext,
     private val settings: DockerSettings,
-) : EnvironmentProvider {
+) : EnvironmentProvider, ExecutionProvider {
     private val profiles = config.catalogue.mapValues { DockerProfile(it.value.options) }
     private val networks = settings.gateway?.let { DockerNetworks(docker, mapper, it, config.installation) }
+
+    init {
+        config.catalogue.forEach { (name, definition) ->
+            if (definition.capability == Capability.EXECUTION) {
+                val profile = profiles.getValue(name)
+                require(profile.volumePath == "/workspace" && profile.environment.isEmpty()) {
+                    "Execution requires a dedicated /workspace volume and no environment injection"
+                }
+            }
+        }
+    }
+
+    private inline fun <T> stage(name: String, action: () -> T): T = try {
+        action()
+    } catch (e: Exception) {
+        System.getLogger(javaClass.name).log(System.Logger.Level.WARNING,
+            "Workspace execution failed stage=$name reason=${e.javaClass.simpleName}")
+        throw e
+    }
+
+    override fun execute(key: EnvironmentKey, command: WorkspaceCommand): WorkspaceOutput {
+        require(key.installation == config.installation)
+        val definition = config.catalogue.getValue(key.profile)
+        require(definition.capability == Capability.EXECUTION && command.timeoutSeconds <= definition.timeoutSeconds)
+        val profile = profiles.getValue(key.profile)
+        // A distinct volume namespace prevents accidentally mounting HTTP service data.
+        val storage = "work-${key.resource()}"
+        stage("prepare-volume") { prepareVolume(storage, profile.user) }
+        val image = settings.images.getValue(key.profile)
+        val platform = stage("inspect-image") {
+            val info = mapper.readTree(docker.run("image", "inspect", image)).single()
+            val cfg = info.path("Config")
+            check(cfg.isObject)
+            val volumes = cfg.path("Volumes")
+            check(volumes.isMissingNode || volumes.isNull || volumes.isObject && volumes.isEmpty)
+            "${info.path("Os").asText()}/${info.path("Architecture").asText()}"
+        }
+        stage("check-attachments") { check(docker.run("ps", "-aq", "--filter", "volume=$storage").isEmpty()) }
+        val id = stage("create-container") {
+            docker.run("create", "--pull=never", "--platform", platform, "--name", key.resource(), "--interactive",
+            "--label", installationLabel, "--label", "$ownerLabel=${key.resource()}",
+            "--label", "$ownerLabel.profile=${key.profile}", "--label", "$ownerLabel.namespace=${key.principal.namespaceId}",
+            "--label", "$ownerLabel.user=${key.principal.userId}", "--network=none", "--user=${profile.user}",
+            "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128",
+            "--cpus=${profile.cpus}", "--memory=${profile.memoryMb}m", "--memory-swap=${profile.memoryMb}m",
+            "--tmpfs=/tmp:rw,nosuid,nodev,size=64m", "--log-driver=none", "--no-healthcheck",
+            "--mount", "type=volume,src=$storage,dst=/workspace,volume-nocopy", "--workdir=${command.directory}",
+            "--entrypoint=/usr/bin/timeout", image, "--signal=KILL", "${command.timeoutSeconds}s",
+            "/bin/bash", "--noprofile", "--norc", "-s").also { check(it.matches(Regex("[0-9a-f]{64}"))) }
+        }
+        try {
+            return stage("start-and-attach") { docker.attach(id, command) }
+        } finally {
+            val interrupted = Thread.interrupted()
+            try { stage("remove-container") { docker.run("rm", "--force", id) } } finally { if (interrupted) Thread.currentThread().interrupt() }
+        }
+    }
 
     override fun resolve(key: EnvironmentKey): java.net.URI {
         val network = checkNotNull(networks)
@@ -43,6 +100,12 @@ internal class DockerEnvironmentBackend(
     private fun verifyVolume(name: String) {
         val labels = docker.run("volume", "inspect", "-f", "{{json .Labels}}", name)
         check(mapper.readTree(labels).path(ownerLabel).asText() == name) { "Unmanaged volume" }
+        if (name.startsWith("work-")) {
+            val volume = mapper.readTree(docker.run("volume", "inspect", name)).single()
+            val options = volume.path("Options")
+            check(volume.path("Driver").asText() == "local" &&
+                (options.isMissingNode || options.isNull || options.isObject && options.isEmpty))
+        }
     }
 
     private fun prepareVolume(name: String, user: String) {
@@ -99,7 +162,7 @@ internal class DockerEnvironmentBackend(
     }
 
     override fun ensureRunning(key: EnvironmentKey) {
-        require(key.installation == config.installation)
+        require(key.installation == config.installation && config.catalogue.getValue(key.profile).capability == Capability.HTTP)
         val definition = profiles.getValue(key.profile)
         val name = key.resource()
         val previous = docker.run("ps", "-aq", "--no-trunc", "--filter", "name=^/$name$")

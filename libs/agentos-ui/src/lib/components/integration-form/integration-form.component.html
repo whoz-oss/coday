@@ -73,10 +73,16 @@
         <ds-form-field
           label="Execution environment"
           controlId="integration-environment"
-          hint="Selecting an environment replaces the base URL and authentication and disables writes on save."
+          [hint]="
+            requiredCapability() === 'EXECUTION'
+              ? 'Use /workspace. Sandbox commands have no host credentials or network. None runs locally.'
+              : 'Selecting an environment replaces the base URL and authentication and disables writes on save.'
+          "
         >
           <select dsControl id="integration-environment" [formControl]="environmentControl">
-            <option [ngValue]="null">None — direct HTTP</option>
+            <option [ngValue]="null">
+              None — {{ requiredCapability() === 'EXECUTION' ? 'local execution' : 'direct HTTP' }}
+            </option>
             @for (name of environmentOptions(); track name) {
               <option [value]="name">{{ name }}</option>
             }

@@ -6,6 +6,9 @@ import io.whozoss.agentos.sdk.auth.EnvironmentAccess
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.EnvironmentOperation
+import io.whozoss.agentos.sdk.tool.WorkspaceExecutor
+import java.security.MessageDigest
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +28,8 @@ internal class EnvironmentGrant(
     gateway: String = "http://127.0.0.1:7700",
     private val legacy: Rule? = null,
 ) {
-    data class Rule(val namespace: UUID, val integration: String, val profile: String, val agent: String) {
+    data class Rule(val namespace: UUID, val integration: String, val profile: String, val agent: String,
+                    val operation: EnvironmentOperation = EnvironmentOperation.HTTP) {
         init {
             require(profile.matches(Regex("[a-z][a-z0-9-]{0,40}")) && integration.isNotBlank() && agent.isNotBlank())
         }
@@ -40,6 +44,37 @@ internal class EnvironmentGrant(
         require(uri.scheme == "https" || it == "http://127.0.0.1:7700")
     }
 
+    private fun sign(payload: String): String {
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(key)
+        val bytes = payload.toByteArray()
+        signer.update(bytes)
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        return encoder.encodeToString(bytes) + "." + encoder.encodeToString(signer.sign())
+    }
+
+    private fun authorize(config: IntegrationConfig, context: ToolContext, configs: List<IntegrationConfig>,
+                          operation: EnvironmentOperation, resolve: (tools.jackson.databind.JsonNode) -> String): Rule {
+        require(config.namespaceId == context.namespaceId)
+        val target = requireNotNull(configs.singleOrNull { it.name == config.environmentName }) { "Missing or ambiguous environment" }
+        EnvironmentIntegration.checkBinding(config, target, operation)
+        val profile = resolve(requireNotNull(target.parameters))
+        val requested = Rule(context.namespaceId, config.name, profile, requireNotNull(context.agentName), operation)
+        require(requested in rules || requested == legacy) { "Environment access not granted by platform" }
+        return requested
+    }
+
+    fun executor(config: IntegrationConfig, context: ToolContext, configs: List<IntegrationConfig>,
+                 resolve: (tools.jackson.databind.JsonNode) -> String): WorkspaceExecutor {
+        val rule = authorize(config, context, configs, EnvironmentOperation.EXECUTION, resolve)
+        val user = requireNotNull(context.userId)
+        val case = requireNotNull(context.runCaseId)
+        return GatewayWorkspaceExecutor(URI("$origin/executions/${rule.profile}")) { body ->
+            val digest = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(body))
+            sign("env-v1:agentos:manager:${rule.namespace}:$user:$case:${rule.profile}:execute:$digest:${clock.instant().epochSecond}:${UUID.randomUUID()}")
+        }
+    }
+
     fun bind(
         config: IntegrationConfig,
         context: ToolContext,
@@ -49,18 +84,15 @@ internal class EnvironmentGrant(
         val reference = config.environmentName
         val namespace = context.namespaceId
         val rule = if (reference == null) {
+            require(rules.none { it.operation == EnvironmentOperation.EXECUTION && it.namespace == namespace && it.integration == config.name }) {
+                "An execution-authorized integration requires an explicit environment"
+            }
             legacy?.takeIf { it.namespace == namespace && it.integration == config.name } ?: return null
         } else {
-            EnvironmentIntegration.validate(config)
-            val target = requireNotNull(configs.singleOrNull { it.name == reference }) { "Missing or ambiguous environment" }
-            require(target.integrationType == EnvironmentIntegration.TYPE && target.namespaceId == namespace)
-            EnvironmentIntegration.validate(target)
-            val profile = resolveProfile(requireNotNull(target.parameters))
-            val requested = Rule(namespace, config.name, profile, requireNotNull(context.agentName))
-            require(requested in rules || requested == legacy) { "Environment access not granted by platform" }
-            requested
+            authorize(config, context, configs, EnvironmentOperation.HTTP, resolveProfile)
         }
-        require(config.namespaceId == namespace && config.userId == null && config.integrationType == "HTTP_API")
+        require(config.namespaceId == namespace && config.userId == null)
+        if (reference == null) require(config.integrationType == "HTTP_API")
         require(config.authSettingName == null && !config.autoGrant && context.agentName == rule.agent)
         val user = requireNotNull(context.userId)
         val case = requireNotNull(context.runCaseId)
@@ -72,11 +104,7 @@ internal class EnvironmentGrant(
             override val gatewayBaseUrl = url
             override fun invoke(): Credential {
                 val payload = "env-v1:agentos:manager:$namespace:$user:$case:${rule.profile}:read:${clock.instant().epochSecond}:${UUID.randomUUID()}"
-                val signer = Signature.getInstance("Ed25519")
-                signer.initSign(key)
-                signer.update(payload.toByteArray())
-                val encoder = Base64.getUrlEncoder().withoutPadding()
-                val token = encoder.encodeToString(payload.toByteArray()) + "." + encoder.encodeToString(signer.sign())
+                val token = sign(payload)
                 return Credential(userId = user, authSettingId = config.metadata.id, credentialType = CredentialType.BEARER_TOKEN,
                     data = mapOf("token" to token))
             }
@@ -94,13 +122,18 @@ internal class EnvironmentGrant(
                 if (line.isEmpty() || line.startsWith('#')) return@forEachIndexed
                 val fields = line.split('|').map(String::trim)
                 val location = "policy line ${index + 1}"
-                require(fields.size == 4 && fields.none { it.isBlank() }) { "$location: expected namespace|integration|profile|agent" }
+                require(fields.size in 4..5 && fields.none { it.isBlank() }) { "$location: expected namespace|integration|profile|agent[|EXECUTION]" }
+                val operation = when (fields.getOrNull(4)) {
+                    null, "HTTP" -> EnvironmentOperation.HTTP
+                    "EXECUTION" -> EnvironmentOperation.EXECUTION
+                    else -> throw IllegalArgumentException("$location: unknown operation")
+                }
                 val namespace = runCatching { UUID.fromString(fields[0]) }.getOrNull()
                 require(namespace != null && namespace.toString().equals(fields[0], ignoreCase = true)) {
                     "$location: invalid namespace UUID"
                 }
                 require(fields[2].matches(Regex("[a-z][a-z0-9-]{0,40}"))) { "$location: invalid profile" }
-                add(Rule(namespace, fields[1], fields[2], fields[3]))
+                add(Rule(namespace, fields[1], fields[2], fields[3], operation))
             }
         }
 

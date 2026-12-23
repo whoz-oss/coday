@@ -7,6 +7,9 @@ import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.sdk.tool.EnvironmentConsumer
+import io.whozoss.agentos.sdk.tool.EnvironmentOperation
+import io.whozoss.agentos.sdk.tool.ExecutionConsumer
 import mu.KLogging
 import org.springframework.stereotype.Service
 
@@ -140,29 +143,33 @@ class ToolResolverService(
     ): List<StandardTool<*>>? {
         val tools =
             try {
-                val bound = environmentGrant?.bind(config, context, available) { params ->
-                    requireNotNull(environments) { "Environment plugin unavailable" }.resolve(params)
-                }
-                if (config.environmentName != null && bound == null) {
-                    logger.warn { "[ToolResolver] Environment access unavailable for '${config.name}'; no direct fallback" }
-                    onFailure()
-                    return emptyList()
-                }
-                val enrichedContext =
-                    bound ?: config.authSettingName?.let { name ->
+                if (config.environmentName != null) {
+                    val grants = requireNotNull(environmentGrant) { "Environment access unavailable" }
+                    val capability = requireNotNull(environments) { "Environment plugin unavailable" }
+                    require(plugin is EnvironmentConsumer) { "Plugin cannot use an environment" }
+                    val parameters = requireNotNull(config.parameters)
+                    when (plugin.requiredCapability) {
+                        EnvironmentOperation.EXECUTION -> {
+                            require(plugin is ExecutionConsumer)
+                            val executor = grants.executor(config, context, available, capability::resolve)
+                            plugin.provideExecutionTools(parameters, config.name,
+                                context.copy(credentialProvider = null, authSettingName = null), executor)
+                        }
+                        EnvironmentOperation.HTTP -> {
+                            val bound = requireNotNull(grants.bind(config, context, available, capability::resolve))
+                            val access = bound.credentialProvider as EnvironmentAccess
+                            val pinned = (parameters as ObjectNode).deepCopy().put("baseUrl", access.gatewayBaseUrl)
+                            plugin.provideTools(pinned, config.name, bound)
+                        }
+                    }
+                } else {
+                    val enrichedContext = environmentGrant?.bind(config, context) ?: config.authSettingName?.let { name ->
                         credentialProviderFactory(name)?.let { provider ->
                             context.copy(credentialProvider = provider, authSettingName = name)
                         }
                     } ?: context
-                val parameters = if (config.environmentName != null) {
-                    val access = requireNotNull(bound).credentialProvider as EnvironmentAccess
-                    (config.parameters as ObjectNode).deepCopy().put("baseUrl", access.gatewayBaseUrl)
-                } else config.parameters
-                plugin.provideTools(
-                    config = parameters,
-                    configName = config.name,
-                    context = enrichedContext,
-                )
+                    plugin.provideTools(config.parameters, config.name, enrichedContext)
+                }
             } catch (e: Exception) {
                 logger.error(e) {
                     "[ToolResolver] Error instantiating tools for integration '${config.name}' " +

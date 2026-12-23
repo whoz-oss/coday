@@ -40,10 +40,27 @@ interface EnvironmentProviderFactory : ExtensionPoint {
     fun create(context: ProviderContext, options: Map<String, String>): EnvironmentProvider
 }
 
-/** MVP: personal HTTP services, optional persistent storage, manual or JSON activity check. */
+enum class Capability { HTTP, EXECUTION }
+
+/** Optional, synchronous execution capability. Terminate all descendants before returning. */
+interface ExecutionProvider {
+    fun execute(key: EnvironmentKey, command: WorkspaceCommand): WorkspaceOutput
+}
+
+data class WorkspaceCommand(val command: String, val directory: String, val timeoutSeconds: Long) {
+    init {
+        require(command.isNotBlank() && command.length <= 16384 && '\u0000' !in command)
+        require(directory.length <= 512 && directory.matches(Regex("/workspace(?:/[A-Za-z0-9_-]+)*")))
+        require(timeoutSeconds in 1L..60L)
+    }
+}
+
+data class WorkspaceOutput(val exitCode: Int, val stdout: String, val stderr: String, val timedOut: Boolean)
+
+/** One capability per profile. Existing profiles remain HTTP only. */
 data class EnvironmentDefinition(
-    val port: Int,
-    val readinessPath: String,
+    val port: Int?,
+    val readinessPath: String = "/",
     val idleWhenNull: String? = null,
     val options: Map<String, String> = emptyMap(),
     val timeoutSeconds: Int = 60,
@@ -51,9 +68,12 @@ data class EnvironmentDefinition(
     val stopGraceSeconds: Long = 30,
     val httpBasePath: String? = null,
     val allowWrites: Boolean = false,
+    val capability: Capability = Capability.HTTP,
 ) {
     init {
-        require(port in 1..65535)
+        if (capability == Capability.EXECUTION) {
+            require(httpBasePath == null && !allowWrites && idleMinutes == null && idleWhenNull == null && port == null)
+        } else require(port != null && port in 1..65535)
         require(httpBasePath == null || httpBasePath.matches(Regex("/(?:[A-Za-z0-9_-]+/)*"))) {
             "HTTP base path must be absolute and end with /"
         }

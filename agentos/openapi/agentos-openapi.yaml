@@ -8811,6 +8811,8 @@ components:
             \ in both directions; this only fills the gap, so a client can label the\
             \ \"platform default\" state of a toggle. Always false for non-built-in\
             \ types."
+        environmentCapability:
+          type: string
         type:
           type: string
       required:

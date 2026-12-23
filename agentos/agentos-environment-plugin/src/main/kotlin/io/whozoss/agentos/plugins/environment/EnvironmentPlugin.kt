@@ -18,14 +18,17 @@ class EnvironmentProvider : EnvironmentCapability {
         description = "Namespace reference to a personal service. Grants no tools on its own.",
         configSchema = jacksonObjectMapper().readTree(
             """{"type":"object","additionalProperties":false,"required":["profile"],
-               "properties":{"profile":{"type":"string","title":"Catalogue profile","pattern":"^[a-z][a-z0-9-]{0,40}$"}}}""",
+               "properties":{"profile":{"type":"string","title":"Catalogue profile","pattern":"^[a-z][a-z0-9-]{0,40}$"},
+               "capability":{"type":"string","title":"Access mode","enum":["HTTP","EXECUTION"],"default":"HTTP"}}}""",
         ),
     )
 
     override fun resolveProfile(parameters: JsonNode): String {
         val node = parameters.path("profile")
-        require(parameters.isObject && parameters.size() == 1 && node.isString && profilePattern.matches(node.asString())) {
-            "ENVIRONMENT requires only a valid profile"
+        require(parameters.isObject && parameters.propertyNames().all { it == "profile" || it == "capability" } &&
+            (!parameters.has("capability") || parameters.path("capability").asString() in setOf("HTTP", "EXECUTION")) &&
+            node.isString && profilePattern.matches(node.asString())) {
+            "ENVIRONMENT requires a valid profile and optional HTTP or EXECUTION capability"
         }
         return node.asString()
     }

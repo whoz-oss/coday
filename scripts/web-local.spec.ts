@@ -71,6 +71,8 @@ describe('web-local helpers', () => {
   it('only emits an exact, single-line local grant', () => {
     const ns = '00000000-0000-0000-0000-000000000001'
     expect(pilotGrant(ns, 'APP_HTTP', 'example', 'My Agent')).toBe(`${ns}|APP_HTTP|example|My Agent`)
+    expect(pilotGrant(ns, 'BOX', 'sandbox', 'Dev', 'EXECUTION')).toBe(`${ns}|BOX|sandbox|Dev|EXECUTION`)
+    expect(() => pilotGrant(ns, 'BOX', 'sandbox', 'Dev', '*')).toThrow()
     expect(() => pilotGrant('<UUID_NAMESPACE>', 'APP_HTTP', 'example', 'Agent')).toThrow()
     for (const name of ['*', 'agent|other', 'agent\nother', '<NAME>']) {
       expect(() => pilotGrant(ns, 'APP_HTTP', 'example', name)).toThrow()

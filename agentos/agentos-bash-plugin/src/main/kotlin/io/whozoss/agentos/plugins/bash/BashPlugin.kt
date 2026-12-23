@@ -4,7 +4,8 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
-import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.sdk.tool.ExecutionConsumer
+import io.whozoss.agentos.sdk.tool.WorkspaceExecutor
 import mu.KLogging
 import org.pf4j.Extension
 import org.pf4j.Plugin
@@ -40,7 +41,20 @@ class BashPlugin : Plugin() {
  * [BashRunAuth], which refuses a name that is not a safe variable name.
  */
 @Extension
-class BashToolProvider : ToolPlugin {
+class BashToolProvider : ExecutionConsumer {
+    override fun provideExecutionTools(
+        config: JsonNode,
+        configName: String,
+        context: ToolContext,
+        executor: WorkspaceExecutor,
+    ): List<StandardTool<*>> {
+        require(context.credentialProvider == null && context.authSettingName == null)
+        val parsed = BashConfigParser.parse(config, sandbox = true)
+        require(parsed.tools.all { (it.timeoutSeconds ?: parsed.defaultTimeoutSeconds) in 1L..60L }) {
+            "Sandbox tool timeouts must be between 1 and 60 seconds"
+        }
+        return parsed.tools.map { BashTool(it, parsed, configName, executor = executor) }
+    }
 
     override val integrationType: String = "BASH"
 
@@ -90,7 +104,7 @@ class BashToolProvider : ToolPlugin {
                     "workingDirectory": {
                         "type": "string",
                         "title": "Working Directory",
-                        "description": "Absolute path to the base directory from which all commands run. Write {{NAMESPACE_CONFIG_PATH}} to run in the namespace config path, or in the same location inside the case's Git worktree when the case has one: this is the token to use for commands that must run in the code. Write {{CASE_EXCHANGE}} for the current case's own files directory, or {{NAMESPACE_EXCHANGE}} for the namespace shared one, which asks the user running the agent for Namespace WRITE. A token this run cannot resolve removes this integration from the run."
+                        "description": "For execution environments use /workspace. For local execution use the absolute host working directory. Write {{NAMESPACE_CONFIG_PATH}} to run in the namespace config path, or in the same location inside the case's Git worktree when the case has one: this is the token to use for commands that must run in the code. Write {{CASE_EXCHANGE}} for the current case's own files directory, or {{NAMESPACE_EXCHANGE}} for the namespace shared one, which asks the user running the agent for Namespace WRITE. A token this run cannot resolve removes this integration from the run."
                     },
                     "defaultTimeoutSeconds": {
                         "type": "integer",

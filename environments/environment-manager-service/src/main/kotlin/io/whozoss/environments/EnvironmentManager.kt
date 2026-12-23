@@ -31,6 +31,29 @@ internal class EnvironmentManager(
     }
     private val slots = ConcurrentHashMap<EnvironmentKey, Slot>()
     private val starting = mutableSetOf<EnvironmentKey>()
+
+    /** Short-lived execution slots share the HTTP quota. Only one job can own a workspace at a time. */
+    fun execute(profile: String, owner: Principal, command: WorkspaceCommand, provider: ExecutionProvider): WorkspaceOutput {
+        val key = EnvironmentKey(installation, profile, owner)
+        synchronized(starting) {
+            val occupied = backend.runningKeys() + starting
+            if (key in occupied || occupied.size >= maxRunning || occupied.count { it.principal.userId == owner.userId } >= maxPerUser) {
+                throw CapacityExceeded()
+            }
+            starting.add(key)
+        }
+        try {
+            log.info("Workspace execution started profile={} instance={}", profile, key.resource())
+            return provider.execute(key, command).also {
+                log.info("Workspace execution finished instance={} exit={} timeout={}", key.resource(), it.exitCode, it.timedOut)
+            }
+        } catch (e: Exception) {
+            log.warn("Workspace execution failed profile={} instance={} reason={}", profile, key.resource(), e.javaClass.simpleName)
+            throw e
+        } finally {
+            synchronized(starting) { starting.remove(key) }
+        }
+    }
     private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
 
     // Always acquire the key's slot before the admission lock. Never hold the global lock during startup.

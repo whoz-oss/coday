@@ -190,8 +190,9 @@ async function startEnvironments(root: string, args: string[]): Promise<NodeJS.P
       .slice('--grant='.length)
       .split(',')
       .map((field) => field.trim())
-    if (fields.length !== 4) throw new Error('Expected --grant=namespace-uuid,integration,profile,agent')
-    const rule = pilotGrant(fields[0]!, fields[1]!, fields[2]!, fields[3]!)
+    if (fields.length !== 4 && fields.length !== 5)
+      throw new Error('Expected --grant=namespace-uuid,integration,profile,agent[,EXECUTION]')
+    const rule = pilotGrant(fields[0]!, fields[1]!, fields[2]!, fields[3]!, fields[4])
     if (
       process.env['AGENTOS_ENV_POLICY_FILE'] &&
       policy !== pilotSettings(os.homedir(), root, {}).AGENTOS_ENV_POLICY_FILE

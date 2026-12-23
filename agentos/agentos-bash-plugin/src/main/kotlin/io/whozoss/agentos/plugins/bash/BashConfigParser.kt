@@ -23,12 +23,12 @@ import java.io.File
  */
 object BashConfigParser {
 
-    fun parse(config: JsonNode): BashIntegrationConfig {
-        val workingDirectory = config.get("workingDirectory")?.asText()?.trim()
+    fun parse(config: JsonNode, sandbox: Boolean = false): BashIntegrationConfig {
+        val workingDirectory = config.get("workingDirectory")?.asText()?.trim() ?: if (sandbox) "/workspace" else null
         require(!workingDirectory.isNullOrBlank()) {
             "BASH integration config: 'workingDirectory' is required and must not be blank"
         }
-        require(File(workingDirectory).isAbsolute) {
+        require(if (sandbox) workingDirectory == "/workspace" else File(workingDirectory).isAbsolute) {
             "BASH integration config: 'workingDirectory' must be an absolute path, got: $workingDirectory"
         }
 
@@ -42,7 +42,7 @@ object BashConfigParser {
         val tools = when {
             toolsNode == null || toolsNode.isNull || !toolsNode.isArray -> emptyList()
             else -> toolsNode.mapIndexed { index, toolNode ->
-                parseTool(toolNode, index, workingDirectory)
+                parseTool(toolNode, index, workingDirectory, sandbox)
             }
         }
 
@@ -58,7 +58,7 @@ object BashConfigParser {
         )
     }
 
-    private fun parseTool(node: JsonNode, index: Int, workingDirectory: String): BashToolConfig {
+    private fun parseTool(node: JsonNode, index: Int, workingDirectory: String, sandbox: Boolean): BashToolConfig {
         val name = node.get("name")?.asText()?.trim()
         require(!name.isNullOrBlank()) {
             "BASH integration config: tool[$index].name is required and must not be blank"
@@ -88,7 +88,9 @@ object BashConfigParser {
 
         val path = node.get("path")?.takeIf { !it.isNull }?.asText()?.trim()?.takeIf { it.isNotBlank() }
         if (path != null) {
-            validatePath(name, path, workingDirectory)
+            if (sandbox) {
+                require(path.split('/').all { it.matches(Regex("[A-Za-z0-9_-]+")) }) { "Invalid sandbox subdirectory" }
+            } else validatePath(name, path, workingDirectory)
         }
 
         val timeoutSeconds = node.get("timeoutSeconds")?.takeIf { !it.isNull }?.asLong()?.also { timeout ->

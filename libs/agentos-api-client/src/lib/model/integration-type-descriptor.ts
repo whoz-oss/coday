@@ -21,5 +21,6 @@ export interface IntegrationTypeDescriptor {
    * What this instance grants an agent whose integrations map does not mention this type at all. An agent\'s own choice always wins, in both directions; this only fills the gap, so a client can label the \"platform default\" state of a toggle. Always false for non-built-in types.
    */
   enabledByDefault: boolean
+  environmentCapability?: string
   type: string
 }

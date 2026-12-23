@@ -16,6 +16,7 @@ fun main(args: Array<String>) { runApplication<Application>(*args) }
 
 internal fun interface AccessVerifier {
     fun verify(authorization: String, profile: String): Principal?
+    fun verifyExecution(authorization: String, profile: String, body: ByteArray): Principal? = null
 }
 
 @SpringBootApplication

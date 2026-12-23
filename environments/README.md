@@ -83,6 +83,51 @@ Grant only `APP_HTTP` to the agent. No `baseUrl`, Auth Setting, user overlay or 
 
 For the local signed pilot, keep an Ed25519 private key outside the workspace (`AGENTOS_ENV_SIGNING_FILE`). The local web launcher creates the pair on first use and supplies only the public key to the Manager. Set `AGENTOS_ENV_POLICY_FILE` to a trusted absolute file with one exact `namespace-uuid|integration-name|profile|agent-name` per line. Restart AgentOS after policy changes. Without a policy file, the legacy `AGENTOS_ENV_NAMESPACE`, `AGENTOS_ENV_INTEGRATION`, `AGENTOS_ENV_PROFILE` and `AGENTOS_ENV_AGENT` tuple remains supported. The default gateway is `http://127.0.0.1:7700`; override `AGENTOS_ENV_GATEWAY` with a trusted HTTPS origin.
 
+## Personal workspace execution (experimental)
+
+Only an `ExecutionConsumer` can receive a `WorkspaceExecutor`. Its normal local factory is never used for a bound integration. HTTP remains the default for existing ENVIRONMENT definitions and four-field grants. Execution requires a separate explicit authorization, a namespace-owned binding, and an EXECUTION profile on the Manager. The selector filters by declared capability; the Manager independently enforces its catalogue. No Auth Setting, auto-grant, user overlay or host path is supported. One command per workspace; concurrent jobs can be rejected. Other plugins such as Git and File Access are not yet consumers.
+
+For local Docker, choose a trusted Linux image with `/bin/bash` and GNU `/usr/bin/timeout`, no declared volumes or secrets (e.g. a reviewed Debian slim image). Pull it yourself and obtain the full local ID using `docker image inspect --format '{{.Id}}' debian:bookworm-slim`. Merge these entries into the existing `environments/local/catalogue.yml` without replacing any HTTP profiles:
+
+```yaml
+providers:
+  docker:
+    images:
+      sandbox: 'sha256:REPLACE_WITH_FULL_IMAGE_ID'
+manager:
+  catalogue:
+    sandbox:
+      capability: EXECUTION
+      timeout-seconds: 60
+      options:
+        user: '1000:1000'
+        volume-path: /workspace
+        memory-mb: '256'
+        cpus: '1'
+```
+
+Keep `providers.docker.helper-image: ${ENV_HELPER_IMAGE}`. Start with `pnpm nx run web:environments --grant=namespace-uuid,BASH_SANDBOX,sandbox,Operator,EXECUTION` using the real UUID and exact agent name. This appends `namespace-uuid|BASH_SANDBOX|sandbox|Operator|EXECUTION` once. Rebuild all three hosts and plugins together. In namespace integrations create two separate records:
+
+```yaml
+name: PERSONAL_SANDBOX
+integrationType: ENVIRONMENT
+parameters: {profile: sandbox, capability: EXECUTION}
+---
+name: BASH_SANDBOX
+integrationType: BASH
+environmentName: PERSONAL_SANDBOX
+parameters:
+  workingDirectory: /workspace
+  tools:
+    - {name: location, description: Show the workspace, command: 'pwd; id -u'}
+    - {name: writeMarker, description: Save a test marker, command: 'echo persisted > marker'}
+    - {name: readMarker, description: Read the test marker, command: 'cat marker'}
+```
+
+Grant just BASH_SANDBOX to the test agent. Expect `/workspace`, UID 1000, a marker visible across calls for the same profile, user and namespace but absent for another user. Remove the execution grant and restart to check denial. Existing read grants cannot execute commands. Prefer fixed tools: `PARAMETERS` is shell substitution, not an argument sanitizer.
+
+The Docker implementation creates a new non-root, network-disabled container per operation with a read-only root and persistent per-owner volume. No long-running shell, host bind mount, host variables or socket in the job. Maximum 60 seconds, 32 KiB per output stream. Cancellation interrupts the client but a dispatched job can continue until its deadline. No automatic retries: on network failure the execution outcome may be unknown. Replay tracking is in memory and resets on Manager restart. Storage is not quota-managed; a crash can leave a stopped container requiring operator cleanup. This is not a hardened isolation boundary for hostile code. Use a dedicated test machine with synthetic data. The opt-in `environment-docker-plugin:provider-test` accepts `ENV_TEST_PROFILE=sandbox` with an absolute `ENV_TEST_CATALOGUE`, and exercises isolation, persistence and timeout with disposable owner IDs.
+
 ## Operational limits
 
 One Manager per installation. Reservations and locks are process-local. Capacity includes running and pending starts; stopped storage is not counted. A failed inventory prevents admissions. Idle stop requires a positive interval and an explicit null in a successful JSON activity probe; unknown activity never authorizes stop. Recovery grants a fresh idle interval. Do not enable automatic stop unless probes cover all background work. The signed pilot requires a read-only catalogue. Gateway leases cover response streaming; renewals can fail after token expiry (120 seconds). A new HTTP operation receives a fresh grant. Local loopback and processes sharing an OS account are not security boundaries. Do not give pilot agents host command or key-file access. Use synthetic data only.

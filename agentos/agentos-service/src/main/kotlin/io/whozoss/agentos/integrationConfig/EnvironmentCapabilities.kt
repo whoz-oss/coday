@@ -36,6 +36,13 @@ class EnvironmentCapabilities(private val manager: PluginManager, private val re
         provider = extension
     }
 
+    fun allowsDirectUnbind(type: String): Boolean = registry.findByType(type)?.environmentCapability == "HTTP"
+
+    fun operation(type: String): io.whozoss.agentos.sdk.tool.EnvironmentOperation {
+        val name = requireNotNull(registry.findByType(type)?.environmentCapability) { "Integration does not support environments" }
+        return io.whozoss.agentos.sdk.tool.EnvironmentOperation.valueOf(name)
+    }
+
     fun resolve(parameters: JsonNode): String =
         requireNotNull(provider) { "Environment plugin not installed" }.resolveProfile(parameters)
 }

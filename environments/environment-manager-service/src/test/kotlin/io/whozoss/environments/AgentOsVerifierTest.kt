@@ -16,8 +16,8 @@ class AgentOsVerifierTest {
         val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val owner = Principal(UUID.randomUUID(), UUID.randomUUID())
         val verifier = AgentOsVerifier(keys.public, Clock.fixed(Instant.ofEpochSecond(300), ZoneOffset.UTC))
-        fun proof(issued: Long): String {
-            val bytes = "env-v1:agentos:manager:${owner.namespaceId}:${owner.userId}:${UUID.randomUUID()}:example:read:$issued:${UUID.randomUUID()}".toByteArray()
+        fun proof(issued: Long, scope: String = "read"): String {
+            val bytes = "env-v1:agentos:manager:${owner.namespaceId}:${owner.userId}:${UUID.randomUUID()}:example:$scope:$issued:${UUID.randomUUID()}".toByteArray()
             val signer = Signature.getInstance("Ed25519")
             signer.initSign(keys.private)
             signer.update(bytes)
@@ -31,5 +31,14 @@ class AgentOsVerifierTest {
         assertNull(verifier.verify(proof(301), "example"))
         assertNull(verifier.verify(grant + "X", "example"))
         assertNull(verifier.verify("Bearer invalid", "example"))
+        val body = "workspace".toByteArray()
+        val digest = Base64.getUrlEncoder().withoutPadding().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(body))
+        val execution = proof(300, "execute:$digest")
+        assertNull(verifier.verifyExecution(grant, "example", body))
+        assertNull(verifier.verify(execution, "example"))
+        assertNull(verifier.verifyExecution(execution, "example", "changed".toByteArray()))
+        assertNull(verifier.verifyExecution(execution, "other", body))
+        assertEquals(owner, verifier.verifyExecution(execution, "example", body))
+        assertNull(verifier.verifyExecution(execution, "example", body))
     }
 }

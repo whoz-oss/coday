@@ -19,6 +19,7 @@ internal class ProbedBackend(
 
     override fun ensureReady(key: EnvironmentKey) {
         val definition = definition(key)
+        require(definition.capability == Capability.HTTP)
         runtime.ensureRunning(key)
         val start = System.nanoTime()
         val timeout = Duration.ofSeconds(definition.timeoutSeconds.toLong()).toNanos()

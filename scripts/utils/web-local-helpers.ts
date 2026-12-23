@@ -55,12 +55,19 @@ export function pilotSettings(home: string, root: string, env: NodeJS.ProcessEnv
 }
 
 /** An explicit first-run grant, never a wildcard. Reject placeholders and ambiguous separators. */
-export function pilotGrant(namespace: string, integration: string, profile: string, agent: string): string {
+export function pilotGrant(
+  namespace: string,
+  integration: string,
+  profile: string,
+  agent: string,
+  mode = 'HTTP'
+): string {
+  if (mode !== 'HTTP' && mode !== 'EXECUTION') throw new Error('Expected HTTP or EXECUTION')
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(namespace)) throw new Error('Expected a namespace UUID')
-  if (!/^[A-Z][A-Z0-9_]*$/.test(integration)) throw new Error('Expected an HTTP integration name such as APP_HTTP')
+  if (!/^[A-Z][A-Z0-9_]*$/.test(integration)) throw new Error('Expected an integration name such as APP_HTTP')
   if (!/^[a-z][a-z0-9-]{0,40}$/.test(profile)) throw new Error('Invalid catalogue profile')
   if (!agent.trim() || /[|<>*\r\n]/.test(agent)) throw new Error('Expected an exact agent name')
-  return [namespace, integration, profile, agent.trim()].join('|')
+  return [namespace, integration, profile, agent.trim(), ...(mode === 'EXECUTION' ? [mode] : [])].join('|')
 }
 
 /** Append only to a local policy. Never replace existing grants or follow a policy symlink. */

@@ -23,7 +23,14 @@ internal class AgentOsConfiguration {
 
 /** Local pilot only. Each verification checks the profile and 120-second lifetime, including renewals. */
 internal class AgentOsVerifier(private val key: PublicKey, private val clock: Clock = Clock.systemUTC()) : AccessVerifier {
-    override fun verify(authorization: String, profile: String): Principal? {
+    private val used = mutableMapOf<UUID, Long>()
+
+    override fun verify(authorization: String, profile: String): Principal? = verifyProof(authorization, profile, null)
+
+    override fun verifyExecution(authorization: String, profile: String, body: ByteArray): Principal? =
+        verifyProof(authorization, profile, body)
+
+    private fun verifyProof(authorization: String, profile: String, body: ByteArray?): Principal? {
         if (!authorization.startsWith("Bearer ") || authorization.length > 1024) return null
         return try {
             val parts = authorization.removePrefix("Bearer ").split('.')
@@ -34,13 +41,25 @@ internal class AgentOsVerifier(private val key: PublicKey, private val clock: Cl
             verifier.update(payload)
             if (!verifier.verify(Base64.getUrlDecoder().decode(parts[1]))) return null
             val fields = payload.toString(Charsets.UTF_8).split(':')
-            if (fields.size != 10 || fields.take(3) != listOf("env-v1", "agentos", "manager") ||
-                fields[6] != profile || fields[7] != "read") return null
+            if (fields.take(3) != listOf("env-v1", "agentos", "manager") || fields[6] != profile) return null
+            if (body == null) {
+                if (fields.size != 10 || fields[7] != "read") return null
+            } else {
+                if (fields.size != 11 || fields[7] != "execute") return null
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(body)
+                if (fields[8] != Base64.getUrlEncoder().withoutPadding().encodeToString(digest)) return null
+            }
             val now = clock.instant().epochSecond
-            if (fields[8].toLong() !in (now - 119)..now) return null
+            val issued = fields[fields.size - 2].toLong()
+            if (issued !in (now - 119)..now) return null
             UUID.fromString(fields[5])
-            UUID.fromString(fields[9])
-            Principal(UUID.fromString(fields[3]), UUID.fromString(fields[4]))
+            val nonce = UUID.fromString(fields.last())
+            val owner = Principal(UUID.fromString(fields[3]), UUID.fromString(fields[4]))
+            if (body != null) synchronized(used) {
+                used.entries.removeIf { it.value <= now }
+                if (used.size >= 10000 || used.putIfAbsent(nonce, issued + 120) != null) return null
+            }
+            owner
         } catch (_: Exception) { null }
     }
 }

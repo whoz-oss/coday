@@ -30,7 +30,7 @@ class DockerEnvironmentTest {
         ConfigurationPropertySources.attach(env)
         val definition = Binder.get(env).bind("manager.catalogue.$profile", EnvironmentDefinition::class.java).get()
         val image = env.getRequiredProperty("providers.docker.images.$profile")
-        require(definition.options["volume-path"] != null && definition.idleWhenNull != null)
+        require(definition.options["volume-path"] != null)
         val installation = UUID.randomUUID()
         val config = EnvironmentCatalogue(installation, "docker", mapOf(profile to definition))
         val namespace = UUID.randomUUID()
@@ -42,6 +42,35 @@ class DockerEnvironmentTest {
         val options = Binder.get(properties).bind("providers.docker",
             org.springframework.boot.context.properties.bind.Bindable.mapOf(String::class.java, String::class.java)).get()
         fun newProvider() = factory.create(ProviderContext(installation, config.catalogue), options)
+        if (definition.capability == Capability.EXECUTION) {
+            plugins.use {
+                newProvider().use { runtime ->
+                    val executor = runtime as ExecutionProvider
+                    fun execute(key: EnvironmentKey, text: String, seconds: Long = 10) =
+                        executor.execute(key, WorkspaceCommand(text, "/workspace", seconds))
+                    try {
+                        val check = execute(keys.first(), "pwd; id -u; test ! -S /var/run/docker.sock && echo isolated")
+                        assertEquals(0, check.exitCode)
+                        assertEquals(listOf("/workspace", definition.options.getValue("user").substringBefore(':'), "isolated"), check.stdout.trim().lines())
+                        assertEquals(0, execute(keys.first(), "echo persisted > marker").exitCode)
+                        assertEquals("persisted", execute(keys.first(), "cat marker").stdout.trim())
+                        assertEquals(0, execute(keys.last(), "test ! -e marker").exitCode)
+                        assertEquals(7, execute(keys.first(), "exit 7").exitCode)
+                        assertTrue(execute(keys.first(), "sleep 10", 1).timedOut)
+                        assertTrue(runtime.runningKeys().isEmpty())
+                    } finally {
+                        for (key in keys) {
+                            val volume = "work-${key.resource()}"
+                            if (docker.run("volume", "ls", "-q", "--filter", "label=io.whozoss.environment=$volume") == volume) {
+                                docker.run("volume", "rm", volume)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        require(definition.idleWhenNull != null)
         val runtime = newProvider()
         val backend = ProbedBackend(runtime, runtime, ActivityProbe(mapper), config)
         val manager = EnvironmentManager(installation, backend)

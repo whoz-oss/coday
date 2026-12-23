@@ -166,14 +166,16 @@ export class IntegrationFormComponent implements OnInit {
       map((vm) =>
         vm.namespace
           .filter((row) => row.integrationType === 'ENVIRONMENT' && !row.userId && row.namespaceId === this.namespaceId)
-          .map((row) => row.name)
+          .map((row) => ({ name: row.name, capability: row.parameters?.capability ?? 'HTTP' }))
       )
     ),
-    { initialValue: [] as string[] }
+    { initialValue: [] as { name: string; capability: string }[] }
   )
   protected readonly environmentOptions = computed(() => {
     const current = this.environmentValue()
     const names = this.environments()
+      .filter((row) => row.capability === this.requiredCapability())
+      .map((row) => row.name)
     return current && !names.includes(current) ? [...names, current] : names
   })
 
@@ -218,8 +220,11 @@ export class IntegrationFormComponent implements OnInit {
     initialValue: this.form.controls.scope.value,
   })
 
+  protected readonly requiredCapability = computed(
+    () => this.integrationTypes().find((d) => d.type === this.selectedType())?.environmentCapability
+  )
   protected readonly canBindEnvironment = computed(
-    () => this.selectedType() === 'HTTP_API' && this.scopeValue() === 'namespace'
+    () => this.scopeValue() === 'namespace' && (!!this.requiredCapability() || !!this.environmentValue())
   )
   protected readonly usesEnvironment = computed(() => this.canBindEnvironment() && !!this.environmentValue())
 
@@ -488,7 +493,7 @@ export class IntegrationFormComponent implements OnInit {
     const trimmedDescription = this.descriptionControl.value?.trim()
 
     const parameters = this.paramsValue() ? { ...this.paramsValue() } : null
-    if (parameters && this.usesEnvironment()) {
+    if (parameters && this.usesEnvironment() && this.requiredCapability() === 'HTTP') {
       delete parameters['baseUrl']
       parameters['allowMutations'] = false
     }

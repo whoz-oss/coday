@@ -1,9 +1,11 @@
 package io.whozoss.environments.docker
 
+import io.whozoss.environments.WorkspaceCommand
+import io.whozoss.environments.WorkspaceOutput
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** Local development only. Never pass HTTP parameters or user commands to this adapter. */
+/** Operator-owned CLI flags only. Workspace commands are sent exclusively to container stdin. */
 internal class DockerCli {
     private val socket = System.getenv("DOCKER_HOST")?.takeIf { it.isNotBlank() }
         ?: execute(listOf("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")).trim()
@@ -18,6 +20,36 @@ internal class DockerCli {
 
     fun request(input: String, vararg args: String): String? = execute(listOf("--host", socket) + args, input)
         .takeIf { it.isNotEmpty() }
+
+    /** Only the verified container ID goes on the CLI. Drain both streams even after truncation. */
+    fun attach(id: String, command: WorkspaceCommand): WorkspaceOutput {
+        val builder = ProcessBuilder("docker", "--host", socket, "start", "-a", "-i", id)
+        builder.environment().remove("DOCKER_CONTEXT")
+        val process = builder.start()
+        val pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+        fun drain(stream: java.io.InputStream) = pool.submit<String> {
+            stream.use {
+                val bytes = it.readNBytes(32769)
+                it.transferTo(java.io.OutputStream.nullOutputStream())
+                String(bytes, 0, minOf(bytes.size, 32768), Charsets.UTF_8) + if (bytes.size > 32768) "\n[truncated]" else ""
+            }
+        }
+        try {
+            val stdout = drain(process.inputStream)
+            val stderr = drain(process.errorStream)
+            val input = pool.submit { process.outputStream.use { it.write((command.command + "\n").toByteArray()) } }
+            if (!process.waitFor(command.timeoutSeconds + 5, TimeUnit.SECONDS)) return WorkspaceOutput(-1, "", "", true)
+            input.get(2, TimeUnit.SECONDS)
+            val status = run("inspect", "--format", "{{.State.Status}}:{{.State.ExitCode}}:{{.State.OOMKilled}}", id).split(':')
+            check(status.size == 3 && status[0] == "exited" && status[2] == "false")
+            val code = status[1].toInt()
+            check(code == process.exitValue())
+            return WorkspaceOutput(code, stdout.get(2, TimeUnit.SECONDS), stderr.get(2, TimeUnit.SECONDS), code == 137)
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+            pool.shutdownNow()
+        }
+    }
 
     private fun execute(args: List<String>, input: String? = null): String {
         // Only report the operation, never arguments, environment variables or raw daemon output.

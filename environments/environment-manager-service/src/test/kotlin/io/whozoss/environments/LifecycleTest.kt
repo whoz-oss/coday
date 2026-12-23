@@ -41,6 +41,23 @@ class LifecycleTest {
     }
     private val manager = EnvironmentManager(installation, backend, clock, maxRunning = 2, maxPerUser = 1)
 
+    @Test fun `one job per owner counts against HTTP quotas and releases on failure`() {
+        val cmd = WorkspaceCommand("pwd", "/workspace", 2)
+        val provider = object : ExecutionProvider {
+            override fun execute(key: EnvironmentKey, command: WorkspaceCommand): WorkspaceOutput {
+                assertEquals(first, key)
+                assertFailsWith<CapacityExceeded> { manager.execute("example", alice, cmd, this) }
+                assertFailsWith<CapacityExceeded> { manager.use("other", alice) {} }
+                error("job failed")
+            }
+        }
+        assertFailsWith<IllegalStateException> { manager.execute("example", alice, cmd, provider) }
+        manager.use("other", alice) {}
+        assertFailsWith<IllegalArgumentException> { WorkspaceCommand("pwd", "/workspace/../root", 1) }
+        assertFailsWith<IllegalArgumentException> { WorkspaceCommand("pwd", "/workspace", 61) }
+        assertFailsWith<IllegalArgumentException> { EnvironmentDefinition(port = null, capability = Capability.EXECUTION, httpBasePath = "/") }
+    }
+
     @Test fun `recovered owners count toward both quotas without blocking reuse`() {
         running.add(first)
         manager.use("example", alice) { assertEquals(first, it) }

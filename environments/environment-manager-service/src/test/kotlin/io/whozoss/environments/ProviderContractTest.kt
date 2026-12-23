@@ -95,9 +95,11 @@ class ProviderContractTest {
             assertEquals(first, ctx.getBean(EnvironmentManager::class.java).use("example", alice) { it })
         }
         runner.withUserConfiguration(ProviderConfiguration::class.java)
-            .withPropertyValues("manager.backend=fixture", "manager.plugins-directory=${System.getProperty("fixture.dir")}")
+            .withPropertyValues("manager.backend=fixture", "manager.plugins-directory=${System.getProperty("fixture.dir")}",
+                "manager.catalogue.workspace.capability=EXECUTION", "manager.catalogue.workspace.options.user=1000:1000")
             .run { ctx ->
                 assertNull(ctx.startupFailure)
+                assertEquals(Capability.EXECUTION, ctx.getBean(EnvironmentCatalogue::class.java).catalogue.getValue("workspace").capability)
                 assertEquals(first, ctx.getBean(EnvironmentManager::class.java).use("example", alice) { it })
             }
         runner.withUserConfiguration(ProviderConfiguration::class.java)
