@@ -63,6 +63,9 @@ _bmad/
 # Claude Code settings
 .claude/
 
+# Local dev state: IntelliJ compound and scripts/dev-stack.ts stacks (data, plugins, logs)
+.coday-dev/
+
 .nx/polygraph
 .nx/self-healing
 .nx/migrate-runs

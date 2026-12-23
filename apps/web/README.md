@@ -108,7 +108,8 @@ manifest calling `coday-server provision|agentos|factory|server|status`.
 |---|---|
 | `npx @whoz-oss/coday-web` or `coday-web` | **http://localhost:3000** |
 | `pnpm nx run web:local` (monorepo) | **http://localhost:3010** |
-| `pnpm web:serve:dev`, `pnpm web:dev`, `pnpm server`, `scripts/web-dev-tmux.sh` (monorepo) | **http://localhost:4000** |
+| `pnpm web:serve:dev`, `pnpm web:dev`, `pnpm server` (monorepo) | **http://localhost:4000** |
+| `pnpm dev:stack up` (monorepo, one per prefix) | the `url` of its JSON line (an agent block, **4010** and up) |
 | The desktop app | nothing: the app opens its own window |
 
 That is the only address you ever need. The Factory cockpit is on the same address, under `/factory/` (for example
@@ -164,11 +165,17 @@ The ports are **always the same** for a given way of running Coday: the redirect
   Stop that program and start again.
 - If you really need other ports, choose them explicitly (see *Choosing the ports yourself*), knowing that the redirect
   URIs registered at your OAuth providers are tied to the default ports and will have to be registered again.
-- **`scripts/web-dev-tmux.sh`**: a helper that picks the first free block among 4000, 4010, 4020 … for itself, so
-  several worktrees run side by side; it then starts the stack on that block explicitly (`CODAY_PORT_BASE`).
+- **`pnpm dev:stack up --prefix <name>`** (`scripts/dev-stack.ts`): runs the whole dev stack of the clone you run it from,
+  in one tmux session `dev-<name>` (AgentOS, Factory and Express, which serves the built Angular apps like a packaged
+  coday-web: no Angular dev server, no hot reload; after a front change run `up` again with the same prefix). The prefix is the identity of the stack (default: the current git branch); the same
+  prefix takes over its previous stack, another prefix runs in parallel on the first free **agent block** (4010, 4020 …;
+  the first dev block, 4000, stays for the IntelliJ compound and `web:serve:dev`). Data are kept per prefix in
+  `<clone>/.coday-dev/stacks/<name>` (gitignored), the stack stops by itself after 1 hour, and `pnpm dev:stack down --prefix <name>` stops it
+  (never a bare `tmux kill-session`). Everything else (JSON line, inspection, `--fresh`, TTL) is in
+  [docs/dev-stack.md](../../docs/dev-stack.md).
 - **`pnpm web:serve:dev`**: its ports are written in Nx and Angular config files, which cannot follow a move. Same
-  rule: it stops at once with a message naming the port and the program holding it. Stop that program, or use the
-  tmux script.
+  rule: it stops at once with a message naming the port and the program holding it. Stop that program, or use
+  `pnpm dev:stack`.
 
 `runtime/state.json` records the block of the last start (`portBlock`) for information only: it never influences the
 choice.
@@ -199,7 +206,7 @@ All the numbers (block size, offsets, bases) are in **one file**: `apps/server/s
 Change them there, nowhere else.
 
 - The server runtime (`port-scheme.ts`), `scripts/web-local.ts`, the Playwright config, the Angular dev proxy
-  (`apps/client/proxy.conf.mjs`) and `scripts/web-dev-tmux.sh` read that file.
+  (`apps/client/proxy.conf.mjs`) and `scripts/dev-stack.ts` read that file.
 - A few files cannot read it and repeat the dev values: the `port` of `apps/client/project.json` and
   `apps/factory-cockpit/project.json`, the dev env values of `apps/web/project.json`, and `.idea/runConfigurations`.
   `port-scheme-consistency.spec.ts` checks them against the JSON and fails, naming the file and the expected value, if
