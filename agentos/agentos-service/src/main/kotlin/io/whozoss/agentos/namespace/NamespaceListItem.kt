@@ -14,7 +14,8 @@ import java.util.UUID
  * Possible [role] values:
  * - `"SUPER-ADMIN"` — the caller has `isAdmin = true`; visible for every namespace
  * - `"ADMIN"`       — the caller holds a direct `[:ADMIN]` relation on the namespace
- * - `"MEMBER"`      — the caller holds a direct `[:MEMBER]` relation but no ADMIN
+ * - `"MAINTAINER"`  — the caller holds a direct `[:MAINTAINER]` relation on the namespace
+ * - `"MEMBER"`      — the caller holds a direct `[:MEMBER]` relation
  */
 @Schema(name = "NamespaceListItem")
 data class NamespaceListItem(
@@ -27,6 +28,6 @@ data class NamespaceListItem(
     val externalId: String? = null,
     @Schema(description = "Logical name of the default agent for this namespace. Null means no default is configured. Name matching is case-insensitive.")
     val defaultAgentName: String? = null,
-    @Schema(description = "The caller's effective role on this namespace", allowableValues = ["SUPER-ADMIN", "ADMIN", "MEMBER"])
+    @Schema(description = "The caller's effective role on this namespace", allowableValues = ["SUPER-ADMIN", "ADMIN", "MAINTAINER", "MEMBER"])
     val role: String,
 )

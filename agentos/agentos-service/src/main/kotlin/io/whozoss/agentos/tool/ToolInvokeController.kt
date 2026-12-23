@@ -22,10 +22,10 @@ import java.util.UUID
  * - `POST /api/tools/invoke` — resolves a named tool and executes it with a caller-supplied
  *   JSON payload.
  *
- * **Security**: both endpoints require namespace WRITE (= namespace admin or super-admin) on
+ * **Security**: both endpoints require namespace MAINTAIN (= namespace maintainer, admin or super-admin) on
  * the supplied `namespaceId`. The listing endpoint reveals the namespace's full integration
  * surface and therefore must not be cheaper to obtain than the invocation itself — hence the
- * same `WRITE` gate. Super-admins retain access to all namespaces via the standard permission
+ * same `MAINTAIN` gate. Super-admins retain access to all namespaces via the standard permission
  * bypass.
  *
  * The optional `userId` becomes the [io.whozoss.agentos.sdk.tool.ToolContext.userId] the tools act
@@ -51,7 +51,7 @@ class ToolInvokeController(
      * same four-layer integration-config resolution as a real agent run.
      *
      * The listing exists solely to serve the invoke screen and reveals the namespace's
-     * integration surface, so it requires the same namespace WRITE gate as [invoke].
+     * integration surface, so it requires the same namespace MAINTAIN gate as [invoke].
      *
      * @param namespaceId Required. Namespace used to resolve effective integration configs.
      * @param userId Optional. When provided, user-scoped overlay layers are included. Must be the
@@ -60,7 +60,7 @@ class ToolInvokeController(
      */
     @GetMapping
     @PreAuthorize(
-        "hasPermission(#namespaceId, 'Namespace', 'WRITE') and " +
+        "hasPermission(#namespaceId, 'Namespace', 'MAINTAIN') and " +
             "(#userId == null or hasRole('SUPER_ADMIN') or #userId.toString() == authentication.name)",
     )
     fun list(
@@ -79,13 +79,13 @@ class ToolInvokeController(
      * Responds with 404 when no tool matching [ToolInvokeRequest.toolName] is found.
      * The error message intentionally includes the full list of available tool names for
      * the resolved namespace/user context — this enumeration is acceptable because the
-     * endpoint requires namespace WRITE (admin rights) on the target namespace.
+     * endpoint requires namespace MAINTAIN (maintainer or admin rights) on the target namespace.
      *
      * [ToolInvokeRequest.userId] must be the caller's own id unless the caller is a super-admin.
      */
     @PostMapping("/invoke", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize(
-        "hasPermission(#request.namespaceId, 'Namespace', 'WRITE') and " +
+        "hasPermission(#request.namespaceId, 'Namespace', 'MAINTAIN') and " +
             "(#request.userId == null or hasRole('SUPER_ADMIN') or #request.userId.toString() == authentication.name)",
     )
     suspend fun invoke(

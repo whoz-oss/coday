@@ -25,5 +25,6 @@ export interface MemberItem {
 }
 export enum MemberItemRoleEnum {
   ADMIN = 'ADMIN',
+  MAINTAINER = 'MAINTAINER',
   MEMBER = 'MEMBER',
 }

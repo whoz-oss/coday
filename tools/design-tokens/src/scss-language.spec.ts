@@ -28,7 +28,13 @@ describe('scss language', () => {
 
   describe('justified exceptions', () => {
     it('suppresses one report with eslint-disable-next-line and a justification', () => {
-      const code = ['a {', '  /* eslint-disable-next-line design-tokens/no-literal-color -- brand colour of a third party */', '  color: #fff;', '  background: #000;', '}'].join('\n')
+      const code = [
+        'a {',
+        '  /* eslint-disable-next-line design-tokens/no-literal-color -- brand colour of a third party */',
+        '  color: #fff;',
+        '  background: #000;',
+        '}',
+      ].join('\n')
       const messages = run(code)
       expect(messages).toHaveLength(1)
       expect(messages[0]?.line).toBe(4)
@@ -40,14 +46,24 @@ describe('scss language', () => {
     })
 
     it('supports a block disable and enable', () => {
-      const code = ['/* eslint-disable design-tokens/no-literal-color -- legacy block */', 'a { color: #fff; }', '/* eslint-enable design-tokens/no-literal-color */', 'b { color: #000; }'].join('\n')
+      const code = [
+        '/* eslint-disable design-tokens/no-literal-color -- legacy block */',
+        'a { color: #fff; }',
+        '/* eslint-enable design-tokens/no-literal-color */',
+        'b { color: #000; }',
+      ].join('\n')
       const messages = run(code)
       expect(messages).toHaveLength(1)
       expect(messages[0]?.line).toBe(4)
     })
 
     it('rejects a disable directive that has no justification', () => {
-      const code = ['a {', '  /* eslint-disable-next-line design-tokens/no-literal-color */', '  color: #fff;', '}'].join('\n')
+      const code = [
+        'a {',
+        '  /* eslint-disable-next-line design-tokens/no-literal-color */',
+        '  color: #fff;',
+        '}',
+      ].join('\n')
       const messages = run(code)
       expect(messages.some((message) => message.message.includes('needs a justification'))).toBe(true)
     })

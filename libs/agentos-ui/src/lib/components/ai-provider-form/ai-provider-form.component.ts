@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { FormArray, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
@@ -7,6 +7,7 @@ import { AiProvider, AiProviderApiTypeEnum } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { AiProviderConfigStateService, AiProviderScope } from '../../services/ai-provider-config-state.service'
 import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
+import { offeredScopes } from '../_shared/offered-scopes'
 
 /** Scopes available for creation/editing — platform is read-only, never selectable in a form. */
 const VALID_SCOPES: ReadonlySet<AiProviderScope> = new Set(['namespace', 'userOnNs', 'userGlobal'])
@@ -141,6 +142,13 @@ export class AiProviderFormComponent implements OnInit {
   }
 
   protected readonly isEditMode = signal(false)
+  protected readonly offeredScopeOptions = computed(() =>
+    offeredScopes(this.scopeOptions, {
+      isPlatformMode: this.isPlatformMode,
+      isEditMode: this.isEditMode(),
+      isAdmin: this.isAdmin(),
+    })
+  )
   protected readonly isSubmitting = signal(false)
   protected readonly isLoading = signal(false)
 
@@ -161,9 +169,9 @@ export class AiProviderFormComponent implements OnInit {
     // In platform mode, scope is always 'namespace' (platform-level) and never bounced.
     if (!this.isPlatformMode) {
       effect(() => {
-        const admin = this.isAdmin()
-        if (admin || this.isEditMode()) return
-        if (this.scopeControl.value === 'namespace') {
+        const offered = this.offeredScopeOptions()
+        if (this.isEditMode()) return
+        if (!offered.some((option) => option.value === this.scopeControl.value)) {
           this.scopeControl.setValue('userOnNs')
         }
       })
@@ -292,6 +300,12 @@ export class AiProviderFormComponent implements OnInit {
 
   protected submit(): void {
     if (this.form.invalid || this.isSubmitting()) return
+    if (
+      !this.isPlatformMode &&
+      !this.isEditMode() &&
+      !this.offeredScopeOptions().some((o) => o.value === this.scopeControl.value)
+    )
+      return
 
     if (this.isEditMode() && !this.existingConfig?.id) {
       this.navigateBack()

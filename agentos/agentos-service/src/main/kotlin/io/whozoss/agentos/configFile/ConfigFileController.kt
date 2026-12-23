@@ -29,11 +29,13 @@ import java.util.UUID
  *
  * The list needs only read access to the namespace: it names configs the members already see. A diff and
  * a download show a config in its file format, like the YAML export, so they require the export's
- * permission, WRITE on the config, and so does writing it to its file. Discarding the copy deletes it:
- * DELETE on the config.
+ * permission, MAINTAIN on the config, and so does discarding the copy: a Maintainer may already edit and delete it.
+ * Writing a copy to its file needs WRITE on the config (namespace admin): it overwrites the file in the namespace's
+ * configPath, and every other namespace sharing that configPath reloads the new content, so a Maintainer could
+ * alter agents of namespaces where they hold no role.
  *
- * Integrations check their permissions in the service, like their export does; the other kinds declare
- * them on the endpoint.
+ * Integrations check their permissions in the service, like their export does, and keep WRITE/DELETE (namespace
+ * admin); the other kinds declare them on the endpoint.
  */
 @RestController
 class ConfigFileController(
@@ -60,7 +62,7 @@ class ConfigFileController(
 
     @Operation(summary = "Compare an agent that overrides a file with that file")
     @GetMapping("/api/agent-configs/{id}/file-diff", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @HideOnAccessDenied
     fun agentConfigFileDiff(
         @PathVariable id: UUID,
@@ -68,7 +70,7 @@ class ConfigFileController(
 
     @Operation(summary = "Download an agent that overrides a file, as that file")
     @GetMapping("/api/agent-configs/{id}/file", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @HideOnAccessDenied
     fun agentConfigFile(
         @PathVariable id: UUID,
@@ -85,7 +87,7 @@ class ConfigFileController(
 
     @Operation(summary = "Delete the database copy of an agent that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/agent-configs/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @HideOnAccessDenied
     fun agentConfigDiscardCopy(
         @PathVariable id: UUID,
@@ -142,7 +144,7 @@ class ConfigFileController(
 
     @Operation(summary = "Compare a skill that overrides a file with that file")
     @GetMapping("/api/skills/{id}/file-diff", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'MAINTAIN')")
     @HideOnAccessDenied
     fun skillFileDiff(
         @PathVariable id: UUID,
@@ -150,7 +152,7 @@ class ConfigFileController(
 
     @Operation(summary = "Download a skill that overrides a file, as a zip of its folder")
     @GetMapping("/api/skills/{id}/file", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'MAINTAIN')")
     @HideOnAccessDenied
     fun skillFile(
         @PathVariable id: UUID,
@@ -167,7 +169,7 @@ class ConfigFileController(
 
     @Operation(summary = "Delete the database copy of a skill that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/skills/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'MAINTAIN')")
     @HideOnAccessDenied
     fun skillDiscardCopy(
         @PathVariable id: UUID,
@@ -177,7 +179,7 @@ class ConfigFileController(
 
     @Operation(summary = "Compare a prompt that overrides a file with that file")
     @GetMapping("/api/prompts/{id}/file-diff", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     fun promptFileDiff(
         @PathVariable id: UUID,
@@ -185,7 +187,7 @@ class ConfigFileController(
 
     @Operation(summary = "Download a prompt that overrides a file, as that file")
     @GetMapping("/api/prompts/{id}/file", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     fun promptFile(
         @PathVariable id: UUID,
@@ -202,7 +204,7 @@ class ConfigFileController(
 
     @Operation(summary = "Delete the database copy of a prompt that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/prompts/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Prompt', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'Prompt', 'MAINTAIN')")
     @HideOnAccessDenied
     fun promptDiscardCopy(
         @PathVariable id: UUID,

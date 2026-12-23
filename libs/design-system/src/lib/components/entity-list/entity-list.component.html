@@ -20,13 +20,7 @@
             autocomplete="off"
           />
           @if (isSearchActive()) {
-            <button
-              dsIconButton
-              size="sm"
-              class="entity-list__search-clear"
-              label="Clear"
-              (click)="clearSearch()"
-            >
+            <button dsIconButton size="sm" class="entity-list__search-clear" label="Clear" (click)="clearSearch()">
               <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
           }

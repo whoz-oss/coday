@@ -20,5 +20,6 @@ export interface UserMembershipRole {
 }
 export enum UserMembershipRoleRoleEnum {
   ADMIN = 'ADMIN',
+  MAINTAINER = 'MAINTAINER',
   MEMBER = 'MEMBER',
 }

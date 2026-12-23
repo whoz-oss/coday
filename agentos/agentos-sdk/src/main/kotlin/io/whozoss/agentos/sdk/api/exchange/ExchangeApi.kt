@@ -15,7 +15,7 @@ import java.util.UUID
  * - **Case scope** — files private to a single case (`/api/cases/{caseId}/files/...`).
  *   Reads require Case `READ`; writes require Case `WRITE`.
  * - **Namespace scope** — files shared across a namespace (`/api/namespaces/{namespaceId}/files/...`).
- *   Reads require Namespace `READ`; writes require Namespace `WRITE` (namespace admin / super-admin).
+ *   Reads require Namespace `READ`; writes require Namespace `MAINTAIN` (namespace maintainer / admin / super-admin).
  *
  * **Download** (`/download`) and **upload** (`POST /files`) are intentionally absent from this
  * interface: download returns `ResponseEntity<ByteArray>` and upload is a multipart request — both
@@ -79,7 +79,7 @@ interface ExchangeApi {
      *
      * Lists all files in the namespace-shared exchange scope and returns the caller's
      * server-computed [ExchangeCapability]. Any namespace member can read; only namespace
-     * admins (Namespace `WRITE`) receive `READ_WRITE`.
+     * maintainers and above (Namespace `MAINTAIN`) receive `READ_WRITE`.
      */
     @Operation(
         summary = "List namespace exchange files",
@@ -104,7 +104,7 @@ interface ExchangeApi {
     /**
      * DELETE /api/namespaces/{namespaceId}/files?path=
      *
-     * Deletes a single file from the namespace-shared exchange scope. Requires Namespace `WRITE`.
+     * Deletes a single file from the namespace-shared exchange scope. Requires Namespace `MAINTAIN`.
      */
     @Operation(
         summary = "Delete namespace exchange file",

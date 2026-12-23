@@ -47,7 +47,7 @@ import java.util.UUID
  * bound to fail never pays for one.
  *
  * 1. [agents], no LLM: the agents of the **namespace**, not the ones deployed to the caller. Generating is a
- *    design act, authorized by Namespace WRITE (checked by the controller); the scheduled prompt then runs for the
+ *    design act, authorized by Namespace MAINTAIN (checked by the controller); the scheduled prompt then runs for the
  *    user the loop agent is deployed to, not for the designer. The namespace must hold exactly one LOOP agent
  *    (persisted ones only: a filesystem agent cannot back a scheduled prompt), which is the loop agent. The target
  *    agents are the other published agents of the namespace and of the platform, a namespace agent shadowing a

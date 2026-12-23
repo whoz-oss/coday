@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import {
   AgentConfigControllerService,
@@ -9,6 +9,8 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { DisclosureComponent, DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { MarkdownPipe } from '../../pipes/markdown.pipe'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
+import { UserStateService } from '../../services/user-state.service'
 import { downloadTextFile } from '../../utils/download-text-file'
 
 /**
@@ -35,12 +37,22 @@ export class AgentConfigInspectComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef)
   private readonly agentConfigController = inject(AgentConfigControllerService)
   private readonly exportService = inject(AgentConfigExportService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
+  private readonly userState = inject(UserStateService)
 
   protected readonly namespaceId: string | undefined = this.route.snapshot.params['namespaceId'] as string | undefined
   protected readonly agentConfigId = this.route.snapshot.params['agentConfigId'] as string
 
   /** True when viewing a platform-level config (no namespaceId in route). */
   protected readonly isPlatformMode = !this.namespaceId
+
+  /**
+   * Editing and exporting need the server's MAINTAIN level. On a platform config only a super-admin holds it (a
+   * namespace Maintainer's rights stop at its own namespace), and this page is open to every user.
+   */
+  protected readonly canMaintain = this.namespaceId
+    ? toSignal(this.namespaceRole.canMaintainNamespace$(this.namespaceId), { initialValue: false })
+    : computed(() => this.userState.currentUser()?.isAdmin === true)
 
   protected readonly isLoading = signal(true)
   protected readonly hasError = signal(false)
@@ -136,8 +148,8 @@ export class AgentConfigInspectComponent implements OnInit {
   }
 
   /**
-   * Downloads the agent config as YAML, the same file the edit form exports. The export needs WRITE
-   * on the agent, so a read-only caller gets a refusal shown inline rather than a silent failure.
+   * Downloads the agent config as YAML, the same file the edit form exports. The export needs MAINTAIN
+   * on the agent (a super-admin on a platform row), so a refused caller sees it inline, not a silent failure.
    */
   protected exportYaml(): void {
     const def = this.definition()

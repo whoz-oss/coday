@@ -85,7 +85,7 @@
                       Configure
                     </button>
                   }
-                  @if (ns.id) {
+                  @if (ns.id && isSuperAdmin()) {
                     <agentos-row-delete-action
                       [rowKey]="ns.id"
                       [rowLabel]="ns.name"

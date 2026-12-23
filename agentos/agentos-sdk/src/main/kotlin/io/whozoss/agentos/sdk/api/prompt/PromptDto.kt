@@ -16,7 +16,7 @@ import java.util.UUID
  *
  * On POST, scope is inferred from [namespaceId] and [userId]:
  * - (null, null)  -> platform (Super Admin only)
- * - (ns, null)    -> namespace-scoped (WRITE on namespace)
+ * - (ns, null)    -> namespace-scoped (MAINTAIN on namespace: Maintainer or Admin)
  * - (null, me)    -> user-global (authenticated)
  * - (ns, me)      -> user x namespace (READ on namespace)
  *

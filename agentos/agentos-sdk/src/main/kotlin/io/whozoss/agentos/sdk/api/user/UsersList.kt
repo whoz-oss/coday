@@ -26,7 +26,7 @@ data class UsersListRequest(
 @Schema(name = "UsersListFilters", description = "Filters of the users list, and body of the users count.")
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class UsersListFilters(
-    @field:Schema(description = "Only users with a direct ADMIN or MEMBER relation on this (non-removed) namespace", nullable = true)
+    @field:Schema(description = "Only users with a direct ADMIN, MAINTAINER or MEMBER relation on this (non-removed) namespace", nullable = true)
     val namespaceId: UUID? = null,
     @field:Schema(
         description = "externalId contains match (case-sensitive); email contains match (case-sensitive, accent-literal); " +

@@ -96,7 +96,7 @@ interface ExchangeNameForm {
  *
  * Two scopes are rendered as sections:
  *   - Case files      — read + (when canWriteCase) upload / delete.
- *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin) upload / delete.
+ *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin or maintainer) upload / delete.
  *
  * Selecting a file swaps the list for the content viewer (narrow drawer); the viewer's back
  * button returns to the lists. In `page` mode (namespace settings) the lists and the viewer sit side by side, with no

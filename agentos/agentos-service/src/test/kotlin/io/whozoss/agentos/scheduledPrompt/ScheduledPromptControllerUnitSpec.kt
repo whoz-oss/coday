@@ -846,10 +846,10 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         coVerify(exactly = 0) { generationService.generate(any(), any(), any()) }
     }
 
-    "generate requires WRITE on the namespace: Namespace READ alone is refused, before any generation" {
+    "generate requires MAINTAIN on the namespace: Namespace READ alone is refused, before any generation" {
         every { userService.getCurrentUser() } returns regularUser()
         every { permissionService.hasPermission(any(), any(), any(), Action.READ) } returns true
-        every { permissionService.hasPermission(any(), any(), any(), Action.WRITE) } returns false
+        every { permissionService.hasPermission(any(), any(), any(), Action.MAINTAIN) } returns false
         val request = ScheduledPromptGenerationRequest(namespaceId = namespaceId, description = "weekly check")
 
         shouldThrow<AccessDeniedException> { controller.generate(request) }
