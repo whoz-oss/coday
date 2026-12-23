@@ -1127,6 +1127,8 @@ class DefaultAgentOsExecutionAdapterTest {
     @Test
     fun `observeTurn of an abandoned case returns promptly as a user cancellation while the stream is idle`() {
         val (adapter, server) = build(sseFactory())
+        // the catch-up of the first connection reads the (empty) history before the kill is posted
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON))
         server.expect(requestTo("$baseUrl/api/cases/case-1/kill")).andRespond(withSuccess("", MediaType.APPLICATION_JSON))
         sseServer.enqueue(
             FakeAgentOsSseServer.Script(frames = (1..100).map { FakeAgentOsSseServer.heartbeat(delayAfterMs = 50) }),
@@ -1150,21 +1152,28 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
-    fun `observeTurn derives a non-authoritative Indeterminate from the SSE replay of a completed free-text turn`() {
+    fun `observeTurn derives a non-authoritative Indeterminate from the REST catch-up of a completed free-text turn`() {
         val (adapter, server) = build(sseFactory())
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("$baseUrl/api/cases"))
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
         adapter.createOrRecoverExecution("ns-1", "wf-1", "step-1", "user-1", "attempt-1", null, "case-1")
 
-        sseServer.enqueueEvents(
-            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING"),
-            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "turn output"),
-            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
-            holdAfterMs = 1_000,
-        )
+        // the stream is live-only: nothing in it, the connection is held open
+        sseServer.enqueue(FakeAgentOsSseServer.Script(holdAfterMs = 1_000))
+        // the durable history of the completed turn comes from the REST catch-up of the first connection
+        server.expect(requestTo(eventsUrl))
+            .andRespond(
+                withSuccess(
+                    """[
+                      {"id":"e1","type":"CaseStatusEvent","status":"RUNNING","caseId":"case-1","timestamp":"2026-01-01T00:00:00Z"},
+                      {"id":"m1","type":"MessageEvent","caseId":"case-1","timestamp":"2026-01-01T00:00:01Z","actor":{"role":"AGENT"},"content":[{"content":"turn output"}]},
+                      {"id":"e2","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:02Z"}
+                    ]""",
+                    MediaType.APPLICATION_JSON,
+                ),
+            )
 
-        // the completed turn is decided from the stream alone: no further REST call.
         // A free-text turn output is observation evidence, never an
         // authoritative success (that requires a structured capability submission).
         val verdict = adapter.observeTurn("case-1", "attempt-1", timeoutMs = 5_000)
@@ -1252,6 +1261,8 @@ class DefaultAgentOsExecutionAdapterTest {
         val (adapter, server) = build(sseFactory())
         // first SSE connection drops immediately with no data
         sseServer.enqueue(FakeAgentOsSseServer.Script())
+        // the catch-up of the first connection sees nothing yet
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON))
         // the reconnection triggers a REST catch-up that sees the finished turn
         server.expect(requestTo(eventsUrl)).andRespond(
             withSuccess(
