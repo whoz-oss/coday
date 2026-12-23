@@ -10,8 +10,11 @@ import {
   agentBlocks,
   buildCommand,
   cleanEnvironment,
+  datasetEnabled,
+  datasetMessage,
   DEFAULT_TTL_SECONDS,
   defaultPrefix,
+  DEV_DATASET_TARGET,
   descendants,
   freshTargets,
   frontDistPaths,
@@ -26,6 +29,8 @@ import {
   parsePsTable,
   parseTmuxEnvironment,
   readyChecks,
+  REQUESTY_KEY_VARIABLE,
+  requestyKeyMessage,
   sanitisePrefix,
   type ServiceCommand,
   serviceCommands,
@@ -42,6 +47,7 @@ import {
   windowState,
   WINDOWS,
 } from './utils/dev-stack-helpers'
+import { findBuiltJar, findDevDatasetJar } from './utils/built-jars'
 
 describe('sanitisePrefix / sessionName', () => {
   it('prefixes the sanitised prefix with dev-', () => {
@@ -265,11 +271,115 @@ describe('stackLayout', () => {
 })
 
 describe('buildCommand', () => {
-  it('builds the JARs and the two front apps in ONE Nx call (run-many skips a project without the target)', () => {
+  it('builds the JARs, the front apps and the dev dataset JAR in ONE Nx call (run-many skips a project without the target)', () => {
     expect(buildCommand()).toEqual([
+      ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build', 'build-dev-dataset'],
+      ...['-p', 'web', 'client', 'factory-cockpit'],
+    ])
+    expect(DEV_DATASET_TARGET).toBe('build-dev-dataset')
+  })
+
+  it('does not build the dev dataset JAR when the dataset is off', () => {
+    expect(buildCommand(false)).toEqual([
       ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build'],
       ...['-p', 'web', 'client', 'factory-cockpit'],
     ])
+  })
+})
+
+describe('the dev dataset targets', () => {
+  const read = (file: string) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'))
+
+  it('has its own Nx target on agentos-service, cached, building the fixtures JAR only', () => {
+    const target = read('agentos/agentos-service/project.json').targets['build-dev-dataset']
+    expect(target.options.command).toBe('./gradlew :agentos-service:testFixturesJar')
+    expect(target.options.cwd).toBe('agentos')
+    expect(target.cache).toBe(true)
+    expect(target.outputs).toEqual(['{projectRoot}/build/libs/agentos-service-test-fixtures.jar'])
+  })
+
+  it('is reachable from the web project, without being a dependency of build-first-run-jars (which is packaged)', () => {
+    const targets = read('apps/web/project.json').targets
+    expect(targets['build-dev-dataset'].dependsOn).toEqual([
+      { target: 'build-dev-dataset', projects: ['agentos-service'] },
+    ])
+    const packaged = JSON.stringify(targets['build-first-run-jars'].dependsOn)
+    expect(packaged).not.toContain('build-dev-dataset')
+    expect(packaged).not.toContain('testFixtures')
+  })
+})
+
+describe('findBuiltJar / findDevDatasetJar', () => {
+  let workspace: string
+  let libs: string
+  const touch = (name: string, ageSeconds: number) => {
+    const file = path.join(libs, name)
+    fs.writeFileSync(file, '')
+    const when = new Date(Date.now() - ageSeconds * 1000)
+    fs.utimesSync(file, when, when)
+  }
+
+  beforeEach(() => {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'built-jars-'))
+    libs = path.join(workspace, 'agentos', 'agentos-service', 'build', 'libs')
+    fs.mkdirSync(libs, { recursive: true })
+  })
+  afterEach(() => fs.rmSync(workspace, { recursive: true, force: true }))
+
+  it('still yields the boot JAR when a NEWER test fixtures JAR sits next to it (the regression of #2292)', () => {
+    touch('agentos-service.jar', 100)
+    touch('agentos-service-plain.jar', 50)
+    touch('agentos-service-sources.jar', 40)
+    touch('agentos-service-test-fixtures.jar', 0)
+    touch('agentos-service-3.52.0-test-fixtures.jar', 0)
+    expect(findBuiltJar(workspace, 'agentos', 'agentos-service')).toBe(path.join(libs, 'agentos-service.jar'))
+  })
+
+  it('keeps picking the newest runnable JAR (plugins carry their version in the name)', () => {
+    touch('agentos-service-3.40.1.jar', 100)
+    touch('agentos-service-3.52.0.jar', 10)
+    expect(findBuiltJar(workspace, 'agentos', 'agentos-service')).toBe(path.join(libs, 'agentos-service-3.52.0.jar'))
+  })
+
+  it('fails with a clear message when only the fixtures JAR is there', () => {
+    touch('agentos-service-test-fixtures.jar', 0)
+    expect(() => findBuiltJar(workspace, 'agentos', 'agentos-service')).toThrow(/No built JAR for agentos-service/)
+  })
+
+  it('finds the dev dataset JAR by its stable name, and nothing when it is not built', () => {
+    expect(findDevDatasetJar(workspace)).toBeUndefined()
+    touch('agentos-service-test-fixtures.jar', 0)
+    expect(findDevDatasetJar(workspace)).toBe(path.join(libs, 'agentos-service-test-fixtures.jar'))
+  })
+
+  it('names the fixtures JAR without a version in the Gradle build, like the boot JAR', () => {
+    const gradle = fs.readFileSync(path.join(__dirname, '..', 'agentos', 'agentos-service', 'build.gradle.kts'), 'utf8')
+    expect(gradle).toMatch(/"testFixturesJar"\)\s*\{\s*archiveFileName\.set\("agentos-service-test-fixtures\.jar"\)/)
+  })
+})
+
+describe('datasetEnabled', () => {
+  it('is on by default', () => {
+    expect(datasetEnabled(parseArgs(['up']))).toBe(true)
+    expect(datasetEnabled(parseArgs(['up', '--fresh', '--no-build', '--prefix', 'x']))).toBe(true)
+  })
+
+  it('is off as soon as an option targets an existing database', () => {
+    expect(datasetEnabled(parseArgs(['up', '--agentos-data-dir', '/db']))).toBe(false)
+    expect(datasetEnabled(parseArgs(['up', '--agentos-data-dir=/db', '--fresh']))).toBe(false)
+  })
+
+  it('says on one line whether it is on and, when off, why', () => {
+    expect(datasetMessage(parseArgs(['up']))).toMatch(/dev dataset: on/)
+    expect(datasetMessage(parseArgs(['up', '--agentos-data-dir', '/db']))).toMatch(
+      /dev dataset: off.*--agentos-data-dir/
+    )
+  })
+
+  it('says once whether the Requesty key is set, without ever naming a value', () => {
+    expect(requestyKeyMessage(true)).toContain(REQUESTY_KEY_VARIABLE)
+    expect(requestyKeyMessage(true)).toMatch(/is set/)
+    expect(requestyKeyMessage(false)).toMatch(/is not set.*skipped/)
   })
 })
 
@@ -336,6 +446,56 @@ describe('serviceCommands', () => {
     })
   })
 
+  it('runs the dev dataset JAR next to the boot JAR through the PropertiesLauncher, with the repository and the key', () => {
+    const secret = 'sk-do-not-print'
+    const [agentos] = serviceCommands({
+      repo: '/w',
+      base,
+      layout,
+      agentosJar: '/jars/agentos-service.jar',
+      factoryJar: '/jars/factory-service.jar',
+      java: '/jdk/bin/java',
+      dataset: { jar: '/jars/agentos-service-test-fixtures.jar', requestyApiKey: secret },
+    })
+    expect(agentos?.argv).toEqual([
+      '/jdk/bin/java',
+      '-Dloader.path=/jars/agentos-service-test-fixtures.jar',
+      '-cp',
+      '/jars/agentos-service.jar',
+      'org.springframework.boot.loader.launch.PropertiesLauncher',
+      `--server.port=${p.agentos}`,
+      '--server.address=127.0.0.1',
+    ])
+    expect(agentos?.env).toMatchObject({
+      AGENTOS_DEV_DATASET_ENABLED: 'true',
+      AGENTOS_DEV_DATASET_REPO_PATH: '/w',
+      AGENTOS_DEV_DATASET_REQUESTY_API_KEY: secret,
+      AGENTOS_SECURITY_MODE: 'local',
+    })
+    // The key travels in the environment of the window only, never in its argv (visible in `ps`).
+    expect(agentos?.argv.join(' ')).not.toContain(secret)
+  })
+
+  it('gives no key to the dataset when the caller has none: the variable is absent, not empty', () => {
+    const [agentos] = serviceCommands({
+      repo: '/w',
+      base,
+      layout,
+      agentosJar: '/jars/agentos-service.jar',
+      factoryJar: '/jars/factory-service.jar',
+      java: '/jdk/bin/java',
+      dataset: { jar: '/jars/agentos-service-test-fixtures.jar' },
+    })
+    expect(agentos?.env['AGENTOS_DEV_DATASET_ENABLED']).toBe('true')
+    expect(agentos?.env).not.toHaveProperty('AGENTOS_DEV_DATASET_REQUESTY_API_KEY')
+  })
+
+  it('is unchanged without the dataset: `java -jar` and no dataset variable', () => {
+    expect(byWindow('agentos').argv.slice(0, 3)).toEqual(['/jdk/bin/java', '-jar', '/jars/agentos-service.jar'])
+    expect(Object.keys(byWindow('agentos').env).filter((k) => k.startsWith('AGENTOS_DEV_DATASET'))).toEqual([])
+    expect(commands.flatMap((c) => c.argv).join(' ')).not.toMatch(/PropertiesLauncher|loader\.path/)
+  })
+
   it('points AgentOS at the targeted database only, its exchange staying in the stack root', () => {
     const targeted = stackLayout('/w', 'p', { agentosData: '/elsewhere/db' })
     const [agentos] = serviceCommands({
@@ -392,6 +552,68 @@ describe('serviceCommands', () => {
     expect(byWindow('server').env).not.toHaveProperty('ANGULAR_CLIENT_PORT')
     expect(byWindow('server').env).not.toHaveProperty('FACTORY_COCKPIT_PORT')
     expect(commands.flatMap((c) => c.argv).join(' ')).not.toMatch(/:serve/)
+  })
+})
+
+describe('the Requesty key of the dataset', () => {
+  const secret = 'sk-do-not-print'
+  const base = agentBlocks()[0] as number
+  const layout = stackLayout('/w', 'p')
+  const input = {
+    repo: '/w',
+    base,
+    layout,
+    agentosJar: '/a.jar',
+    factoryJar: '/f.jar',
+    java: '/java',
+    dataset: { jar: '/d.jar', requestyApiKey: secret },
+  }
+
+  it('reaches AgentOS in a clean environment under the name the dataset reads, from the explicit env', () => {
+    const [agentos] = serviceCommands(input)
+    // The caller's own variable is NOT inherited (env -i): only the explicit forward carries the key.
+    const environment = cleanEnvironment(
+      { PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret },
+      (agentos as ServiceCommand).env
+    )
+    expect(environment['AGENTOS_DEV_DATASET_REQUESTY_API_KEY']).toBe(secret)
+    expect(environment).not.toHaveProperty(REQUESTY_KEY_VARIABLE)
+  })
+
+  it('does not reach any window under its own name, even when the caller exports it', () => {
+    const withoutForward = serviceCommands({ ...input, dataset: { jar: '/d.jar' } })
+    for (const command of withoutForward) {
+      const environment = cleanEnvironment({ PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret }, command.env)
+      expect(Object.values(environment)).not.toContain(secret)
+    }
+    const [, factory, server] = serviceCommands(input) as [ServiceCommand, ServiceCommand, ServiceCommand]
+    expect(JSON.stringify([factory.env, server.env, factory.argv, server.argv])).not.toContain(secret)
+  })
+
+  it('is not in the allowlist under its own name', () => {
+    expect(INHERITED_ENV_ALLOWLIST).not.toContain(REQUESTY_KEY_VARIABLE)
+  })
+
+  it('is in no printed output: not in the JSON summary, nor in the messages of dev-stack', () => {
+    const json = JSON.stringify(
+      summary({
+        base,
+        layout,
+        session: 'dev-p',
+        prefix: 'p',
+        repo: '/w',
+        now: new Date(),
+        ttlSeconds: 0,
+        status: 'ready',
+        dataset: true,
+      })
+    )
+    expect(json).not.toContain(secret)
+    expect(requestyKeyMessage(true)).not.toContain(secret)
+    // dev-stack.ts only reads the variable to forward it: it never interpolates its value in a log line.
+    const source = fs.readFileSync(path.join(__dirname, 'dev-stack.ts'), 'utf8')
+    expect(source).not.toMatch(/log\(\s*requestyApiKey/)
+    expect(source).not.toMatch(/\$\{[^}]*requestyApiKey[^}]*\}/)
   })
 })
 
@@ -645,7 +867,7 @@ describe('summary', () => {
   const p = portsFor(base)
   const layout = stackLayout('/w', 'p')
   const now = new Date('2026-01-01T10:00:00.000Z')
-  const input = { base, layout, session: 'dev-p', prefix: 'p', repo: '/w', now, ttlSeconds: 3600 }
+  const input = { base, layout, session: 'dev-p', prefix: 'p', repo: '/w', now, ttlSeconds: 3600, dataset: true }
 
   it('describes a ready stack', () => {
     expect(summary({ ...input, status: 'ready' })).toEqual({
@@ -666,6 +888,7 @@ describe('summary', () => {
       repo: '/w',
       dataDir: layout.root,
       agentosData: layout.agentosData,
+      dataset: true,
       logs: layout.logsDir,
       expiresAt: '2026-01-01T11:00:00.000Z',
       security: 'local',
@@ -683,6 +906,11 @@ describe('summary', () => {
     expect(summary({ ...input, status: 'ready' })['agentosData']).toBe(layout.agentosData)
     const targeted = stackLayout('/w', 'p', { agentosData: '/elsewhere/db' })
     expect(summary({ ...input, layout: targeted, status: 'ready' })['agentosData']).toBe('/elsewhere/db')
+  })
+
+  it('reports whether the dev dataset is loaded', () => {
+    expect(summary({ ...input, status: 'ready' })['dataset']).toBe(true)
+    expect(summary({ ...input, status: 'ready', dataset: false })['dataset']).toBe(false)
   })
 
   it('has no worktree in its JSON', () => {

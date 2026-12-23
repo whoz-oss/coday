@@ -3,6 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "// dev ports": "The dev-agentos / dev-factory / dev-server env values below are the DEV block of apps/server/src/lib/runtime/port-scheme.json (base 4000: AgentOS +5, Factory +6, Bolt +7) that Nx cannot compute: guarded by apps/server/src/lib/runtime/port-scheme-consistency.spec.ts. dev-server has no PORT: BUILD_ENV=development means the dev base.",
   "projectType": "application",
+  "// build-dev-dataset": "Only the dev stack (scripts/dev-stack.ts) runs the build-dev-dataset target: it builds the dev dataset JAR (test fixtures of agentos-service, #2292) next to the JARs of build-first-run-jars. It is NOT a dependency of build-first-run-jars, which feeds the packaged coday-web: that one must never ship the fixtures. A noop here, because the stack's run-many lists web and not agentos-service (whose inferred `build` target would run its tests).",
   "sourceRoot": "{projectRoot}",
   "tags": ["web-bundle", "platform:npm"],
   "targets": {
@@ -81,6 +82,11 @@
         { "target": "bootJar", "projects": ["agentos-service", "factory-service"] },
         { "target": "assemble", "projects": "tag:scope:plugin" }
       ]
+    },
+    "build-dev-dataset": {
+      "executor": "nx:noop",
+      "cache": false,
+      "dependsOn": [{ "target": "build-dev-dataset", "projects": ["agentos-service"] }]
     },
     "local": {
       "executor": "nx:run-commands",

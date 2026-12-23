@@ -45,11 +45,14 @@ import { isPortFree } from '../apps/server/src/lib/find-available-port'
 // Same rule as the packaged runtime (Coday users and dev stacks): one JDK detection, `JAVA_HOME` trap included.
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { inspectJava, javaBinary } from '../apps/server/src/lib/runtime/java'
-import { discoverPlugins, findBuiltJar } from './utils/built-jars'
+import { discoverPlugins, findBuiltJar, findDevDatasetJar } from './utils/built-jars'
 import {
   agentBlocks,
   buildCommand,
+  datasetEnabled,
+  datasetMessage,
   defaultPrefix,
+  DEV_DATASET_TARGET,
   descendants,
   freshTargets,
   isStackSession,
@@ -60,6 +63,8 @@ import {
   parseArgs,
   parsePsTable,
   readyChecks,
+  REQUESTY_KEY_VARIABLE,
+  requestyKeyMessage,
   rolePorts,
   sanitisePrefix,
   serviceCommands,
@@ -74,6 +79,7 @@ import {
   usesDefaultAgentosData,
   windowState,
   type CliOptions,
+  type DevDatasetLaunch,
   type StackLayout,
   type WindowState,
 } from './utils/dev-stack-helpers'
@@ -95,16 +101,21 @@ OPTIONS
                          the current git branch). The same prefix takes over the stack that already runs under it.
   --ttl <dur>            stop the stack after this long (default 1h, 0 = never). 1h, 90m, 30s or seconds
   --no-build             reuse the JARs and the front apps already built (default: build them, one Nx call:
-                         pnpm nx run-many -t build-first-run-jars build -p web client factory-cockpit)
+                         pnpm nx run-many -t build-first-run-jars build build-dev-dataset -p web client factory-cockpit)
   --fresh                delete the data and logs of the prefix before starting (an AgentOS database given with
                          --agentos-data-dir is kept)
   --start-timeout <dur>  give up waiting for readiness after this long (default 3m)
   --agentos-data-dir <dir>  run on this AgentOS database (a copy, say) instead of the one of the stack. The database must
                          not be open by another AgentOS (Neo4j locks its store). Only the database: files stay in the stack.
+                         The dev dataset is then off (nothing is added to an existing database).
+
+ENVIRONMENT
+  CODAY_DEV_REQUESTY_API_KEY  the Requesty key of the dev dataset (the requesty provider and its models). Not set: they
+                         are skipped. Never printed.
 
 OUTPUT
   stderr: progress lines prefixed [dev-stack]. stdout: ONE JSON line (url, cockpitUrl, ports, session, prefix, repo,
-  dataDir, agentosData, windows, logs, expiresAt, stop). status is ready or failed (the session is then left running
+  dataDir, agentosData, dataset, windows, logs, expiresAt, stop). status is ready or failed (the session is then left running
   for diagnosis; the ttl cleans it).
 
 NOTES
@@ -286,8 +297,8 @@ function resetData(layout: StackLayout): void {
 
 // --- build and JARs --------------------------------------------------------------------------------------------------
 
-function build(): void {
-  const argv = buildCommand()
+function build(dataset: boolean): void {
+  const argv = buildCommand(dataset)
   log(`building the JARs and the front apps: ${argv.join(' ')}`)
   const result = spawnSync(argv[0] as string, argv.slice(1), {
     cwd: repo,
@@ -307,6 +318,24 @@ function requireFrontBuilds(): void {
       { failedService: 'build' }
     )
   }
+}
+
+/**
+ * The dev dataset JAR, or undefined when the dataset is off. `--no-build` cannot build it: it fails, naming the target.
+ * The Requesty key of the caller is read here, announced (set or not) and never printed.
+ */
+function resolveDataset(options: CliOptions): DevDatasetLaunch | undefined {
+  log(datasetMessage(options))
+  if (!datasetEnabled(options)) return undefined
+  const jar = findDevDatasetJar(repo)
+  if (jar === undefined) {
+    return failWith(`dev dataset JAR missing. Run without --no-build, or: pnpm nx run web:${DEV_DATASET_TARGET}`, {
+      failedService: 'build',
+    })
+  }
+  const requestyApiKey = process.env[REQUESTY_KEY_VARIABLE]?.trim() || undefined
+  log(requestyKeyMessage(requestyApiKey !== undefined))
+  return { jar, ...(requestyApiKey ? { requestyApiKey } : {}) }
 }
 
 /** The plugins directories only hold what was just built: emptied, then filled with the JARs under their own name. */
@@ -439,7 +468,8 @@ async function up(options: CliOptions): Promise<void> {
 
   await takeOver(session)
   if (options.fresh) resetData(layout)
-  if (options.build) build()
+  const dataset = datasetEnabled(options)
+  if (options.build) build(dataset)
   else {
     log('--no-build: using the JARs and the front apps already built')
     requireFrontBuilds()
@@ -454,12 +484,13 @@ async function up(options: CliOptions): Promise<void> {
   } catch (error) {
     return failWith(error instanceof Error ? error.message : String(error), { failedService: 'build' })
   }
+  const datasetLaunch = resolveDataset(options)
 
   const base = await reserveBlock(session, options.ttlSeconds, stopCommand(prefix))
   log(`block ${base} reserved (marker port ${markerPort(base)})`)
 
   fs.mkdirSync(layout.logsDir, { recursive: true })
-  for (const command of serviceCommands({ repo, base, layout, agentosJar, factoryJar, java })) {
+  for (const command of serviceCommands({ repo, base, layout, agentosJar, factoryJar, java, dataset: datasetLaunch })) {
     const file = logFile(layout, command.window)
     fs.writeFileSync(file, '')
     // One tmux call creates the window, keeps its pane on exit and pipes its output to the log: a service that dies
@@ -478,6 +509,7 @@ async function up(options: CliOptions): Promise<void> {
       prefix,
       repo,
       layout,
+      dataset: datasetLaunch !== undefined,
       ttlSeconds: options.ttlSeconds,
       now: new Date(),
       ...outcome,

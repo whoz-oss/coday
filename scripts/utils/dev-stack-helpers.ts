@@ -230,6 +230,8 @@ export interface ServiceCommandsInput {
   agentosJar: string
   factoryJar: string
   java: string
+  /** The dev dataset to load next to the AgentOS boot JAR; absent when it is off. */
+  dataset?: DevDatasetLaunch
 }
 
 export const WINDOWS = ['agentos', 'factory', 'server'] as const
@@ -237,13 +239,52 @@ export const WINDOWS = ['agentos', 'factory', 'server'] as const
 /**
  * argv of the build step of `up` (cwd: the repository). ONE Nx invocation builds what a stack runs: the AgentOS and
  * Factory JARs (target `build-first-run-jars`, only the `web` project has it) and the two front apps (target `build`,
- * which `client` and `factory-cockpit` have and `web` has not). `run-many` skips a project that lacks a target, so each
- * project only runs the targets it owns.
+ * which `client` and `factory-cockpit` have and `web` has not), and, when the dev dataset is on, its JAR (target
+ * `build-dev-dataset`, which `web` also has, as a noop that depends on the one of `agentos-service`: listing
+ * `agentos-service` itself would run its inferred `build`, tests included). `run-many` skips a project that lacks a
+ * target, so each project only runs the targets it owns.
  */
-export const buildCommand = (): string[] => [
-  ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build'],
+export const buildCommand = (dataset = true): string[] => [
+  ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build', ...(dataset ? [DEV_DATASET_TARGET] : [])],
   ...['-p', 'web', 'client', 'factory-cockpit'],
 ]
+
+/** The Nx target that builds the dev dataset JAR (see `agentos/agentos-service/project.json`). */
+export const DEV_DATASET_TARGET = 'build-dev-dataset'
+
+/** Name of the variable a caller sets to give the dev dataset its Requesty key. */
+export const REQUESTY_KEY_VARIABLE = 'CODAY_DEV_REQUESTY_API_KEY'
+
+/**
+ * The ONE rule that activates the dev dataset (#2292): on by default, off as soon as an option targets an existing
+ * database. The dataset only creates what is absent, but an existing database is someone's data: nothing is added to it.
+ * Today the only such option is `--agentos-data-dir`.
+ */
+export const datasetEnabled = (options: Pick<CliOptions, 'agentosDataDir'>): boolean =>
+  options.agentosDataDir === undefined
+
+/** The line `up` prints about the dataset: whether it is on and, when it is not, why. */
+export const datasetMessage = (options: Pick<CliOptions, 'agentosDataDir'>): string =>
+  datasetEnabled(options)
+    ? 'dev dataset: on (the Coday namespace on this repository, the requesty provider and its models)'
+    : 'dev dataset: off (--agentos-data-dir targets an existing database, nothing is added to it)'
+
+/** What `up` says once about the key, never the key itself. */
+export const requestyKeyMessage = (keyIsSet: boolean): string =>
+  keyIsSet
+    ? `dev dataset: ${REQUESTY_KEY_VARIABLE} is set, it is given to the requesty provider`
+    : `dev dataset: ${REQUESTY_KEY_VARIABLE} is not set, the requesty provider and its models are skipped (no model to call)`
+
+/** What a stack loads next to the AgentOS boot JAR when the dev dataset is on. */
+export interface DevDatasetLaunch {
+  /** The fixtures JAR (`loader.path` of the PropertiesLauncher). */
+  jar: string
+  /** The Requesty key of the caller, absent when the caller has none. Never logged. */
+  requestyApiKey?: string
+}
+
+/** The PropertiesLauncher of Spring Boot 4: runs the boot JAR with extra JARs on its class path (`loader.path`). */
+const PROPERTIES_LAUNCHER = 'org.springframework.boot.loader.launch.PropertiesLauncher'
 
 export interface FrontDistPaths {
   /** Built Angular client, served by Express at `/`. */
@@ -281,7 +322,7 @@ export function missingFrontBuilds(repo: string, exists: (file: string) => boole
  * its static branch). No hot reload: after a front change, relaunch `up` with the same prefix.
  */
 export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
-  const { repo, base, layout, agentosJar, factoryJar, java } = input
+  const { repo, base, layout, agentosJar, factoryJar, java, dataset } = input
   const p = portsFor(base)
   const front = frontDistPaths(repo)
   return [
@@ -303,8 +344,15 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
         AGENTOS_PLUGINS_DIR: layout.agentosPlugins,
         AGENTOS_OAUTH_REDIRECT_URI: `http://localhost:${p.server}/oauth/callback`,
         FACTORY_URL: `http://127.0.0.1:${p.factory}`,
+        ...(dataset ? devDatasetEnv(repo, dataset) : {}),
       },
-      argv: [java, '-jar', agentosJar, `--server.port=${p.agentos}`, '--server.address=127.0.0.1'],
+      argv: [
+        ...(dataset
+          ? [java, `-Dloader.path=${dataset.jar}`, '-cp', agentosJar, PROPERTIES_LAUNCHER]
+          : [java, '-jar', agentosJar]),
+        `--server.port=${p.agentos}`,
+        '--server.address=127.0.0.1',
+      ],
     },
     {
       window: 'factory',
@@ -340,6 +388,19 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
       argv: ['pnpm', 'exec', 'tsx', 'apps/server/src/server.ts', '--configDir', layout.root],
     },
   ]
+}
+
+/**
+ * The settings of the dev dataset, as environment variables (relaxed binding of `agentos.dev-dataset.*`). The key is
+ * forwarded explicitly under the name the dataset reads, because the window starts from an empty environment: the caller's
+ * own variable is never inherited, and no `CODAY_*` name joins the allowlist. Absent when the caller has no key.
+ */
+function devDatasetEnv(repo: string, dataset: DevDatasetLaunch): Record<string, string> {
+  return {
+    AGENTOS_DEV_DATASET_ENABLED: 'true',
+    AGENTOS_DEV_DATASET_REPO_PATH: repo,
+    ...(dataset.requestyApiKey ? { AGENTOS_DEV_DATASET_REQUESTY_API_KEY: dataset.requestyApiKey } : {}),
+  }
 }
 
 /** POSIX single-quoting: safe for any value, a quote included (`it's` -> `'it'\''s'`). */
@@ -500,6 +561,8 @@ export interface SummaryInput {
   /** The repository the stack runs. */
   repo: string
   layout: StackLayout
+  /** Whether the dev dataset is loaded in this stack. */
+  dataset: boolean
   /** Seconds, 0 = never expires. */
   ttlSeconds: number
   now: Date
@@ -532,6 +595,8 @@ export function summary(input: SummaryInput): Record<string, unknown> {
     repo,
     dataDir: layout.root,
     agentosData: layout.agentosData,
+    // Whether the dev dataset (Coday namespace, requesty provider and models) was loaded: off on an existing database.
+    dataset: input.dataset,
     logs: layout.logsDir,
     // Both services run in local mode: the caller is the OS user (see docs/dev-stack.md, Identity and environment).
     security: 'local',

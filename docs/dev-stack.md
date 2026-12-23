@@ -30,7 +30,7 @@ pnpm dev:stack up --prefix <prefix> [--no-build] [--ttl 1h] [--fresh] [--agentos
 ```
 
 It builds the JARs and the two front apps (`--no-build` reuses what is already built, useful to restart; it fails
-clearly if a front build is missing), picks the first free port block,
+clearly if a front build or the dev dataset JAR is missing), picks the first free port block,
 starts the three services, waits until each answers (Express must also serve `/` and `/factory/`), prints ONE JSON line on stdout and exits; the stack keeps running.
 Progress goes to stderr (`[dev-stack] ...`). With a cold build it takes about 2 minutes, a few seconds with the Nx
 cache, then about 1 more minute for the services to start.
@@ -41,6 +41,34 @@ directory): AgentOS then uses it as its database (`AGENTOS_PERSISTENCE_DATA_DIR`
 the stack root. The database must not be open by another AgentOS, because Neo4j locks its store: use a copy, or stop
 the AgentOS that holds it. `--fresh` never deletes that directory (it only resets the files of the stack), and the JSON
 reports the database in use as `agentosData`.
+
+## The dev dataset
+
+A stack starts with what a developer needs to work on this repository, so a new stack is usable at once:
+
+- the namespace **Coday**, whose files are this clone (`configPath` = the repository root): its agents (`agents/`), its
+  integrations, skills and `ai-models/` come from the files. `Archay` is its default agent, and the user of the stack
+  administers it;
+- the platform AI provider **requesty** (OpenAI API, `https://router.eu.requesty.ai`) and its models `BIG`
+  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`).
+
+It is create-only: it creates what is absent and never changes what exists, so what you changed in a stack that
+restarts on its data stays as you left it. Each piece logs one `[DevDataset] ...` line in `logs/agentos.log`.
+
+**The Requesty key.** The provider needs a key, which comes from the environment of the caller:
+`CODAY_DEV_REQUESTY_API_KEY`. `up` forwards it to AgentOS explicitly (the services run from an empty environment, see
+below), says once whether it is set, and never prints it. Without it the provider and its models are skipped (a `WARN` in
+the log), the rest of the dataset is created, and no agent can call a model until you add a provider in the stack.
+
+**When it is off.** The dataset is on by default and off as soon as an option targets an existing database, today
+`--agentos-data-dir`: an existing database is somebody's data and nothing is added to it. `up` prints one line
+(`dev dataset: on` or `off`, and why) and the JSON says `"dataset": true|false`.
+
+**How it is loaded.** The dataset is the test fixtures of `agentos-service`, a separate JAR
+(`agentos/agentos-service/build/libs/agentos-service-test-fixtures.jar`, built by the Nx target `build-dev-dataset`, part
+of `up`) that AgentOS loads next to its boot JAR (`java -Dloader.path=<fixtures> -cp <boot jar>
+org.springframework.boot.loader.launch.PropertiesLauncher`). It is never part of the boot JAR nor of the packaged
+coday-web.
 
 The first dev block (4000) is never taken: it stays for the IntelliJ compound and `pnpm web:serve:dev`, run by a human.
 Other stacks start at 4010.
@@ -61,6 +89,7 @@ on block 4000.
   "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
   "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
   "agentosData": "<AgentOS database dir>",
+  "dataset": true | false,                           the dev dataset is loaded (see above)
   "security": "local",
   "windows": ["agentos","factory","server"],
   "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,

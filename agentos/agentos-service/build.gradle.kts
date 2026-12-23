@@ -301,6 +301,14 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName.set("agentos-service.jar")
 }
 
+// The dev dataset (#2292) JAR, loaded next to the boot JAR by the dev stack (`pnpm dev:stack`). A stable name, no version,
+// like the boot JAR: the stack finds it by name, and a lookup of "the JAR of agentos-service" can tell the two apart.
+// `assemble` does not build it: it is never part of what is published or packaged, the dev stack asks for it
+// explicitly (Nx target `build-dev-dataset`).
+tasks.named<Jar>("testFixturesJar") {
+    archiveFileName.set("agentos-service-test-fixtures.jar")
+}
+
 // Set the working directory for bootRun to the agentos/ root so that
 // relative paths in application.yml (plugins/, agents/, aimodel/, aiprovider/,
 // data/) resolve to the same location regardless of which directory Gradle
