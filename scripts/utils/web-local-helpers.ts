@@ -103,10 +103,6 @@ export function builtJarGlob(kind: 'agentos' | 'factory', artifactId: string): {
   return { dir: path.join(kind, artifactId, 'build', 'libs'), startsWith: artifactId }
 }
 
-/** Where the dev dataset JAR (test fixtures of agentos-service) is built, relative to nothing: under the workspace root. */
-export const devDatasetJarPath = (workspaceRoot: string): string =>
-  path.join(workspaceRoot, 'agentos', 'agentos-service', 'build', 'libs', 'agentos-service-test-fixtures.jar')
-
 /** Layout of a hand-placed JAR for the `dev` version sentinel (see apps/server/src/lib/jar-set.ts). */
 export function devJarTarget(configDir: string, kind: 'agentos' | 'factory', artifactId: string): string {
   const isService = artifactId === `${kind}-service`

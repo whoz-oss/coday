@@ -42,34 +42,6 @@ the stack root. The database must not be open by another AgentOS, because Neo4j 
 the AgentOS that holds it. `--fresh` never deletes that directory (it only resets the files of the stack), and the JSON
 reports the database in use as `agentosData`.
 
-## The dev dataset
-
-A stack starts with what a developer needs to work on this repository, so a new stack is usable at once:
-
-- the namespace **Coday**, whose files are this clone (`configPath` = the repository root): its agents (`agents/`), its
-  integrations, skills and `ai-models/` come from the files. `Archay` is its default agent, and the user of the stack
-  administers it;
-- the platform AI provider **requesty** (OpenAI API, `https://router.eu.requesty.ai`) and its models `BIG`
-  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`).
-
-It is create-only: it creates what is absent and never changes what exists, so what you changed in a stack that
-restarts on its data stays as you left it. Each piece logs one `[DevDataset] ...` line in `logs/agentos.log`.
-
-**The Requesty key.** The provider needs a key, which comes from the environment of the caller:
-`CODAY_DEV_REQUESTY_API_KEY`. `up` forwards it to AgentOS explicitly (the services run from an empty environment, see
-below), says once whether it is set, and never prints it. Without it the provider and its models are skipped (a `WARN` in
-the log), the rest of the dataset is created, and no agent can call a model until you add a provider in the stack.
-
-**When it is off.** The dataset is on by default and off as soon as an option targets an existing database, today
-`--agentos-data-dir`: an existing database is somebody's data and nothing is added to it. `up` prints one line
-(`dev dataset: on` or `off`, and why) and the JSON says `"dataset": true|false`.
-
-**How it is loaded.** The dataset is the test fixtures of `agentos-service`, a separate JAR
-(`agentos/agentos-service/build/libs/agentos-service-test-fixtures.jar`, built by the Nx target `build-dev-dataset`, part
-of `up`) that AgentOS loads next to its boot JAR (`java -Dloader.path=<fixtures> -cp <boot jar>
-org.springframework.boot.loader.launch.PropertiesLauncher`). It is never part of the boot JAR nor of the packaged
-coday-web.
-
 The first dev block (4000) is never taken: it stays for the IntelliJ compound and `pnpm web:serve:dev`, run by a human.
 Other stacks start at 4010.
 
@@ -80,6 +52,53 @@ nothing listened.) After a change to the client or the cockpit, relaunch `up` wi
 over and the Nx cache keeps the build fast. Humans who need hot reload use the IntelliJ compound or `pnpm web:serve:dev`
 on block 4000.
 
+## The dev dataset
+
+A stack starts with what a developer needs to work on this repository, so a new stack is usable at once:
+
+- the namespace **Coday**, whose files are this clone (`configPath` = the repository root): its agents (`agents/`), its
+  integrations, skills and `ai-models/` come from the files. `Archay` is its default agent, and the user of the stack
+  administers it;
+- the platform AI provider **requesty** (OpenAI API, `https://router.eu.requesty.ai`) and its models `BIG`
+  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`).
+
+The two pieces are independent: one failing (or skipped, see below) does not prevent the other.
+
+**Ready means applied.** The dataset is part of the health of AgentOS (`/management/health`, component `devDataset`):
+it answers 503 until the dataset is applied, so `up` only says `ready` once it is, and `"dataset": true` in the JSON means
+"applied", not "requested". If it failed, `up` stops waiting at once with `status: failed`, an error that names the dataset and
+its reason, and the log to read (`logs/agentos.log`, `[DevDataset]` lines).
+
+**Create-only.** It creates what is absent and never changes what exists, so what you changed in a stack that restarts on
+its data stays as you left it. Each piece logs one `[DevDataset] ...` line in `logs/agentos.log`. Two consequences: a piece
+you deleted comes back at the next start, and a changed key is not applied to the existing provider (edit the provider in
+the UI, or relaunch with `--fresh`).
+
+**The Requesty key.** The provider needs a key, which comes from the environment of the caller:
+`CODAY_DEV_REQUESTY_API_KEY`. `up` says once whether it is set and never prints it. Without it the provider and its models
+are skipped (a `WARN` in the log, naming the property and this variable), the rest of the dataset is created, and no agent
+can call a model until you add a provider in the stack.
+
+The key is **never on a command line**: a service window is started by a shell string given to `tmux`, visible in `ps`, and
+the environment of a window is part of that string. So `up` writes the key to a file of the stack, mode `0600`
+(`<stack root>/agentos/dev-dataset.properties`, one `agentos.dev-dataset.requesty-api-key=...` line, under `.coday-dev/`,
+which is gitignored), and the window of AgentOS only gets the path of that file as a Spring Boot additional config location
+(`SPRING_CONFIG_ADDITIONAL_LOCATION`; an additional location and not `SPRING_CONFIG_IMPORT`, because `application.yml`
+already sets `spring.config.import`). Without a key the file is deleted, so a key you removed does not linger. **The key is
+stored in plaintext**, in that file and then in the Neo4j of the stack: local mode runs with encryption `NONE`. A dev stack
+is a throwaway of your machine, not a place for a production key.
+
+**When it is off.** The dataset is on by default; the only way to have none is `--agentos-data-dir`: an existing database is
+somebody's data and nothing is added to it. That is deliberate (one way to switch it off, no second option). `up` prints one
+line (`dev dataset: on` or `off`, and why).
+
+**How it is loaded.** The dataset is the test fixtures of `agentos-service`, a separate JAR
+(`agentos/agentos-service/build/libs/agentos-service-test-fixtures.jar`, built by the Nx target `build-dev-dataset`, part
+of `up`) that AgentOS loads next to its boot JAR (`java -Dloader.path=<fixtures> -cp <boot jar>
+org.springframework.boot.loader.launch.PropertiesLauncher`). It is never part of the boot JAR nor of the packaged
+coday-web: the Gradle task `checkBootJarHasNoDevDataset` opens the boot JAR after every `bootJar` (and in `check`) and fails
+the build if it finds the dataset in it.
+
 ## The JSON line
 
 ```
@@ -89,7 +108,7 @@ on block 4000.
   "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
   "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
   "agentosData": "<AgentOS database dir>",
-  "dataset": true | false,                           the dev dataset is loaded (see above)
+  "dataset": true | false,                           the dev dataset is applied (ready implies it, see above)
   "security": "local",
   "windows": ["agentos","factory","server"],
   "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,

@@ -46,10 +46,13 @@ import { isPortFree } from '../apps/server/src/lib/find-available-port'
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { inspectJava, javaBinary } from '../apps/server/src/lib/runtime/java'
 import { discoverPlugins, findBuiltJar, findDevDatasetJar } from './utils/built-jars'
+import { devDatasetKeyFile, syncDevDatasetKeyFile } from './utils/dev-dataset-key'
 import {
   agentBlocks,
   buildCommand,
   datasetEnabled,
+  datasetFailure,
+  datasetFailureMessage,
   datasetMessage,
   defaultPrefix,
   DEV_DATASET_TARGET,
@@ -322,9 +325,11 @@ function requireFrontBuilds(): void {
 
 /**
  * The dev dataset JAR, or undefined when the dataset is off. `--no-build` cannot build it: it fails, naming the target.
- * The Requesty key of the caller is read here, announced (set or not) and never printed.
+ * The Requesty key of the caller is read here, announced (set or not) and never printed: it is written to a file of the
+ * stack (mode 0600) that AgentOS reads, and only the path of that file reaches a window (see dev-dataset-key.ts). With no
+ * key a stale file of a previous run is deleted, so that a key the caller removed does not linger.
  */
-function resolveDataset(options: CliOptions): DevDatasetLaunch | undefined {
+function resolveDataset(options: CliOptions, layout: StackLayout): DevDatasetLaunch | undefined {
   log(datasetMessage(options))
   if (!datasetEnabled(options)) return undefined
   const jar = findDevDatasetJar(repo)
@@ -333,9 +338,9 @@ function resolveDataset(options: CliOptions): DevDatasetLaunch | undefined {
       failedService: 'build',
     })
   }
-  const requestyApiKey = process.env[REQUESTY_KEY_VARIABLE]?.trim() || undefined
-  log(requestyKeyMessage(requestyApiKey !== undefined))
-  return { jar, ...(requestyApiKey ? { requestyApiKey } : {}) }
+  const keyFile = syncDevDatasetKeyFile(devDatasetKeyFile(layout.root), process.env[REQUESTY_KEY_VARIABLE]?.trim())
+  log(requestyKeyMessage(keyFile !== undefined))
+  return { jar, ...(keyFile ? { keyFile } : {}) }
 }
 
 /** The plugins directories only hold what was just built: emptied, then filled with the JARs under their own name. */
@@ -420,14 +425,31 @@ async function isUp(url: string): Promise<boolean> {
 }
 
 /**
+ * The reason the dev dataset reports DOWN in the health of AgentOS, undefined otherwise (it answers, or it is not up yet).
+ * Only asked once the health is not 2xx: an `OUT_OF_SERVICE` dataset (not applied yet) is waited for, a `DOWN` one never
+ * comes back, so waiting for the timeout would only hide it.
+ */
+async function datasetDownReason(url: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(1500) })
+    return datasetFailure(await res.text())
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Poll every 2 s until all checks answer 2xx. A check whose window is dead (crashed, kept by remain-on-exit) or gone
  * fails at once, the first unready one on timeout. The error names the check (`client`, `cockpit` when Express answers
- * but cannot serve an app), `failedService` is the window to read.
+ * but cannot serve an app), `failedService` is the window to read. The health of AgentOS includes the dev dataset (it
+ * answers 503 until the dataset is applied), so a ready stack has its dataset; when the dataset failed (DOWN), the wait
+ * stops at once and the error names it and its log.
  */
 async function waitReady(
   session: string,
   base: number,
-  timeoutSeconds: number
+  timeoutSeconds: number,
+  datasetLog: string | undefined
 ): Promise<{ failedService?: string; error?: string }> {
   const checks = readyChecks(base)
   const ready = new Set<string>()
@@ -440,6 +462,11 @@ async function waitReady(
         log(`${check.service} is up`)
       } else if (paneState(session, check.window) !== 'alive') {
         return { failedService: check.window, error: `${check.service}: ${check.window} exited before it was ready` }
+      } else if (datasetLog !== undefined && check.service === 'agentos') {
+        const reason = await datasetDownReason(check.url)
+        if (reason !== undefined) {
+          return { failedService: check.window, error: datasetFailureMessage(reason, datasetLog) }
+        }
       }
     }
     if (ready.size === checks.length) return {}
@@ -484,7 +511,7 @@ async function up(options: CliOptions): Promise<void> {
   } catch (error) {
     return failWith(error instanceof Error ? error.message : String(error), { failedService: 'build' })
   }
-  const datasetLaunch = resolveDataset(options)
+  const datasetLaunch = resolveDataset(options, layout)
 
   const base = await reserveBlock(session, options.ttlSeconds, stopCommand(prefix))
   log(`block ${base} reserved (marker port ${markerPort(base)})`)
@@ -499,7 +526,12 @@ async function up(options: CliOptions): Promise<void> {
     log(`${command.window} started`)
   }
 
-  const outcome = await waitReady(session, base, options.startTimeoutSeconds)
+  const outcome = await waitReady(
+    session,
+    base,
+    options.startTimeoutSeconds,
+    datasetLaunch === undefined ? undefined : logFile(layout, 'agentos')
+  )
   const failed = outcome.failedService !== undefined
   print(
     summary({

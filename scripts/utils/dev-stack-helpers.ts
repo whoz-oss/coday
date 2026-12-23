@@ -7,6 +7,7 @@
  */
 
 import * as path from 'path'
+import { additionalConfigLocation } from './dev-dataset-key'
 // Leaf module (imports only port-scheme.json): a relative import is the only way for this tooling project to share it,
 // hence the exception to the module boundaries rule.
 // eslint-disable-next-line @nx/enforce-module-boundaries
@@ -269,18 +270,43 @@ export const datasetMessage = (options: Pick<CliOptions, 'agentosDataDir'>): str
     ? 'dev dataset: on (the Coday namespace on this repository, the requesty provider and its models)'
     : 'dev dataset: off (--agentos-data-dir targets an existing database, nothing is added to it)'
 
-/** What `up` says once about the key, never the key itself. */
+/** What `up` says once about the key, never the key itself, nor where it is. */
 export const requestyKeyMessage = (keyIsSet: boolean): string =>
   keyIsSet
-    ? `dev dataset: ${REQUESTY_KEY_VARIABLE} is set, it is given to the requesty provider`
+    ? `dev dataset: ${REQUESTY_KEY_VARIABLE} is set, it is given to the requesty provider (through a file of the stack, mode 600)`
     : `dev dataset: ${REQUESTY_KEY_VARIABLE} is not set, the requesty provider and its models are skipped (no model to call)`
+
+/** The error `up` gives when the dataset failed: names the dataset, its reason and the log to read. */
+export const datasetFailureMessage = (reason: string, logPath: string): string =>
+  `dev dataset failed (${reason}): see the [DevDataset] lines of ${logPath}`
+
+/**
+ * What `waitReady` makes of an AgentOS health answered with a non-2xx status: the dataset is DOWN (it failed, see its
+ * `[DevDataset]` lines), or nothing to say (still starting, `OUT_OF_SERVICE` until the dataset is applied). `body` is the
+ * JSON of `/management/health`. Returns the reason the indicator gives (our own piece names, never a message), or
+ * undefined.
+ */
+export function datasetFailure(body: string): string | undefined {
+  try {
+    const dataset = (
+      JSON.parse(body) as { components?: { devDataset?: { status?: string; details?: { reason?: unknown } } } }
+    ).components?.devDataset
+    if (dataset?.status !== 'DOWN') return undefined
+    return typeof dataset.details?.reason === 'string' ? dataset.details.reason : 'no reason given'
+  } catch {
+    return undefined
+  }
+}
 
 /** What a stack loads next to the AgentOS boot JAR when the dev dataset is on. */
 export interface DevDatasetLaunch {
   /** The fixtures JAR (`loader.path` of the PropertiesLauncher). */
   jar: string
-  /** The Requesty key of the caller, absent when the caller has none. Never logged. */
-  requestyApiKey?: string
+  /**
+   * The file that holds the Requesty key of the caller (see `dev-dataset-key.ts`), absent when the caller has none. Only
+   * its PATH goes to the window: the key never appears in an argument or a variable of a command.
+   */
+  keyFile?: string
 }
 
 /** The PropertiesLauncher of Spring Boot 4: runs the boot JAR with extra JARs on its class path (`loader.path`). */
@@ -391,15 +417,20 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
 }
 
 /**
- * The settings of the dev dataset, as environment variables (relaxed binding of `agentos.dev-dataset.*`). The key is
- * forwarded explicitly under the name the dataset reads, because the window starts from an empty environment: the caller's
- * own variable is never inherited, and no `CODAY_*` name joins the allowlist. Absent when the caller has no key.
+ * The settings of the dev dataset, as environment variables (relaxed binding of `agentos.dev-dataset.*`). The Requesty key
+ * is NOT one of them: the window command line is visible in `ps`, so the key travels in a file (0600) that Spring Boot
+ * reads as an additional config location.
+ *
+ * `spring.config.additional-location` and not `spring.config.import`: `application.yml` already sets `spring.config.import`
+ * (the optional `../.env`), and how a second value of that same property combines with it depends on Spring Boot's import
+ * rules, which is not worth depending on. An additional location is a source of its own and cannot interfere with it.
+ * (`SPRING_CONFIG_IMPORT` is what `agentos/docs/chat-bridge.md` uses for a developer's own file.)
  */
 function devDatasetEnv(repo: string, dataset: DevDatasetLaunch): Record<string, string> {
   return {
     AGENTOS_DEV_DATASET_ENABLED: 'true',
     AGENTOS_DEV_DATASET_REPO_PATH: repo,
-    ...(dataset.requestyApiKey ? { AGENTOS_DEV_DATASET_REQUESTY_API_KEY: dataset.requestyApiKey } : {}),
+    ...(dataset.keyFile ? { SPRING_CONFIG_ADDITIONAL_LOCATION: additionalConfigLocation(dataset.keyFile) } : {}),
   }
 }
 

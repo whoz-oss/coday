@@ -11,6 +11,8 @@ import {
   buildCommand,
   cleanEnvironment,
   datasetEnabled,
+  datasetFailure,
+  datasetFailureMessage,
   datasetMessage,
   DEFAULT_TTL_SECONDS,
   defaultPrefix,
@@ -47,7 +49,13 @@ import {
   windowState,
   WINDOWS,
 } from './utils/dev-stack-helpers'
-import { findBuiltJar, findDevDatasetJar } from './utils/built-jars'
+import { devDatasetJarPath, findBuiltJar, findDevDatasetJar } from './utils/built-jars'
+import {
+  additionalConfigLocation,
+  devDatasetKeyFile,
+  devDatasetKeyFileContent,
+  syncDevDatasetKeyFile,
+} from './utils/dev-dataset-key'
 
 describe('sanitisePrefix / sessionName', () => {
   it('prefixes the sanitised prefix with dev-', () => {
@@ -290,12 +298,13 @@ describe('buildCommand', () => {
 describe('the dev dataset targets', () => {
   const read = (file: string) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'))
 
-  it('has its own Nx target on agentos-service, cached, building the fixtures JAR only', () => {
+  it('has its own Nx target on agentos-service, building the fixtures JAR only, not cached (Gradle is incremental)', () => {
     const target = read('agentos/agentos-service/project.json').targets['build-dev-dataset']
     expect(target.options.command).toBe('./gradlew :agentos-service:testFixturesJar')
     expect(target.options.cwd).toBe('agentos')
-    expect(target.cache).toBe(true)
-    expect(target.outputs).toEqual(['{projectRoot}/build/libs/agentos-service-test-fixtures.jar'])
+    // Not cached: the inputs of the fixtures JAR include the SDK and agentos-git, which an Nx cache key would miss, so a
+    // restore could serve a stale JAR. Gradle knows what changed.
+    expect(target.cache).toBe(false)
   })
 
   it('is reachable from the web project, without being a dependency of build-first-run-jars (which is packaged)', () => {
@@ -350,11 +359,7 @@ describe('findBuiltJar / findDevDatasetJar', () => {
     expect(findDevDatasetJar(workspace)).toBeUndefined()
     touch('agentos-service-test-fixtures.jar', 0)
     expect(findDevDatasetJar(workspace)).toBe(path.join(libs, 'agentos-service-test-fixtures.jar'))
-  })
-
-  it('names the fixtures JAR without a version in the Gradle build, like the boot JAR', () => {
-    const gradle = fs.readFileSync(path.join(__dirname, '..', 'agentos', 'agentos-service', 'build.gradle.kts'), 'utf8')
-    expect(gradle).toMatch(/"testFixturesJar"\)\s*\{\s*archiveFileName\.set\("agentos-service-test-fixtures\.jar"\)/)
+    expect(devDatasetJarPath(workspace)).toBe(path.join(libs, 'agentos-service-test-fixtures.jar'))
   })
 })
 
@@ -446,8 +451,7 @@ describe('serviceCommands', () => {
     })
   })
 
-  it('runs the dev dataset JAR next to the boot JAR through the PropertiesLauncher, with the repository and the key', () => {
-    const secret = 'sk-do-not-print'
+  it('runs the dev dataset JAR next to the boot JAR through the PropertiesLauncher, the key file as a config location', () => {
     const [agentos] = serviceCommands({
       repo: '/w',
       base,
@@ -455,7 +459,7 @@ describe('serviceCommands', () => {
       agentosJar: '/jars/agentos-service.jar',
       factoryJar: '/jars/factory-service.jar',
       java: '/jdk/bin/java',
-      dataset: { jar: '/jars/agentos-service-test-fixtures.jar', requestyApiKey: secret },
+      dataset: { jar: '/jars/agentos-service-test-fixtures.jar', keyFile: '/w/key file.properties' },
     })
     expect(agentos?.argv).toEqual([
       '/jdk/bin/java',
@@ -469,14 +473,14 @@ describe('serviceCommands', () => {
     expect(agentos?.env).toMatchObject({
       AGENTOS_DEV_DATASET_ENABLED: 'true',
       AGENTOS_DEV_DATASET_REPO_PATH: '/w',
-      AGENTOS_DEV_DATASET_REQUESTY_API_KEY: secret,
+      // An additional location, not an import: application.yml already sets spring.config.import (the optional ../.env).
+      SPRING_CONFIG_ADDITIONAL_LOCATION: 'optional:file:/w/key file.properties',
       AGENTOS_SECURITY_MODE: 'local',
     })
-    // The key travels in the environment of the window only, never in its argv (visible in `ps`).
-    expect(agentos?.argv.join(' ')).not.toContain(secret)
+    expect(agentos?.env).not.toHaveProperty('SPRING_CONFIG_IMPORT')
   })
 
-  it('gives no key to the dataset when the caller has none: the variable is absent, not empty', () => {
+  it('gives no key location to the dataset when the caller has none: nothing is set, not even empty', () => {
     const [agentos] = serviceCommands({
       repo: '/w',
       base,
@@ -487,6 +491,8 @@ describe('serviceCommands', () => {
       dataset: { jar: '/jars/agentos-service-test-fixtures.jar' },
     })
     expect(agentos?.env['AGENTOS_DEV_DATASET_ENABLED']).toBe('true')
+    expect(agentos?.env).not.toHaveProperty('SPRING_CONFIG_ADDITIONAL_LOCATION')
+    expect(agentos?.env).not.toHaveProperty('SPRING_CONFIG_IMPORT')
     expect(agentos?.env).not.toHaveProperty('AGENTOS_DEV_DATASET_REQUESTY_API_KEY')
   })
 
@@ -556,64 +562,154 @@ describe('serviceCommands', () => {
 })
 
 describe('the Requesty key of the dataset', () => {
-  const secret = 'sk-do-not-print'
+  // A key with characters a properties file and a shell both care about.
+  const secret = "sk-do'not print\\and$HOME"
   const base = agentBlocks()[0] as number
-  const layout = stackLayout('/w', 'p')
-  const input = {
+  let root: string
+  let file: string
+  const input = (keyFile?: string) => ({
     repo: '/w',
     base,
-    layout,
+    layout: stackLayout('/w', 'p'),
     agentosJar: '/a.jar',
     factoryJar: '/f.jar',
     java: '/java',
-    dataset: { jar: '/d.jar', requestyApiKey: secret },
-  }
-
-  it('reaches AgentOS in a clean environment under the name the dataset reads, from the explicit env', () => {
-    const [agentos] = serviceCommands(input)
-    // The caller's own variable is NOT inherited (env -i): only the explicit forward carries the key.
-    const environment = cleanEnvironment(
-      { PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret },
-      (agentos as ServiceCommand).env
-    )
-    expect(environment['AGENTOS_DEV_DATASET_REQUESTY_API_KEY']).toBe(secret)
-    expect(environment).not.toHaveProperty(REQUESTY_KEY_VARIABLE)
+    dataset: { jar: '/d.jar', ...(keyFile ? { keyFile } : {}) },
   })
 
-  it('does not reach any window under its own name, even when the caller exports it', () => {
-    const withoutForward = serviceCommands({ ...input, dataset: { jar: '/d.jar' } })
-    for (const command of withoutForward) {
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-dataset-key-'))
+    file = devDatasetKeyFile(root)
+  })
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  it('goes to a file of the stack root, mode 600, one property line', () => {
+    expect(syncDevDatasetKeyFile(file, secret)).toBe(file)
+
+    expect(file).toBe(path.join(root, 'agentos', 'dev-dataset.properties'))
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expect(fs.readFileSync(file, 'utf8')).toBe(devDatasetKeyFileContent(secret))
+    expect(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)).toHaveLength(1)
+    expect(fs.readFileSync(file, 'utf8')).toMatch(
+      /^agentos\.dev-dataset\.requesty-api-key=sk-do'not print\\\\and\$HOME\n$/
+    )
+  })
+
+  it('escapes what a properties file would read otherwise: a backslash, a line break, a leading space', () => {
+    expect(devDatasetKeyFileContent('a\\b')).toBe('agentos.dev-dataset.requesty-api-key=a\\\\b\n')
+    expect(devDatasetKeyFileContent('a\nb')).toBe('agentos.dev-dataset.requesty-api-key=a\\nb\n')
+    expect(devDatasetKeyFileContent(' a')).toBe('agentos.dev-dataset.requesty-api-key=\\ a\n')
+  })
+
+  it('tightens a file that already exists with looser rights, whatever its content, and rewrites it', () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'old\n', { mode: 0o644 })
+    fs.chmodSync(file, 0o644)
+
+    syncDevDatasetKeyFile(file, secret)
+
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expect(fs.readFileSync(file, 'utf8')).toBe(devDatasetKeyFileContent(secret))
+  })
+
+  it('with no key, writes nothing and deletes a stale file', () => {
+    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
+    expect(fs.existsSync(file)).toBe(false)
+
+    syncDevDatasetKeyFile(file, secret)
+    expect(fs.existsSync(file)).toBe(true)
+    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
+    expect(fs.existsSync(file)).toBe(false)
+    syncDevDatasetKeyFile(file, secret)
+    expect(syncDevDatasetKeyFile(file, '')).toBeUndefined()
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('is nowhere in the tmux command that starts a window, in the env or argv of any window, nor in the JSON', () => {
+    syncDevDatasetKeyFile(file, secret)
+    const baseEnv = { PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret }
+    const commands = serviceCommands(input(file))
+
+    for (const command of commands) {
+      // The full tmux argv (new-window, remain-on-exit, pipe-pane): what `ps` shows of the launcher.
+      const tmuxArgv = serviceWindowArgs('dev-p', command, '/logs/x.log', baseEnv)
+      expect(JSON.stringify(tmuxArgv)).not.toContain(secret)
+      expect(JSON.stringify(tmuxArgv)).not.toContain('sk-do')
+      // What the window itself receives, clean environment included.
+      expect(JSON.stringify(cleanEnvironment(baseEnv, command.env))).not.toContain(secret)
+      expect(JSON.stringify(command.argv)).not.toContain(secret)
+      expect(Object.keys(cleanEnvironment(baseEnv, command.env))).not.toContain(REQUESTY_KEY_VARIABLE)
+    }
+    // The window of AgentOS only carries the location of the file.
+    const agentosLine = shellCommand(commands[0] as ServiceCommand, baseEnv)
+    expect(agentosLine).toContain(`SPRING_CONFIG_ADDITIONAL_LOCATION='optional:file:${file}'`)
+    expect(agentosLine).not.toContain(secret)
+    expect(
+      JSON.stringify(
+        summary({
+          base,
+          layout: stackLayout('/w', 'p'),
+          session: 'dev-p',
+          prefix: 'p',
+          repo: '/w',
+          now: new Date(),
+          ttlSeconds: 0,
+          status: 'ready',
+          dataset: true,
+        })
+      )
+    ).not.toContain(secret)
+    expect(requestyKeyMessage(true)).not.toContain(secret)
+  })
+
+  it('is not in the allowlist under its own name, and no window inherits it', () => {
+    expect(INHERITED_ENV_ALLOWLIST).not.toContain(REQUESTY_KEY_VARIABLE)
+    for (const command of serviceCommands(input())) {
       const environment = cleanEnvironment({ PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret }, command.env)
       expect(Object.values(environment)).not.toContain(secret)
     }
-    const [, factory, server] = serviceCommands(input) as [ServiceCommand, ServiceCommand, ServiceCommand]
-    expect(JSON.stringify([factory.env, server.env, factory.argv, server.argv])).not.toContain(secret)
   })
 
-  it('is not in the allowlist under its own name', () => {
-    expect(INHERITED_ENV_ALLOWLIST).not.toContain(REQUESTY_KEY_VARIABLE)
+  it('is in the commands of no window when the caller has none: no file, no location', () => {
+    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
+    const [agentos] = serviceCommands(input())
+    expect(agentos?.env).not.toHaveProperty('SPRING_CONFIG_ADDITIONAL_LOCATION')
+    expect(fs.existsSync(file)).toBe(false)
   })
 
-  it('is in no printed output: not in the JSON summary, nor in the messages of dev-stack', () => {
-    const json = JSON.stringify(
-      summary({
-        base,
-        layout,
-        session: 'dev-p',
-        prefix: 'p',
-        repo: '/w',
-        now: new Date(),
-        ttlSeconds: 0,
-        status: 'ready',
-        dataset: true,
-      })
+  it('reads the location as Spring Boot gives it: optional, of a file', () => {
+    expect(additionalConfigLocation('/a b/c.properties')).toBe('optional:file:/a b/c.properties')
+  })
+})
+
+describe('datasetFailure / datasetFailureMessage', () => {
+  const health = (dataset: Record<string, unknown>) =>
+    JSON.stringify({ status: 'DOWN', components: { devDataset: dataset } })
+
+  it('reads the reason of a dataset that is DOWN in the health of AgentOS', () => {
+    expect(datasetFailure(health({ status: 'DOWN', details: { reason: 'failed: namespace' } }))).toBe(
+      'failed: namespace'
     )
-    expect(json).not.toContain(secret)
-    expect(requestyKeyMessage(true)).not.toContain(secret)
-    // dev-stack.ts only reads the variable to forward it: it never interpolates its value in a log line.
-    const source = fs.readFileSync(path.join(__dirname, 'dev-stack.ts'), 'utf8')
-    expect(source).not.toMatch(/log\(\s*requestyApiKey/)
-    expect(source).not.toMatch(/\$\{[^}]*requestyApiKey[^}]*\}/)
+    expect(datasetFailure(health({ status: 'DOWN' }))).toBe('no reason given')
+  })
+
+  it('keeps waiting for a dataset that is not applied yet (OUT_OF_SERVICE) or is fine (UP)', () => {
+    expect(datasetFailure(health({ status: 'OUT_OF_SERVICE', details: { reason: 'not applied yet' } }))).toBeUndefined()
+    expect(datasetFailure(health({ status: 'UP' }))).toBeUndefined()
+  })
+
+  it('says nothing for a health without the dataset, or that is not JSON (a stack with the dataset off, a starting AgentOS)', () => {
+    expect(
+      datasetFailure(JSON.stringify({ status: 'DOWN', components: { neo4j: { status: 'DOWN' } } }))
+    ).toBeUndefined()
+    expect(datasetFailure('<html>starting</html>')).toBeUndefined()
+    expect(datasetFailure('')).toBeUndefined()
+  })
+
+  it('names the dataset, the reason and the log to read', () => {
+    expect(datasetFailureMessage('failed: namespace', '/s/logs/agentos.log')).toBe(
+      'dev dataset failed (failed: namespace): see the [DevDataset] lines of /s/logs/agentos.log'
+    )
   })
 })
 

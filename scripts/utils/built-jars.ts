@@ -5,7 +5,7 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { builtJarGlob, devDatasetJarPath, pluginArtifactIds } from './web-local-helpers'
+import { builtJarGlob, pluginArtifactIds } from './web-local-helpers'
 
 /**
  * Gradle artifacts of a project that are NOT the runnable JAR: the `-plain` one of the boot plugin, the sources, and the
@@ -39,9 +39,13 @@ export function findBuiltJar(workspaceRoot: string, kind: 'agentos' | 'factory',
 
 /**
  * The dev dataset JAR (test fixtures of agentos-service, #2292), built by the Nx target `build-dev-dataset`. A stable
- * name given by Gradle (`testFixturesJar.archiveFileName`), so no search: it is there or it is not. Undefined when it is
- * missing.
+ * name given by Gradle (`testFixturesJar.archiveFileName`), so no search: it is there or it is not. Lives here and not in
+ * `web-local-helpers.ts`, which belongs to the packaged flow that must never know about the fixtures.
  */
+export const devDatasetJarPath = (workspaceRoot: string): string =>
+  path.join(workspaceRoot, 'agentos', 'agentos-service', 'build', 'libs', 'agentos-service-test-fixtures.jar')
+
+/** The dev dataset JAR, or undefined when it is not built. */
 export function findDevDatasetJar(workspaceRoot: string): string | undefined {
   const jar = devDatasetJarPath(workspaceRoot)
   return fs.existsSync(jar) ? jar : undefined
