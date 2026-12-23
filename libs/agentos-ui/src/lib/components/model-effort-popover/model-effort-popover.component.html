@@ -42,7 +42,7 @@
       label="Reasoning effort"
       unsetText="default"
       [steps]="steps"
-      [value]="effort()"
+      [value]="shownEffort()"
       [disabled]="effortDisabled()"
       (valueChange)="effortChange.emit($event)"
     />

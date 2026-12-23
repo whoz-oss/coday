@@ -55,6 +55,9 @@ function toItem(choice: ModelChoice, group?: string): OptionListItem<string | nu
  * the slider and the reset button. The model in use keeps its checkmark but is never the option active on opening,
  * so that Enter does not re-pick it; the first match is the active one while typing.
  *
+ * Effort display: the header and the slider show `displayedEffort` (the case's level, or the one it inherits) and fall
+ * back to `effort`; the reset is bound to the real `effort`, so it stays disabled while the case chose nothing.
+ *
  * Accessibility: a `dialog` named "Model and reasoning effort"; the field is a combobox over the listbox, naming the
  * active option with `aria-activedescendant`. The slider is greyed out and skipped by Tab when the effort does not
  * apply to the model in use (`effortDisabled`).
@@ -74,6 +77,12 @@ export class ModelEffortPopoverComponent {
 
   /** The effort in use (already the pending one while a change is debounced); null when none is set. */
   readonly effort = input<ReasoningEffort | null>(null)
+
+  /**
+   * The level to display (header, slider): the case's, or the inherited effective one; undefined = the effort itself.
+   * Display only: the reset stays bound to the real effort.
+   */
+  readonly displayedEffort = input<ReasoningEffort | null | undefined>(undefined)
 
   /** The model choices of the host, the way back to each agent's own model (null model) first. */
   readonly models = input<ModelChoice[]>([])
@@ -99,7 +108,8 @@ export class ModelEffortPopoverComponent {
 
   protected readonly dialogId = computed(() => `${this.idPrefix()}-dialog`)
   protected readonly listboxId = computed(() => `${this.idPrefix()}-models-listbox`)
-  protected readonly level = computed(() => effortLabel(this.effort()))
+  protected readonly shownEffort = computed(() => this.displayedEffort() ?? this.effort())
+  protected readonly level = computed(() => effortLabel(this.shownEffort()))
   protected readonly placeholder = computed(() => this.model()?.trim() || 'Default')
 
   /** What the user typed in the field. */
