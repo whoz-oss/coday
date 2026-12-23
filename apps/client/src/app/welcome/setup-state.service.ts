@@ -475,7 +475,10 @@ export class SetupStateService {
    * Idempotent: looks once at what the platform requires from the user. Never blocks on a failure.
    *
    * A platform that offers AI providers (the ones of the platform are the only way to run an agent) requires an email
-   * on the profile, and at least one personal key for one of those providers. A platform with none requires nothing.
+   * on the profile. It also requires a personal key for one of them, but ONLY when no platform provider has a key of its
+   * own: a provider the platform already holds a key for can run an agent as it is, so the user needs nothing more to
+   * start, and may add a personal key later from the AI providers page. The platform provides providers without keys
+   * when an administrator declared them and left the secret to each user. A platform with no provider requires nothing.
    */
   checkUserKeys(): Promise<void> {
     this.userKeysCheck ??= this.loadProfileRequirements()
@@ -492,6 +495,11 @@ export class SetupStateService {
       if (platform.length === 0) return
       this.me = me
       this.needsEmail.set(!me.email?.trim())
+
+      // The list answers the key MASKED (`rqst****gQ8=`) when the provider has one and nothing otherwise, so its presence
+      // is all that is read: the value itself is never used.
+      const platformHasKey = platform.some((p) => !!p.apiKey)
+      if (platformHasKey) return
 
       // Names are compared case-insensitively, as AgentOS overlays the platform provider by name.
       const owned = new Map(mine.map((p) => [p.name.toLowerCase(), p]))

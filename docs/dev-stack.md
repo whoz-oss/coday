@@ -60,9 +60,14 @@ A stack starts with what a developer needs to work on this repository, so a new 
   integrations, skills and `ai-models/` come from the files. `Archay` is its default agent, and the user of the stack
   administers it;
 - the platform AI provider **requesty** (OpenAI API, `https://router.eu.requesty.ai`) and its models `BIG`
-  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`).
+  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`);
+- the placeholder email `john.doe@example.com` on the user of the stack, when it has none: the welcome page asks for an
+  email as soon as the platform has a provider, and this is what lets a new stack skip that step. An email the user already
+  has is never replaced. It is nobody's address (`example.com` is reserved by RFC 2606), and it can show as the author of
+  the commits an agent of the stack makes on a host other than GitHub: set your own in the profile if that matters. The
+  welcome page asks for no personal key either, because the platform provider has the key of the dataset.
 
-The two pieces are independent: one failing (or skipped, see below) does not prevent the other.
+The pieces are independent: one failing (or skipped, see below) does not prevent the others.
 
 **Ready means applied.** The dataset is part of the health of AgentOS (`/management/health`, component `devDataset`):
 it answers 503 until the dataset is applied, so `up` only says `ready` once it is, and `"dataset": true` in the JSON means
