@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.file.tools
 
 import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
+import io.whozoss.agentos.sdk.logging.infoSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -420,10 +421,9 @@ class SearchFilesTool(
                 }
             }
         } catch (e: Exception) {
-            // A failure to start rg quotes the working directory (OS user name): the class above DEBUG, the throwable at
-            // DEBUG. No infoSafe in the SDK: this is its only use.
-            logger.info { "Ripgrep not available (${e::class.simpleName}), falling back to NIO" }
-            logger.debug(e) { "Ripgrep not available, falling back to NIO" }
+            // A failure to start rg quotes the working directory (OS user name): infoSafe keeps the exception message and
+            // the throwable at DEBUG, and gives the class above it.
+            logger.infoSafe(e) { "Ripgrep not available, falling back to NIO" }
             null
         } finally {
             process?.destroyForcibly()

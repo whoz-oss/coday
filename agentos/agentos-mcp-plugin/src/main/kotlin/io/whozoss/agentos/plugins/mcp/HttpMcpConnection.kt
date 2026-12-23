@@ -6,6 +6,7 @@ import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTranspor
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest
 import io.modelcontextprotocol.spec.McpSchema.Tool
 import io.whozoss.agentos.sdk.logging.classWithRoot
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.net.http.HttpRequest
 import java.time.Duration
@@ -116,7 +117,7 @@ class HttpMcpConnection(
         // That is a server without tools, not a connection that failed: treating it as one would warn the user
         // on every message for a server answering exactly as it is configured to.
         if (initResult.capabilities?.tools == null) {
-            logger.warn { "[MCP-HTTP] Server '$label' does not advertise the tools capability" }
+            logger.warnSafe(detail = { "server url: $url" }) { "[MCP-HTTP] Server '$label' does not advertise the tools capability" }
             return
         }
 
