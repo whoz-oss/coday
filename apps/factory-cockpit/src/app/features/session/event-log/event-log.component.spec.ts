@@ -8,7 +8,46 @@ import { RunEvent } from '../../../core/models'
 import { CodeDiagnosticDialogComponent } from './code-diagnostic-dialog.component'
 import { EventLogComponent } from './event-log.component'
 
+/**
+ * Minimal `EventSource` double (jsdom ships none). `CaseEventStateService.activate()` opens the stream first
+ * and only fetches the REST history once it fires `onopen`.
+ */
+class FakeEventSource {
+  static instances: FakeEventSource[] = []
+
+  onerror: (() => void) | null = null
+  onopen: (() => void) | null = null
+  closed = false
+
+  constructor(readonly url: string) {
+    FakeEventSource.instances.push(this)
+  }
+
+  addEventListener(): void {
+    // No live event is emitted in these specs.
+  }
+
+  close(): void {
+    this.closed = true
+  }
+}
+
 describe('EventLogComponent step costs', () => {
+  const globalScope = globalThis as Record<string, unknown>
+  let originalEventSource: unknown
+
+  beforeEach(() => {
+    originalEventSource = globalScope['EventSource']
+    FakeEventSource.instances = []
+    globalScope['EventSource'] = FakeEventSource
+  })
+
+  afterEach(() => {
+    if (originalEventSource === undefined) delete globalScope['EventSource']
+    else globalScope['EventSource'] = originalEventSource
+    TestBed.resetTestingModule()
+  })
+
   it('renders known, partial, unavailable and loading costs without fetching run-cost', () => {
     TestBed.configureTestingModule({
       imports: [EventLogComponent, NoopAnimationsModule],
@@ -33,6 +72,9 @@ describe('EventLogComponent step costs', () => {
     expect(chip().textContent).toContain('≥')
     expect(chip().classList.contains('metric-chip--partial')).toBe(true)
     expect(chip().title).toContain('lower bound')
+    // The history is fetched when the stream opens, not at activation.
+    expect(FakeEventSource.instances).toHaveLength(1)
+    FakeEventSource.instances[0]!.onopen?.()
     http.expectNone((request) => request.url.includes('/run-cost'))
     http
       .expectOne((request) => request.url.includes('/api/agentos/api/case-events/'))
