@@ -127,30 +127,9 @@
     text-overflow: ellipsis;
   }
 
+  // The star is a `dsIconButton` (sm, pressed while favourite): the class is a hook.
   &__star {
-    @include ds.button-reset;
-
-    width: 28px;
-    height: 28px;
     flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--color-neutral-600);
-    border-radius: var(--radius-sm, 0);
-
-    .material-symbols-outlined {
-      font-size: 18px;
-    }
-
-    &:hover {
-      background: var(--color-bg-hover);
-      color: var(--color-accent);
-    }
-
-    &--on {
-      color: var(--color-accent);
-    }
   }
 
   &__separator {

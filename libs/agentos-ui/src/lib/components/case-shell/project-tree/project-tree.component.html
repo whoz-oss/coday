@@ -3,10 +3,10 @@
     <span class="project-tree__title">Projects</span>
     @if (canCreate()) {
       <button
-        type="button"
+        dsIconButton
+        size="sm"
         class="project-tree__new"
-        title="New project"
-        aria-label="New project"
+        label="New project"
         data-track="ProjectTree-new"
         (click)="emit({ kind: 'create-project' })"
       >

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 import {
   DsThemeService,
   isThemeVariant,
@@ -24,7 +25,7 @@ const MODE_ICONS: Record<ThemeMode, string> = { light: 'light_mode', dark: 'dark
  */
 @Component({
   selector: 'ds-theme-picker',
-  imports: [MatIcon],
+  imports: [IconButtonDirective, MatIcon],
   templateUrl: './theme-picker.component.html',
   styleUrl: './theme-picker.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

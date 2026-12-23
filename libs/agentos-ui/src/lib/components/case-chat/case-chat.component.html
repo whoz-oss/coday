@@ -455,7 +455,12 @@
                     !composerClosed() &&
                     !attachments.isUploading()
                   ) {
-                    <button type="button" class="case-chat__execution-notice-action" (click)="continueAfterLimit()">
+                    <button
+                      dsButton
+                      type="button"
+                      class="case-chat__execution-notice-action"
+                      (click)="continueAfterLimit()"
+                    >
                       Continue
                     </button>
                   }
@@ -708,6 +713,8 @@
                   </span>
                 </button>
                 <button
+                  dsButton
+                  variant="primary"
                   type="button"
                   class="case-chat__hand-action case-chat__hand-action--primary"
                   [disabled]="!canYieldFloor()"
@@ -717,10 +724,10 @@
                   Give the floor
                 </button>
                 <button
-                  type="button"
+                  dsIconButton
+                  size="sm"
                   class="case-chat__hand-dismiss"
-                  title="Dismiss"
-                  [attr.aria-label]="'Dismiss the hand of ' + hand.agentName"
+                  [label]="'Dismiss the hand of ' + hand.agentName"
                   (click)="dismissHandRaise(hand)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>

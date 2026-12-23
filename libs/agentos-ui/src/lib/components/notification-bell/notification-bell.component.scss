@@ -6,19 +6,10 @@
 }
 
 .notification-bell {
-  // The bell is a `dsIconButton` (outlined, 32px): only its anchor (the badge) and its open state are local.
+  // The bell is a `dsIconButton` (outlined, 32px): the primitive draws its open state (`aria-expanded`); only its
+  // anchor (the badge) is local.
   &__button {
     position: relative;
-
-    &--open {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    // Settings topbar: a text-height control, no frame, like the links beside it.
-    &--topbar {
-      border-color: transparent;
-    }
   }
 
   &__icon {

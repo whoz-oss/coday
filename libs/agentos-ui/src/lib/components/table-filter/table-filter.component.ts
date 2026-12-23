@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
+import { IconButtonDirective } from '@whoz-oss/design-system'
 
 @Component({
   selector: 'agentos-table-filter',
+  imports: [IconButtonDirective],
   templateUrl: './table-filter.component.html',
   styleUrl: './table-filter.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

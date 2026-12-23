@@ -225,13 +225,9 @@
   border-left: 1px solid var(--color-divider);
 }
 
-// The tooltip actions are `dsIconButton` (32px) and `dsButton` (danger-solid): only the compact confirm is made
-// to fit the tooltip line.
+// The tooltip actions are `dsIconButton` (32px) and `dsButton` (danger-solid): the classes are hooks.
 .case-drawer-compact__tooltip-confirm-yes {
   gap: 4px;
-  padding-block: 0;
-  padding-inline: 8px;
-  font-size: 11px;
 }
 
 @keyframes tooltip-in {
@@ -455,13 +451,10 @@
     margin-right: 4px;
   }
 
-  // Action buttons (star, stop, delete): `dsIconButton` (32px). The confirm is a `dsButton` (danger-solid) made to
-  // fit the row.
+  // Action buttons (star, stop, delete): `dsIconButton` (32px). The confirm is a `dsButton` (danger-solid) at its own
+  // size: the row keeps its height through --case-actions-bleed.
   &__action-btn--confirm-yes {
     gap: 4px;
-    padding-block: 0;
-    padding-inline: 8px;
-    font-size: 11px;
   }
 
   // ── Inline rename editor ──────────────────────────────────────────────

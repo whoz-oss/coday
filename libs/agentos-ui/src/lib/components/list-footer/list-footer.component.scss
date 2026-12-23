@@ -18,15 +18,9 @@
     color: var(--color-error);
   }
 
-  // The look is `dsButton` (secondary); only the spacing and the icon size are local.
+  // The look and the glyph size are `dsButton` (secondary); only the spacing is local.
   &__button {
     margin-top: 0.5rem;
-
-    mat-icon {
-      width: 1.125rem;
-      height: 1.125rem;
-      font-size: 1.125rem;
-    }
   }
 
   &__spin {

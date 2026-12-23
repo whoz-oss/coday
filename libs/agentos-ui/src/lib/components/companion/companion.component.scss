@@ -132,8 +132,11 @@
 // Jump-to-case footer button: `dsButton` ghost, laid out as a full-width footer.
 // ---------------------------------------------------------------------------
 
+.companion__footer {
+  border-top: 1px solid var(--color-divider, #e5e7eb);
+}
+
 .companion__jump-btn {
   width: 100%;
   justify-content: flex-start;
-  border-top: 1px solid var(--color-divider, #e5e7eb);
 }

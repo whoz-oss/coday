@@ -2,11 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { CaseWorkspaceService, WorkspaceAction, WorkspaceView } from '../../services/case-workspace.service'
 import { CaseWorkspaceViewStatusEnum, WorkspaceRetryRequest } from '@whoz-oss/agentos-api-client'
 import { Subscription } from 'rxjs'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { CaseStateService } from '../../services/case-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
 
 @Component({
   selector: 'agentos-case-workspace',
+  imports: [ButtonDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `@if (view(); as workspace) {
     @if (actionable()) {
@@ -24,12 +26,13 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
         <div class="actions">
           @if (workspace.rootCaseId === caseId() && canWrite()) {
             @if (workspace.status === Status.FAILED) {
-              <button type="button" [disabled]="busy()" (click)="act('retry')">Retry preparation</button>
+              <button dsButton type="button" [disabled]="busy()" (click)="act('retry')">Retry preparation</button>
               <label
                 ><input type="checkbox" [checked]="acknowledgeSetup()" (change)="onAcknowledgeSetup($event)" /> I have
                 checked the effects of the interrupted setup and allow it to run again.</label
               >
               <button
+                dsButton
                 type="button"
                 [disabled]="busy() || !acknowledgeSetup()"
                 (click)="act('retry', { acknowledgeSetupReplay: true })"
@@ -43,7 +46,7 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
     }
   }`,
   styles: [
-    '.workspace{padding:8px 16px;border-bottom:1px solid var(--color-border,#8884);font-size:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.actions p,.actions label{flex-basis:100%}summary{cursor:pointer}button{cursor:pointer;padding:4px 8px}',
+    '.workspace{padding:8px 16px;border-bottom:1px solid var(--color-border,#8884);font-size:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.actions p,.actions label{flex-basis:100%}summary{cursor:pointer}',
   ],
 })
 export class CaseWorkspaceComponent {

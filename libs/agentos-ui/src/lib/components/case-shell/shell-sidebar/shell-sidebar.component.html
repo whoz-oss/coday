@@ -67,10 +67,10 @@
 
               @if (canConfigureNamespace() && selectedNamespace(); as ns) {
                 <button
-                  type="button"
+                  dsIconButton
+                  size="sm"
                   class="shell-sidebar__ns-gear"
-                  [attr.aria-label]="'Configure ' + ns.name"
-                  [title]="'Configure ' + ns.name"
+                  [label]="'Configure ' + ns.name"
                   (click)="configureNamespaceRequested.emit()"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">settings</span>

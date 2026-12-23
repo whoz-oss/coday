@@ -1,11 +1,9 @@
 <button
   #bellButton
   dsIconButton
-  variant="outlined"
+  [variant]="variant() === 'topbar' ? 'default' : 'outlined'"
   size="sm"
   class="notification-bell__button"
-  [class.notification-bell__button--open]="isOpen()"
-  [class.notification-bell__button--topbar]="variant() === 'topbar'"
   [label]="ariaLabel()"
   aria-haspopup="dialog"
   [attr.aria-expanded]="isOpen()"

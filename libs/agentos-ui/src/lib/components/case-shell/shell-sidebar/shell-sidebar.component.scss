@@ -139,12 +139,8 @@
     font-size: 14px;
   }
 
-  // Search toggle of the top row, same metrics as the notification bell: `dsIconButton` (outlined, 32px). Open: the
-  // accent look of the hover (its state is `aria-expanded`).
-  &__search-toggle--active {
-    border-color: var(--color-accent);
-    color: var(--color-accent);
-  }
+  // The search toggle of the top row is a `dsIconButton` (outlined, 32px): its open state is `aria-expanded`, the
+  // primitive draws it. `--active` stays as a hook.
 
   // ── Namespace picker ──────────────────────────────────────────────────────────────────
   &__ns-wrap {
@@ -214,45 +210,19 @@
   // Room reserved in the trigger for the gear, which is a sibling button laid over it (a button cannot nest a button).
   // Only rendered when the gear is: the trigger of a non-admin is unchanged.
   &__ns-gear-slot {
-    width: 24px;
+    width: 32px;
     height: 20px;
     flex: none;
   }
 
-  // Sits over the slot: right = trigger padding-right (8) + chevron (12) + gap (6). Above the menu backdrop (99) so
-  // that one click works while the menu is open.
+  // Sits over the slot (a `dsIconButton`, sm): right = trigger padding-right (8) + chevron (12) + gap (6) - 4. Above
+  // the menu backdrop (99) so that one click works while the menu is open.
   &__ns-gear {
-    @include ds.button-reset;
-
     position: absolute;
     top: 50%;
-    right: 26px;
+    right: 22px;
     transform: translateY(-50%);
     z-index: 100;
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-sm, 0);
-    color: var(--color-neutral-500);
-    cursor: pointer;
-    transition:
-      color 140ms,
-      background 140ms;
-
-    .material-symbols-outlined {
-      font-size: 16px;
-    }
-
-    &:hover {
-      color: var(--color-accent);
-      background: var(--color-bg-hover);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
   }
 
   &__ns-chevron-icon {

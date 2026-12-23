@@ -429,11 +429,16 @@
                       }
                     </select>
                   </label>
-                  <button type="button" (click)="state.removeRoute(i)" [attr.aria-label]="'Remove route ' + (i + 1)">
+                  <button
+                    dsButton
+                    type="button"
+                    (click)="state.removeRoute(i)"
+                    [attr.aria-label]="'Remove route ' + (i + 1)"
+                  >
                     Remove route
                   </button>
                 }
-                <button type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
+                <button dsButton type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
                   Add route
                 </button>
               }

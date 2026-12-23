@@ -323,7 +323,8 @@
   color: var(--color-accent);
 }
 
-.ds-icon-button--outlined.ds-icon-button--pressed {
+.ds-icon-button--outlined.ds-icon-button--pressed,
+.ds-icon-button--outlined[aria-expanded='true'] {
   border-color: var(--color-accent);
 }
 
