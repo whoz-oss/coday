@@ -22,7 +22,7 @@ const REMOVED_COPIES = [
   'badge-info',
   'entity-card__badge(?!s)', // `entity-card__badges` (the container of the pills) stays
   'exchange-item__badge',
-  'pill--',
+  '(?<![\\w-])pill--', // the removed `.pill` copy, not the BEM modifiers of other blocks (`recipient-pill--team`)
   '__tooltip-status',
   'environment__status--',
   'config-change__status--',
