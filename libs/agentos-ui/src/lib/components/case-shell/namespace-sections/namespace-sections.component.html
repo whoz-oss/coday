@@ -246,18 +246,22 @@
               "
             />
           } @else {
-            <p class="namespace-section__loading" role="status">Loading…</p>
+            <ds-spinner size="sm" showLabel label="Loading…" class="namespace-section__loading" />
           }
         </div>
       }
     </section>
   } @empty {
     @if (filtering()) {
-      <p class="namespace-sections__empty" role="status">{{ searching() ? 'Searching…' : 'No case matches' }}</p>
+      @if (searching()) {
+        <ds-spinner size="sm" showLabel label="Searching…" class="namespace-sections__empty" />
+      } @else {
+        <ds-empty-state compact heading="No case matches" class="namespace-sections__empty" />
+      }
     }
   }
   @if (searching() && filtering() && visibleSections().length > 0) {
-    <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>
+    <ds-spinner size="sm" showLabel label="Searching the other namespaces…" class="namespace-sections__empty" />
   }
   @if (!filtering()) {
     @if (hiddenNamespaces().length > 0) {

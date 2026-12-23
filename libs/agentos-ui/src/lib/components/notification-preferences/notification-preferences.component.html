@@ -3,7 +3,7 @@
 }
 
 @if (loading() && !catalog()) {
-  <p class="ds-hint">Loading…</p>
+  <ds-spinner showLabel label="Loading…" />
 } @else if (catalog()) {
   @for (category of categories(); track category.id) {
     <ds-group [heading]="heading(category)">

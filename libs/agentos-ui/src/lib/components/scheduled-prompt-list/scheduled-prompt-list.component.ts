@@ -3,7 +3,15 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { HttpErrorResponse } from '@angular/common/http'
 import { ActivatedRoute, Router } from '@angular/router'
 import { ScheduledPrompt } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { catchError, forkJoin, of } from 'rxjs'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
@@ -20,7 +28,10 @@ interface ScheduledPromptRow {
   selector: 'agentos-scheduled-prompt-list',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

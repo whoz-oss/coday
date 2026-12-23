@@ -9,7 +9,7 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else if (hasError()) {
     <ds-notice>Failed to load agent definition.</ds-notice>
   } @else if (definition(); as def) {

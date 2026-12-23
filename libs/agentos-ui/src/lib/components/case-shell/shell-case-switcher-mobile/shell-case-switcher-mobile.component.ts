@@ -9,6 +9,7 @@ import {
   SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
@@ -50,6 +51,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     NamespaceSectionsComponent,
     NotificationBellComponent,
     ShellUserMenuComponent,
+    SpinnerComponent,
   ],
   templateUrl: './shell-case-switcher-mobile.component.html',
   styleUrl: './shell-case-switcher-mobile.component.scss',

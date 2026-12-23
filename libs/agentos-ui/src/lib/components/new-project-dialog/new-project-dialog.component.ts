@@ -18,6 +18,7 @@ import {
   DialogComponent,
   FieldsetComponent,
   FormFieldComponent,
+  NoticeComponent,
 } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ProjectVisibilityToggleComponent } from '../project-visibility-toggle/project-visibility-toggle.component'
@@ -64,6 +65,7 @@ export function projectCreateErrorMessage(err: unknown): string {
     DialogComponent,
     FieldsetComponent,
     FormFieldComponent,
+    NoticeComponent,
     ProjectVisibilityToggleComponent,
   ],
   templateUrl: './new-project-dialog.component.html',

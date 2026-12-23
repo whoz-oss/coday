@@ -49,7 +49,7 @@
             <p class="environment__path">{{ git.unpushedCommits }} unpushed commit(s)</p>
           }
           @if (git.error) {
-            <p class="environment__error" role="status">Git status unavailable.</p>
+            <ds-notice class="environment__error" tone="warning">Git status unavailable.</ds-notice>
           }
         }
         @if (canWrite()) {
@@ -63,7 +63,7 @@
           </button>
         }
         @if (actionError()) {
-          <p class="environment__error" role="alert">{{ actionError() }}</p>
+          <ds-notice class="environment__error">{{ actionError() }}</ds-notice>
         }
       </details>
       @if (env.status === 'READY') {
@@ -90,11 +90,11 @@
         </a>
       }
       @if (env.error) {
-        <p class="environment__error" role="status">{{ env.error }}</p>
+        <ds-notice class="environment__error" tone="warning">{{ env.error }}</ds-notice>
       }
     </div>
   }
 }
 @if (error()) {
-  <p class="environment__error" role="status">Environment unavailable. Retrying…</p>
+  <ds-notice class="environment__error" tone="warning">Environment unavailable. Retrying…</ds-notice>
 }

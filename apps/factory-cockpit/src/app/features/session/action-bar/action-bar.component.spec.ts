@@ -413,7 +413,7 @@ describe('ActionBarComponent', () => {
         message: 'This decision was already recorded. Refreshing...',
       })
       let host = render([replyAction], [], [gate([{ id: 'approve', label: 'Approve' }])])
-      expect(host.querySelector('.action-feedback--conflict')?.textContent).toContain('already recorded')
+      expect(host.querySelector('.ds-notice--warning')?.textContent).toContain('already recorded')
 
       fixture.componentRef.setInput('replyFeedback', {
         interactionId: 'g-1',
@@ -422,7 +422,7 @@ describe('ActionBarComponent', () => {
       })
       fixture.detectChanges()
       host = fixture.nativeElement as HTMLElement
-      expect(host.querySelector('.action-feedback--error')?.textContent).toContain('A comment is required.')
+      expect(host.querySelector('.ds-notice--error')?.textContent).toContain('A comment is required.')
 
       fixture.componentRef.setInput('replyFeedback', { interactionId: 'other', kind: 'error', message: 'Elsewhere' })
       fixture.detectChanges()

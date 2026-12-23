@@ -51,7 +51,7 @@
       </ds-fieldset>
 
       @if (error(); as message) {
-        <p id="new-project-error" class="new-project-dialog__error" role="alert">{{ message }}</p>
+        <ds-notice id="new-project-error" class="new-project-dialog__error">{{ message }}</ds-notice>
       }
     </form>
 

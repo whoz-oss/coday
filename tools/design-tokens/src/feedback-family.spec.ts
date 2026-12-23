@@ -4,8 +4,8 @@ import * as path from 'node:path'
 /**
  * WZ-36928 (DS 12): the feedbacks follow one contract (libs/design-system/GUIDELINES.md, "Feedback"). A message about the
  * page or an action is a `ds-notice`, a loading is a `ds-spinner`, an empty or failed place is a `ds-empty-state`. No
- * local banner, callout, placeholder or spinner is left in `apps/` and `libs/`. The text lines that remain are frozen by
- * an allow-list that only shrinks: the AgentOS ones belong to WZ-36968 (DS 12b), the others are exempted with a reason.
+ * local banner, callout, placeholder or spinner is left in `apps/` and `libs/`. The text lines that remain (an inline state
+ * of a control, a field error, a screen-reader announcer…) are exempted with a reason by an allow-list that only shrinks.
  * `apps/desktop` (Electron static pages with their own markup) is out of this family.
  */
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -63,6 +63,12 @@ const REMOVED_COPIES: readonly (string | RegExp)[] = [
   'shell-loader',
   'app-loader-spin',
   'cd-spin',
+  // WZ-36968 (DS 12b): the AgentOS and cockpit lines moved onto the primitives.
+  'settings-table__status',
+  'settings-table__error',
+  'action-feedback--',
+  'case-chat__execution-notice--',
+  'case-chat-tool-spin',
 ]
 
 // ── 3. A spinning animation has an owner ───────────────────────────────────────────────────────────────────────────────
@@ -77,12 +83,9 @@ const SPINNER_OWNERS: Readonly<Record<string, string>> = {
     'icon spin inside a control',
   'libs/agentos-ui/src/lib/components/list-footer/list-footer.component.scss': 'icon spin inside a control',
   'libs/agentos-ui/src/lib/components/voice-recorder/voice-recorder.component.scss': 'icon spin inside a control',
-  'libs/agentos-ui/src/lib/components/case-chat/case-chat.component.scss': 'WZ-36968',
 }
 
 // ── 4. A feedback line has an owner ─────────────────────────────────────────────────────────────────────────────────────
-
-const FROZEN_TICKET = 'WZ-36968'
 
 const AGENTOS = 'libs/agentos-ui/src/lib/components'
 const COCKPIT = 'apps/factory-cockpit/src/app/features'
@@ -91,83 +94,28 @@ const COCKPIT = 'apps/factory-cockpit/src/app/features'
 const agentosHtml = (name: string): string => `${AGENTOS}/${name}/${name}.component.html`
 
 /**
- * Files with a hand-made feedback line (`role="alert"` / `role="status"` on a p, div, section or span, or the
- * `settings-table__status` / `__error` classes) that are NOT migrated by WZ-36928: they belong to WZ-36968 (DS 12b). The
- * list only shrinks: a migrated file must be removed from it (see the stale-entry test).
+ * Feedback lines that are not this family, each with its reason (`role="alert"` / `role="status"` on a p, div, section or
+ * span). The list only shrinks: a migrated file must be removed from it (see the stale-entry test).
  */
-const FROZEN_FEEDBACK: Readonly<Record<string, string>> = Object.fromEntries(
-  [
-    // Settings list pages: `settings-table__status` / `__error` lines, and the two classes of the primitives.
-    'libs/design-system/src/styles/_primitives.scss',
-    agentosHtml('admin-users-groups'),
-    agentosHtml('ai-providers-all-scopes'),
-    agentosHtml('auth-settings-all-scopes'),
-    agentosHtml('integrations-all-scopes'),
-    agentosHtml('namespace-agent-configs'),
-    agentosHtml('namespace-ai-models'),
-    agentosHtml('namespace-cost'),
-    agentosHtml('namespace-list'),
-    agentosHtml('namespace-prompts'),
-    agentosHtml('namespace-skills'),
-    agentosHtml('namespace-usage'),
-    agentosHtml('namespace-user-groups'),
-    agentosHtml('platform-agent-configs'),
-    agentosHtml('platform-ai-models'),
-    agentosHtml('platform-ai-providers'),
-    agentosHtml('platform-auth-settings'),
-    agentosHtml('platform-caches'),
-    agentosHtml('platform-configuration'),
-    agentosHtml('platform-integration-configs'),
-    agentosHtml('platform-prompts'),
-    agentosHtml('platform-scheduled-prompts'),
-    agentosHtml('platform-skills'),
-    agentosHtml('scheduled-prompt-list'),
-    agentosHtml('user-group-list'),
-    agentosHtml('user-list'),
-    // `ds-hint` loading lines and status / error lines of forms, dialogs, drawers and panels.
-    `${AGENTOS}/config-file-status/config-file-panel.component.html`,
-    agentosHtml('integration-config-view'),
-    agentosHtml('continue-case-dialog'),
-    agentosHtml('delete-project-dialog'),
-    agentosHtml('move-case-dialog'),
-    agentosHtml('move-file-dialog'),
-    agentosHtml('new-project-dialog'),
-    agentosHtml('case-home'),
-    agentosHtml('case-members'),
-    agentosHtml('case-usage'),
-    `${AGENTOS}/case-workspace/case-workspace.component.ts`,
-    `${AGENTOS}/exchange-environment/exchange-diff.component.ts`,
-    agentosHtml('exchange-environment'),
-    agentosHtml('exchange-shell'),
-    agentosHtml('exchange-drawer'),
-    agentosHtml('exchange-content-viewer'),
-    agentosHtml('project-members-panel'),
-    // Empty, loading and status lines of menus and popovers.
-    `${AGENTOS}/case-shell/namespace-menu/namespace-menu.component.html`,
-    `${AGENTOS}/case-shell/namespace-sections/namespace-sections.component.html`,
-    agentosHtml('model-effort-popover'),
-    // The chat and its cards.
-    agentosHtml('case-chat'),
-    agentosHtml('audio-message'),
-    agentosHtml('config-change-card'),
-    agentosHtml('cost-pause-card'),
-    // The cockpit action feedback (the blockers of the action bar are DS 14).
-    `${COCKPIT}/session/action-bar/action-bar.component.html`,
-    `${COCKPIT}/session/step-context-form/step-context-form.component.html`,
-  ].map((file) => [file, FROZEN_TICKET])
-)
-
-/** Feedback lines that are not this family, each with its reason. */
 const EXEMPT_FEEDBACK: Readonly<Record<string, string>> = {
   'apps/client/src/app/app.html': 'root loader: the container is the live region of its decorative spinner',
   [`${COCKPIT}/session/session-page.component.html`]: 'rename field error (DS 11, fields)',
+  [`${COCKPIT}/session/action-bar/action-bar.component.html`]: 'processing blocker of the action bar (DS 14)',
   [`${COCKPIT}/workflows/workflow-detail-page.component.html`]:
     'validation and dirty lines of the save form (DS 11, fields)',
   [agentosHtml('agent-activity')]: 'screen-reader announcer',
   [agentosHtml('agent-config-form')]: 'field error (DS 11, fields)',
+  [agentosHtml('audio-message')]: 'inline state of the voice message player',
+  [agentosHtml('auth-settings-all-scopes')]: 'inline state of a row action (Waiting for authorization)',
+  [agentosHtml('case-chat')]: 'copy announcer (screen reader) and handoff marker of the timeline',
   [agentosHtml('case-drawer')]: 'rename field error and screen-reader announcer',
   [agentosHtml('composer-attachments')]: 'inline state of the composer control',
   [agentosHtml('composer-status')]: 'inline state of the composer control',
+  [agentosHtml('cost-pause-card')]: 'the lead of a decision card is the alert of the pause',
+  [agentosHtml('exchange-content-viewer')]:
+    'saving state of the header, waiting line (the container is the live region of its decorative spinner), link field error (DS 11)',
+  [agentosHtml('exchange-drawer')]:
+    'preparing line: the container is the live region of its decorative spinner; name field error (DS 11); screen-reader announcer',
   [agentosHtml('list-footer')]: 'inline state of a control',
   [agentosHtml('message-actions')]: 'inline feedback of a control (Copied)',
   [agentosHtml('message-image')]: 'placeholder of an image that loads',
@@ -178,12 +126,10 @@ const EXEMPT_FEEDBACK: Readonly<Record<string, string>> = {
 }
 
 const FEEDBACK_ELEMENT = /<(?:p|div|section|span)\b[^<>]*?\brole="(?:alert|status)"/
-const SETTINGS_TABLE_LINE = /settings-table__(?:status|error)/
 
-/** A hand-made feedback line: a live region on a plain element, or a settings-table status / error line. */
+/** A hand-made feedback line: a live region on a plain element. */
 function hasFeedbackLine(file: string): boolean {
-  const text = code(file)
-  return FEEDBACK_ELEMENT.test(text) || SETTINGS_TABLE_LINE.test(text)
+  return FEEDBACK_ELEMENT.test(code(file))
 }
 
 // ── 5. Snackbars stay on the shared Material adapter ───────────────────────────────────────────────────────────────────
@@ -223,33 +169,19 @@ describe('one feedback contract, no local copy', () => {
 
   it('has a feedback owner for every hand-made feedback line outside the design system', () => {
     const offenders = SOURCES.filter(
-      (file) =>
-        !file.startsWith(FEEDBACK_FOLDER) &&
-        FROZEN_FEEDBACK[file] === undefined &&
-        EXEMPT_FEEDBACK[file] === undefined &&
-        hasFeedbackLine(file)
+      (file) => !file.startsWith(FEEDBACK_FOLDER) && EXEMPT_FEEDBACK[file] === undefined && hasFeedbackLine(file)
     )
     expect(offenders).toEqual([])
   })
 
-  it('has no stale frozen or exempt feedback entry (the lists only shrink)', () => {
-    const stale = [...Object.keys(FROZEN_FEEDBACK), ...Object.keys(EXEMPT_FEEDBACK)].filter(
-      (file) => !SOURCES.includes(file) || !hasFeedbackLine(file)
-    )
+  it('has no stale exempt feedback entry (the list only shrinks)', () => {
+    const stale = Object.keys(EXEMPT_FEEDBACK).filter((file) => !SOURCES.includes(file) || !hasFeedbackLine(file))
     expect(stale).toEqual([])
   })
 
-  it('lists a file once, as frozen or as exempt', () => {
-    const both = Object.keys(FROZEN_FEEDBACK).filter((file) => EXEMPT_FEEDBACK[file] !== undefined)
-    expect(both).toEqual([])
-  })
-
-  it('gives a reason to every exemption and a ticket to every frozen file', () => {
+  it('gives a reason to every exemption', () => {
     for (const [file, reason] of Object.entries(EXEMPT_FEEDBACK)) {
       expect({ file, reason: reason.trim() }).not.toEqual({ file, reason: '' })
-    }
-    for (const [file, ticket] of Object.entries(FROZEN_FEEDBACK)) {
-      expect({ file, ticket }).toEqual({ file, ticket: FROZEN_TICKET })
     }
     for (const [file, reason] of Object.entries(SPINNER_OWNERS)) {
       expect({ file, reason: reason.trim() }).not.toEqual({ file, reason: '' })

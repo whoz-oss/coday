@@ -22,6 +22,7 @@ import {
   ButtonDirective,
   ConfirmDialogComponent,
   ControlDirective,
+  EmptyStateComponent,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
@@ -79,6 +80,7 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
   imports: [
     ButtonDirective,
     ControlDirective,
+    EmptyStateComponent,
     IconButtonDirective,
     NgTemplateOutlet,
     CaseStatusGlyphComponent,

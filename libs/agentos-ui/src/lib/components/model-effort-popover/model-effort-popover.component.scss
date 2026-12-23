@@ -17,12 +17,9 @@
   margin: 0 0.75rem 0.5rem;
 }
 
+// A `ds-empty-state` (hook of the specs): the look comes from the primitive.
 .model-effort__empty {
-  margin: 0;
-  padding: 0.75rem;
-  color: var(--color-text-secondary);
-  font-size: t.$text-body;
-  text-align: center;
+  display: block;
 }
 
 // The effort block, under the list: the head (name, level) and the reset share the first row; the reset follows the

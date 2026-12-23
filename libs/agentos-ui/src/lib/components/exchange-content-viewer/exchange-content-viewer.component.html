@@ -295,7 +295,7 @@
                 <p class="exchange-content-viewer__card-note">Formatting changed</p>
               }
               @if (acceptError()) {
-                <p class="exchange-content-viewer__card-error" role="alert">{{ acceptError() }}</p>
+                <ds-notice class="exchange-content-viewer__card-error">{{ acceptError() }}</ds-notice>
               }
               <div class="exchange-content-viewer__card-actions">
                 @if (editMode()) {
@@ -324,7 +324,7 @@
                 </button>
               </div>
             } @else {
-              <p class="exchange-content-viewer__card-error" role="alert">{{ req.answer || 'The agent failed' }}</p>
+              <ds-notice class="exchange-content-viewer__card-error">{{ req.answer || 'The agent failed' }}</ds-notice>
               <div class="exchange-content-viewer__card-actions">
                 <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">
                   Dismiss

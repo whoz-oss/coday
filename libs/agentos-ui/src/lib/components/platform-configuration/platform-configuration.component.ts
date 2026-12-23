@@ -8,7 +8,9 @@ import {
 import {
   ButtonDirective,
   ControlDirective,
+  EmptyStateComponent,
   SectionHeaderComponent,
+  SpinnerComponent,
   TableDirective,
   TagComponent,
 } from '@whoz-oss/design-system'
@@ -40,7 +42,9 @@ type StatusFilter = 'ALL' | 'SET' | 'UNSET'
   imports: [
     ButtonDirective,
     ControlDirective,
+    EmptyStateComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

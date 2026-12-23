@@ -10,7 +10,7 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else if (hasError()) {
     <ds-notice>Failed to load skill.</ds-notice>
   } @else if (skill(); as sk) {
@@ -67,7 +67,7 @@
           A platform skill is offered to every namespace. Open it from a namespace to see which of its agents use it.
         </p>
       } @else if (consumersLoading()) {
-        <p class="ds-hint">Loading&hellip;</p>
+        <ds-spinner showLabel label="Loading…" />
       } @else if (consumersUnavailable()) {
         <ds-notice>
           The agent configs could not be read, so it is unknown whether any agent uses this skill.

@@ -70,10 +70,13 @@ import {
   ControlDirective,
   CopyButtonComponent,
   DrawerComponent,
+  EmptyStateComponent,
   IconButtonComponent,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
+  NoticeComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { CaseStateService } from '../../services/case-state.service'
@@ -275,6 +278,7 @@ function hasActiveSelection(): boolean {
     CostPipe,
     DelegationCardComponent,
     DrawerComponent,
+    EmptyStateComponent,
     ExchangeShellComponent,
     FileChipComponent,
     MessageImageComponent,
@@ -286,8 +290,10 @@ function hasActiveSelection(): boolean {
     MessageActionsComponent,
     MessageEditorComponent,
     NgTemplateOutlet,
+    NoticeComponent,
     QuestionPanelComponent,
     ShareOfferBannerComponent,
+    SpinnerComponent,
     TokenCountPipe,
     ComposerAttachmentsComponent,
     PromptAutocompleteComponent,

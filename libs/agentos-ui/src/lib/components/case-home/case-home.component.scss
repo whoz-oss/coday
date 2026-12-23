@@ -69,11 +69,9 @@
     margin-bottom: 8px;
   }
 
+  // A `ds-notice`: layout only, the look comes from the notice.
   &__readonly {
     margin: 16px 0 0;
-    color: var(--color-text-secondary);
-    font-size: 14px;
-    line-height: 1.5;
   }
 
   &__headline {

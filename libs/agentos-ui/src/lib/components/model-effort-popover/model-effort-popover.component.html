@@ -30,7 +30,7 @@
       (optionSelected)="pick($event)"
     />
   } @else {
-    <p class="model-effort__empty" role="status">No model matches</p>
+    <ds-empty-state compact heading="No model matches" class="model-effort__empty" />
   }
   <div class="model-effort__effort" [class.model-effort__effort--disabled]="effortDisabled()">
     <div class="model-effort__effort-head">
