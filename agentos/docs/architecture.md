@@ -25,6 +25,7 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | `namespace` | `Namespace` / `NamespaceController` — multi-tenancy grouping |
 | `plugin` | `PluginService` — PF4J plugin loading and management |
 | `tool` | `ToolRegistry` / `ToolExecutorService` / `ToolController` — tool registry and execution |
+| `version` | `VersionController` — read-only release version of the running service, from Spring Boot build info |
 
 ## Package Map (`agentos-sdk`)
 
