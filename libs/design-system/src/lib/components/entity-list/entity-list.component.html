@@ -7,12 +7,12 @@
         @if (!hideTitle()) {
           <h1 class="entity-list__title">{{ title() }}</h1>
         }
-        <div class="entity-list__search-wrap">
-          <span class="entity-list__search-icon">&#128269;</span>
+        <ds-search-field class="entity-list__search">
           <input
             #searchInput
-            class="entity-list__search-input"
+            dsControl
             type="search"
+            [attr.aria-label]="searchLabel()"
             [placeholder]="searchPlaceholder()"
             [value]="searchQuery()"
             (input)="onSearchChange($any($event.target).value)"
@@ -20,11 +20,18 @@
             autocomplete="off"
           />
           @if (isSearchActive()) {
-            <button dsIconButton size="sm" class="entity-list__search-clear" label="Clear" (click)="clearSearch()">
+            <button
+              dsIconButton
+              dsSearchFieldClear
+              size="sm"
+              class="entity-list__search-clear"
+              label="Clear"
+              (click)="clearSearch()"
+            >
               <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
           }
-        </div>
+        </ds-search-field>
       }
       <!-- Optional toolbar extras projected by the consumer (filters, toggles…) -->
       <ng-content select="[toolbar-extras]" />

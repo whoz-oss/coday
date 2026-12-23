@@ -4,10 +4,12 @@ import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import {
   AvatarComponent,
+  ControlDirective,
   IconButtonDirective,
   MenuDirective,
   MenuItemDirective,
   MenuSeparatorDirective,
+  SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
 } from '@whoz-oss/design-system'
@@ -43,10 +45,12 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     CaseDrawerComponent,
     ProjectTreeComponent,
     AvatarComponent,
+    ControlDirective,
     IconButtonDirective,
     MenuDirective,
     MenuItemDirective,
     MenuSeparatorDirective,
+    SearchFieldComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
     NamespaceSectionsComponent,

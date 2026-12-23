@@ -139,29 +139,6 @@ agentos-shell {
     }
   }
 
-  /* Input — agentos-ui design system */
-  .input {
-    width: 100%;
-    border: 1px solid var(--color-divider);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font-family: var(--font-body);
-    font-size: 15px;
-    padding: 0 10px;
-    min-height: 34px;
-    outline: none;
-    border-radius: var(--radius-md, 0);
-    box-sizing: border-box;
-
-    &:focus {
-      border-color: var(--color-accent);
-    }
-
-    &::placeholder {
-      color: var(--color-neutral-500);
-    }
-  }
-
   /* Tag — base */
   .tag {
     display: inline-flex;

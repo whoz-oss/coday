@@ -29,6 +29,7 @@
         <!-- ── Edit mode ── -->
         <div class="case-chat__header-edit">
           <input
+            dsControl
             class="case-chat__header-edit-title"
             type="text"
             placeholder="Case title"
@@ -38,17 +39,19 @@
             aria-label="Case title"
             autocomplete="off"
           />
-          <input
-            class="case-chat__header-edit-threshold"
-            type="number"
-            min="0"
-            step="0.01"
-            placeholder="Cost limit"
-            [value]="draftThreshold()"
-            (input)="draftThreshold.set($any($event.target).value)"
-            (keydown)="onEditKeydown($event)"
-            aria-label="Run cost threshold"
-          />
+          <span class="case-chat__header-edit-threshold-wrap">
+            <input
+              dsControl
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Cost limit"
+              [value]="draftThreshold()"
+              (input)="draftThreshold.set($any($event.target).value)"
+              (keydown)="onEditKeydown($event)"
+              aria-label="Run cost threshold"
+            />
+          </span>
           <button
             dsIconButton
             variant="primary"

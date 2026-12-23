@@ -234,6 +234,14 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     expect(rowTitles(fixture)).toEqual(['Zebra'])
   })
 
+  it('names the case filter', () => {
+    const fixture = mount([makeCase('a')])
+    const input = root(fixture).querySelector<HTMLInputElement>('.mobile-drawer__search-input')!
+
+    expect(input.getAttribute('aria-label')).toBe('Filter cases')
+    expect(input.classList).toContain('ds-control--search')
+  })
+
   it('emits caseSelected when a row is clicked', () => {
     const fixture = mount([makeCase('a')])
     const selected: string[] = []

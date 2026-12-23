@@ -10,7 +10,7 @@ import {
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
 import { FormsModule } from '@angular/forms'
 import { forkJoin, from, map, Subscription } from 'rxjs'
-import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective, IconButtonDirective, SearchFieldComponent } from '@whoz-oss/design-system'
 import { MatIcon } from '@angular/material/icon'
 import {
   DiffFile,
@@ -21,7 +21,7 @@ import {
 
 @Component({
   selector: 'agentos-exchange-diff',
-  imports: [ButtonDirective, FormsModule, IconButtonDirective, MatIcon],
+  imports: [ButtonDirective, ControlDirective, FormsModule, IconButtonDirective, MatIcon, SearchFieldComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './exchange-diff.component.scss',
@@ -40,13 +40,16 @@ import {
       </header>
       <div class="diff-layout">
         <nav aria-label="Changed files">
-          <input
-            type="search"
-            placeholder="Filter files…"
-            aria-label="Filter changed files"
-            [ngModel]="filter()"
-            (ngModelChange)="filter.set($event)"
-          />
+          <ds-search-field class="exchange-diff__filter">
+            <input
+              dsControl
+              type="search"
+              placeholder="Filter files…"
+              aria-label="Filter changed files"
+              [ngModel]="filter()"
+              (ngModelChange)="filter.set($event)"
+            />
+          </ds-search-field>
           @for (file of filtered(); track file.path) {
             <button
               type="button"

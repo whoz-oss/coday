@@ -156,14 +156,8 @@
 
 // The search box sits in the header between the close button and the bell, and takes the free width.
 .mobile-drawer__header-search {
-  position: relative;
   flex: 1;
   min-width: 0;
-}
-
-.mobile-drawer__search-icon.mobile-drawer__search-icon--header {
-  left: 10px;
-  top: 10px;
 }
 
 // The avatar and its user menu (the shared one, opening downward and right-aligned).
@@ -200,23 +194,8 @@
 }
 
 .mobile-drawer__search-wrap {
-  position: relative;
   padding: 0 14px 8px;
   flex-shrink: 0;
-}
-
-.mobile-drawer__search-icon {
-  position: absolute;
-  left: 24px;
-  top: 11px;
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-.mobile-drawer__search-input {
-  padding-left: 32px;
-  min-height: 34px;
-  font-size: 13px;
 }
 
 // ── Case list ──────────────────────────────────────────────────────────────────

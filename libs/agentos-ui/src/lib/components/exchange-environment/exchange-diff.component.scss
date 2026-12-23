@@ -21,8 +21,7 @@
   }
   // The close and retry buttons are `dsButton` / `dsIconButton`; only the file list (a list of rows, out of the button
   // family) keeps its own button look.
-  nav button,
-  input {
+  nav button {
     font: inherit;
     color: inherit;
     background: transparent;
@@ -47,9 +46,7 @@
     padding: 0.6rem;
     border-right: 1px solid var(--color-border, #ddd);
   }
-  nav input {
-    width: 100%;
-    box-sizing: border-box;
+  nav .exchange-diff__filter {
     margin-bottom: 0.5rem;
   }
   nav button {

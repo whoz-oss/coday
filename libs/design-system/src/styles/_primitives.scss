@@ -434,6 +434,24 @@ input[type='password'].ds-control {
   font-size: t.$text-body;
 }
 
+// Inside ds-search-field: room for the search icon (start) and the clear button (end), always reserved so the text
+// does not jump when the button appears. The native cancel button would duplicate the page's.
+.ds-control--search {
+  padding-inline: 2rem 2.25rem;
+
+  &::-webkit-search-cancel-button {
+    appearance: none;
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  // the sm icon button is 44px with a coarse pointer
+  .ds-control--search {
+    padding-inline-end: 2.75rem;
+  }
+}
+
 // ── Check / radio row ──────────────────────────────────────────────────────────────────────
 
 .ds-check {

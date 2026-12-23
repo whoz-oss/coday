@@ -38,6 +38,7 @@ import {
 } from '../../services/exchange-state.service'
 import {
   ButtonDirective,
+  ControlDirective,
   EmptyStateComponent,
   IconButtonComponent,
   IconButtonDirective,
@@ -45,6 +46,7 @@ import {
   KebabMenuItem,
   NoticeComponent,
   PanelSectionComponent,
+  SearchFieldComponent,
   SidePanelComponent,
   SpinnerComponent,
 } from '@whoz-oss/design-system'
@@ -112,12 +114,14 @@ interface ExchangeNameForm {
   standalone: true,
   imports: [
     ButtonDirective,
+    ControlDirective,
     ExchangeEnvironmentComponent,
     IconButtonComponent,
     IconButtonDirective,
     KebabMenuComponent,
     NoticeComponent,
     PanelSectionComponent,
+    SearchFieldComponent,
     SidePanelComponent,
     SpinnerComponent,
     EmptyStateComponent,

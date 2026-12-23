@@ -12,7 +12,7 @@
 /*
  * Software Factory cockpit — global styles.
  *
- * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.input, .tag...:
+ * Everything visual comes from agentos-ui: tokens (colors.scss, inherited from the root), primitives (.tag, .tag-neutral, .blueprint-corner:
  * ds.agentos-primitives, carried by <agentos-shell>; dsButton / dsIconButton: the global primitives above), `ds-*`
  * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
@@ -62,7 +62,7 @@ agentos-shell {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 
-  /* .input, .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
+  /* .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
   @include ds.agentos-primitives;
 
   /* ─────────── Utilitaires ─────────── */
