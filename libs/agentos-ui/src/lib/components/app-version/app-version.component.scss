@@ -1,0 +1,24 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+// The line keeps its height while the answer is on its way, so nothing around it moves when it arrives.
+.app-version {
+  margin: 0;
+  min-height: 16px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  font-family: var(--font-body);
+  // 12px: the minimum for metadata (strategy/ux.md); the type scale has no such step, the sidebar uses local 12px sizes.
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-secondary);
+
+  &--center {
+    text-align: center;
+  }
+}
