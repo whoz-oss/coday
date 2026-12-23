@@ -2,7 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AuthSettingDto } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  SectionHeaderComponent,
+  StatusComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { catchError, finalize, forkJoin, map, of, Subscription, switchMap } from 'rxjs'
 import {
   AuthSettingConfigStateService,
@@ -49,6 +55,7 @@ interface AuthSettingRow {
     SectionHeaderComponent,
     TableDirective,
     TagComponent,
+    StatusComponent,
     TableFilterComponent,
     RowDeleteActionComponent,
   ],

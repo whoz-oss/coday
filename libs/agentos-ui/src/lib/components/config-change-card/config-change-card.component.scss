@@ -162,8 +162,7 @@
     color: var(--color-text, #1d1d1f);
   }
 
-  &__badge,
-  &__status {
+  &__badge {
     font-size: 0.75rem;
     padding: 0.1rem 0.5rem;
     border-radius: 999px;
@@ -171,23 +170,9 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
-  &__badge--secret {
-    background: color-mix(in srgb, var(--color-warning, #b25000) 15%, transparent);
-    color: var(--color-warning, #b25000);
-  }
-
   &__status {
     flex-shrink: 0;
     margin-left: auto;
-
-    &--done {
-      background: var(--color-success-bg, rgba(52, 199, 89, 0.15));
-      color: var(--color-success, #1b7f37);
-    }
-
-    &--problem {
-      color: var(--color-error, #d70015);
-    }
   }
 
   &__json {

@@ -4,11 +4,9 @@ name: FACTORY_WORKSTREAM
 integrationType: HTTP_API
 description: "Inspect Factory workflows and start runs."
 autoGrant: false
+authSettingName: "FACTORY_TOKEN"
 parameters:
   baseUrl: "{{FACTORY_URL}}"
-  defaultHeaders:
-    X-Gateway-Token: "{{FACTORY_SECURITY_GATEWAY_TOKEN}}"
-    X-External-User-Id: "agentos"
   spec:
     url: "{{FACTORY_URL}}/api/factory/openapi/factory-workstream.yaml"
     refreshMinutes: 60

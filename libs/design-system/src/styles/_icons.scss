@@ -1,0 +1,21 @@
+///
+/// Coday Design System — Icons (plain CSS, included once at the top level of each app's global stylesheet)
+///
+/// One icon font: Material Symbols Outlined, loaded by each index.html; `mat-icon` uses it through provideDsIcons().
+/// Every icon is outlined, regular weight. `ds-icon--filled` fills a glyph whose filled form carries a state (a favourite).
+///
+.material-symbols-outlined {
+  font-variation-settings:
+    'FILL' 0,
+    'wght' 400,
+    'GRAD' 0,
+    'opsz' 20;
+}
+
+.material-symbols-outlined.ds-icon--filled {
+  font-variation-settings:
+    'FILL' 1,
+    'wght' 400,
+    'GRAD' 0,
+    'opsz' 20;
+}

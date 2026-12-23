@@ -12,9 +12,7 @@ integrations:
   GRADLE:
   KTLINT:
     - ktlint_format
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-  ATLASSIAN_CONFLUENCE_SEARCH:
+  ATLASSIAN:
 instructions: |
   You are Dev, the AgentOS backend specialist. Your domain is the `agentos/` subtree: Kotlin,
   Spring Boot 3, Spring AI, Gradle composite builds, and the PF4J plugin system.

@@ -1,18 +1,31 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
 import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
+import { DsStatusTone, StatusComponent } from '@whoz-oss/design-system'
 import { RunEvent } from '../../../core/models'
 
 export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
 
+/** Verification state -> `ds-status` look (the business mapping stays with the dialog). */
+export const CODE_DIAGNOSTIC_STATUS: Record<
+  CodeDiagnosticDialogData['state'],
+  { tone: DsStatusTone; icon: string; spin: boolean }
+> = {
+  running: { tone: 'running', icon: 'progress_activity', spin: true },
+  passed: { tone: 'success', icon: 'check', spin: false },
+  failed: { tone: 'failed', icon: 'close', spin: false },
+  timed_out: { tone: 'failed', icon: 'close', spin: false },
+  refused: { tone: 'failed', icon: 'close', spin: false },
+}
+
 @Component({
   selector: 'sf-code-diagnostic-dialog',
-  imports: [MatButtonModule, MatDialogModule],
+  imports: [MatButtonModule, MatDialogModule, StatusComponent],
   template: `
     <h2 mat-dialog-title id="code-diagnostic-title">{{ data.verification || 'Code verification' }}</h2>
     <mat-dialog-content aria-labelledby="code-diagnostic-title">
       <header class="summary">
-        <span class="state" [class]="'state state--' + data.state">{{ data.state }}</span>
+        <ds-status size="sm" [tone]="status.tone" [icon]="status.icon" [spin]="status.spin">{{ data.state }}</ds-status>
         @if (data.technical?.['durationSec'] !== undefined) {
           <span>{{ data.technical?.['durationSec'] }}s</span>
         }
@@ -93,21 +106,6 @@ export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
       font-family: var(--font-heading);
       font-size: 12px;
     }
-    .state {
-      padding: 3px 8px;
-      border: 1px solid var(--color-divider);
-      border-radius: var(--radius-pill, 0);
-      text-transform: uppercase;
-      font-weight: 700;
-    }
-    .state--passed {
-      color: var(--status-success-text);
-    }
-    .state--failed,
-    .state--timed_out,
-    .state--refused {
-      color: var(--color-error-strong);
-    }
     h3 {
       margin: 18px 0 8px;
       font-size: 13px;
@@ -155,6 +153,7 @@ export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
 })
 export class CodeDiagnosticDialogComponent {
   protected readonly data = inject<CodeDiagnosticDialogData>(MAT_DIALOG_DATA)
+  protected readonly status = CODE_DIAGNOSTIC_STATUS[this.data.state]
   protected readonly technicalEntries = Object.entries(this.data.technical ?? {}).filter(
     ([key]) => key !== 'durationSec'
   )

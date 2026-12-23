@@ -69,7 +69,7 @@ state that the product already complies with them.
 - **Skins.** The Whoz OSS, Industry and Terminal skins are kept. Whoz OSS is the default skin of AgentOS, Factory
   Cockpit and Welcome on first launch. A preference already saved is kept. The skin does not change how the light,
   dark and system modes work.
-- **Angular Material.** It is kept, behind one shared adapter to the design system tokens. The adapter is reversible.
+- **Angular Material.** It is kept, behind one shared adapter to the design system tokens. The adapter is reversible (`libs/design-system/src/styles/_material-adapter.scss`).
 
 ### Validation and contribution
 
