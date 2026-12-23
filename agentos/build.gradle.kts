@@ -28,6 +28,7 @@ val pluginBuilds =
     listOf(
         "agentos-plugins-filesystem",
         "agentos-datetime-plugin",
+        "agentos-environment-plugin",
         "agentos-math-plugin",
         "agentos-tmux-plugin",
         "agentos-bash-plugin",

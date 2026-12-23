@@ -112,6 +112,7 @@ function setup(
         provide: IntegrationConfigStateService,
         useValue: {
           setNamespace: jest.fn(),
+          vm$: of({ namespace: [{ name: 'PRIVATE_APP', namespaceId: 'ns-1', integrationType: 'ENVIRONMENT' }] }),
           getById: jest.fn().mockReturnValue(
             of({
               id: 'integration-1',
@@ -136,6 +137,18 @@ function setup(
   const optionTexts = () => Array.from(select.options, (option) => option.textContent?.trim())
   return { fixture, select, listAuthSetting, optionTexts }
 }
+
+it('offers a namespace environment for HTTP and removes the competing authentication choice', () => {
+  const { fixture } = setup({ scope: 'namespace', owner: { namespaceId: 'ns-1', userId: null } }, 'create')
+  fixture.componentInstance['typeControl'].setValue('HTTP_API')
+  fixture.detectChanges()
+  const select: HTMLSelectElement = fixture.nativeElement.querySelector('#integration-environment')
+  expect(select.textContent).toContain('PRIVATE_APP')
+  select.value = 'PRIVATE_APP'
+  select.dispatchEvent(new Event('change'))
+  fixture.detectChanges()
+  expect(fixture.nativeElement.querySelector('#integration-auth-setting')).toBeNull()
+})
 
 describe.each(cases)('IntegrationFormComponent $scope authentication', (testCase) => {
   it.each(['create', 'edit'] as const)(

@@ -40,7 +40,14 @@ class RunAuth(
     @Volatile
     private var resolved: AuthHeaderSpec? = null
 
-    suspend fun spec(): AuthHeaderSpec = resolved ?: mutex.withLock { resolved ?: resolveOnce().also { resolved = it } }
+    private var perCall = false
+
+    /** Short-lived environment grants must not be cached for a whole agent turn. */
+    fun forEachCall(): RunAuth = apply { perCall = true }
+
+    suspend fun spec(): AuthHeaderSpec = if (perCall) resolveOnce() else resolved ?: mutex.withLock {
+        resolved ?: resolveOnce().also { resolved = it }
+    }
 
     private suspend fun resolveOnce(): AuthHeaderSpec {
         val spec =
@@ -53,7 +60,7 @@ class RunAuth(
             } catch (e: Exception) {
                 failed(e)
             }
-        val line = "HTTP_API integration '$configName': auth=$spec for the rest of the run"
+        val line = "HTTP_API integration '$configName': auth=$spec" + if (perCall) " for this call" else " for the rest of the run"
         when (spec) {
             is AuthHeaderSpec.Missing -> logger.warn { line }
             else -> logger.info { line }

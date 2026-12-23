@@ -39,6 +39,7 @@ export interface IntegrationConfigDraft {
   description: string | null
   parameters?: unknown
   authSettingName?: string | null
+  environmentName?: string | null
   /**
    * Hands this configuration to every agent within its scope without the agent naming it.
    * Only accepted by the backend on auto-grantable types (HTTP 422 otherwise).
@@ -202,6 +203,7 @@ export class IntegrationConfigStateService {
         integrationType: draft.integrationType,
         description: draft.description as string | undefined,
         namespaceId,
+        environmentName: draft.environmentName ?? undefined,
         parameters: draft.parameters,
         authSettingName: draft.authSettingName ?? undefined,
         autoGrant: draft.autoGrant ?? false,
@@ -243,6 +245,7 @@ export class IntegrationConfigStateService {
       description: draft.description as string | undefined,
       userId: existing.userId,
       namespaceId: existing.namespaceId,
+      environmentName: draft.environmentName ?? undefined,
       parameters: draft.parameters,
       authSettingName: draft.authSettingName ?? undefined,
       autoGrant: draft.autoGrant ?? false,

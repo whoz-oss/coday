@@ -222,6 +222,7 @@ class FilesystemIntegrationConfigRepository(
             description = integrationConfigYaml.description,
             parameters = integrationConfigYaml.parameters,
             authSettingName = integrationConfigYaml.authSettingName,
+            environmentName = integrationConfigYaml.environmentName,
             source = IntegrationConfigSource.FILESYSTEM,
             autoGrant = integrationConfigYaml.autoGrant,
         )
@@ -261,6 +262,7 @@ private data class IntegrationConfigYamlModel(
     val description: String? = null,
     val parameters: JsonNode? = null,
     val authSettingName: String? = null,
+    val environmentName: String? = null,
     /**
      * Grants this config to every agent of the namespace without any agent naming it. Omitted
      * means `false`.

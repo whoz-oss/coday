@@ -1,6 +1,8 @@
 package io.whozoss.agentos.tool
 
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
+import io.whozoss.agentos.sdk.auth.EnvironmentAccess
+import tools.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -11,7 +13,10 @@ import org.springframework.stereotype.Service
 @Service
 class ToolResolverService(
     private val toolRegistryService: ToolRegistryService,
+    private val environments: io.whozoss.agentos.integrationConfig.EnvironmentCapabilities? = null,
 ) {
+    private val environmentGrant = EnvironmentGrant.fromEnvironment()
+
     /**
      * Resolves the tool set for an agent run from the already-merged [allIntegrationConfigs]
      * (the 4-tier overlay is applied upstream by the integration config service).
@@ -65,7 +70,8 @@ class ToolResolverService(
         val explicitlyNamedNames = agentIntegrations?.keys ?: emptySet()
         val integrationConfigs =
             allIntegrationConfigs.filter { config ->
-                config.name !in optedOutNames &&
+                config.integrationType != io.whozoss.agentos.integrationConfig.EnvironmentIntegration.TYPE &&
+                    config.name !in optedOutNames &&
                     (config.name in explicitlyNamedNames || config.autoGrant)
             }
         val failedIntegrations = mutableListOf<String>()
@@ -79,6 +85,7 @@ class ToolResolverService(
                             extractTools(
                                 allowedNames = agentIntegrations?.get(config.name),
                                 config = config,
+                                available = allIntegrationConfigs,
                                 plugin = plugin,
                                 context = context,
                                 credentialProviderFactory = credentialProviderFactory,
@@ -125,21 +132,34 @@ class ToolResolverService(
     private fun extractTools(
         allowedNames: List<String>?,
         config: IntegrationConfig,
+        available: List<IntegrationConfig>,
         plugin: ToolPlugin,
         context: ToolContext,
         credentialProviderFactory: (String) -> CredentialProvider?,
         onFailure: () -> Unit,
     ): List<StandardTool<*>>? {
-        val enrichedContext =
-            config.authSettingName?.let { name ->
-                credentialProviderFactory(name)?.let { provider ->
-                    context.copy(credentialProvider = provider, authSettingName = name)
-                }
-            } ?: context
         val tools =
             try {
+                val bound = environmentGrant?.bind(config, context, available) { params ->
+                    requireNotNull(environments) { "Environment plugin unavailable" }.resolve(params)
+                }
+                if (config.environmentName != null && bound == null) {
+                    logger.warn { "[ToolResolver] Environment access unavailable for '${config.name}'; no direct fallback" }
+                    onFailure()
+                    return emptyList()
+                }
+                val enrichedContext =
+                    bound ?: config.authSettingName?.let { name ->
+                        credentialProviderFactory(name)?.let { provider ->
+                            context.copy(credentialProvider = provider, authSettingName = name)
+                        }
+                    } ?: context
+                val parameters = if (config.environmentName != null) {
+                    val access = requireNotNull(bound).credentialProvider as EnvironmentAccess
+                    (config.parameters as ObjectNode).deepCopy().put("baseUrl", access.gatewayBaseUrl)
+                } else config.parameters
                 plugin.provideTools(
-                    config = config.parameters,
+                    config = parameters,
                     configName = config.name,
                     context = enrichedContext,
                 )

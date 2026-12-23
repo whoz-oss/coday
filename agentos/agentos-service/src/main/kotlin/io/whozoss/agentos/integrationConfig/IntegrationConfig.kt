@@ -68,6 +68,7 @@ data class IntegrationConfig(
      * deployment sees no change.
      */
     val autoGrant: Boolean = false,
+    val environmentName: String? = null,
 ) : ScopedEntity {
     /** Never prints the content of [parameters] (may hold credentials), only its top-level keys. */
     override fun toString(): String =

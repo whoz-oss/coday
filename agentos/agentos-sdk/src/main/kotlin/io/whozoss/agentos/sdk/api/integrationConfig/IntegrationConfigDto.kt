@@ -58,6 +58,7 @@ data class IntegrationConfigDto(
      * HTTP 422. Defaults to `false`.
      */
     val autoGrant: Boolean = false,
+    val environmentName: String? = null,
 ) {
     /** Never prints the content of [parameters] (may hold credentials), only its top-level keys. */
     override fun toString(): String =

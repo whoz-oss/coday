@@ -12,6 +12,7 @@ export interface IntegrationConfig {
   authSettingName?: string
   autoGrant: boolean
   description?: string
+  environmentName?: string
   id?: string
   integrationType: string
   name: string

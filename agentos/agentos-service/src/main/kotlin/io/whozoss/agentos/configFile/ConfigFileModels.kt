@@ -90,6 +90,7 @@ internal fun integrationFileModel(
         entity.description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
         entity.parameters?.let { put("parameters", if (configPath == null) it else tokenizeConfigPath(it, configPath)) }
         entity.authSettingName?.takeIf { it.isNotBlank() }?.let { put("authSettingName", it) }
+        entity.environmentName?.let { put("environmentName", it) }
         if (entity.autoGrant) put("autoGrant", true)
     }
 
@@ -211,7 +212,7 @@ internal val AGENT_FILE_ALIASES = mapOf("advancedExecution" to "executionMode")
 
 /** The keys of an integration file that its repository reads. */
 internal val INTEGRATION_FILE_KEYS =
-    setOf("name", "integrationType", "description", "parameters", "authSettingName", "autoGrant")
+    setOf("name", "integrationType", "description", "parameters", "authSettingName", "environmentName", "autoGrant")
 
 /** The keys of a prompt file, and of each of its parameters, that [FilesystemPromptRepository] reads. */
 internal val PROMPT_FILE_KEYS = setOf("name", "description", "content", "parameters")

@@ -50,6 +50,7 @@ data class IntegrationConfigNode(
     val description: String? = null,
     val parametersJson: String? = null,
     val authSettingName: String? = null,
+    val environmentName: String? = null,
     val autoGrant: Boolean = false,
     // EntityMetadata fields
     val created: Instant = Instant.now(),
@@ -78,6 +79,7 @@ data class IntegrationConfigNode(
             description = description,
             parameters = parametersJson?.let { objectMapper.readTree(it) },
             authSettingName = authSettingName,
+            environmentName = environmentName,
             autoGrant = autoGrant,
         )
 
@@ -127,6 +129,7 @@ data class IntegrationConfigNode(
                 description = config.description,
                 parametersJson = config.parameters?.let { objectMapper.writeValueAsString(it) },
                 authSettingName = config.authSettingName,
+                environmentName = config.environmentName,
                 autoGrant = config.autoGrant,
                 created = config.metadata.created,
                 createdBy = config.metadata.createdBy,

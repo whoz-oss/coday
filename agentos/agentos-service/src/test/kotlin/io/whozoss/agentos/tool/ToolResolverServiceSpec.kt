@@ -108,6 +108,21 @@ class ToolResolverServiceSpec :
         // Core lifecycle contract
         // -------------------------------------------------------------------------
 
+        "an environment grants no tools and a dangling link never invokes the HTTP plugin directly" {
+            val ns = UUID.randomUUID()
+            val environment = integrationConfig(namespaceId = ns, name = "APP", integrationType = "ENVIRONMENT")
+            val consumer = integrationConfig(namespaceId = ns, name = "APP_HTTP", integrationType = "HTTP_API")
+                .copy(environmentName = "MISSING")
+            val service = buildService(listOf(makePlugin("HTTP_API", "direct"), makePlugin("ENVIRONMENT", "unexpected")))
+            val result = service.resolveToolsForRun(
+                agentIntegrations = mapOf("APP" to null, "APP_HTTP" to null),
+                context = ctx(ns, UUID.randomUUID()),
+                allIntegrationConfigs = listOf(environment, consumer),
+            )
+            result.tools.shouldBeEmpty()
+            result.failedIntegrations shouldBe listOf("APP_HTTP")
+        }
+
         "resolveToolsForRun produces distinct tool instances on each call" {
             val nsId = UUID.randomUUID()
             val plugin = makePlugin("DATETIME", "GetCurrentDateTime")

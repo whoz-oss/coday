@@ -98,6 +98,12 @@ class HttpApiToolProvider @JvmOverloads constructor(
         val auth = RunAuth(configName) {
             AuthHeaderSpec.from(provider?.invoke(), authConfig, providerBound = provider != null)
         }
+        if (provider is io.whozoss.agentos.sdk.auth.EnvironmentAccess) {
+            require(catalogue.baseUrl.trimEnd('/') == provider.gatewayBaseUrl.trimEnd('/') && catalogue.readOnly) {
+                "Environment destination or access mode mismatch"
+            }
+            auth.forEachCall()
+        }
         val runtime = HttpApiRuntime(
             configName = configName,
             baseUrl = catalogue.baseUrl,

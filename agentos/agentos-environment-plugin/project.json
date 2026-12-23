@@ -1,0 +1,7 @@
+{
+  "name": "agentos-environment-plugin",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "agentos/agentos-environment-plugin/src",
+  "tags": ["type:lib", "platform:jvm-agentos", "scope:plugin"]
+}

@@ -8751,6 +8751,8 @@ components:
           type: boolean
         description:
           type: string
+        environmentName:
+          type: string
         id:
           type: string
           format: uuid

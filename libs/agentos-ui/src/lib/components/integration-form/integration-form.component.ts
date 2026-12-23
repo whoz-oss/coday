@@ -159,6 +159,23 @@ export class IntegrationFormComponent implements OnInit {
 
   /** Standalone control for authSettingName — kept outside the FormGroup, same pattern as paramsValue. */
   protected readonly authSettingNameControl = new FormControl<string | null>(null)
+  protected readonly environmentControl = new FormControl<string | null>(null)
+  private readonly environmentValue = toSignal(this.environmentControl.valueChanges, { initialValue: null })
+  private readonly environments = toSignal(
+    this.state.vm$.pipe(
+      map((vm) =>
+        vm.namespace
+          .filter((row) => row.integrationType === 'ENVIRONMENT' && !row.userId && row.namespaceId === this.namespaceId)
+          .map((row) => row.name)
+      )
+    ),
+    { initialValue: [] as string[] }
+  )
+  protected readonly environmentOptions = computed(() => {
+    const current = this.environmentValue()
+    const names = this.environments()
+    return current && !names.includes(current) ? [...names, current] : names
+  })
 
   /** Auth setting names that can resolve for the current scope, with the layer(s) defining them. */
   private readonly loadedAuthSettings = signal<AuthSettingOption[]>([])
@@ -200,6 +217,11 @@ export class IntegrationFormComponent implements OnInit {
   private readonly scopeValue = toSignal(this.form.controls.scope.valueChanges, {
     initialValue: this.form.controls.scope.value,
   })
+
+  protected readonly canBindEnvironment = computed(
+    () => this.selectedType() === 'HTTP_API' && this.scopeValue() === 'namespace'
+  )
+  protected readonly usesEnvironment = computed(() => this.canBindEnvironment() && !!this.environmentValue())
 
   /** JSON Schema for the currently selected integration type, or null */
   protected readonly schema = computed<JsonSchemaObject | null>(() => {
@@ -395,6 +417,7 @@ export class IntegrationFormComponent implements OnInit {
     this.typeControl.setValue(config.integrationType)
     this.initialParams.set(config.parameters as Record<string, unknown> | null)
     this.paramsValue.set(config.parameters as Record<string, unknown> | null)
+    this.environmentControl.setValue(config.environmentName ?? null)
     this.authSettingNameControl.setValue(config.authSettingName ?? null)
     this.savedAuthSettingName.set(config.authSettingName ?? null)
     this.autoGrantControl.setValue(config.autoGrant ?? false)
@@ -464,13 +487,22 @@ export class IntegrationFormComponent implements OnInit {
     this.isSubmitting.set(true)
     const trimmedDescription = this.descriptionControl.value?.trim()
 
+    const parameters = this.paramsValue() ? { ...this.paramsValue() } : null
+    if (parameters && this.usesEnvironment()) {
+      delete parameters['baseUrl']
+      parameters['allowMutations'] = false
+    }
     const draft = {
       name: this.nameControl.value.trim(),
       // Send null (not undefined) when the user cleared the field so the backend clears it.
       description: trimmedDescription ? trimmedDescription : null,
       integrationType: this.typeControl.value,
-      parameters: this.paramsValue(),
-      authSettingName: this.authSettingNameControl.value || null,
+      parameters,
+      environmentName: this.canBindEnvironment() ? this.environmentControl.value : null,
+      authSettingName:
+        this.usesEnvironment() || this.typeControl.value === 'ENVIRONMENT'
+          ? null
+          : this.authSettingNameControl.value || null,
       // Never send true for a type the server would reject: the checkbox is hidden for ineligible
       // types, but the control keeps its last value if the user switches type after ticking it.
       autoGrant: this.isAutoGrantable() && this.autoGrantControl.value,

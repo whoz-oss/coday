@@ -153,6 +153,7 @@ class IntegrationConfigController(
             description = resource.description,
             parameters = resource.parameters,
             authSettingName = resource.authSettingName,
+            environmentName = resource.environmentName,
             autoGrant = resource.autoGrant,
         )
         return toDto(integrationConfigService.createForCaller(caller, entity))
@@ -171,6 +172,7 @@ class IntegrationConfigController(
             parameters = resource.parameters,
             authSettingName = resource.authSettingName,
             autoGrant = resource.autoGrant,
+            environmentName = resource.environmentName,
         )
         return toDto(integrationConfigService.updateForCaller(caller, id, changes))
     }
@@ -274,5 +276,6 @@ fun toDto(entity: IntegrationConfig) =
         description = entity.description,
         parameters = entity.parameters,
         authSettingName = entity.authSettingName,
+        environmentName = entity.environmentName,
         autoGrant = entity.autoGrant,
     )

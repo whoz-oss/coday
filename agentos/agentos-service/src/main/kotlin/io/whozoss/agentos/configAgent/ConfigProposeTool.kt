@@ -41,7 +41,7 @@ class ConfigProposeTool(
         integrations {"INTEGRATION_NAME": null or ["tool"]}, subAgents (the names of the agents it may delegate to, or
         glob patterns over those names, such as ["*"] for all of them: never an id, which matches no agent and leaves
         it unable to delegate); a prompt has name, content [..], agentConfigId;
-        an integration has name, integrationType, description, parameters, authSettingName; a skill has name, description,
+        an integration has name, integrationType, description, parameters, authSettingName, environmentName (HTTP_API only, exclusive with baseUrl and authSettingName); a skill has name, description,
         body; a namespace has name, description, defaultAgentName (the agent that answers a message without @mention),
         runCostThreshold, maxToolRounds (cap on the tool rounds of one agent run; absent inherits the platform default),
         adminCaseListing (OWN, SWITCH or ALL: which cases the namespace's administrators see in their list, their own, their own with a switch to all, or all; absent inherits the platform default);

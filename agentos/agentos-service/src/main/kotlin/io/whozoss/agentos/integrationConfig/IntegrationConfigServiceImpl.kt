@@ -52,6 +52,7 @@ class IntegrationConfigServiceImpl(
     private val namespaceService: NamespaceService,
     private val scopePolicy: IntegrationConfigScopePolicy,
     private val scopedAccessPolicy: ScopedAccessPolicy,
+    private val environments: EnvironmentCapabilities? = null,
 ) : IntegrationConfigService {
     override fun create(entity: IntegrationConfig): IntegrationConfig = withSavePolicies(entity) {
         findByTriple(entity.namespaceId, entity.userId, entity.name)?.let {
@@ -141,7 +142,11 @@ class IntegrationConfigServiceImpl(
                 userId = userId,
             ).groupBy { it.name }
             .mapNotNull { (_, configs) ->
-                if (configs.size == 1) {
+                if (configs.any { it.integrationType == EnvironmentIntegration.TYPE || it.environmentName != null }) {
+                    // Capabilities and their consumers never inherit user or platform parameters.
+                    configs.singleOrNull { it.namespaceId == namespaceId && it.userId == null &&
+                        (it.integrationType == EnvironmentIntegration.TYPE || it.environmentName != null) }
+                } else if (configs.size == 1) {
                     configs.first()
                 } else {
                     val sorted = configs.sortedWith(LAYER_COMPARATOR)
@@ -254,6 +259,7 @@ class IntegrationConfigServiceImpl(
                 description = changes.description,
                 parameters = changes.parameters,
                 authSettingName = changes.authSettingName,
+                environmentName = changes.environmentName,
                 autoGrant = changes.autoGrant,
             )
         )
@@ -404,6 +410,22 @@ class IntegrationConfigServiceImpl(
      * keeps the failure where the mistake was made.
      */
     private fun assertTypeSpecificRules(entity: IntegrationConfig) {
+        try {
+            EnvironmentIntegration.validate(entity)
+            if (entity.integrationType == EnvironmentIntegration.TYPE) {
+                requireNotNull(environments).resolve(requireNotNull(entity.parameters))
+            }
+            entity.environmentName?.let { reference ->
+                val target = findByNamespaceAndName(requireNotNull(entity.namespaceId), reference)
+                require(target != null && target.integrationType == EnvironmentIntegration.TYPE && target.id != entity.id) {
+                    "Select an existing ENVIRONMENT of this namespace"
+                }
+                EnvironmentIntegration.validate(target)
+                requireNotNull(environments).resolve(requireNotNull(target.parameters))
+            }
+        } catch (e: IllegalArgumentException) {
+            throw UnprocessableEntityException(e.message ?: "Invalid environment binding")
+        }
         policies
             .filter { it.supports(entity.integrationType) }
             .forEach { it.validate(entity) }

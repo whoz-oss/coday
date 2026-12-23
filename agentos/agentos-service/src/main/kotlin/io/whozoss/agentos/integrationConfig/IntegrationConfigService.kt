@@ -18,6 +18,7 @@ data class IntegrationConfigUpdate(
     val parameters: JsonNode?,
     val authSettingName: String?,
     val autoGrant: Boolean,
+    val environmentName: String? = null,
 )
 
 /**
