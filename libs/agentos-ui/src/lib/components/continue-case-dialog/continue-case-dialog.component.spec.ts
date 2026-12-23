@@ -97,6 +97,10 @@ describe('ContinueCaseDialogComponent', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('puts the initial focus on the namespace select', () => {
+    expect(document.activeElement).toBe(select())
+  })
+
   it('lists the targets in the order given, with the case namespace selected and flagged, and the personal one flagged', () => {
     const options = Array.from(select().options).map((o) => (o.textContent ?? '').trim())
 
@@ -229,9 +233,9 @@ describe('ContinueCaseDialogComponent', () => {
     button('Continue').click()
     await settle()
 
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
 
@@ -341,9 +345,9 @@ describe('ContinueCaseDialogComponent', () => {
   it('emits cancelled from the Cancel button, Escape and the backdrop', async () => {
     button('Cancel').click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
 
     expect(host.cancelled).toBe(3)
   })

@@ -1,46 +1,31 @@
 @if (open()) {
-  <div
-    class="ds-confirm-dialog__backdrop"
-    (click)="onBackdropClick($event)"
-    (keydown.escape)="onCancel()"
-    tabindex="-1"
+  <ds-dialog
+    size="sm"
+    [heading]="title()"
+    [description]="message()"
+    (dismissed)="onCancel()"
+    (keydown.enter)="onEnter($event)"
   >
-    <div
-      class="ds-confirm-dialog"
-      role="dialog"
-      aria-modal="true"
-      [attr.aria-label]="title() || null"
-      [attr.aria-describedby]="message() ? messageId : null"
-      tabindex="-1"
-      (keydown.enter)="onEnter($event)"
-    >
-      @if (title()) {
-        <h2 class="ds-confirm-dialog__title">{{ title() }}</h2>
-      }
-      @if (message()) {
-        <p [id]="messageId" class="ds-confirm-dialog__message">{{ message() }}</p>
-      }
-
-      <div class="ds-confirm-dialog__actions">
-        <button
-          dsButton
-          class="ds-confirm-dialog__button ds-confirm-dialog__button--cancel"
-          type="button"
-          (click)="onCancel()"
-        >
-          {{ cancelLabel() }}
-        </button>
-        <button
-          #confirmButton
-          dsButton
-          variant="primary"
-          class="ds-confirm-dialog__button ds-confirm-dialog__button--confirm"
-          type="button"
-          (click)="onConfirm()"
-        >
-          {{ confirmLabel() }}
-        </button>
-      </div>
-    </div>
-  </div>
+    <ng-container ngProjectAs="[dsDialogActions]">
+      <button
+        dsButton
+        class="ds-confirm-dialog__button ds-confirm-dialog__button--cancel"
+        type="button"
+        [attr.data-ds-dialog-focus]="destructive() ? '' : null"
+        (click)="onCancel()"
+      >
+        {{ cancelLabel() }}
+      </button>
+      <button
+        dsButton
+        [variant]="destructive() ? 'danger-solid' : 'primary'"
+        class="ds-confirm-dialog__button ds-confirm-dialog__button--confirm"
+        type="button"
+        [attr.data-ds-dialog-focus]="destructive() ? null : ''"
+        (click)="onConfirm()"
+      >
+        {{ confirmLabel() }}
+      </button>
+    </ng-container>
+  </ds-dialog>
 }

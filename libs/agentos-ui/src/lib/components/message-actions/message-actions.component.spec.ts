@@ -192,7 +192,7 @@ describe('MessageActionsComponent', () => {
 
       expect(menu).toHaveLength(1)
       expect(host(ref).querySelector('ds-copy-button')).toBeNull()
-      const iconButtons = Array.from(host(ref).querySelectorAll('ds-icon-button'))
+      const iconButtons = Array.from(host(ref).querySelectorAll('.ds-icon-button'))
       expect(iconButtons.every((button) => menu[0]!.contains(button))).toBe(true)
       expect(iconButtons).toHaveLength(1)
     })

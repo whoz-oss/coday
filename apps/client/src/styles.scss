@@ -202,13 +202,6 @@ agentos-shell {
   }
 }
 
-/* Compact dialog — used for confirmation dialogs and other small modals */
-.cdk-overlay-pane.confirm-dialog-panel {
-  .mat-mdc-dialog-container {
-    height: auto;
-  }
-}
-
 /* ─── Terminal and Whoz OSS — blueprint corner decorations ────────────────────
  * Both skins hide the `dsBlueprint` corner marks (square-corner language): Terminal because it is a text UI,
  * Whoz OSS because they clash with its rounded corners. Industry keeps them. Scoped under agentos-shell.

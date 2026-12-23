@@ -331,6 +331,7 @@
   message="You have unsaved changes to this file. Discard them?"
   confirmLabel="Discard"
   cancelLabel="Keep editing"
+  [destructive]="true"
   (confirmed)="onConfirmDiscard()"
   (cancelled)="onKeepEditing()"
 />
