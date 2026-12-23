@@ -1,4 +1,5 @@
 @use '@angular/material' as mat;
+@use 'scale' as t;
 
 /*
  * Angular Material adapter: the only place where Angular Material meets the design system.
@@ -20,7 +21,7 @@
  * Limit: the `ds-*` components own their look. When a Material component needs another value, the `ds-*` component sets
  * the `--mat-*` token it needs on its own host, which wins over this inherited value (see ds-icon-button, ds-drawer).
  * The adapter only gives the defaults of raw Material components. A local deviation is such a host-level `--mat-*`, or
- * a business variant of the app (the cockpit `sf-*` buttons): never a second `mat.theme` or `mat.*-overrides`.
+ * a business variant of the app: never a second `mat.theme` or `mat.*-overrides`. Dialog sizes: `dsDialogSize`.
  *
  * How to remove it: delete the `@include` line of each app and this file. No token source (colors.scss) and no business
  * rule lives here; Material falls back to its own theme.
@@ -204,7 +205,7 @@ $_system-roles: (
       container-elevation-shadow: var(--color-modal-shadow),
       subhead-color: var(--color-text),
       subhead-font: var(--font-heading),
-      subhead-size: 1.125rem,
+      subhead-size: t.$text-dialog-title,
       subhead-weight: 600,
       supporting-text-color: var(--color-text),
     )

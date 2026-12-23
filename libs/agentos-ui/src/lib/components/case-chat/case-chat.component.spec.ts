@@ -139,6 +139,7 @@ class StubConfirmDialogComponent {
   readonly message = input('')
   readonly confirmLabel = input('')
   readonly cancelLabel = input('')
+  readonly destructive = input(false)
   readonly confirmed = output<void>()
   readonly cancelled = output<void>()
 

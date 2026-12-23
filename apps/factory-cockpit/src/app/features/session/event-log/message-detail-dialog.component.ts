@@ -8,6 +8,7 @@ export interface MessageDetailDialogData {
   messageText: string
 }
 
+/** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-message-detail-dialog',
   imports: [ButtonDirective, MatDialogModule],
@@ -27,7 +28,7 @@ export interface MessageDetailDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button dsButton variant="ghost" mat-dialog-close>Close</button>
+      <button dsButton mat-dialog-close>Close</button>
     </mat-dialog-actions>
   `,
   styles: `
@@ -41,8 +42,6 @@ export interface MessageDetailDialogData {
     }
     .message-body {
       margin: 0;
-      max-height: min(60vh, 640px);
-      overflow: auto;
       color: var(--color-text);
       font-family: var(--font-heading);
       font-size: 13px;

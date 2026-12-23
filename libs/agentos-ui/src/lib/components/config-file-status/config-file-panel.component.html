@@ -121,6 +121,7 @@
       [message]="confirmation().message"
       [confirmLabel]="confirmation().label"
       cancelLabel="Cancel"
+      [destructive]="confirmation().destructive"
       (confirmed)="run()"
       (cancelled)="pending.set(null)"
     />

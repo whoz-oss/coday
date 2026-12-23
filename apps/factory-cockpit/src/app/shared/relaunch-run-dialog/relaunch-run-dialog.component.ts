@@ -20,6 +20,7 @@ export interface RelaunchRunDialogResult {
   namespaceId: string
 }
 
+/** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-relaunch-run-dialog',
   imports: [
@@ -71,9 +72,10 @@ export interface RelaunchRunDialogResult {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button dsButton variant="ghost" [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
+      <button dsButton [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
       <button
         dsButton
+        variant="primary"
         type="submit"
         form="relaunch-form"
         [disabled]="busy() || loading() || !context() || form.invalid"

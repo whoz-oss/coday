@@ -242,6 +242,11 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
             idOf(first) shouldBe requested
             idOf(second) shouldBe requested
+            // The runtime of the new case settles in the background, and each of its status saves rewrites the case
+            // node: list once it is no longer starting or running, as the tests above do.
+            withTimeout(10_000) {
+                while (caseService.getById(requested).status in setOf(CaseStatus.PENDING, CaseStatus.RUNNING)) delay(50)
+            }
             caseService.findByParent(target.id)
                 .count { it.continuedFromCaseId == case.id } shouldBe 1
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().first().actor.role shouldBe ActorRole.USER

@@ -17,6 +17,7 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
   refused: { tone: 'failed', icon: 'close', spin: false },
 }
 
+/** Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract. */
 @Component({
   selector: 'sf-code-diagnostic-dialog',
   imports: [ButtonDirective, MatDialogModule, StatusComponent],
@@ -88,14 +89,10 @@ export const CODE_DIAGNOSTIC_STATUS: Record<
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button dsButton variant="ghost" mat-dialog-close>Close</button>
+      <button dsButton mat-dialog-close>Close</button>
     </mat-dialog-actions>
   `,
   styles: `
-    mat-dialog-content {
-      max-height: min(65vh, 680px);
-      overflow-y: auto;
-    }
     .summary {
       display: flex;
       align-items: center;

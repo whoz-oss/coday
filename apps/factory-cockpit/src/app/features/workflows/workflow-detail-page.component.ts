@@ -18,7 +18,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { TagComponent } from '@whoz-oss/design-system'
 import { finalize, skip, take } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, dsDialogSize } from '@whoz-oss/design-system'
 import { FactoryApiError } from '../../core/factory-api.service'
 import { provenanceLabel } from '../../core/launch-definitions'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
@@ -94,8 +94,8 @@ export class WorkflowDetailPageComponent {
     }
     this.dialog
       .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        ...dsDialogSize('sm'),
         data,
-        width: '520px',
         autoFocus: 'first-tabbable',
       })
       .afterClosed()
