@@ -9,6 +9,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.credential.Credential
+import io.whozoss.agentos.sdk.credential.CredentialEnvironment
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.tool.ToolContext
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -187,7 +188,7 @@ class BashAuthUnitSpec :
 
                 result.success shouldBe false
                 result.errorType shouldBe "AUTH_MISSING"
-                result.output shouldBe "Error: ${BashAuthVariables.problemWith(name)}"
+                result.output shouldBe "Error: ${CredentialEnvironment.problemWith(name)}"
                 result.output shouldContain "Auth Setting '$name' cannot be used: its name is not a valid environment variable name"
                 result.output shouldContain "Rename the Auth Setting"
                 calls.get() shouldBe 0
@@ -218,12 +219,12 @@ class BashAuthUnitSpec :
         }
 
         "reserved names should be matched exactly and case-sensitively" {
-            BashAuthVariables.problemWith("PATH") shouldContain "reserved"
-            BashAuthVariables.problemWith("path") shouldBe null
-            BashAuthVariables.problemWith("PATH_TOKEN") shouldBe null
-            BashAuthVariables.problemWith("LDAP_TOKEN") shouldBe null
-            BashAuthVariables.problemWith("GITHUB_TOKEN") shouldBe null
-            BashAuthVariables.problemWith("_x1") shouldBe null
+            CredentialEnvironment.problemWith("PATH") shouldContain "reserved"
+            CredentialEnvironment.problemWith("path") shouldBe null
+            CredentialEnvironment.problemWith("PATH_TOKEN") shouldBe null
+            CredentialEnvironment.problemWith("LDAP_TOKEN") shouldBe null
+            CredentialEnvironment.problemWith("GITHUB_TOKEN") shouldBe null
+            CredentialEnvironment.problemWith("_x1") shouldBe null
         }
 
         listOf<String?>(null, "", "   ").forEach { name ->

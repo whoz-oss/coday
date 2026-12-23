@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.bash
 
 import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.sdk.credential.CredentialEnvironment
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -22,7 +23,7 @@ import java.io.File
  * The `inputSchema` is generated accordingly so the LLM sees the right contract.
  *
  * **Auth Setting.** When one is bound to the integration, the secret of the user running the case is
- * available to the command as environment variables named after that Auth Setting ([BashAuthVariables]:
+ * available to the command as environment variables named after that Auth Setting ([CredentialEnvironment]:
  * `$GITHUB_TOKEN` for a setting named `GITHUB_TOKEN`, plus `$GITHUB_TOKEN_USERNAME` for basic auth). It is resolved
  * by the first command that runs, shared by the tools of the integration through [auth], and never put in
  * the command text. If the binding yields no usable credential, or the Auth Setting name cannot be a variable

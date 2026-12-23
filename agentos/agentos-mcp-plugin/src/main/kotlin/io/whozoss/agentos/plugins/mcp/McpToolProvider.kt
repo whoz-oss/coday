@@ -13,14 +13,21 @@ import org.pf4j.Extension
  *
  * [provideTools] is called just before each agent run. It:
  * 1. Parses and validates the [IntegrationConfig] parameters.
- * 2. Acquires a (possibly cached) [StdioMcpConnection] from the pool.
- * 3. Returns one [McpTool] per tool advertised by the MCP server.
+ * 2. Resolves the Auth Setting bound to the integration, if any ([McpStdioAuth]), into environment variables
+ *    of the server process.
+ * 3. Acquires a (possibly cached) [StdioMcpConnection] from the pool.
+ * 4. Returns one [McpTool] per tool advertised by the MCP server.
  *
  * The pool ensures the underlying child process is started at most once per
- * unique server configuration, regardless of how many agent runs are active.
+ * unique server configuration and injected credential, regardless of how many agent runs are active.
  */
 @Extension
-class McpToolProvider : ToolPlugin {
+class McpToolProvider internal constructor(
+    private val pool: McpConnectionPool,
+) : ToolPlugin {
+    /** PF4J instantiates extensions without argument: they share the pool of the plugin. */
+    constructor() : this(McpConnectionPoolHolder.pool)
+
     override val integrationType: String = "MCP_STDIO"
 
     override val configSchema: JsonNode = CONFIG_SCHEMA
@@ -43,9 +50,31 @@ class McpToolProvider : ToolPlugin {
                 return emptyList()
             }
 
+        val credentialEnv: Map<String, String> =
+            when (val auth = McpStdioAuth.resolve(configName, context)) {
+                is McpStdioAuth.None -> emptyMap()
+
+                is McpStdioAuth.Refused -> {
+                    logger.warn { "MCP_STDIO integration '$configName': no tools, ${auth.reason}" }
+                    return emptyList()
+                }
+
+                is McpStdioAuth.Variables -> {
+                    val clash = serverConfig.env.keys intersect auth.values.keys
+                    if (clash.isNotEmpty()) {
+                        logger.warn {
+                            "MCP_STDIO integration '$configName': Auth Setting variable(s) ${clash.sorted()} " +
+                                "override the same name(s) in 'env'"
+                        }
+                    }
+                    logger.info { "MCP_STDIO integration '$configName': auth=$auth" }
+                    auth.values
+                }
+            }
+
         val connection =
             try {
-                McpConnectionPoolHolder.pool.acquire(serverConfig)
+                pool.acquire(serverConfig, credentialEnv)
             } catch (e: Exception) {
                 logger.error { "MCP_STDIO integration '$configName': could not connect — ${e.message}" }
                 return emptyList()
@@ -67,7 +96,7 @@ class McpToolProvider : ToolPlugin {
                 {
                     "type": "object",
                     "title": "MCP Stdio Server Configuration",
-                    "description": "Connects to a local MCP server launched as a child process (stdio transport).",
+                    "description": "Connects to a local MCP server launched as a child process (stdio transport). When an Auth Setting is bound to the integration (authSettingName), the server process receives its secret as an environment variable named after the setting, resolved for the user running the case: <NAME> holds the API key, bearer token or BASIC_AUTH password, <NAME>_USERNAME the BASIC_AUTH username. It overrides a same-name entry of 'env'. The setting name must be a valid, non-reserved environment variable name (PATH, HOME, LD_*... are reserved). OAuth settings are not supported. If the setting yields no credential, the integration provides no tools.",
                     "properties": {
                         "command": {
                             "type": "string",
@@ -84,7 +113,7 @@ class McpToolProvider : ToolPlugin {
                         "env": {
                             "type": "object",
                             "title": "Environment Variables",
-                            "description": "Environment variables injected into the child process.",
+                            "description": "Environment variables injected into the child process. A bound Auth Setting overrides a variable of the same name.",
                             "additionalProperties": { "type": "string" },
                             "default": {}
                         },

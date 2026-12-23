@@ -2,7 +2,7 @@ package io.whozoss.agentos.plugins.bash
 
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.credential.Credential
-import io.whozoss.agentos.sdk.credential.CredentialType
+import io.whozoss.agentos.sdk.credential.CredentialEnvironment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -13,61 +13,9 @@ import kotlinx.coroutines.sync.withLock
 import mu.KLogging
 
 /**
- * The rule that names the environment variables through which the secret of the Auth Setting bound to a BASH
- * integration reaches its commands. They are injected into the process environment, never substituted in the
- * command text: the command is logged and may be echoed, the environment is neither.
- *
- * The variable is named after the Auth Setting (`<NAME>`), so that an integration bound to `GITHUB_TOKEN` gives
- * its commands `$GITHUB_TOKEN`:
- * - `<NAME>`: the secret, i.e. the OAuth access token, bearer token, API key or, for a basic-auth setting, the
- *   password (so a command written for a token also works with a forge's username + token setting);
- * - `<NAME>_USERNAME`: the username, basic-auth settings only.
- */
-object BashAuthVariables {
-    /** Appended to the Auth Setting name for the username of a basic-auth setting. */
-    const val USERNAME_SUFFIX = "_USERNAME"
-
-    private val VALID_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
-
-    /**
-     * Names an Auth Setting cannot have for its variable, because setting them would change how the shell or
-     * the process behaves instead of just carrying a secret: `PATH` would break every command, `BASH_ENV` (or
-     * `ENV`) would make a shell source a file named by the secret, `IFS`, `PS4`, `PROMPT_COMMAND`, `SHELLOPTS`
-     * and `BASHOPTS` alter how the shell parses or runs, `HOME`, `USER`, `SHELL`, `PWD`, `OLDPWD`, `CDPATH`,
-     * `TMPDIR`, `LANG` and `TERM` redirect or reconfigure what commands find and print. Compared case-sensitively
-     * and exactly; the prefixes in [RESERVED_PREFIXES] are reserved too.
-     */
-    val RESERVED_NAMES: Set<String> =
-        setOf(
-            "PATH", "HOME", "USER", "SHELL", "PWD", "OLDPWD", "IFS", "ENV", "BASH_ENV", "BASHOPTS", "SHELLOPTS",
-            "CDPATH", "PS4", "PROMPT_COMMAND", "TMPDIR", "LANG", "TERM",
-        )
-
-    /** Prefixes of reserved families: the dynamic loader's (`LD_`, `DYLD_`) and exported bash functions. */
-    val RESERVED_PREFIXES: List<String> = listOf("LD_", "DYLD_", "BASH_FUNC_")
-
-    /** The variable holding the username of a basic-auth setting named [name]. */
-    fun usernameOf(name: String): String = name + USERNAME_SUFFIX
-
-    /**
-     * Why [name] cannot be used as the variable of an Auth Setting, or null when it can. The name of an Auth
-     * Setting is not a secret, so the reason may quote it.
-     */
-    fun problemWith(name: String?): String? =
-        when {
-            name.isNullOrBlank() -> "No Auth Setting name was provided by the service, so the command cannot get its credential."
-            !VALID_NAME.matches(name) ->
-                "Auth Setting '$name' cannot be used: its name is not a valid environment variable name " +
-                    "(letters, digits and underscores, not starting with a digit). Rename the Auth Setting."
-            name in RESERVED_NAMES || RESERVED_PREFIXES.any { name.startsWith(it) } ->
-                "Auth Setting '$name' cannot be used: its name is reserved. Rename the Auth Setting."
-            else -> null
-        }
-}
-
-/**
  * What the commands of one run get from the Auth Setting bound to the BASH integration, resolved by the first
- * command that runs ([BashRunAuth]). `toString` of every variant is redacted.
+ * command that runs ([BashRunAuth]). `toString` of every variant is redacted. The variables are named after the
+ * Auth Setting by the rule shared with the other plugins, [CredentialEnvironment].
  */
 sealed interface BashAuthEnvironment {
 
@@ -104,40 +52,12 @@ sealed interface BashAuthEnvironment {
         /** Shorter values would mangle ordinary output ("abc" in "abcdef"). */
         const val MIN_REDACTED_LENGTH = 4
 
-        /** The provider returned no credential for the Auth Setting [name]. */
-        fun noCredential(name: String): String =
-            "Auth Setting '$name' gave no credential: its secret is empty, " +
-                "or it is an OAuth setting whose authorization was not completed."
-
-        /** The credential of type [type] has no usable secret for the Auth Setting [name]. */
-        fun noUsableSecret(name: String, type: CredentialType): String =
-            "Auth Setting '$name' ($type) carries no usable secret."
-
         /** A provider is bound under [name] (already validated); [credential] is what it returned. */
-        fun from(name: String, credential: Credential?): BashAuthEnvironment {
-            if (credential == null) return Missing(noCredential(name))
-            val type = credential.credentialType
-            val values: Map<String, String> =
-                when (type) {
-                    CredentialType.OAUTH_TOKENS -> token(name, credential, "accessToken")
-                    CredentialType.BEARER_TOKEN -> token(name, credential, "token")
-                    CredentialType.API_KEY -> token(name, credential, "key")
-                    CredentialType.BASIC_AUTH -> basic(name, credential)
-                } ?: return Missing(noUsableSecret(name, type))
-            return Variables(values, secretName = name)
-        }
-
-        private fun token(name: String, credential: Credential, key: String): Map<String, String>? =
-            material(credential, key)?.let { mapOf(name to it) }
-
-        private fun basic(name: String, credential: Credential): Map<String, String>? {
-            val username = material(credential, "username") ?: return null
-            val password = material(credential, "password") ?: return null
-            return mapOf(name to password, BashAuthVariables.usernameOf(name) to username)
-        }
-
-        private fun material(credential: Credential, key: String): String? =
-            credential.data[key]?.takeIf { it.isNotBlank() }
+        fun from(name: String, credential: Credential?): BashAuthEnvironment =
+            when (val mapping = CredentialEnvironment.variablesOf(name, credential)) {
+                is CredentialEnvironment.Mapping.Variables -> Variables(mapping.values, mapping.secretName)
+                is CredentialEnvironment.Mapping.Unusable -> Missing(mapping.reason)
+            }
     }
 }
 
@@ -153,7 +73,7 @@ sealed interface BashAuthEnvironment {
  * again (the tools are rebuilt every run). Concurrent commands wait for that single resolution. A resolution
  * that throws is answered as [BashAuthEnvironment.Missing], the detail staying in the logs.
  *
- * The variable is named after the Auth Setting ([BashAuthVariables]). That name is known up front, so it is
+ * The variable is named after the Auth Setting ([CredentialEnvironment]). That name is known up front, so it is
  * checked before the provider is invoked: a missing, invalid or reserved name answers
  * [BashAuthEnvironment.Missing] without ever asking the user to authorize.
  *
@@ -182,7 +102,7 @@ class BashRunAuth(
     private suspend fun resolveOnce(provider: CredentialProvider): BashAuthEnvironment {
         val name = authSettingName
         val environment =
-            when (val problem = BashAuthVariables.problemWith(name)) {
+            when (val problem = CredentialEnvironment.problemWith(name)) {
                 null -> resolveCredential(name!!, provider)
                 else -> BashAuthEnvironment.Missing(problem)
             }

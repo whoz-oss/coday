@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -149,6 +150,145 @@ class McpConnectionPoolUnitSpec : StringSpec({
 
         mocks.forEach { mock ->
             verify(exactly = 1) { mock.close() }
+        }
+    }
+
+    // ── injected credential variables ─────────────────────────────────────────
+
+    "acquire with different credential variables starts two processes" {
+        val seen = mutableListOf<Pair<McpServerConfig, String>>()
+        val pool = McpConnectionPool(connectionFactory = { config, hash ->
+            seen += config to hash
+            mockConnection()
+        })
+        pool.start()
+        try {
+            val config = configFor(1)
+            val first = pool.acquire(config, mapOf("TOKEN" to "secret-a"))
+            val second = pool.acquire(config, mapOf("TOKEN" to "secret-b"))
+
+            seen.size shouldBe 2
+            (first === second) shouldBe false
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "acquire with the same credential variables shares one process, whatever their order" {
+        var factoryCalls = 0
+        val pool = McpConnectionPool(connectionFactory = { _, _ ->
+            factoryCalls++
+            mockConnection()
+        })
+        pool.start()
+        try {
+            val config = configFor(1)
+            val first = pool.acquire(config, linkedMapOf("A" to "1", "B" to "2"))
+            val second = pool.acquire(config, linkedMapOf("B" to "2", "A" to "1"))
+
+            factoryCalls shouldBe 1
+            (first === second) shouldBe true
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "acquire without credential variables twice shares one process and gives the factory the original config" {
+        val seen = mutableListOf<McpServerConfig>()
+        val pool = McpConnectionPool(connectionFactory = { config, _ ->
+            seen += config
+            mockConnection()
+        })
+        pool.start()
+        try {
+            val config = McpServerConfig(command = "cmd", env = mapOf("A" to "1"))
+            pool.acquire(config)
+            pool.acquire(config, emptyMap())
+
+            seen shouldBe listOf(config)
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "a run with credential variables never gets the process of a run without" {
+        var factoryCalls = 0
+        val pool = McpConnectionPool(connectionFactory = { _, _ ->
+            factoryCalls++
+            mockConnection()
+        })
+        pool.start()
+        try {
+            val config = configFor(1)
+            val plain = pool.acquire(config)
+            val withCredential = pool.acquire(config, mapOf("TOKEN" to "secret-a"))
+
+            factoryCalls shouldBe 2
+            (plain === withCredential) shouldBe false
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "the factory gets the variables merged over env, and the hash of the config without them" {
+        val seen = mutableListOf<Pair<McpServerConfig, String>>()
+        val pool = McpConnectionPool(connectionFactory = { config, hash ->
+            seen += config to hash
+            mockConnection()
+        })
+        pool.start()
+        try {
+            val config = McpServerConfig(command = "cmd", env = mapOf("KEEP" to "k", "TOKEN" to "plain"))
+            pool.acquire(config, mapOf("TOKEN" to "secret-a"))
+            pool.acquire(config)
+
+            seen[0].first.env shouldBe mapOf("KEEP" to "k", "TOKEN" to "secret-a")
+            seen[1].first shouldBe config
+            seen.forEach { (_, hash) -> hash shouldBe config.configHash() }
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "eviction closes a process started with credential variables" {
+        val idleMock = mockConnection()
+        every { idleMock.lastUsed } returns Instant.now().minusSeconds(600)
+        val pool = McpConnectionPool(connectionFactory = { _, _ -> idleMock })
+        pool.start()
+        try {
+            pool.acquire(configFor(1, idleTimeoutMinutes = 1), mapOf("TOKEN" to "secret-a"))
+
+            pool.evictIdleConnections()
+
+            verify(exactly = 1) { idleMock.close() }
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    "no log line carries a credential value nor more than the 8-char prefix of the config hash" {
+        val config = configFor(1)
+        val hash = config.configHash()
+        val deadMock = mockConnection(alive = false)
+        val mocks = ArrayDeque(listOf(deadMock, mockConnection(), mockConnection()))
+        val pool = McpConnectionPool(connectionFactory = { _, _ -> mocks.removeFirst() })
+        pool.start()
+        val logs =
+            LogCapture.capturing {
+                try {
+                    pool.acquire(config, mapOf("TOKEN" to "secret-a"))
+                    pool.acquire(config, mapOf("TOKEN" to "secret-a")) // dead: reconnects
+                    pool.acquire(config, mapOf("TOKEN" to "secret-a")) // reuse
+                    pool.evictIdleConnections()
+                } finally {
+                    pool.shutdown()
+                }
+            }
+
+        logs.messages.isNotEmpty() shouldBe true
+        logs.messages.forEach {
+            it shouldNotContain "secret-a"
+            it shouldNotContain hash.take(9)
         }
     }
 

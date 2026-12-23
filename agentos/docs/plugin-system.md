@@ -280,7 +280,8 @@ The consequence is the same everywhere: a personal Auth Setting with the same na
 ### Using the credential in BASH commands
 
 The `BASH` plugin hands the credential to its commands as an environment variable **named after the Auth
-Setting**, never as text in the command (which is logged and may be echoed). Bind an Auth Setting to the
+Setting**, never as text in the command (which is logged and may be echoed). The naming rule and the mapping
+of a credential to variables are shared with `MCP_STDIO` (`CredentialEnvironment` in the SDK). Bind an Auth Setting to the
 integration (`authSettingName`) and every command can reference the secret of the user running the case. With
 `authSettingName: GITHUB_TOKEN`:
 
@@ -310,6 +311,30 @@ Secret values are masked as `***` in the output returned to the LLM, on a best-e
 can still encode the value, so do not bind a secret to a BASH integration whose commands must not be able
 to read it. Like the other plugins, this works per user only for settings where each user holds their own
 credential.
+
+### Using the credential in MCP_STDIO servers
+
+The `MCP_STDIO` plugin gives the server process it starts the credential of the Auth Setting bound to the
+integration (`authSettingName`) as environment variables, with the same table and the same naming rule as
+[BASH](#using-the-credential-in-bash-commands): `<NAME>` is the secret (API key, bearer token, or the
+`BASIC_AUTH` password) and `<NAME>_USERNAME` the `BASIC_AUTH` username, resolved for the user running the case.
+The name is checked before the provider is called, so an invalid or reserved name never starts a process.
+What differs from BASH:
+
+- The credential is resolved when the tools are built, once per run, because a process needs its environment
+  when it starts. An `OAUTH_TOKENS` setting is **not supported** (its token would expire inside a long-lived
+  process): binding one is a misconfiguration, the user may be asked to authorize once per run before it is
+  refused.
+- The variables are merged over the `env` of the integration; on a same-name clash the Auth Setting wins and a
+  WARN names the variable (never its value).
+- If the bound setting yields no usable credential (invalid, reserved or missing name, no credential, empty
+  secret, provider failure, OAuth), the integration provides **no tools**, no process is started and the log
+  gives the reason, never a value.
+- The process is pooled per credential: runs that resolve the same credential (users sharing one shared
+  setting) share one process, a user with a personal credential gets their own, and a run without a bound
+  setting keeps the process it always had. The same process is still shared by the cases that resolve the same
+  credential, which matters for stateful servers (browser or session state); a process per case is not provided.
+- With no Auth Setting bound (or a run without a user) nothing is injected and the integration behaves as before.
 
 BASH, GRADLE and KTLINT integrations can only be created at platform or namespace-shared scope (`BASH`, `GRADLE` and
 `KTLINT` are in `agentos.integrations.user-scope-denied-types` by default), so a user cannot attach a shared credential
