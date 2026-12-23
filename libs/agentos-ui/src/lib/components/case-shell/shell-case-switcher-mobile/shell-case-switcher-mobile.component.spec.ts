@@ -127,6 +127,36 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       expect(closed).toHaveLength(1)
     })
 
+    it('offers the Configure row in the open namespace menu, and re-emits it', () => {
+      const fixture = mount([makeCase('a')])
+      const acme = namespace('ns-1', 'Acme')
+      fixture.componentRef.setInput('namespaces', [acme])
+      fixture.componentRef.setInput('selectedNamespace', acme)
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+      let configured = 0
+      fixture.componentInstance.configureNamespaceRequested.subscribe(() => configured++)
+
+      const row = root(fixture).querySelector<HTMLButtonElement>('.namespace-menu__item--config')!
+      expect(row.textContent).toContain('Configure Acme')
+      row.click()
+
+      expect(configured).toBe(1)
+    })
+
+    it('offers no Configure row in the open namespace menu in project-only mode', () => {
+      const fixture = mount([makeCase('a')])
+      const acme = namespace('ns-1', 'Acme')
+      fixture.componentRef.setInput('namespaces', [acme])
+      fixture.componentRef.setInput('selectedNamespace', acme)
+      fixture.componentRef.setInput('projectOnly', true)
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+
+      expect(root(fixture).querySelector('agentos-namespace-menu')).not.toBeNull()
+      expect(root(fixture).querySelector('.namespace-menu__item--config')).toBeNull()
+    })
+
     it('closes the namespace menu from its backdrop', () => {
       const fixture = mount([makeCase('a')])
       fixture.componentRef.setInput('nsMenuOpen', true)
@@ -291,7 +321,6 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       active: false,
       cases: null,
       workspaces: {},
-      canConfigure: false,
       canSwitchListMode: false,
       listMode: 'mine',
       ...extra,

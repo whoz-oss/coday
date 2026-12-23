@@ -17,18 +17,12 @@ describe('NamespaceMenuComponent', () => {
 
   function render(
     namespaces: NamespaceListItem[],
-    options: {
-      selectedId?: string | null
-      selectedName?: string | null
-      canConfigure?: boolean
-      showConfigureEntry?: boolean
-    } = {}
+    options: { selectedId?: string | null; selectedName?: string | null; showConfigureEntry?: boolean } = {}
   ): HTMLElement {
     fixture = TestBed.createComponent(NamespaceMenuComponent)
     fixture.componentRef.setInput('namespaces', namespaces)
     fixture.componentRef.setInput('selectedId', options.selectedId ?? null)
     fixture.componentRef.setInput('selectedName', options.selectedName ?? null)
-    fixture.componentRef.setInput('canConfigure', options.canConfigure ?? false)
     fixture.componentRef.setInput('showConfigureEntry', options.showConfigureEntry ?? false)
     fixture.detectChanges()
     return fixture.nativeElement as HTMLElement
@@ -305,11 +299,10 @@ describe('NamespaceMenuComponent', () => {
   })
 
   describe('Configure entry', () => {
-    it('is shown for an admin with a selected namespace when the host asks for it, and emits configureRequested', () => {
+    it('is shown with a selected namespace when the host asks for it, and emits configureRequested', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })], {
         selectedId: 'a',
         selectedName: 'Alpha',
-        canConfigure: true,
         showConfigureEntry: true,
       })
       let requested = 0
@@ -322,31 +315,14 @@ describe('NamespaceMenuComponent', () => {
       expect(requested).toBe(1)
     })
 
-    it('is hidden by default, even for an admin with a selected namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        selectedId: 'a',
-        selectedName: 'Alpha',
-        canConfigure: true,
-      })
-
-      expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
-    })
-
-    it('is hidden without the right to configure', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        selectedId: 'a',
-        selectedName: 'Alpha',
-        showConfigureEntry: true,
-      })
+    it('is hidden by default, even with a selected namespace', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })], { selectedId: 'a', selectedName: 'Alpha' })
 
       expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
     })
 
     it('is hidden without a selected namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        canConfigure: true,
-        showConfigureEntry: true,
-      })
+      const el = render([ns('a', 'Alpha', { favorite: true })], { showConfigureEntry: true })
 
       expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
     })

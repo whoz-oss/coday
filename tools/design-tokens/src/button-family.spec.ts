@@ -118,7 +118,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'mobile-drawer__ns-btn': IDENTITY,
   'mobile-drawer__user-btn': IDENTITY,
   'header__user-btn': IDENTITY,
-  'header__brand': 'brand logo link (panels family)',
+  header__brand: 'brand logo link (panels family)',
   'header__admin-btn': IDENTITY,
   'user-trigger': IDENTITY,
   // backdrops
@@ -233,7 +233,9 @@ function resolvedSelectors(rule: any): string[] {
       .split(',')
       .map((selector: string) => selector.trim())
     parents = parents.flatMap((parent) =>
-      own.map((selector: string) => (selector.includes('&') ? selector.replace(/&/g, parent) : `${parent} ${selector}`.trim()))
+      own.map((selector: string) =>
+        selector.includes('&') ? selector.replace(/&/g, parent) : `${parent} ${selector}`.trim()
+      )
     )
   }
   return parents
@@ -301,7 +303,9 @@ describe('one text button and one icon button, no local copy', () => {
 
   it('keeps on a dsButton / dsIconButton class a hook or a layout rule, never a look (R1)', () => {
     const byFolder = new Map<string, Set<string>>()
-    for (const button of BUTTONS.filter((candidate) => candidate.inFamily && /dsButton|dsIconButton/.test(candidate.tag))) {
+    for (const button of BUTTONS.filter(
+      (candidate) => candidate.inFamily && /dsButton|dsIconButton/.test(candidate.tag)
+    )) {
       const folder = button.file.slice(0, button.file.lastIndexOf('/'))
       const classes = byFolder.get(folder) ?? new Set<string>()
       for (const cls of button.classes) if (!/^ds-(button|icon-button)\b/.test(cls)) classes.add(cls)

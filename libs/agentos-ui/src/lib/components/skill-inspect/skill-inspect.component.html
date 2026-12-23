@@ -1,7 +1,7 @@
 <ds-page>
   <ds-section-header title="Skill">
     <button dsButton variant="ghost" type="button" title="Back to skills" (click)="back()">&larr; Skills</button>
-    @if (skill() && !isFilesystemBacked()) {
+    @if (skill() && !isFilesystemBacked() && canMaintain()) {
       <a headerMeta class="ds-link" [routerLink]="editRoute()">Edit skill &rarr;</a>
     }
     @if (isPlatformMode) {

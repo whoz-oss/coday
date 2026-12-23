@@ -860,6 +860,27 @@ class AgentConfigControllerUnitSpec :
             verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
         }
 
+        "create with deployedOnNamespace true without namespace WRITE is refused and creates nothing" {
+            every { userService.getCurrentUser() } returns regularUser
+            every {
+                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            } returns false
+
+            shouldThrow<AccessDeniedException> { controller.create(resource(id = null).copy(enabled = true, deployedOnNamespace = true)) }
+
+            verify(exactly = 0) { service.create(any()) }
+            verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
+        }
+
+        "create without deployedOnNamespace needs no namespace WRITE" {
+            every { userService.getCurrentUser() } returns regularUser
+            every { service.create(any()) } answers { persisted(firstArg()) }
+
+            controller.create(resource(id = null).copy(enabled = true))
+
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+        }
+
         "update with deployedOnNamespace true deploys an undeployed enabled agent" {
             val c = config().copy(enabled = true)
             every { service.findById(c.id) } returns c
@@ -950,6 +971,23 @@ class AgentConfigControllerUnitSpec :
             verify(exactly = 0) { service.update(any()) }
             verify(exactly = 0) { namespaceService.deployAgents(any(), any()) }
             verify(exactly = 0) { namespaceService.undeployAgents(any(), any()) }
+        }
+
+        "update disabling a deployed agent undeploys it without namespace WRITE" {
+            val c = config().copy(enabled = true)
+            every { userService.getCurrentUser() } returns regularUser
+            every {
+                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            } returns false
+            every { service.findById(c.id) } returns c
+            every { service.update(any()) } answers { firstArg() }
+            every { namespaceService.findDeployedAgentIds(namespaceId) } returns setOf(c.id)
+
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = null))
+            controller.update(c.id, resource(id = c.id).copy(enabled = false, deployedOnNamespace = true))
+
+            verify(exactly = 2) { namespaceService.undeployAgents(namespaceId, listOf(c.id)) }
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
         }
 
         "update of a platform agent ignores deployedOnNamespace" {

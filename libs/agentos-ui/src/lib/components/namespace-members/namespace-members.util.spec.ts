@@ -44,6 +44,13 @@ describe('computeMemberDiff', () => {
     expect(toRemove).toEqual([])
   })
 
+  it('detects a change to MAINTAINER as an upsert', () => {
+    const { toUpsert, toRemove } = computeMemberDiff([entry('alice', 'MEMBER')], [entry('alice', 'MAINTAINER')])
+
+    expect(toUpsert).toEqual([entry('alice', 'MAINTAINER')])
+    expect(toRemove).toEqual([])
+  })
+
   it('combines add, remove and role-change in a single diff', () => {
     const original = [entry('alice', 'MEMBER'), entry('bob', 'ADMIN'), entry('carol', 'MEMBER')]
     const edited = [entry('alice', 'ADMIN'), entry('dave', 'MEMBER')]
@@ -67,6 +74,10 @@ describe('hasAtLeastOneAdmin', () => {
 
   it('returns false for an empty list', () => {
     expect(hasAtLeastOneAdmin([])).toBe(false)
+  })
+
+  it('does not count a MAINTAINER as an admin', () => {
+    expect(hasAtLeastOneAdmin([entry('alice', 'MAINTAINER'), entry('bob', 'MEMBER')])).toBe(false)
   })
 })
 

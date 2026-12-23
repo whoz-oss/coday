@@ -18,7 +18,7 @@ import org.springframework.data.repository.query.Param
  *
  * Cypher does not allow labels (nor relationship types) to be parameterised — by design,
  * since different labels yield different query plans. Relationship types are therefore
- * still handled by one method per type (`[:ADMIN]` vs `[:ADMIN|MEMBER]`).
+ * still handled by one method per type (`[:ADMIN]` vs `[:ADMIN|MAINTAINER|MEMBER]`).
  *
  * The entity label, however, **is** injected into the query text through Spring Data Neo4j's
  * SpEL literal-replacement support: `` (e:`:#{literal(#entityLabel)}`) ``. SDN rewrites the
@@ -33,7 +33,26 @@ import org.springframework.data.repository.query.Param
  * on `e.id`.
  *
  * Cost: one cached plan per distinct label instead of one per query. With ~14 [EntityType]
- * values across ~20 queries this stays far below Neo4j's default query-plan cache size.
+ * values across ~30 queries this stays far below Neo4j's default query-plan cache size.
+ *
+ * ## Roles: ADMIN > MAINTAINER > MEMBER
+ *
+ * A user holds one of `[:ADMIN]`/`[:MAINTAINER]`/`[:MEMBER]` per entity (see [PermissionRelation]);
+ * `[:MAINTAINER]` only ever points at a Namespace. Queries come in three thresholds, each spelled with
+ * relationship-type alternation in the pattern (never `type(r) IN [...]`, which defeats the planner):
+ * - at least MEMBER (READ): `[:ADMIN|MAINTAINER|MEMBER]`
+ * - at least MAINTAINER (MAINTAIN): `[:ADMIN|MAINTAINER]`
+ * - ADMIN (WRITE/DELETE): `[:ADMIN]`
+ *
+ * Every query that ends on a Namespace node adds MAINTAINER to the READ threshold. Case and UserGroup
+ * edges never carry MAINTAINER, so queries about them (see `caseFlow/` and `userGroup/`) stay ADMIN|MEMBER.
+ *
+ * ## Personal overlays
+ *
+ * Transitive queries reach a namespace child through a non-ADMIN edge (MAINTAINER or MEMBER) only when it is
+ * shared (`userId` null) or the caller's own (`e.userId = u.id`); another user's personal row (`userId` set) needs
+ * the namespace ADMIN edge. This is the `WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }`
+ * predicate of every query below that crosses `BELONGS_TO`.
  *
  * ## Security invariant
  *
@@ -48,7 +67,7 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
-        MATCH (u:User {id: $userId})-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         RETURN type(r) AS relation
     """,
     )
@@ -72,7 +91,19 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
-        MATCH (u:User {id: $userId})-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        RETURN COUNT(r) > 0
+    """,
+    )
+    fun hasMaintainerOrAdminPermission(
+        @Param("userId") userId: String,
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): Boolean
+
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         RETURN COUNT(r) > 0
     """,
     )
@@ -99,8 +130,23 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
-        MATCH (u:User {id: $userId})-[:ADMIN|MEMBER]->(n:Namespace)
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER]->(n:Namespace)
         MATCH (n)<-[:BELONGS_TO]-(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }
+        RETURN COUNT(e) > 0
+    """,
+    )
+    fun hasMaintainerAccessViaNamespace(
+        @Param("userId") userId: String,
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): Boolean
+
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER|MEMBER]->(n:Namespace)
+        MATCH (n)<-[:BELONGS_TO]-(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }
         RETURN COUNT(e) > 0
     """,
     )
@@ -114,15 +160,15 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     // because Neo4j does not support parameterized relationship types.
 
     /**
-     * Grants [:ADMIN], replacing any existing [:MEMBER] edge — a user holds a single
+     * Grants [:ADMIN], replacing any existing [:MAINTAINER] or [:MEMBER] edge — a user holds a single
      * permission relation per entity (see [PermissionRelation]).
      */
     @Query(
         $$"""
         MATCH (u:User {id: $userId})
         MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
-        OPTIONAL MATCH (u)-[oldMember:MEMBER]->(e)
-        DELETE oldMember
+        OPTIONAL MATCH (u)-[old:MAINTAINER|MEMBER]->(e)
+        DELETE old
         MERGE (u)-[r:ADMIN]->(e)
         RETURN r
     """,
@@ -134,15 +180,36 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     )
 
     /**
-     * Grants [:MEMBER], replacing any existing [:ADMIN] edge — a user holds a single
+     * Grants [:MAINTAINER], replacing any existing [:ADMIN] or [:MEMBER] edge — a user holds a single
+     * permission relation per entity (see [PermissionRelation]). Namespace entities only: the service
+     * rejects it elsewhere before reaching this query.
+     */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})
+        MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
+        OPTIONAL MATCH (u)-[old:ADMIN|MEMBER]->(e)
+        DELETE old
+        MERGE (u)-[r:MAINTAINER]->(e)
+        RETURN r
+    """,
+    )
+    fun createMaintainerPermission(
+        @Param("userId") userId: String,
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    )
+
+    /**
+     * Grants [:MEMBER], replacing any existing [:ADMIN] or [:MAINTAINER] edge — a user holds a single
      * permission relation per entity (see [PermissionRelation]).
      */
     @Query(
         $$"""
         MATCH (u:User {id: $userId})
         MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
-        OPTIONAL MATCH (u)-[oldAdmin:ADMIN]->(e)
-        DELETE oldAdmin
+        OPTIONAL MATCH (u)-[old:ADMIN|MAINTAINER]->(e)
+        DELETE old
         MERGE (u)-[r:MEMBER]->(e)
         RETURN r
     """,
@@ -167,6 +234,18 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
+        MATCH (u:User {id: $userId})-[r:MAINTAINER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        DELETE r
+    """,
+    )
+    fun deleteMaintainerPermission(
+        @Param("userId") userId: String,
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    )
+
+    @Query(
+        $$"""
         MATCH (u:User {id: $userId})-[r:MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         DELETE r
     """,
@@ -177,57 +256,11 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
         @Param("entityLabel") entityLabel: String,
     )
 
-    /**
-     * Atomically promotes a [:MEMBER] relation to [:ADMIN].
-     *
-     * The [:STARRED] edge (if any) is untouched — it is a separate relationship and
-     * survives the permission-type change without any property-copying logic.
-     *
-     * Returns the number of [:MEMBER] relations deleted (0 = user had no MEMBER edge —
-     * the query is then a no-op and creates nothing; 1 = promotion succeeded).
-     */
-    @Query(
-        $$"""
-        MATCH (u:User {id: $userId})-[old:MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
-        MERGE (u)-[:ADMIN]->(e)
-        DELETE old
-        RETURN count(old)
-    """,
-    )
-    fun promoteMemberToAdmin(
-        @Param("userId") userId: String,
-        @Param("entityId") entityId: String,
-        @Param("entityLabel") entityLabel: String,
-    ): Long
-
-    /**
-     * Atomically demotes a [:ADMIN] relation to [:MEMBER].
-     *
-     * The [:STARRED] edge (if any) is untouched — it is a separate relationship and
-     * survives the permission-type change without any property-copying logic.
-     *
-     * Returns the number of [:ADMIN] relations deleted (0 = user had no ADMIN edge —
-     * the query is then a no-op and creates nothing; 1 = demotion succeeded).
-     */
-    @Query(
-        $$"""
-        MATCH (u:User {id: $userId})-[old:ADMIN]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
-        MERGE (u)-[:MEMBER]->(e)
-        DELETE old
-        RETURN count(old)
-    """,
-    )
-    fun demoteAdminToMember(
-        @Param("userId") userId: String,
-        @Param("entityId") entityId: String,
-        @Param("entityLabel") entityLabel: String,
-    ): Long
-
     // User listing queries
 
     @Query(
         $$"""
-        MATCH (u:User)-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        MATCH (u:User)-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         RETURN u.id
     """,
     )
@@ -243,6 +276,17 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     """,
     )
     fun findUsersWithAdminPermission(
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): List<String>
+
+    @Query(
+        $$"""
+        MATCH (u:User)-[r:MAINTAINER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        RETURN u.id
+    """,
+    )
+    fun findUsersWithMaintainerPermission(
         @Param("entityId") entityId: String,
         @Param("entityLabel") entityLabel: String,
     ): List<String>
@@ -273,7 +317,18 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
-        MATCH (u:User {id: $userId})-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}`)
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER]->(e:`:#{literal(#entityLabel)}`)
+        RETURN e.id
+    """,
+    )
+    fun findEntitiesWhereUserIsMaintainerOrAdmin(
+        @Param("userId") userId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): List<String>
+
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}`)
         RETURN e.id
     """,
     )
@@ -298,10 +353,26 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     @Query(
         $$"""
-        MATCH (u:User {id: $userId})-[:ADMIN|MEMBER]->(n:Namespace)<-[:BELONGS_TO]-(e:`:#{literal(#entityLabel)}`)
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER]->(n:Namespace)<-[:BELONGS_TO]-(e:`:#{literal(#entityLabel)}`)
+        WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }
         RETURN e.id
         UNION
-        MATCH (u:User {id: $userId})-[:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}`)
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER]->(e:`:#{literal(#entityLabel)}`)
+        RETURN e.id
+    """,
+    )
+    fun findEntitiesWhereUserIsMaintainerOrAdminTransitive(
+        @Param("userId") userId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): List<String>
+
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER|MEMBER]->(n:Namespace)<-[:BELONGS_TO]-(e:`:#{literal(#entityLabel)}`)
+        WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }
+        RETURN e.id
+        UNION
+        MATCH (u:User {id: $userId})-[:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}`)
         RETURN e.id
     """,
     )
@@ -324,13 +395,43 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
           AND (e.removed IS NULL OR e.removed = false)
           AND (
             ($checkPlatform AND e.namespaceId IS NULL AND e.userId IS NULL)
-            OR EXISTS { (u)-[:ADMIN|MEMBER]->(e) }
-            OR EXISTS { (e)-[:BELONGS_TO]->(n:Namespace)<-[:ADMIN|MEMBER]-(u) }
+            OR EXISTS { (u)-[:ADMIN|MAINTAINER|MEMBER]->(e) }
+            OR EXISTS {
+              MATCH (e)-[:BELONGS_TO]->(n:Namespace)<-[:ADMIN|MAINTAINER|MEMBER]-(u)
+              WHERE e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) }
+            }
           )
         RETURN e.id
     """,
     )
     fun filterIdsWhereUserHasAccess(
+        @Param("userId") userId: String,
+        @Param("entityLabel") entityLabel: String,
+        @Param("ids") ids: Collection<String>,
+        @Param("checkPlatform") checkPlatform: Boolean,
+    ): List<String>
+
+    // The namespace edge is an EXISTS, not a pattern: as a pattern the planner expands every edge of the user
+    // per candidate id (about 30x the db hits for a user holding 200 namespaces).
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})
+        MATCH (e:`:#{literal(#entityLabel)}`)
+        WHERE e.id IN $ids
+          AND (e.removed IS NULL OR e.removed = false)
+          AND (
+            (u.isAdmin = true AND $checkPlatform AND e.namespaceId IS NULL AND e.userId IS NULL)
+            OR EXISTS { (u)-[:ADMIN|MAINTAINER]->(e) }
+            OR EXISTS {
+              MATCH (e)-[:BELONGS_TO]->(n:Namespace)
+              WHERE EXISTS { (u)-[:ADMIN|MAINTAINER]->(n) }
+                AND (e.userId IS NULL OR e.userId = u.id OR EXISTS { (u)-[:ADMIN]->(n) })
+            }
+          )
+        RETURN e.id
+    """,
+    )
+    fun filterIdsWhereUserIsMaintainerOrAdmin(
         @Param("userId") userId: String,
         @Param("entityLabel") entityLabel: String,
         @Param("ids") ids: Collection<String>,
@@ -500,13 +601,13 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
 
     /**
      * Batch-sets the ADMIN role on users of an entity. The [:ADMIN] edge replaces any
-     * [:MEMBER] edge — a user holds a single permission relation per entity
+     * [:MAINTAINER] or [:MEMBER] edge — a user holds a single permission relation per entity
      * (see [PermissionRelation]).
      *
      * For each userId in [userIds]:
-     * - Deletes any existing [:MEMBER] relation and creates/keeps [:ADMIN].
+     * - Deletes any existing [:MAINTAINER]/[:MEMBER] relation and creates/keeps [:ADMIN].
      * - Creates [:ADMIN] directly when no relation exists.
-     * - No-op when [:ADMIN] already exists and no [:MEMBER] needs deleting.
+     * - No-op when [:ADMIN] already exists and nothing else needs deleting.
      * - Silently skips non-existent User nodes (the `MATCH (u:User {id: uid})` filters them).
      *
      * The [:STARRED] edge (if any) is untouched — it is a separate relationship and
@@ -519,8 +620,8 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
             UNWIND $userIds AS uid
             MATCH (u:User {id: uid})
             MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
-            OPTIONAL MATCH (u)-[oldMember:MEMBER]->(e)
-            DELETE oldMember
+            OPTIONAL MATCH (u)-[old:MAINTAINER|MEMBER]->(e)
+            DELETE old
             MERGE (u)-[:ADMIN]->(e)
             RETURN uid
             """,
@@ -532,14 +633,38 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     ): List<String>
 
     /**
+     * Batch-sets the MAINTAINER role on users of an entity (Namespace only, enforced by the service). The
+     * [:MAINTAINER] edge replaces any [:ADMIN] or [:MEMBER] edge — a user holds a single permission relation
+     * per entity (see [PermissionRelation]). Same per-user semantics as [batchSetAdminRole].
+     *
+     * Returns the userIds that were successfully processed.
+     */
+    @Query(
+        $$"""
+            UNWIND $userIds AS uid
+            MATCH (u:User {id: uid})
+            MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
+            OPTIONAL MATCH (u)-[old:ADMIN|MEMBER]->(e)
+            DELETE old
+            MERGE (u)-[:MAINTAINER]->(e)
+            RETURN uid
+            """,
+    )
+    fun batchSetMaintainerRole(
+        @Param("userIds") userIds: List<String>,
+        @Param("entityId") entityId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): List<String>
+
+    /**
      * Batch-sets the MEMBER role on users of an entity. The [:MEMBER] edge replaces any
-     * [:ADMIN] edge — a user holds a single permission relation per entity
+     * [:ADMIN] or [:MAINTAINER] edge — a user holds a single permission relation per entity
      * (see [PermissionRelation]).
      *
      * For each userId in [userIds]:
-     * - Deletes any existing [:ADMIN] relation and creates/keeps [:MEMBER].
+     * - Deletes any existing [:ADMIN]/[:MAINTAINER] relation and creates/keeps [:MEMBER].
      * - Creates [:MEMBER] directly when no relation exists.
-     * - No-op when [:MEMBER] already exists and no [:ADMIN] needs deleting.
+     * - No-op when [:MEMBER] already exists and nothing else needs deleting.
      * - Silently skips non-existent User nodes.
      *
      * The [:STARRED] edge (if any) is untouched — it is a separate relationship and
@@ -552,8 +677,8 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
             UNWIND $userIds AS uid
             MATCH (u:User {id: uid})
             MATCH (e:`:#{literal(#entityLabel)}` {id: $entityId})
-            OPTIONAL MATCH (u)-[oldAdmin:ADMIN]->(e)
-            DELETE oldAdmin
+            OPTIONAL MATCH (u)-[old:ADMIN|MAINTAINER]->(e)
+            DELETE old
             MERGE (u)-[:MEMBER]->(e)
             RETURN uid
             """,
@@ -567,7 +692,7 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     /**
      * Returns one `{userId, relation}` map per direct relation of the given [userIds] on an entity.
      *
-     * Only direct [:ADMIN] and [:MEMBER] edges are considered — no transitive namespace
+     * Only direct [:ADMIN], [:MAINTAINER] and [:MEMBER] edges are considered — no transitive namespace
      * traversal. Users in [userIds] with no relation on the entity are simply absent
      * from the result.
      *
@@ -578,7 +703,7 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     @Query(
         $$"""
         UNWIND $userIds AS uid
-        MATCH (u:User {id: uid})-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        MATCH (u:User {id: uid})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         RETURN collect({userId: u.id, relation: type(r)})
         """,
     )
@@ -589,7 +714,22 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     ): List<Map<String, Any>>
 
     /**
-     * Batch-revoke all relations ([:ADMIN] and [:MEMBER]) from users on an entity.
+     * Returns one `{entityId, relation}` map per direct relation [userId] holds on an entity of the label.
+     * Same single-column `collect` shape as [findRelationsForUsers], for the same reason.
+     */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}`)
+        RETURN collect({entityId: e.id, relation: type(r)})
+        """,
+    )
+    fun findRelationsForUser(
+        @Param("userId") userId: String,
+        @Param("entityLabel") entityLabel: String,
+    ): List<Map<String, Any>>
+
+    /**
+     * Batch-revoke all relations ([:ADMIN], [:MAINTAINER] and [:MEMBER]) from users on an entity.
      *
      * Silently skips non-existent User nodes and users without any relation.
      * Returns the userIds for which at least one relation was removed.
@@ -597,7 +737,7 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     @Query(
         $$"""
         UNWIND $userIds AS uid
-        MATCH (u:User {id: uid})-[r:ADMIN|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
+        MATCH (u:User {id: uid})-[r:ADMIN|MAINTAINER|MEMBER]->(e:`:#{literal(#entityLabel)}` {id: $entityId})
         DELETE r
         RETURN DISTINCT uid
         """,

@@ -35,7 +35,13 @@ describe('applyBaseline (ESLint suppressions semantics)', () => {
   })
 
   it('ignores warnings and messages without a rule', () => {
-    const result = { filePath: 'a.scss', messages: [{ ruleId: RULE, severity: 1 }, { ruleId: null, severity: 2 }] }
+    const result = {
+      filePath: 'a.scss',
+      messages: [
+        { ruleId: RULE, severity: 1 },
+        { ruleId: null, severity: 2 },
+      ],
+    }
     expect(applyBaseline([result], baseline)).toEqual([])
   })
 })

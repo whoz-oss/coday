@@ -43,8 +43,8 @@ import io.whozoss.agentos.sdk.api.common.GetByIdsRequest as SdkGetByIdsRequest
  *
  * Authorization:
  * - READ: namespace MEMBER (transitive permission via `[:BELONGS_TO]`) or authenticated for platform skills
- * - WRITE/DELETE: namespace ADMIN or super-admin for platform skills
- * - CREATE: namespace ADMIN (target namespace from payload) or super-admin for platform skills
+ * - update/delete: namespace MAINTAINER or ADMIN (`MAINTAIN`), or super-admin for platform skills
+ * - CREATE: namespace MAINTAINER or ADMIN (target namespace from payload) or super-admin for platform skills
  *
  * Filesystem-backed skills are read-only through the API.
  */
@@ -157,22 +157,22 @@ class SkillController(
 
     @Operation(summary = "Create a Skill")
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#resource.namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#resource.namespaceId, 'Namespace', 'MAINTAIN')")
     @ResponseStatus(HttpStatus.CREATED)
     override fun create(
         @Valid @RequestBody resource: SkillDto,
     ): SkillDto = crud.create(resource)
 
     /**
-     * The `canWrite` fallback exists so that a filesystem-backed skill — which has no Neo4j node,
-     * so `hasPermission(#id, 'Skill', 'WRITE')` can never succeed — reaches
+     * The `canMutateFilesystemBacked` fallback exists so that a filesystem-backed skill — which has no Neo4j node,
+     * so `hasPermission(#id, 'Skill', 'MAINTAIN')` can never succeed — reaches
      * [SkillService.update]'s informative 400 instead of being masked as a 404 by
      * [HideOnAccessDenied]. It authorizes filesystem-backed skills only, so persisted skills keep
      * exactly the authorization they had before.
      */
     @Operation(summary = "Update a Skill")
     @PutMapping("/{id}", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE') or @skillAuthorizationService.canWrite(authentication.name, #id)")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'MAINTAIN') or @skillAuthorizationService.canMutateFilesystemBacked(authentication.name, #id)")
     @HideOnAccessDenied
     override fun update(
         @PathVariable id: UUID,
@@ -193,10 +193,10 @@ class SkillController(
         )
     }
 
-    /** Same `canDelete` fallback rationale as [update]. */
+    /** Same `canMutateFilesystemBacked` fallback rationale as [update]. */
     @Operation(summary = "Delete a Skill")
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasPermission(#id, 'Skill', 'DELETE') or @skillAuthorizationService.canDelete(authentication.name, #id)")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'MAINTAIN') or @skillAuthorizationService.canMutateFilesystemBacked(authentication.name, #id)")
     @HideOnAccessDenied
     @ResponseStatus(HttpStatus.NO_CONTENT)
     override fun delete(

@@ -13,10 +13,14 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
-import type { CaseWithProject } from '@whoz-oss/agentos-api-client'
+import {
+  AdminCaseListing,
+  Case,
+  NamespaceControllerService,
+  NamespaceListItem,
+  NamespaceListItemRoleEnum,
+} from '@whoz-oss/agentos-api-client'
+import type { CaseWithProject, MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
@@ -290,11 +294,11 @@ export class CaseShellComponent {
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
-  /** Admin of the platform or of the current namespace: allowed to open the namespace settings. */
-  protected readonly canConfigureNamespace = computed(() => {
+  /** Case write rights: admin of the platform or of the current namespace. A Maintainer or a Member gets none. */
+  protected readonly canWriteCasesOfNamespace = computed(() => {
     if (this.isAdmin()) return true
     const namespaceRole = this.namespaces().find((namespace) => namespace.id === this.namespaceId())?.role
-    return namespaceRole === 'ADMIN' || namespaceRole === 'SUPER-ADMIN'
+    return namespaceRole === NamespaceListItemRoleEnum.ADMIN || namespaceRole === NamespaceListItemRoleEnum.SUPER_ADMIN
   })
 
   /**
@@ -323,7 +327,7 @@ export class CaseShellComponent {
 
   protected readonly canWriteActiveCase = computed(() => {
     const caseRole = this.cases().find((item) => item.id === this.activeCaseId())?.role
-    return this.canConfigureNamespace() || caseRole === 'ADMIN'
+    return this.canWriteCasesOfNamespace() || caseRole === 'ADMIN'
   })
 
   /**
@@ -376,7 +380,7 @@ export class CaseShellComponent {
    * Whether the rows of the case list offer "Move to…": an admin of the namespace, the only one the server lets move a
    * case. A guest of a project (project-only mode) is none.
    */
-  protected readonly canMoveCases = computed(() => !this.projectOnly() && this.canConfigureNamespace())
+  protected readonly canMoveCases = computed(() => !this.projectOnly() && this.canWriteCasesOfNamespace())
 
   protected onMoveRequested(caseId: string): void {
     if (this.canMoveCases()) this.moveCaseId.set(caseId)
@@ -705,11 +709,6 @@ export class CaseShellComponent {
   // Namespace sections ("All at once")
   // ---------------------------------------------------------------------------
 
-  /** Whether the caller may open the settings of a namespace: a platform admin, or an admin of that namespace. */
-  private canConfigure(namespace: { role?: string }): boolean {
-    return this.isAdmin() || namespace.role === 'ADMIN' || namespace.role === 'SUPER-ADMIN'
-  }
-
   /**
    * The namespaces of the "All at once" sidebar, decided by the one visibility rule (see [visibleNamespaces]): every
    * namespace up to the threshold or once expanded, else the pinned ones (personal, starred, open). A search adds the
@@ -802,7 +801,6 @@ export class CaseShellComponent {
         expanded: open,
         cases: active ? this.activeCases() : open ? this.sectionsState.casesOf(namespace.id) : null,
         workspaces: active ? this.workspaceService.byRoot() : {},
-        canConfigure: this.canConfigure(namespace),
         canSwitchListMode: listing === AdminCaseListing.SWITCH,
         listMode: active
           ? this.effectiveListMode()
@@ -1214,12 +1212,13 @@ export class CaseShellComponent {
   }
 
   protected onConfigureNamespace(): void {
+    if (this.projectOnly()) return
     const nsId = this.selectedNamespace()?.id ?? this.namespaceId()
     this.nsMenuOpen.set(false)
     // It navigates away: the drawer, which may be where the picker was used, closes with it.
     this.mobileDrawerOpen.set(false)
     if (!nsId) return
-    void this.router.navigate(['/agentos', nsId, 'edit'])
+    void this.router.navigate(['/agentos', nsId])
   }
 
   /**
@@ -1284,7 +1283,7 @@ export class CaseShellComponent {
         this.onNamespaceStarToggled({ id: namespaceId, starred: action.starred })
         return
       case 'configure':
-        void this.router.navigate(['/agentos', namespaceId, 'edit'])
+        void this.router.navigate(['/agentos', namespaceId])
         return
       case 'list-mode':
         if (isActive) this.onListModeChanged(action.mode)

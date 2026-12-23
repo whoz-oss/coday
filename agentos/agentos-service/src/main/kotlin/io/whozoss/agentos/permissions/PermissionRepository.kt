@@ -13,7 +13,8 @@ interface PermissionRepository {
      * @param userId The ID of the user
      * @param entityType The type of entity (e.g., "Namespace", "Case")
      * @param entityId The ID of the entity
-     * @param relation The permission relationship to check (ADMIN or MEMBER)
+     * @param relation The permission relationship to check: the threshold, so a stronger relation passes
+     *   (ADMIN > MAINTAINER > MEMBER)
      * @return true if the direct relationship exists, false otherwise
      */
     fun hasDirectPermission(
@@ -113,7 +114,7 @@ interface PermissionRepository {
      * @param userId The ID of the user
      * @param entityType The Neo4j label / type of entities to filter (e.g. `"AgentConfig"`)
      * @param ids The candidate ids to filter
-     * @param relation The required relation (`MEMBER` for READ, `ADMIN` for WRITE/DELETE)
+     * @param relation The required relation, from [Action.minimumRelation]
      * @return Subset of `ids` that the user can access with the given relation
      */
     fun filterVisibleIds(
@@ -122,36 +123,6 @@ interface PermissionRepository {
         ids: Collection<String>,
         relation: PermissionRelation,
     ): Set<String>
-
-    /**
-     * Atomically promotes a [:MEMBER] relation to [:ADMIN].
-     *
-     * The [:STARRED] edge (if any) is a separate relationship and survives untouched —
-     * no property-preservation logic is needed.
-     *
-     * @return true if a [:MEMBER] edge was found and promoted; false if the user had
-     *   no MEMBER relation on the entity (no-op: no [:ADMIN] edge is created).
-     */
-    fun promoteMemberToAdmin(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean
-
-    /**
-     * Atomically demotes a [:ADMIN] relation to [:MEMBER].
-     *
-     * The [:STARRED] edge (if any) is a separate relationship and survives untouched —
-     * no property-preservation logic is needed.
-     *
-     * @return true if a [:ADMIN] edge was found and demoted; false if the user had
-     *   no ADMIN relation on the entity (no-op: no [:MEMBER] edge is created).
-     */
-    fun demoteAdminToMember(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean
 
     /**
      * Returns the current [PermissionRelation] for each of the given [userIds] on [entityId].
@@ -175,12 +146,23 @@ interface PermissionRepository {
     ): Map<String, PermissionRelation>
 
     /**
+     * Returns [userId]'s current direct [PermissionRelation] on every entity of [entityType] they hold one on
+     * (no transitive lookup). An entity the user holds no relation on is absent. Should the single-relation
+     * invariant ever be broken, the strongest relation wins.
+     */
+    fun listRelationsForUser(
+        userId: String,
+        entityType: EntityType,
+    ): Map<String, PermissionRelation>
+
+    /**
      * Batch-apply share entries on an entity. Each entry is a (userId, targetRole) pair:
      * - targetRole = [PermissionRelation.ADMIN] → ensure user has ADMIN (promote from MEMBER,
      *   or create directly)
      * - targetRole = [PermissionRelation.MEMBER] → ensure user has MEMBER (demote from ADMIN,
      *   or create directly)
-     * - targetRole = null → revoke all relations (ADMIN and MEMBER)
+     * - targetRole = [PermissionRelation.MAINTAINER] → ensure user has MAINTAINER (namespaces only)
+     * - targetRole = null → revoke all relations (ADMIN, MAINTAINER and MEMBER)
      *
      * Non-existent User nodes are silently skipped by the Cypher MATCH.
      * Returns the list of userIds for which at least one operation was applied.
