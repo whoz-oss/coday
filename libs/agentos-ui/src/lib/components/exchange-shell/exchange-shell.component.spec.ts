@@ -2387,18 +2387,26 @@ describe('ExchangeShellComponent zip archives', () => {
   })
 
   it('previews an image of the archive from the archive download', () => {
-    const create = jest.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
-    jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-    const { shell, archiveApi, api, state } = setup()
-    archiveApi.browse.mockReturnValue(of(archiveListing([inArchive('img/p.png')])))
-    state.browseCase('img', 'docs/report.zip')
+    // jsdom does not implement URL.createObjectURL / revokeObjectURL: assign them, then restore the originals.
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const create = jest.fn().mockReturnValue('blob:preview')
+    URL.createObjectURL = create
+    URL.revokeObjectURL = jest.fn()
+    try {
+      const { shell, archiveApi, api, state } = setup()
+      archiveApi.browse.mockReturnValue(of(archiveListing([inArchive('img/p.png')])))
+      state.browseCase('img', 'docs/report.zip')
 
-    shell['onFileSelected']({ scope: CASE, path: 'img/p.png', archive: 'docs/report.zip' })
+      shell['onFileSelected']({ scope: CASE, path: 'img/p.png', archive: 'docs/report.zip' })
 
-    expect(archiveApi.download).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', 'img/p.png')
-    expect(api.downloadCaseFileExchange).not.toHaveBeenCalled()
-    expect(create).toHaveBeenCalled()
-    create.mockRestore()
+      expect(archiveApi.download).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', 'img/p.png')
+      expect(api.downloadCaseFileExchange).not.toHaveBeenCalled()
+      expect(create).toHaveBeenCalled()
+    } finally {
+      URL.createObjectURL = originalCreate
+      URL.revokeObjectURL = originalRevoke
+    }
   })
 
   it('never makes an entry of an archive editable, whatever the rights', () => {
