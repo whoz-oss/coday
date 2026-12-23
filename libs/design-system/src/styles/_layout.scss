@@ -259,6 +259,19 @@
 .ds-md-code {
   --ds-md-code-line: 1.375rem;
 
+  // Syntax highlighting (highlight.js classes, written by the markdown renderer of agentos-ui). No highlight.js theme is
+  // imported: every colour is a skin token pulled toward --color-text, so the six skins and both modes stay readable on
+  // the block surface. These properties are local to the block, not shared skin tokens; the .hljs-* rules below are the
+  // only place that maps them to a role.
+  --ds-code-keyword: color-mix(in srgb, var(--color-accent-700) 80%, var(--color-text));
+  --ds-code-string: color-mix(in srgb, var(--status-success-text) 70%, var(--color-text));
+  --ds-code-number: color-mix(in srgb, var(--status-pending-text) 60%, var(--color-text));
+  --ds-code-type: color-mix(in srgb, var(--color-code-text) 60%, var(--color-text));
+  --ds-code-attr: color-mix(in srgb, var(--color-info-text) 70%, var(--color-text));
+  --ds-code-comment: var(--color-text-secondary);
+  --ds-code-addition: var(--ds-code-string);
+  --ds-code-deletion: var(--status-failed-text);
+
   display: flex;
   align-items: flex-start;
   gap: 0.25rem;
@@ -276,18 +289,6 @@
     text-wrap: wrap;
     overflow-wrap: anywhere;
   }
-
-  // Syntax highlighting (highlight.js classes, written by the markdown renderer of agentos-ui). No highlight.js theme is
-  // imported: every colour is a skin token pulled toward --color-text, so the six skins and both modes stay readable on
-  // the block surface. A token, not a colour, carries each role; the roles below are the only place that maps them.
-  --ds-code-keyword: color-mix(in srgb, var(--color-accent-700) 80%, var(--color-text));
-  --ds-code-string: color-mix(in srgb, var(--status-success-text) 70%, var(--color-text));
-  --ds-code-number: color-mix(in srgb, var(--status-pending-text) 60%, var(--color-text));
-  --ds-code-type: color-mix(in srgb, var(--color-code-text) 60%, var(--color-text));
-  --ds-code-attr: color-mix(in srgb, var(--color-info-text) 70%, var(--color-text));
-  --ds-code-comment: var(--color-text-secondary);
-  --ds-code-addition: var(--ds-code-string);
-  --ds-code-deletion: var(--status-failed-text);
 
   .hljs-keyword,
   .hljs-selector-tag,

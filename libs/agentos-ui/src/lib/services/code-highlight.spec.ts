@@ -1,4 +1,4 @@
-import { AUTO_DETECT_MAX_LINES, highlightCode } from './code-highlight'
+import { AUTO_DETECT_MAX_CHARS, AUTO_DETECT_MAX_LINES, highlightCode } from './code-highlight'
 
 const SQL = [
   'SELECT u.name, COUNT(o.id) AS orders',
@@ -97,6 +97,20 @@ describe('highlightCode', () => {
       const long = Array.from({ length: AUTO_DETECT_MAX_LINES + 1 }, () => 'const a = 1').join('\n')
 
       expect(highlightCode(long, undefined)).toBeNull()
+    })
+
+    it('keeps a block above the character bound plain', () => {
+      const wide = Array.from({ length: 10 }, () => `const a = 1 // ${'x'.repeat(2_100)}`).join('\n')
+
+      expect(wide.length).toBeGreaterThan(AUTO_DETECT_MAX_CHARS)
+      expect(highlightCode(wide, undefined)).toBeNull()
+    })
+  })
+
+  describe('failure', () => {
+    it('falls back to a plain block instead of throwing', () => {
+      expect(() => highlightCode(null as unknown as string, undefined)).not.toThrow()
+      expect(highlightCode(null as unknown as string, undefined)).toBeNull()
     })
   })
 })

@@ -17336,8 +17336,7 @@ snapshots:
 
   he@1.2.0: {}
 
-  highlight.js@11.11.1:
-    optional: true
+  highlight.js@11.11.1: {}
 
   hono@4.13.5: {}
 
