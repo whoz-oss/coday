@@ -38,8 +38,8 @@ describe('ExchangeArchiveApiService', () => {
     expect(req.request.params.get('page')).toBe('2')
     expect(req.request.params.get('sort')).toBe('MODIFIED')
     expect(req.request.params.has('size')).toBe(false)
-    // The parameters are URL-encoded, never concatenated into the path.
-    expect(req.request.urlWithParams).toContain('archive=docs%2Fa%26b.zip')
+    // The parameters are URL-encoded (`&` is escaped; Angular's HttpParams keeps `/`), never concatenated into the path.
+    expect(req.request.urlWithParams).toContain('archive=docs/a%26b.zip')
     req.flush({ entries: [] })
   })
 

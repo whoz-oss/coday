@@ -87,9 +87,10 @@ describe('ExchangeFolderNavComponent', () => {
       const moved = jest.fn()
       fixture.componentInstance.moveDropped.subscribe(moved)
       fixture.detectChanges()
+      // Dragged from the scope root, so that a move into `docs` is a real move and not a no-op.
       TestBed.inject(ExchangeDragService).source.set({
         scope: ExchangeFileEntryScopeEnum.CASE,
-        path: 'docs/a.md',
+        path: 'a.md',
         directory: false,
       })
       const drop = (element: Element) => {
