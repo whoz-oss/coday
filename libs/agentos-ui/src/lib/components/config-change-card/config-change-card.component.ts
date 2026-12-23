@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import {
   ButtonDirective,
   ControlDirective,
+  DefinitionListDirective,
   NoticeComponent,
   type NoticeTone,
   SpinnerComponent,
@@ -99,7 +100,15 @@ interface PendingSecret {
  */
 @Component({
   selector: 'agentos-config-change-card',
-  imports: [ButtonDirective, ControlDirective, NoticeComponent, SpinnerComponent, StatusComponent, TagComponent],
+  imports: [
+    ButtonDirective,
+    ControlDirective,
+    DefinitionListDirective,
+    NoticeComponent,
+    SpinnerComponent,
+    StatusComponent,
+    TagComponent,
+  ],
   templateUrl: './config-change-card.component.html',
   styleUrl: './config-change-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

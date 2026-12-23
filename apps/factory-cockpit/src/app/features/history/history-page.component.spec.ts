@@ -466,6 +466,17 @@ describe('HistoryPageComponent', () => {
     expect(c.filtered()).toHaveLength(0)
   })
 
+  it('shows a compact empty state in the table when no run matches', async () => {
+    const { host, fixture, c } = await setup()
+
+    c.query.set('no-match')
+    fixture.detectChanges()
+
+    const empty = host.querySelector('td ds-empty-state')
+    expect(empty).not.toBeNull()
+    expect(empty?.textContent).toContain('No run matches these filters.')
+  })
+
   it('combines the search query with the status filter', async () => {
     const { c } = await setup()
 

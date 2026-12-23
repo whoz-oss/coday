@@ -56,7 +56,7 @@
                 </p>
               }
               @if (op.action === 'CREATE' && op.value) {
-                <dl class="config-change__fields">
+                <dl dsDefinitionList>
                   @for (field of fields(op); track field.key) {
                     <dt>{{ field.key }}</dt>
                     <dd>

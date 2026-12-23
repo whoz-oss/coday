@@ -9,7 +9,13 @@ import { MatPaginator, MatPaginatorIntl, MatPaginatorModule } from '@angular/mat
 import { MatSelectModule } from '@angular/material/select'
 import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
-import { ButtonDirective, DsStatusTone, IconButtonDirective, StatusComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  DsStatusTone,
+  EmptyStateComponent,
+  IconButtonDirective,
+  StatusComponent,
+} from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
 import { FactoryRun } from '../../core/models'
@@ -58,6 +64,7 @@ interface Row extends FactoryRun {
   imports: [
     RouterLink,
     ButtonDirective,
+    EmptyStateComponent,
     IconButtonDirective,
     MatChipsModule,
     MatFormFieldModule,
