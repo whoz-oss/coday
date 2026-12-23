@@ -41,7 +41,7 @@ export class ProjectMembershipControllerService extends BaseService {
 
   /**
    * List members
-   * Returns all users holding a direct ADMIN or MEMBER relation on the entity.
+   * Returns all users holding a direct ADMIN, MAINTAINER (namespaces only) or MEMBER relation on the entity.
    * @param entityId
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
@@ -279,7 +279,7 @@ export class ProjectMembershipControllerService extends BaseService {
 
   /**
    * Update members
-   * Delta update: add, change role, or revoke users. Users absent from the list are untouched.
+   * Delta update: add, change role, or revoke users. Users absent from the list are untouched. MAINTAINER is accepted on a namespace only; on a case or a user group it is rejected with 422.
    * @param entityId
    * @param userMembershipRole
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
