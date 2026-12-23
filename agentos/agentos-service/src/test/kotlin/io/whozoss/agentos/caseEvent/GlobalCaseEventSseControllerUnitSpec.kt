@@ -9,7 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.notification.NotificationBroadcaster
@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Unit tests for [GlobalCaseEventSseController], the pure functions it's built on
- * ([resolveVisibleActiveRuntimes], [isNotifiable]), and its fan-in/reconciliation
+ * ([resolveVisibleActiveCases], [isNotifiable]), and its fan-in/reconciliation
  * behavior.
  *
  * Mirrors [CaseEventSseControllerUnitSpec]'s conventions: controllers built with
@@ -70,7 +70,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
     fun runtimeWithId(
         id: UUID,
         flow: MutableSharedFlow<CaseEvent>,
-    ) = mockk<CaseRuntime> {
+    ) = mockk<CaseLiveView> {
         every { this@mockk.id } returns id
         every { events } returns flow
     }
@@ -90,10 +90,10 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             controllers.clear()
         }
         // -------------------------------------------------------------------------
-        // resolveVisibleActiveRuntimes — pure function, no mocks
+        // resolveVisibleActiveCases — pure function, no mocks
         // -------------------------------------------------------------------------
 
-        "resolveVisibleActiveRuntimes: only runtimes both concerning the user and active are returned" {
+        "resolveVisibleActiveCases: only cases both concerning the user and active are returned" {
             val onlyConcerning = UUID.randomUUID() // in findConcerningUser, not active
             val onlyActive = UUID.randomUUID() // active, but not concerning the user
             val both = UUID.randomUUID() // in both lists
@@ -105,16 +105,16 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     runtimeWithId(both, MutableSharedFlow()),
                 )
 
-            val result = resolveVisibleActiveRuntimes(concerning, active)
+            val result = resolveVisibleActiveCases(concerning, active)
 
             result.map { it.id } shouldBe listOf(both)
         }
 
-        "resolveVisibleActiveRuntimes: empty when no overlap" {
+        "resolveVisibleActiveCases: empty when no overlap" {
             val concerning = listOf(caseWithId(UUID.randomUUID()))
             val active = listOf(runtimeWithId(UUID.randomUUID(), MutableSharedFlow()))
 
-            resolveVisibleActiveRuntimes(concerning, active) shouldBe emptyList()
+            resolveVisibleActiveCases(concerning, active) shouldBe emptyList()
         }
 
         // -------------------------------------------------------------------------
@@ -204,7 +204,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                         capturedAuth.set(SecurityContextHolder.getContext().authentication)
                         listOf(caseWithId(caseAId), caseWithId(caseBId))
                     }
-                    every { getAllActiveCases() } returns
+                    every { getAllLiveViews() } returns
                         listOf(runtimeWithId(caseAId, flowA), runtimeWithId(caseBId, flowB))
                 }
 
@@ -230,7 +230,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             emitter.complete()
         }
 
-        "a case dropping out of getAllActiveCases has its collector cancelled without affecting the other" {
+        "a case dropping out of getAllLiveViews has its collector cancelled without affecting the other" {
             val userId = UUID.randomUUID()
             val caseAId = UUID.randomUUID()
             val caseBId = UUID.randomUUID()
@@ -248,7 +248,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findConcerningUser(userId) } returns listOf(caseWithId(caseAId), caseWithId(caseBId))
-                    every { getAllActiveCases() } answers { activeRuntimes.get() }
+                    every { getAllLiveViews() } answers { activeRuntimes.get() }
                 }
 
             val controller =
@@ -286,7 +286,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                         polls.incrementAndGet()
                         emptyList()
                     }
-                    every { getAllActiveCases() } returns emptyList()
+                    every { getAllLiveViews() } returns emptyList()
                 }
             val controller =
                 track(
@@ -326,7 +326,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     caseService =
                         mockk {
                             every { findConcerningUser(userId) } returns emptyList()
-                            every { getAllActiveCases() } returns emptyList()
+                            every { getAllLiveViews() } returns emptyList()
                         },
                     userService = mockk { every { getCurrentUser() } returns user },
                     caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
@@ -435,7 +435,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findConcerningUser(userId) } returns emptyList()
-                    every { getAllActiveCases() } returns emptyList()
+                    every { getAllLiveViews() } returns emptyList()
                 }
             val subscribedOn = AtomicReference<Thread?>(null)
             val broadcaster =
@@ -473,7 +473,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findConcerningUser(userId) } returns emptyList()
-                    every { getAllActiveCases() } returns emptyList()
+                    every { getAllLiveViews() } returns emptyList()
                 }
             // Created after the stream opened: nothing about it could have been resolved at connect.
             val laterNamespaceId = UUID.randomUUID()
@@ -512,7 +512,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService> {
                     every { findConcerningUser(userId) } returns emptyList()
-                    every { getAllActiveCases() } returns emptyList()
+                    every { getAllLiveViews() } returns emptyList()
                 }
             val failingNamespaceId = UUID.randomUUID()
             val permissionService =

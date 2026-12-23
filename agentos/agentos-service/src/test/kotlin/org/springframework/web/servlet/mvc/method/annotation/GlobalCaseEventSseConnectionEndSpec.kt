@@ -39,7 +39,7 @@ class GlobalCaseEventSseConnectionEndSpec : StringSpec() {
             caseService =
                 mockk<CaseService> {
                     every { findConcerningUser(userId) } returns emptyList()
-                    every { getAllActiveCases() } returns emptyList()
+                    every { getAllLiveViews() } returns emptyList()
                 },
             userService =
                 mockk<UserService> {

@@ -1,6 +1,6 @@
 package io.whozoss.agentos.delegation
 
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import java.util.UUID
 
@@ -20,7 +20,7 @@ import java.util.UUID
 interface SubCaseManager {
     /**
      * Create a new sub-case under [parentCaseId], inject [task] as the first user message,
-     * start the execution loop, and return the live [CaseRuntime].
+     * start the execution loop, and return the live [CaseLiveView].
      */
     fun startSubCase(
         parentCaseId: UUID,
@@ -29,7 +29,7 @@ interface SubCaseManager {
         task: String,
         userId: UUID,
         modelName: String? = null,
-    ): CaseRuntime
+    ): CaseLiveView
 
     /**
      * Resume an existing IDLE sub-case by injecting [task] as a new user message.
@@ -40,14 +40,14 @@ interface SubCaseManager {
      * 3. The sub-case and the parent must share the same namespace (tenant isolation).
      * 4. The sub-case must be in [io.whozoss.agentos.sdk.caseFlow.CaseStatus.IDLE].
      * 5. [agentName] must be in [allowedAgents] (secondary consistency check).
-     * 6. The sub-case's previous turn must have released its runtime.
+     * 6. The sub-case's previous turn must have ended (its live view is no longer running).
      *
      * Error messages are designed to be actionable for a legitimate LLM caller
      * without disclosing information about cases the caller does not own
      * (e.g. the true parent or namespace of a foreign sub-case are never revealed).
      *
      * Throws [IllegalStateException] if any precondition is violated.
-     * Returns the live [CaseRuntime] of the resumed sub-case.
+     * Returns the live view of the resumed sub-case.
      */
     fun resumeSubCase(
         subCaseId: UUID,
@@ -56,7 +56,7 @@ interface SubCaseManager {
         task: String,
         userId: UUID,
         allowedAgents: List<String>,
-    ): CaseRuntime
+    ): CaseLiveView
 
     /**
      * Stop a sub-case and its descendants as the Stop button does: their turns are cancelled and they
