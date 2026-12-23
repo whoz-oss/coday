@@ -6,6 +6,7 @@ import { AgentTimelineComponent } from './agent-timeline.component'
 interface TimelineInternals {
   effectiveNowSec: () => number
   axisEnd: () => number
+  ticks: () => { sec: number; label: string; hidden: boolean }[]
   effectiveLanes: () => TimelineLane[]
   blockTooltip: (block: TimelineBlock) => string
   widthPct: (block: TimelineBlock) => number
@@ -475,5 +476,64 @@ describe('AgentTimelineComponent', () => {
     )
     expect(labels).toEqual(expect.arrayContaining([expect.stringContaining('Tony failed, failed')]))
     expect(labels.some((label: string | null) => label?.startsWith('Thor'))).toBe(false)
+  })
+
+  describe('adaptive time axis', () => {
+    const originalResizeObserver = (globalThis as { ResizeObserver?: unknown }).ResizeObserver
+    let resize: (width: number) => void
+
+    beforeEach(() => {
+      class FakeResizeObserver {
+        constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = (width) => callback([{ contentRect: { width } }])
+        }
+        observe(): void {}
+        disconnect(): void {}
+      }
+      ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver
+    })
+
+    afterEach(() => {
+      ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalResizeObserver
+    })
+
+    function axisLabels(): string[] {
+      return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.axis .tick')).map((tick) =>
+        (tick.textContent ?? '').trim()
+      )
+    }
+
+    function nowBadge(): string {
+      return ((fixture.nativeElement as HTMLElement).querySelector('.axis .now-badge')?.textContent ?? '').trim()
+    }
+
+    it.each([
+      [940, ['0', '30m', '1h', '1h 30m', '2h', '2h 30m'], 12600],
+      [600, ['0', '1h', '2h'], 14400],
+      [350, ['0', '2h'], 14400],
+    ])('adapts the step to a %s px axis and hides the label under the now badge', (width, labels, axisEnd) => {
+      const component = render({ lanes: [lane()], nowSec: 10733, activelyRunning: false })
+      fixture.detectChanges() // the view effect observing the axis track runs once the view query is resolved
+      resize(width)
+      fixture.detectChanges()
+      expect(axisLabels()).toEqual(labels)
+      expect(axisEnd).toBe(component.axisEnd())
+      expect(nowBadge()).toBe('2h 58m')
+    })
+
+    it('keeps every grid line when a label is hidden', () => {
+      const component = render({ lanes: [lane()], nowSec: 10733, activelyRunning: false })
+      fixture.detectChanges()
+      resize(940)
+      fixture.detectChanges()
+      // 7 ticks (0 → 3h by 30m), the 3h one has no label under the now badge.
+      expect(component.ticks().map((tick) => tick.hidden)).toEqual([false, false, false, false, false, false, true])
+      expect(axisLabels()).toHaveLength(6)
+    })
+
+    it('falls back to a 10 tick budget before the axis is measured', () => {
+      render({ lanes: [lane()], nowSec: 10733, activelyRunning: false })
+      expect(axisLabels()).toEqual(['0', '30m', '1h', '1h 30m', '2h', '2h 30m'])
+    })
   })
 })
