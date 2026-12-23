@@ -1978,7 +1978,7 @@ class CaseRuntimeSpec : StringSpec() {
                 actor = userActor,
                 content = userMessage,
             )
-            val selections = (1..CaseRuntime.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
+            val selections = (1..CaseTurnExecution.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
                 AgentSelectedEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,
@@ -2043,7 +2043,7 @@ class CaseRuntimeSpec : StringSpec() {
             // MAX - 1 prior selections (the guard counts the current one too, so
             // the slice will have MAX - 1 entries when processNextStep runs, which is
             // strictly below the threshold).
-            val priorSelections = (1 until CaseRuntime.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
+            val priorSelections = (1 until CaseTurnExecution.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
                 AgentSelectedEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,
@@ -2105,7 +2105,7 @@ class CaseRuntimeSpec : StringSpec() {
                 actor = userActor,
                 content = userMessage,
             )
-            val previousTurnSelections = (1..CaseRuntime.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
+            val previousTurnSelections = (1..CaseTurnExecution.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
                 AgentSelectedEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,
@@ -2181,7 +2181,7 @@ class CaseRuntimeSpec : StringSpec() {
             )
 
             // Build interleaved list: A, B, A, B, ..., A (AgentA appears MAX times, AgentB fewer)
-            val maxA = CaseRuntime.MAX_SAME_AGENT_SELECTIONS_PER_TURN
+            val maxA = CaseTurnExecution.MAX_SAME_AGENT_SELECTIONS_PER_TURN
             val interleaved = mutableListOf<CaseEvent>()
             for (i in 0 until maxA) {
                 interleaved.add(AgentSelectedEvent(
@@ -2244,7 +2244,7 @@ class CaseRuntimeSpec : StringSpec() {
                 actor = userActor,
                 content = userMessage,
             )
-            val selections = (1..CaseRuntime.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
+            val selections = (1..CaseTurnExecution.MAX_SAME_AGENT_SELECTIONS_PER_TURN).map {
                 AgentSelectedEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,
