@@ -51,7 +51,7 @@ describe('one icon font: Material Symbols Outlined', () => {
   it('loads the same stylesheet in both apps', () => {
     const hrefs = Object.values(INDEX_HTML).map((file) => {
       const [link] = iconFontLinks(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))
-      return /href="([^"]+)"/.exec(link)?.[1]
+      return link === undefined ? undefined : /href="([^"]+)"/.exec(link)?.[1]
     })
     expect(hrefs[0]).toBeDefined()
     expect(hrefs[0]).toBe(hrefs[1])
