@@ -1,5 +1,11 @@
-import { CaseEvent, LlmUsage } from '@whoz-oss/agentos-api-client'
-import { buildTurnMetrics, formatTurnDuration, latestContextUsage, MAX_TURN_DURATION_MS } from './turn-metrics'
+import { CaseEvent, LlmUsage, RunCostDto } from '@whoz-oss/agentos-api-client'
+import {
+  buildTurnMetrics,
+  formatTurnDuration,
+  latestContextUsage,
+  liveContextUsage,
+  MAX_TURN_DURATION_MS,
+} from './turn-metrics'
 
 function usage(overrides: Partial<LlmUsage> = {}): LlmUsage {
   return {
@@ -207,6 +213,57 @@ describe('latestContextUsage', () => {
     const events = [finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 250_000, contextWindow: 200_000 })]
 
     expect(latestContextUsage(events)).toEqual({ usedTokens: 250_000, windowTokens: 200_000, ratio: 1 })
+  })
+})
+
+describe('liveContextUsage', () => {
+  const run = (overrides: Partial<RunCostDto> = {}): RunCostDto => ({
+    caseId: 'case-a',
+    since: '2026-11-03T10:00:00.000Z',
+    cost: 1,
+    unknownCostCount: 0,
+    paused: false,
+    active: true,
+    liveTokens: 150,
+    costBreakdown: { input: 0, output: 0, cache: 0 },
+    pausedCases: [],
+    liveContextTokens: 50_000,
+    liveContextWindow: 200_000,
+    ...overrides,
+  })
+
+  it('is null without a run', () => {
+    expect(liveContextUsage(null)).toBeNull()
+    expect(liveContextUsage(undefined)).toBeNull()
+  })
+
+  it('is null when the run is not active, even with figures', () => {
+    expect(liveContextUsage(run({ active: false }))).toBeNull()
+  })
+
+  it('is null while a figure is missing, rather than an empty gauge', () => {
+    expect(liveContextUsage(run({ liveContextTokens: undefined }))).toBeNull()
+    expect(liveContextUsage(run({ liveContextWindow: undefined }))).toBeNull()
+  })
+
+  it('is null when a figure is zero, negative or not finite', () => {
+    expect(liveContextUsage(run({ liveContextTokens: 0 }))).toBeNull()
+    expect(liveContextUsage(run({ liveContextWindow: 0 }))).toBeNull()
+    expect(liveContextUsage(run({ liveContextWindow: -1 }))).toBeNull()
+    expect(liveContextUsage(run({ liveContextTokens: Number.NaN }))).toBeNull()
+    expect(liveContextUsage(run({ liveContextWindow: Number.POSITIVE_INFINITY }))).toBeNull()
+  })
+
+  it('reads the used tokens, the window and the ratio of the live call', () => {
+    expect(liveContextUsage(run())).toEqual({ usedTokens: 50_000, windowTokens: 200_000, ratio: 0.25 })
+  })
+
+  it('clamps the ratio to 1 when the context outgrew its window', () => {
+    expect(liveContextUsage(run({ liveContextTokens: 250_000 }))).toEqual({
+      usedTokens: 250_000,
+      windowTokens: 200_000,
+      ratio: 1,
+    })
   })
 })
 
