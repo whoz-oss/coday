@@ -6,9 +6,11 @@ import {
   TokensPipe,
   UsdPipe,
   formatDuration,
+  formatAxisTick,
   formatRelativeAge,
   formatTokens,
   formatUsd,
+  niceTickStep,
 } from './format.pipes'
 
 describe('UsdPipe', () => {
@@ -48,6 +50,77 @@ describe('DurationPipe', () => {
   it('delegates to formatDuration', () => {
     expect(pipe.transform(90)).toBe(formatDuration(90))
     expect(formatDuration(90)).toBe('1m 30s')
+  })
+
+  it('drops the seconds from one hour and uses days from 24 hours', () => {
+    expect(pipe.transform(3600)).toBe('1h')
+    expect(pipe.transform(10733)).toBe('2h 58m')
+    expect(pipe.transform(86399)).toBe('23h 59m')
+    expect(pipe.transform(86400)).toBe('1d')
+    expect(pipe.transform(100800)).toBe('1d 4h')
+  })
+
+  it('keeps the output below one hour unchanged', () => {
+    expect(pipe.transform(0)).toBe('0.00s')
+    expect(pipe.transform(59)).toBe('59.00s')
+    expect(pipe.transform(60)).toBe('1m 00s')
+    expect(pipe.transform(3599)).toBe('59m 59s')
+  })
+})
+
+describe('formatAxisTick', () => {
+  it.each([
+    [0, '0'],
+    [30, '30s'],
+    [60, '1m'],
+    [90, '1m 30s'],
+    [900, '15m'],
+    [3600, '1h'],
+    [5400, '1h 30m'],
+    [86400, '1d'],
+    [129600, '1d 12h'],
+    [604800, '7d'],
+    [1209600, '14d'],
+  ])('formats %s s as %s', (sec, label) => {
+    expect(formatAxisTick(sec)).toBe(label)
+  })
+
+  it('never shows more than two units', () => {
+    expect(formatAxisTick(90061)).toBe('1d 1h')
+    expect(formatAxisTick(3661)).toBe('1h 1m')
+  })
+})
+
+describe('niceTickStep', () => {
+  const WEEK = 604800
+  const TIERS = [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, WEEK]
+
+  it.each([
+    [11162, 10, 1800],
+    [11162, 6, 3600],
+    [11162, 3, 7200],
+    [0, 10, 30],
+    [-5, 10, 30],
+    [Number.NaN, 10, 30],
+    [300, 10, 30],
+    [301, 10, 60],
+    [30 * 86400, 2, 21 * 86400],
+  ])('picks the step for a span of %s s and %s ticks', (span, maxTicks, step) => {
+    expect(niceTickStep(span, maxTicks)).toBe(step)
+  })
+
+  it('clamps the tick budget to at least one tick', () => {
+    expect(niceTickStep(100, 0)).toBe(120)
+  })
+
+  it('never exceeds the tick budget and only returns round steps', () => {
+    for (const span of [1, 29, 31, 600, 5000, 11162, 50000, 400000, 3_000_000, 90_000_000]) {
+      for (const maxTicks of [1, 2, 3, 5, 10, 20]) {
+        const step = niceTickStep(span, maxTicks)
+        expect(Math.ceil(span / step)).toBeLessThanOrEqual(maxTicks)
+        expect(TIERS.includes(step) || step % WEEK === 0).toBe(true)
+      }
+    }
   })
 })
 

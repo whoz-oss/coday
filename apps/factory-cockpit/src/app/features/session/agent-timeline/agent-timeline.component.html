@@ -3,9 +3,11 @@
   <div class="row axis">
     <div class="label-col sf-overline">Actors</div>
     <div class="request-col">request</div>
-    <div class="track">
+    <div class="track" #axisTrack>
       @for (t of ticks(); track t.sec) {
-        <span class="tick" [style.left.%]="pct(t.sec)">{{ t.label }}</span>
+        @if (!t.hidden) {
+          <span class="tick" [style.left.%]="pct(t.sec)">{{ t.label }}</span>
+        }
       }
       <span class="now-badge" [style.left.%]="pct(effectiveNowSec())">{{ effectiveNowSec() | duration }}</span>
     </div>
