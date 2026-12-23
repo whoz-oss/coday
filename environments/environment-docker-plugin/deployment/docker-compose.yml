@@ -1,0 +1,56 @@
+name: environments-demo
+services:
+  manager:
+    build:
+      context: ../../environment-manager-service/build/libs
+      dockerfile: ../../../environment-docker-plugin/Dockerfile
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [control]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../build/libs:/plugins:ro
+      - type: bind
+        source: ../../local/catalogue.yml
+        target: /config/catalogue.yml
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/catalogue.yml
+      ENV_INSTALLATION_ID: ${ENV_INSTALLATION_ID:-}
+      ENV_BACKEND: docker
+      CONTROL_ENABLED: 'true'
+      CONTROL_AGENTOS: 'true'
+      ENV_VERIFY_KEY: ${ENV_VERIFY_KEY:-}
+      ENV_CONTROL_SECRET: ${ENV_CONTROL_SECRET:-}
+      ENV_HELPER_IMAGE: ${ENV_HELPER_IMAGE:-}
+      DOCKER_HOST: unix:///var/run/docker.sock
+      PROVIDERS_DOCKER_GATEWAY: environments-demo-gateway
+      MANAGER_PLUGINSDIRECTORY: /plugins
+  gateway:
+    container_name: environments-demo-gateway
+    build:
+      context: ../../environment-gateway-service/build/libs
+      dockerfile: ../../../environment-docker-plugin/deployment/Gateway.Dockerfile
+    labels:
+      io.whozoss.gateway: ${ENV_INSTALLATION_ID:-}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [entry, control]
+    ports: ['127.0.0.1:7700:7700']
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      # Avoid stale HTTP/1.1 sockets across idle turns on Docker Desktop.
+      SERVER_TOMCAT_MAXKEEPALIVEREQUESTS: '1'
+      ENV_CONTROL_URL: http://manager:7701
+      ENV_CONTROL_SECRET: ${ENV_CONTROL_SECRET:-}
+networks:
+  entry: {}
+  control:
+    internal: true
