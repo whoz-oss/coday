@@ -21,6 +21,7 @@ import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos
 import {
   ButtonDirective,
   ConfirmDialogComponent,
+  ControlDirective,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
@@ -77,6 +78,7 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
   selector: 'agentos-case-drawer',
   imports: [
     ButtonDirective,
+    ControlDirective,
     IconButtonDirective,
     NgTemplateOutlet,
     CaseStatusGlyphComponent,

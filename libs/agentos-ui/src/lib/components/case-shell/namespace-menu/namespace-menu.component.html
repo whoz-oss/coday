@@ -1,14 +1,17 @@
 <div class="namespace-menu__filter">
-  <input
-    #filterInput
-    class="input namespace-menu__filter-input"
-    type="search"
-    placeholder="Filter namespaces…"
-    aria-label="Filter namespaces"
-    [value]="query()"
-    (input)="query.set($any($event.target).value)"
-    (keyup.escape)="closeRequested.emit()"
-  />
+  <ds-search-field>
+    <input
+      #filterInput
+      dsControl
+      class="namespace-menu__filter-input"
+      type="search"
+      placeholder="Filter namespaces…"
+      aria-label="Filter namespaces"
+      [value]="query()"
+      (input)="query.set($any($event.target).value)"
+      (keyup.escape)="closeRequested.emit()"
+    />
+  </ds-search-field>
 </div>
 
 @for (group of model().groups; track $index; let groupIndex = $index) {

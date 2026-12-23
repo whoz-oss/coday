@@ -1,8 +1,8 @@
 <div class="model-effort" role="dialog" aria-label="Model and reasoning effort" [id]="dialogId()">
-  <div class="model-effort__search-box">
-    <span class="material-symbols-outlined model-effort__search-icon" aria-hidden="true">search</span>
+  <ds-search-field class="model-effort__search-box">
     <input
       #search
+      dsControl
       type="text"
       class="model-effort__search"
       role="combobox"
@@ -18,7 +18,7 @@
       (input)="onInput($event)"
       (keydown)="onSearchKeydown($event)"
     />
-  </div>
+  </ds-search-field>
   @if (items().length > 0) {
     <ds-option-list
       label="AI model"

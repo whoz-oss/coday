@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use 'libs/design-system/src/styles/scale' as t;
 
 :host {
   display: flex;
@@ -227,29 +228,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary, #6e6e73);
+  font-size: t.$text-body;
+  color: var(--color-text-secondary);
 }
 
+// A dsControl: only the layout is set here.
 .exchange-drawer__name-input {
   flex: 1;
   min-width: 0;
-  padding: 0.3rem 0.5rem;
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
-  border-radius: var(--radius-md, 0);
-  background: var(--color-bg, #f2f2f3);
-  font: inherit;
-  font-size: 12px;
-  color: var(--color-text, #1d1d1f);
-
-  &:focus-visible {
-    outline: none;
-    border-color: var(--color-primary, #007aff);
-  }
-
-  &[aria-invalid='true'] {
-    border-color: var(--color-error, #ff3b30);
-  }
 }
 
 .exchange-drawer__name-error {
@@ -258,23 +244,19 @@
   color: var(--color-error, #ff3b30);
 }
 
-// Filter pinned above the listing so the field stays reachable.
+// Filter pinned above the listing so the field stays reachable; its background hides the list scrolling under it.
 .exchange-drawer__filter {
   position: sticky;
   top: 0;
   z-index: 2;
   display: flex;
-  align-items: center;
-  gap: 4px;
   margin-bottom: 8px;
-  padding: 0 4px 0 8px;
-  background: var(--color-bg, #f2f2f3);
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
-  border-radius: var(--radius-md, 0);
+  background: var(--color-bg);
+}
 
-  &:focus-within {
-    border-color: var(--color-primary, #007aff);
-  }
+.exchange-drawer__filter-field {
+  flex: 1;
+  min-width: 0;
 }
 
 .exchange-drawer__announcement {
@@ -289,33 +271,7 @@
   border: 0;
 }
 
-.exchange-drawer__filter-icon {
-  flex-shrink: 0;
-  font-size: 16px;
-  color: var(--color-text-secondary, #6e6e73);
-}
-
-.exchange-drawer__filter-input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  color: var(--color-text, #1d1d1f);
-
-  // The native clear button would duplicate ours and is not styled consistently.
-  &::-webkit-search-cancel-button {
-    display: none;
-  }
-}
-
-// The filter clear is a `dsIconButton` (sm): the class is a hook.
-.exchange-drawer__filter-clear {
-  flex: none;
-}
+// The filter clear is a `dsIconButton` (sm) laid out by ds-search-field: the class is only a hook (specs select it).
 
 // Bar of the checked files, projected in the footer of the panel (which pins it under the sections).
 .exchange-drawer__selection-bar {

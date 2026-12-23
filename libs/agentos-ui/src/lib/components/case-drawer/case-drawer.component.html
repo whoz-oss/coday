@@ -253,12 +253,13 @@
         <div class="case-tree-node__edit">
           <input
             #renameInput
+            dsControl
             type="text"
             class="case-tree-node__name-input"
             [value]="editingTitle()"
             aria-label="Case title"
-            [attr.aria-invalid]="renameError() ? 'true' : null"
-            [attr.aria-describedby]="renameError() ? 'rename-error-' + node.id : null"
+            [invalid]="!!renameError()"
+            [describedBy]="renameError() ? 'rename-error-' + node.id : null"
             autocomplete="off"
             spellcheck="false"
             (click)="$event.stopPropagation()"

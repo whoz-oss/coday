@@ -1,5 +1,6 @@
 import { booleanAttribute, computed, Directive, inject, input } from '@angular/core'
 import { DS_FORM_FIELD } from '../form-field/form-field-context'
+import { DS_SEARCH_FIELD } from '../search-field/search-field-context'
 
 /**
  * dsControl — the skin of every text control (input, select, textarea).
@@ -13,6 +14,8 @@ import { DS_FORM_FIELD } from '../form-field/form-field-context'
  * Outside a field, or for one row of a group, `invalid` forces the invalid state and `describedBy` lists the ids
  * of the visible hint / error (appended to the field ones when there is a field).
  *
+ * Inside a `ds-search-field` the control reserves room for the search icon and the clear button (`ds-control--search`).
+ *
  * The control also opts out of password managers (1Password, LastPass, Bitwarden, Dashlane): every field of the
  * settings pages is configuration, never the user's own credentials, so no inline autofill popup is wanted on it.
  */
@@ -21,6 +24,7 @@ import { DS_FORM_FIELD } from '../form-field/form-field-context'
   host: {
     class: 'ds-control',
     '[class.ds-control--mono]': 'mono()',
+    '[class.ds-control--search]': '!!searchField',
     '[attr.aria-invalid]': "isInvalid() ? 'true' : null",
     '[attr.aria-describedby]': 'describedByIds()',
     '[attr.aria-required]': "field?.required() ? 'true' : null",
@@ -32,6 +36,7 @@ import { DS_FORM_FIELD } from '../form-field/form-field-context'
 })
 export class ControlDirective {
   protected readonly field = inject(DS_FORM_FIELD, { optional: true })
+  protected readonly searchField = inject(DS_SEARCH_FIELD, { optional: true })
 
   readonly mono = input(false, { transform: booleanAttribute })
   /** Forces the invalid state (a row of a group, a control outside a field); undefined = the field decides. */

@@ -41,29 +41,18 @@
             </svg>
           </button>
           <div class="mobile-drawer__header-search">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              class="mobile-drawer__search-icon mobile-drawer__search-icon--header"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-            <input
-              class="input mobile-drawer__search-input"
-              type="search"
-              placeholder="Search all namespaces…"
-              aria-label="Search cases in every namespace"
-              [value]="filterQuery()"
-              (input)="filterQuery.set($any($event.target).value)"
-              autocomplete="off"
-            />
+            <ds-search-field>
+              <input
+                dsControl
+                class="mobile-drawer__search-input"
+                type="search"
+                placeholder="Search all namespaces…"
+                aria-label="Search cases in every namespace"
+                [value]="filterQuery()"
+                (input)="filterQuery.set($any($event.target).value)"
+                autocomplete="off"
+              />
+            </ds-search-field>
           </div>
           <agentos-notification-bell variant="topbar" />
           <div class="mobile-drawer__user">
@@ -190,28 +179,18 @@
 
         <!-- Search -->
         <div class="mobile-drawer__search-wrap">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            class="mobile-drawer__search-icon"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
-          <input
-            class="input mobile-drawer__search-input"
-            type="search"
-            placeholder="Filter cases…"
-            [value]="filterQuery()"
-            (input)="filterQuery.set($any($event.target).value)"
-            autocomplete="off"
-          />
+          <ds-search-field>
+            <input
+              dsControl
+              class="mobile-drawer__search-input"
+              type="search"
+              placeholder="Filter cases…"
+              aria-label="Filter cases"
+              [value]="filterQuery()"
+              (input)="filterQuery.set($any($event.target).value)"
+              autocomplete="off"
+            />
+          </ds-search-field>
         </div>
 
         <!-- Case list -->
