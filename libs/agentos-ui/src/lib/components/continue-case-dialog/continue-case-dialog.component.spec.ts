@@ -229,9 +229,9 @@ describe('ContinueCaseDialogComponent', () => {
     button('Continue').click()
     await settle()
 
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
 
@@ -341,9 +341,9 @@ describe('ContinueCaseDialogComponent', () => {
   it('emits cancelled from the Cancel button, Escape and the backdrop', async () => {
     button('Cancel').click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
 
     expect(host.cancelled).toBe(3)
   })

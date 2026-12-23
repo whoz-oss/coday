@@ -3,18 +3,16 @@ import {
   Component,
   DestroyRef,
   effect,
-  ElementRef,
   inject,
   input,
   output,
   signal,
   untracked,
-  viewChild,
 } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { Project, ProjectVisibility } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, DialogComponent } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ProjectVisibilityToggleComponent } from '../project-visibility-toggle/project-visibility-toggle.component'
 
@@ -50,10 +48,11 @@ export function projectCreateErrorMessage(err: unknown): string {
  * inline and the dialog stays open.
  *
  * Visibility is controlled by the host through [open]; it closes the dialog on [created] and on [cancelled].
+ * The dialog is drawn by `ds-dialog`, which focuses the first field (the name).
  */
 @Component({
   selector: 'agentos-new-project-dialog',
-  imports: [ButtonDirective, ProjectVisibilityToggleComponent],
+  imports: [ButtonDirective, DialogComponent, ProjectVisibilityToggleComponent],
   templateUrl: './new-project-dialog.component.html',
   styleUrl: './new-project-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,8 +81,6 @@ export class NewProjectDialogComponent {
   protected readonly maxName = PROJECT_NAME_MAX
   protected readonly maxDescription = PROJECT_DESCRIPTION_MAX
 
-  private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput')
-
   constructor() {
     let wasOpen = false
     effect(() => {
@@ -91,8 +88,6 @@ export class NewProjectDialogComponent {
       if (isOpen && !wasOpen) untracked(() => this.reset())
       wasOpen = isOpen
     })
-    // The input is rendered with the dialog: the focus goes to the first thing to fill.
-    effect(() => this.nameInput()?.nativeElement.focus())
   }
 
   private reset(): void {
@@ -146,9 +141,5 @@ export class NewProjectDialogComponent {
   protected onCancel(): void {
     if (this.submitting()) return
     this.cancelled.emit()
-  }
-
-  protected onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) this.onCancel()
   }
 }

@@ -206,7 +206,7 @@ describe('MoveFileDialogComponent', () => {
   it('names the file and where it is, and lists the places', () => {
     render()
 
-    expect(host().querySelector('.move-file-dialog__title')?.textContent).toContain('a.md')
+    expect(host().querySelector('.ds-dialog__title')?.textContent).toContain('a.md')
     expect(host().textContent).toContain('From Namespace files · Acme')
     expect(radios()).toHaveLength(2)
   })
@@ -339,7 +339,7 @@ describe('MoveFileDialogComponent', () => {
 
     moveButton().click()
     moveButton().click()
-    ;(host().querySelector('.move-file-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(api.moveFile).toHaveBeenCalledTimes(1)
     expect(cancelled).toBe(0)
@@ -348,7 +348,7 @@ describe('MoveFileDialogComponent', () => {
   it('cancels from the button and from the backdrop', () => {
     render()
     ;(host().querySelector('.move-file-dialog__button--cancel') as HTMLButtonElement).click()
-    ;(host().querySelector('.move-file-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(cancelled).toBe(2)
   })

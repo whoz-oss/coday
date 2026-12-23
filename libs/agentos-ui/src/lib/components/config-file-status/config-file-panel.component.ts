@@ -261,7 +261,12 @@ export class ConfigFilePanelComponent {
     return lost.length > 0 ? ` It removes ${lost.join(', ')}, which sit inside a field this copy changes.` : ''
   }
 
-  private confirmationOf(action: Action | null): { title: string; message: string; label: string } {
+  private confirmationOf(action: Action | null): {
+    title: string
+    message: string
+    label: string
+    destructive: boolean
+  } {
     const result = this.diff()
     const path = result?.path ?? 'the file'
     const others = result?.alsoReadBy?.length
@@ -275,6 +280,7 @@ export class ConfigFilePanelComponent {
           `${this.lostSentence(result)} Then the copy is deleted: AgentOS reads the file again. ` +
           `Commit the file as you usually do.${others}`,
         label: 'Write to file',
+        destructive: false,
       }
     }
     if (result?.modified) {
@@ -283,12 +289,14 @@ export class ConfigFilePanelComponent {
         title: 'Discard the changes?',
         message: `The changes made in AgentOS are lost and AgentOS reads ${path} again.${keep}`,
         label: 'Discard changes',
+        destructive: true,
       }
     }
     return {
       title: 'Use the file again?',
       message: `This copy says the same as ${path}. It is deleted and AgentOS reads the file again.`,
       label: 'Use the file',
+      destructive: false,
     }
   }
 }

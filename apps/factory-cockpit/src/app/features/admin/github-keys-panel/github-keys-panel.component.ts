@@ -3,7 +3,13 @@ import { FormsModule } from '@angular/forms'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
-import { ButtonDirective, DsStatusTone, IconButtonDirective, StatusComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  DsStatusTone,
+  dsDialogSize,
+  IconButtonDirective,
+  StatusComponent,
+} from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
 import {
   FactoryApiError,
@@ -91,7 +97,14 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, ButtonDirective, IconButtonDirective, MatIconModule, MatProgressSpinnerModule, StatusComponent],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    IconButtonDirective,
+    MatIconModule,
+    MatProgressSpinnerModule,
+    StatusComponent,
+  ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -473,8 +486,8 @@ export class GitHubKeysPanelComponent {
     return firstValueFrom(
       this.dialog
         .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+          ...dsDialogSize('sm'),
           data,
-          width: '480px',
         })
         .afterClosed()
     ).then((result) => result === true)

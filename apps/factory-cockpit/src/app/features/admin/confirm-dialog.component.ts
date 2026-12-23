@@ -17,6 +17,8 @@ export interface ConfirmDialogData {
  * Small confirmation modal used before destructive admin commands. Resolves
  * `true` on confirm and `false` on cancel/dismiss, so a destructive command is
  * never sent without an explicit confirmation.
+ *
+ * Material dialog; sizes `dsDialogSize`, actions per the Dialogs contract (dismiss secondary, main primary or danger-solid).
  */
 @Component({
   selector: 'sf-confirm-dialog',
@@ -31,7 +33,7 @@ export interface ConfirmDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button dsButton variant="ghost" [mat-dialog-close]="false">Cancel</button>
+      <button dsButton [mat-dialog-close]="false">Cancel</button>
       <button dsButton [variant]="data.destructive ? 'danger-solid' : 'primary'" [mat-dialog-close]="true">
         {{ data.confirmLabel ?? 'Confirm' }}
       </button>

@@ -1,0 +1,21 @@
+<div class="ds-dialog__backdrop" (click)="onBackdropClick($event)" (keydown.escape)="onEscape()">
+  <div
+    #panel
+    class="ds-dialog__panel"
+    [attr.role]="dialogRole()"
+    aria-modal="true"
+    [attr.aria-labelledby]="titleId"
+    [attr.aria-describedby]="describedBy()"
+    tabindex="-1"
+    [style.max-width]="width()"
+    (keydown.tab)="onTab($event)"
+    (keydown.shift.tab)="onTab($event)"
+  >
+    <h2 [id]="titleId" class="ds-dialog__title">{{ heading() }}</h2>
+    @if (description()) {
+      <p [id]="descriptionId" class="ds-dialog__description">{{ description() }}</p>
+    }
+    <div class="ds-dialog__content"><ng-content /></div>
+    <div class="ds-dialog__actions"><ng-content select="[dsDialogActions]" /></div>
+  </div>
+</div>

@@ -5,6 +5,7 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle'
 import { MatCheckboxModule } from '@angular/material/checkbox'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
+import { dsDialogSize } from '@whoz-oss/design-system'
 import { UsdPipe, DurationPipe } from '../../../shared/pipes/format.pipes'
 import { CaseEventStateService } from '../../../core/case-event-state.service'
 import { CaseMetricsStateService } from '../../../core/case-metrics-state.service'
@@ -158,9 +159,8 @@ export class EventLogComponent {
       messageText: event.messageText ?? (event.actorLabel ? '' : event.text),
     }
     this.dialog.open<MessageDetailDialogComponent, MessageDetailDialogData>(MessageDetailDialogComponent, {
+      ...dsDialogSize('lg'),
       data,
-      width: 'min(760px, 92vw)',
-      maxWidth: '92vw',
       autoFocus: 'dialog',
     })
   }
@@ -168,9 +168,8 @@ export class EventLogComponent {
   protected openCodeDiagnostic(event: RunEvent): void {
     if (!event.codeDiagnostic) return
     this.dialog.open<CodeDiagnosticDialogComponent, CodeDiagnosticDialogData>(CodeDiagnosticDialogComponent, {
+      ...dsDialogSize('lg'),
       data: event.codeDiagnostic,
-      width: 'min(680px, 92vw)',
-      maxWidth: '92vw',
       autoFocus: 'dialog',
       ariaLabel: `${event.codeDiagnostic.verification || 'Code verification'} diagnostics`,
     })
