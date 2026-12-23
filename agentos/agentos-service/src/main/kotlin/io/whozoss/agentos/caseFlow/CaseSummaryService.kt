@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.util.coRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -159,7 +160,8 @@ class CaseSummaryService(
                     null
                 }
         }.onFailure { e ->
-            logger.error(e) { "[CaseSummary] LLM call failed for case $caseId" }
+            // The provider's message can echo the conversation the summary is written from: status and class above DEBUG.
+            logger.errorSafe(e) { "[CaseSummary] LLM call failed for case $caseId" }
         }.getOrNull()
     }
 

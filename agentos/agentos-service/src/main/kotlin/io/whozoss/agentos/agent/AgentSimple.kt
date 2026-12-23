@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.chat.UnknownToolHandler
 import io.whozoss.agentos.chat.UsageTrackingChatModel
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.sdk.actor.Actor
@@ -996,7 +997,9 @@ class AgentSimple(
                                 // AgentAdvanced.executeTool). Spring AI only turns ToolExecutionException
                                 // into a tool result; any other exception escaping call() errors the
                                 // stream and ends the turn.
-                                logger.warn(e) { "[AgentSimple] error during tool execution for ${tool.name}" }
+                                // The tool's failure carries its own words (payload, path, server text): the message goes
+                                // back to the LLM below, the log keeps the class above DEBUG.
+                                logger.warnSafe(e) { "[AgentSimple] error during tool execution for ${tool.name}" }
                                 val reason = e.message ?: e::class.simpleName ?: "unknown error"
                                 ToolExecutionResult.error(
                                     "Error executing tool: $reason",

@@ -8,6 +8,8 @@ import io.whozoss.agentos.git.core.GitCommandRunner
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.git.core.GitInvocation
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.nio.file.Files
@@ -74,7 +76,8 @@ class RepositoryCheckoutProvisioner(
                 prepare(settings, checkout, namespaceRoot)
             }
         } catch (e: Exception) {
-            logger.error(e) { "Namespace ${settings.namespaceId}: $failureReason" }
+            // The failure comes from git: a clone URL (with a query), a path (OS user name). DEBUG only.
+            logger.errorSafe(e) { "Namespace ${settings.namespaceId}: $failureReason" }
             checkoutService.markStatus(
                 checkout.id,
                 RepositoryCheckoutStatus.FAILED,
@@ -209,7 +212,9 @@ class RepositoryCheckoutProvisioner(
         } catch (e: Exception) {
             // Keep the staging tree out of the way; the namespace's own files were never touched
             // unless `publish` completed, and `publish` is the last step.
-            runCatching { deleteTree(staging) }.onFailure { logger.warn(it) { "Could not remove the staging clone $staging" } }
+            runCatching { deleteTree(staging) }.onFailure {
+                logger.warnSafe(it, detail = { "staging: $staging" }) { "Could not remove a staging clone" }
+            }
             throw e
         }
     }

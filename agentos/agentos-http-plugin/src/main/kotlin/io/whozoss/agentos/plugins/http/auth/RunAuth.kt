@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugins.http.auth
 
+import io.whozoss.agentos.sdk.logging.errorSafe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -62,7 +63,8 @@ class RunAuth(
     }
 
     private fun failed(e: Exception): AuthHeaderSpec {
-        logger.error(e) { "HTTP_API integration '$configName': credential resolution failed: ${e.message}" }
+        // The message of a credential provider failure can carry ids or secrets.
+        logger.errorSafe(e) { "HTTP_API integration '$configName': credential resolution failed" }
         return AuthHeaderSpec.Missing(RESOLUTION_FAILED)
     }
 

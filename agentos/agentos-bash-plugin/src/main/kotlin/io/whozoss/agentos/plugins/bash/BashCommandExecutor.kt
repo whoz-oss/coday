@@ -1,5 +1,7 @@
 package io.whozoss.agentos.plugins.bash
 
+import io.whozoss.agentos.sdk.logging.cutForLog
+import io.whozoss.agentos.sdk.logging.errorSafe
 import mu.KLogging
 import java.io.File
 import java.nio.file.Files
@@ -37,6 +39,9 @@ private const val DEFAULT_MAX_OUTPUT_CHARS = 100_000
  * Extra environment variables (the secret of an Auth Setting, see [BashAuthVariables]) are merged into the
  * inherited environment of the process. They are passed this way, never inside the command text, so they
  * appear neither in the logged command nor in the shell's own diagnostics; only their names are logged.
+ *
+ * Logs: the command is LLM-built and may carry a token, so it is logged at DEBUG only; above DEBUG only its length
+ * is (see "Log volume" in `AGENTOS.md`).
  */
 object BashCommandExecutor : KLogging() {
 
@@ -60,7 +65,7 @@ object BashCommandExecutor : KLogging() {
                 Files.write(it, wrapWithPwdTrap(command, marker, shell.pwdCommand).toByteArray(Charsets.UTF_8))
             }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to write the script for command: $command" }
+            logger.errorSafe(e, detail = { command.cutForLog() }) { "Failed to write the script (${command.length} chars)" }
             return BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
         }
         try {
@@ -95,7 +100,7 @@ object BashCommandExecutor : KLogging() {
         val process = try {
             processBuilder.start()
         } catch (e: Exception) {
-            logger.error(e) { "Failed to start process for command: $command" }
+            logger.errorSafe(e, detail = { command.cutForLog() }) { "Failed to start process (command ${command.length} chars)" }
             return BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
         }
 
@@ -103,7 +108,7 @@ object BashCommandExecutor : KLogging() {
         // at once. Left open, `grep pattern` with an empty file list, `cat` or a confirmation prompt waits for
         // input that never comes, until the timeout.
         runCatching { process.outputStream.close() }
-            .onFailure { logger.debug(it) { "Could not close stdin of command: $command" } }
+            .onFailure { logger.debug(it) { "Could not close stdin of the command (${command.length} chars)" } }
 
         // Drain stdout and stderr asynchronously — same anti-deadlock pattern as SearchFilesTool.
         // If we read stdout synchronously after waitFor(), the process may never exit because
@@ -138,7 +143,7 @@ object BashCommandExecutor : KLogging() {
                         workingDirectory = finalDirectory,
                     )
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reading process output for command: $command" }
+                    logger.errorSafe(e, detail = { command.cutForLog() }) { "Error reading process output (command ${command.length} chars)" }
                     process.destroyForcibly()
                     BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
                 }

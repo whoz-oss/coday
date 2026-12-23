@@ -58,9 +58,11 @@ class PluginDebugService(
                                 val hasExtension = clazz.annotations.any { it.annotationClass.simpleName == "Extension" }
                                 logger.info("    Has @Extension: $hasExtension")
                             } catch (e: ClassNotFoundException) {
-                                logger.error("    ✗ Could not load class: ${e.message}")
+                                logger.error("    ✗ Could not load class ${line.trim()} (${e::class.simpleName})")
+                                logger.debug("    ✗ Could not load class: ${e.message}")
                             } catch (e: Exception) {
-                                logger.error("    ✗ Error loading class: ${e.message}")
+                                logger.error("    ✗ Error loading class ${line.trim()} (${e::class.simpleName})")
+                                logger.debug("    ✗ Error loading class: ${e.message}")
                             }
                         }
                     }
@@ -75,7 +77,9 @@ class PluginDebugService(
                 }
             }
         } catch (e: Exception) {
-            logger.error("Error reading JAR: ${e.message}", e)
+            // The message and the throwable quote the jar path (OS user name): DEBUG only.
+            logger.error("Error reading JAR (${e::class.simpleName})")
+            logger.debug("Error reading JAR: ${e.message}", e)
         }
 
         // Check what PF4J sees

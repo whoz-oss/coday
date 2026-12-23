@@ -10,6 +10,7 @@ import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.git.core.GitInvocation
 import io.whozoss.agentos.git.core.GitLayout
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.nio.file.Files
@@ -90,7 +91,9 @@ class CaseWorktreeProvisioner(
 
             bindingService.markStatus(withBase.id, CaseResourceStatus.READY)
         } catch (e: Exception) {
-            logger.error(e) { "Workspace ${binding.rootCaseId}: $failureReason" }
+            // The failure comes from git, a clone URL, a path of the worktree (OS user name) or the setup command:
+            // class above DEBUG, the throwable and its message at DEBUG. failureReason is our own public wording.
+            logger.errorSafe(e) { "Workspace ${binding.rootCaseId}: $failureReason" }
             bindingService.markStatus(
                 binding.id,
                 CaseResourceStatus.FAILED,

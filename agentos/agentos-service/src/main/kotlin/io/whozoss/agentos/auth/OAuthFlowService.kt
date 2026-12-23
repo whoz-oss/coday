@@ -8,12 +8,14 @@ import io.whozoss.agentos.authSetting.OAuthDiscoverableAuthSetting
 import io.whozoss.agentos.authSetting.OAuthMcpDiscoverableAuthSetting
 import io.whozoss.agentos.authSetting.OAuthRegisteredAuthSetting
 import io.whozoss.agentos.credential.CredentialService
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.logging.urlForLog
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -148,7 +150,8 @@ class OAuthFlowService(
                 authorizationUrl.complete(null)
                 throw e
             } catch (e: Exception) {
-                logger.error("[OAuth] Connection flow failed for ${authSetting.name}", e)
+                // The failure of a call to the authorization server can quote its answer, a URL or a token endpoint.
+                logger.errorSafe(e) { "[OAuth] Connection flow failed for ${authSetting.name}" }
                 authorizationUrl.complete(null)
             }
         }
@@ -257,7 +260,7 @@ class OAuthFlowService(
             )
         val future = pendingRegistry.register(state, userId)
         announce(authorizationUrl)
-        logger.info { "[OAuth] Interactive flow started for user=$userId state=$state" }
+        logger.info { "[OAuth] Interactive flow started for user=$userId" }
 
         val code: String? =
             withContext(Dispatchers.IO) {
@@ -273,7 +276,7 @@ class OAuthFlowService(
                 ) {
                     null
                 } catch (e: Exception) {
-                    logger.error("[OAuth] Error waiting for callback", e)
+                    logger.errorSafe(e) { "[OAuth] Error waiting for callback" }
                     null
                 }
             }
@@ -325,7 +328,7 @@ class OAuthFlowService(
                     OAuthEndpoints(auth, token)
                 }
         } catch (e: Exception) {
-            logger.error("[OAuth] Discovery failed", e)
+            logger.errorSafe(e) { "[OAuth] Discovery failed" }
             null
         }
 
@@ -358,7 +361,8 @@ class OAuthFlowService(
                 }
             } else {
                 logger.info {
-                    "[OAuth] discoverMcpEndpoints: PRM not available at $protectedResourceMetadataUrl (RFC 9728 not implemented), falling back to direct ASM discovery"
+                    "[OAuth] discoverMcpEndpoints: PRM not available at ${protectedResourceMetadataUrl.urlForLog()} " +
+                        "(RFC 9728 not implemented), falling back to direct ASM discovery"
                 }
             }
 
@@ -380,15 +384,17 @@ class OAuthFlowService(
 
             val authorizationServerMetadataJson = fetchJson(authorizationServerMetadataUrl)
             if (authorizationServerMetadataJson == null) {
-                logger.warn { "[OAuth] discoverMcpEndpoints: ASM fetch failed for $authorizationServerMetadataUrl" }
+                logger.warn { "[OAuth] discoverMcpEndpoints: ASM fetch failed for ${authorizationServerMetadataUrl.urlForLog()}" }
                 return null
             }
 
             val authEndpoint = authorizationServerMetadataJson["authorization_endpoint"]?.asText()?.takeIf { it.isNotBlank() }
             val tokenEndpoint = authorizationServerMetadataJson["token_endpoint"]?.asText()?.takeIf { it.isNotBlank() }
             if (authEndpoint == null || tokenEndpoint == null) {
+                // The endpoints are what the external server answered: only whether they are there is logged.
                 logger.warn {
-                    "[OAuth] discoverMcpEndpoints: ASM response missing required endpoints (auth=$authEndpoint, token=$tokenEndpoint)"
+                    "[OAuth] discoverMcpEndpoints: ASM response missing required endpoints " +
+                        "(auth=${authEndpoint != null}, token=${tokenEndpoint != null})"
                 }
                 return null
             }
@@ -404,7 +410,7 @@ class OAuthFlowService(
                 resource = resource,
             )
         } catch (e: Exception) {
-            logger.error("[OAuth] MCP discovery failed for $resourceUrl", e)
+            logger.errorSafe(e, detail = { "resource: $resourceUrl" }) { "[OAuth] MCP discovery failed for ${resourceUrl.urlForLog()}" }
             null
         }
     }
@@ -421,14 +427,14 @@ class OAuthFlowService(
                 ).execute()
                 .use { response ->
                     if (!response.isSuccessful) {
-                        logger.error { "[OAuth] Fetch $url HTTP ${response.code}" }
+                        logger.error { "[OAuth] Fetch ${url.urlForLog()} HTTP ${response.code}" }
                         return null
                     }
                     val body = response.body?.string() ?: return null
                     objectMapper.readTree(body)
                 }
         } catch (e: Exception) {
-            logger.error("[OAuth] Fetch failed: $url", e)
+            logger.errorSafe(e, detail = { "url: $url" }) { "[OAuth] Fetch failed: ${url.urlForLog()}" }
             null
         }
 
@@ -469,7 +475,7 @@ class OAuthFlowService(
                     DynamicClientInfo(clientId, clientSecret)
                 }
         } catch (e: Exception) {
-            logger.error("[OAuth] Dynamic registration failed", e)
+            logger.errorSafe(e) { "[OAuth] Dynamic registration failed" }
             null
         }
 
@@ -531,7 +537,7 @@ class OAuthFlowService(
                     parseTokenResponse(it, "code exchange")
                 }
         } catch (e: Exception) {
-            logger.error("[OAuth] Token exchange failed", e)
+            logger.errorSafe(e) { "[OAuth] Token exchange failed" }
             null
         }
 
@@ -564,7 +570,7 @@ class OAuthFlowService(
                     parseTokenResponse(it, "token refresh")
                 }
         } catch (e: Exception) {
-            logger.error("[OAuth] Token refresh failed", e)
+            logger.errorSafe(e) { "[OAuth] Token refresh failed" }
             null
         }
 
@@ -590,7 +596,7 @@ class OAuthFlowService(
                 json["scope"]?.asText(),
             )
         } catch (e: Exception) {
-            logger.error("[OAuth] Parse failed", e)
+            logger.errorSafe(e) { "[OAuth] Parse failed" }
             null
         }
     }

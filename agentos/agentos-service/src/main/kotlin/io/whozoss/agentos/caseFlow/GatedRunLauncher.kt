@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -230,7 +231,8 @@ internal class GatedRunLauncher(
         runtime: CaseRuntime,
         cause: Exception,
     ) {
-        logger.error(cause) { "Could not check whether case ${runtime.id} may run; its instruction was not started" }
+        // The gate reads the workspace binding (paths, repository): the failure can quote them, DEBUG only.
+        logger.errorSafe(cause) { "Could not check whether case ${runtime.id} may run; its instruction was not started" }
         dropTurn(
             runtime,
             "This message could not be started because its workspace could not be checked. Send it again.",
@@ -278,7 +280,9 @@ internal class GatedRunLauncher(
                 runtime.emitEvent(
                     storeEvent(WarnEvent(namespaceId = runtime.namespaceId, caseId = runtime.id, message = message)),
                 )
-            }.onFailure { e -> logger.error(e) { "Could not warn case ${runtime.id} that its instruction was not started" } }
+            }.onFailure { e ->
+                logger.errorSafe(e) { "Could not warn case ${runtime.id} that its instruction was not started" }
+            }
             it.idle
                 ?.takeIf { runtime.statusFlow.value == CaseStatus.IDLE && statusOf(runtime.id)?.isTerminal() != true }
                 ?.let { idle -> publishQuietly(runtime, idle) }
@@ -291,7 +295,7 @@ internal class GatedRunLauncher(
         status: CaseStatus,
     ) {
         runCatching { runtime.publishStatus(status) }
-            .onFailure { e -> logger.error(e) { "Could not persist status $status for case ${runtime.id}" } }
+            .onFailure { e -> logger.errorSafe(e) { "Could not persist status $status for case ${runtime.id}" } }
     }
 
     /** A turn taken back by [dropTurn], with the `IDLE` transition it claimed, if any. */

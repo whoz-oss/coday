@@ -1,6 +1,7 @@
 package io.whozoss.agentos.delegation
 
 import io.whozoss.agentos.caseFlow.CaseLiveView
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -300,7 +301,8 @@ class DelegationTool(
                 delegation.model?.let { requested -> models.firstOrNull { it.equals(requested.trim(), ignoreCase = true) } },
             )
             }.getOrElse { error ->
-                logger.warn(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
+                // Starting a sub-case builds an agent, a context and a model call: its failure can carry their content.
+                logger.warnSafe(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
                 return DelegationResult(
                     agentName,
                     delegation.subCaseId,
@@ -447,7 +449,7 @@ class DelegationTool(
         logger.warn { "[DelegationTool] Sub-case $subCaseId showed no activity for ${timeoutMs}ms, stopping" }
         val stopFailure = runCatching { subCaseManager.interruptCase(subCaseId) }.exceptionOrNull()
         stopFailure?.let { err ->
-            logger.warn(err) { "[DelegationTool] Failed to stop sub-case $subCaseId after timeout" }
+            logger.warnSafe(err) { "[DelegationTool] Failed to stop sub-case $subCaseId after timeout" }
         }
         val stoppedStatus = if (stopFailure == null) awaitStopped(subCase) else null
         val silent = "Sub-case showed no activity for ${timeoutMs / 1000}s"

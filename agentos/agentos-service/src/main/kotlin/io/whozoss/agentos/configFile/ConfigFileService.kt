@@ -18,6 +18,7 @@ import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.skill.FilesystemSkillRepository
 import io.whozoss.agentos.skill.SkillRepository
 import io.whozoss.agentos.skill.SkillService
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
@@ -402,7 +403,7 @@ class ConfigFileService(
                         }
                     }.forEach(Files::deleteIfExists)
             } catch (e: IOException) {
-                logger.warn(e) { "[ConfigFileService] Cannot write ${override.file.file}" }
+                logger.warnSafe(e, detail = { "file: ${override.file.file}" }) { "[ConfigFileService] Cannot write a config file" }
                 throw ConfigFileWriteException(writeFailure(e, folder))
             } finally {
                 staged.values.forEach { runCatching { Files.deleteIfExists(it) } }
@@ -446,7 +447,9 @@ class ConfigFileService(
                 try {
                     delete(override.copy.metadata.id)
                 } catch (e: Exception) {
-                    logger.warn(e) { "[ConfigFileService] Cannot delete the copy ${override.copy.metadata.id} of $path" }
+                    logger.warnSafe(e, detail = { "path: $path" }) {
+                        "[ConfigFileService] Cannot delete the copy ${override.copy.metadata.id}"
+                    }
                     false
                 }
             return ConfigFileWriteResultDto(

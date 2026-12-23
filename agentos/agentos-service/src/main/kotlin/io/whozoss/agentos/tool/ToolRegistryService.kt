@@ -4,6 +4,7 @@ import io.whozoss.agentos.configAgent.ConfigAgentIntegration
 import io.whozoss.agentos.exchange.ExchangeIntegrationTypes
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.tool.ToolPlugin
 import jakarta.annotation.PostConstruct
 import mu.KLogging
@@ -79,7 +80,9 @@ class ToolRegistryService(
                 integrationTypeRegistry.registerFromPlugin(toolPlugin)
                 pluginsByType[toolPlugin.integrationType] = toolPlugin
             } catch (e: Exception) {
-                logger.error(e) { "Error loading Spring plugin ${toolPlugin::class.simpleName}: ${e.message}" }
+                // The only line about this failure: CompositeIntegrationTypeRegistry throws without logging. Our class
+                // name and the exception class above DEBUG; the message (it can quote a schema value or a path) at DEBUG.
+                logger.errorSafe(e) { "Error loading Spring plugin ${toolPlugin::class.simpleName}" }
             }
         }
 
@@ -107,7 +110,9 @@ class ToolRegistryService(
                     logger.debug { "Plugin '$pluginId' requires config — tools will be resolved per namespace" }
                 }
             } catch (e: Exception) {
-                logger.error(e) { "Error loading PF4J plugin $pluginId: ${e.message}" }
+                // The plugin id and the extension class are ours to log; the message can quote a path of the plugin
+                // directory (with the OS user name) or a schema value, so it stays at DEBUG.
+                logger.errorSafe(e) { "Error loading PF4J plugin $pluginId (extension ${toolPlugin::class.simpleName})" }
             }
         }
     }
