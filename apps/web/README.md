@@ -209,13 +209,16 @@ Change them there, nowhere else.
 
 ### Logs
 
-Each process writes to its own file, in addition to its pane / the console:
+Each process writes to its own file per day, in addition to its pane / the console:
 
 ```
-<configDir>/logs/server.log
-<configDir>/logs/agentos.log
-<configDir>/logs/factory.log
+<configDir>/logs/server-YYYY-MM-DD.log
+<configDir>/logs/agentos-YYYY-MM-DD.log
+<configDir>/logs/factory-YYYY-MM-DD.log
 ```
+
+The file changes at midnight (local time), without restart; the files older than 30 days are deleted. A
+`<name>.log` left by an earlier version is not touched: delete it by hand.
 
 `configDir` defaults to `~/.coday` (`--configDir <dir>` to change it).
 
@@ -223,7 +226,8 @@ Each process writes to its own file, in addition to its pane / the console:
 
 Auth mode trusts identity headers, so every listener is bound to loopback: Express `127.0.0.1`, AgentOS
 `--server.address=127.0.0.1`, Factory `FACTORY_BIND_HOST=127.0.0.1`. AgentOS and Factory run with
-`*_SECURITY_MODE=auth`. Secrets (`FACTORY_FAKE_IDP_SECRET`, AgentOS and Factory encryption key/salt) are generated once into
+`*_SECURITY_MODE=auth`. Secrets (`FACTORY_FAKE_IDP_SECRET`, AgentOS and Factory encryption key/salt, the gateway token
+that proves to AgentOS and Factory that an identity header comes from Express) are generated once into
 `<configDir>/runtime/secrets.json` (mode `0600`). An install that already holds unencrypted data keeps `NONE` for that
 service and logs a warning (encrypting existing data is a manual migration).
 
@@ -247,6 +251,10 @@ existing installs without a wizard identity keep their previous behaviour: no wi
 | `CODAY_NO_FACTORY=1` | Leave the managed Factory out: no `factory` pane in the Nx run, it is neither downloaded nor started, `/api/factory` is not proxied, and the wizard and the loading page do not mention it. An external `FACTORY_URL` is still used |
 | `--profile unmanaged\|managed` / `CODAY_PROFILE` | Force the profile instead of deriving it (the flag wins over the env var). E.g. a dev server (`AGENTOS_URL`) started on the configDir of a running `coday-web` with `--profile unmanaged` keeps forwarding the wizard identity to that AgentOS. An external AgentOS on an already provisioned configDir never rewrites `runtime/state.json` (ports, progress) in the single-process mode, except for this profile |
 | `AGENTOS_EXTERNAL_USERID` | Impose the identity forwarded to AgentOS (disables the wizard) |
+| `CODAY_CF_ACCESS_TEAM_DOMAIN`, `CODAY_CF_ACCESS_AUD` | With `--auth`: accept the `Cf-Access-Jwt-Assertion` of Cloudflare Access once verified against this team (`myteam.cloudflareaccess.com`) and Application Audience tag(s) (comma-separated). Both or neither; unset, the header is ignored |
+| `CODAY_OIDC_ISSUER`, `CODAY_OIDC_AUDIENCE` | With `--auth`: accept the OIDC ID token in `Authorization: Bearer` (oauth2-proxy with `OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER=true`) once verified against this issuer (`https://accounts.google.com`) and audience(s) = OAuth client id(s) (comma-separated). Both or neither; unset, the header is not read as an identity. When any verifier is configured, `x-forwarded-email` is ignored |
+| `CODAY_OIDC_JWKS_URL` | https URL of the OIDC issuer key set. Optional for Google (default `https://www.googleapis.com/oauth2/v3/certs`), required for any other issuer (no OIDC discovery) |
+| `CODAY_GATEWAY_TOKEN` | Shared secret sent in `X-Gateway-Token` with the identity forwarded to an external AgentOS / Factory in `auth` mode (falls back to `AGENTOS_SECURITY_GATEWAY_TOKEN`; the managed runtime generates its own in `runtime/secrets.json`) |
 | `CODAY_AGENTOS_VERSION`, `CODAY_FACTORY_VERSION` | JAR version to run (`dev` = JARs placed by hand in `<configDir>/{agentos,factory}`) |
 | `CODAY_DEFAULT_FILES_DIR` | Folder proposed by the wizard instead of `~/Coday` |
 | `CODAY_CLIENT_PATH`, `CODAY_FACTORY_COCKPIT_PATH` | Set by the launcher: where the static apps are |

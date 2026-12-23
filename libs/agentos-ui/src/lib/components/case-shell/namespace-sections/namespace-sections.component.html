@@ -21,7 +21,7 @@
             [title]="section.expanded ? 'Collapse' : 'Expand'"
             (click)="emit({ kind: 'toggle', namespaceId: section.namespace.id })"
           >
-            <span class="material-icons namespace-section__chevron" aria-hidden="true">{{
+            <span class="material-symbols-outlined namespace-section__chevron" aria-hidden="true">{{
               section.expanded ? 'expand_more' : 'chevron_right'
             }}</span>
           </button>
@@ -69,9 +69,12 @@
                   })
                 "
               >
-                <span class="material-icons" aria-hidden="true">{{
-                  section.namespace.favorite ? 'star' : 'star_border'
-                }}</span>
+                <span
+                  class="material-symbols-outlined"
+                  [class.ds-icon--filled]="section.namespace.favorite"
+                  aria-hidden="true"
+                  >star</span
+                >
               </button>
             }
             @if (section.canConfigure) {
@@ -82,7 +85,7 @@
                 [attr.aria-label]="'Configure ' + section.namespace.name"
                 (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
               >
-                <span class="material-icons" aria-hidden="true">settings</span>
+                <span class="material-symbols-outlined" aria-hidden="true">settings</span>
               </button>
             }
           </span>
@@ -95,7 +98,7 @@
             [attr.aria-label]="'New case in ' + section.namespace.name"
             (click)="emit({ kind: 'create', namespaceId: section.namespace.id })"
           >
-            <span class="material-icons" aria-hidden="true">add</span>
+            <span class="material-symbols-outlined" aria-hidden="true">add</span>
           </button>
         </div>
       } @else {
@@ -110,7 +113,7 @@
             [attr.aria-current]="section.active ? 'true' : null"
             (click)="emit({ kind: 'toggle', namespaceId: section.namespace.id })"
           >
-            <span class="material-icons namespace-section__chevron" aria-hidden="true">{{
+            <span class="material-symbols-outlined namespace-section__chevron" aria-hidden="true">{{
               section.expanded ? 'expand_more' : 'chevron_right'
             }}</span>
             <span class="namespace-section__mark" aria-hidden="true">{{ initials(section.namespace.name) }}</span>
@@ -137,7 +140,7 @@
             [attr.aria-label]="'New case in ' + section.namespace.name"
             (click)="emit({ kind: 'create', namespaceId: section.namespace.id })"
           >
-            <span class="material-icons" aria-hidden="true">add</span>
+            <span class="material-symbols-outlined" aria-hidden="true">add</span>
           </button>
 
           <button
@@ -148,7 +151,7 @@
             [attr.aria-label]="'More actions for ' + section.namespace.name"
             (click)="openSheet(section)"
           >
-            <span class="material-icons" aria-hidden="true">more_horiz</span>
+            <span class="material-symbols-outlined" aria-hidden="true">more_horiz</span>
           </button>
         </div>
       }
@@ -160,6 +163,41 @@
           [id]="sectionId(section)"
           [attr.aria-label]="section.namespace.name"
         >
+          @if (showsProjects(section)) {
+            @if (section.active) {
+              <agentos-project-tree
+                [projects]="section.projects!"
+                [projectCases]="projectCases()"
+                [expandedOverrides]="projectNodeOverrides()"
+                [selectedProjectId]="selectedProjectId()"
+                [activeCaseId]="activeCaseId()"
+                [canCreate]="!projectOnly()"
+                [canMoveCases]="canMoveCases()"
+                [filterQuery]="filterQuery()"
+                [unreadCaseIds]="unreadCaseIds()"
+                [workspaces]="section.workspaces"
+                [compact]="mobile()"
+                (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
+              />
+            } @else {
+              <!-- Another namespace: its projects to browse, the name opens the project there. -->
+              <agentos-project-tree
+                [projects]="section.projects!"
+                [browseOnly]="true"
+                [canCreate]="false"
+                [filterQuery]="filterQuery()"
+                [compact]="mobile()"
+                (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
+              />
+            }
+          }
+          @if (showsRecentTitle(section)) {
+            <!-- The namespace-level cases start here, at the level of the "Projects" title above. -->
+            <div class="namespace-section__recent-header">
+              <span class="namespace-section__recent-title">Recent</span>
+            </div>
+          }
+          <!-- The Mine / All switch is the one of the namespace level, which this list is (the projects are above). -->
           @if (section.canSwitchListMode) {
             <div class="namespace-section__list-mode" [attr.title]="listModeHint">
               <ds-segmented
@@ -181,7 +219,9 @@
               [unreadCaseIds]="unreadCaseIds()"
               [recencyWindowStart]="windowStart()"
               [isActiveNamespace]="section.active"
+              [canMoveCases]="section.active && canMoveCases()"
               [revealedBatches]="revealedOf(section.namespace.id)"
+              (moveRequested)="emit({ kind: 'move-case', namespaceId: section.namespace.id, caseId: $event })"
               (showMoreRequested)="showMore(section.namespace.id)"
               (showLessRequested)="showLess(section.namespace.id)"
               (caseSelected)="emit({ kind: 'select-case', namespaceId: section.namespace.id, caseId: $event })"
@@ -225,7 +265,7 @@
   @if (!filtering()) {
     @if (hiddenNamespaces().length > 0) {
       <button type="button" class="namespace-sections__more" aria-expanded="false" (click)="showAllToggled.emit()">
-        <span class="material-icons" aria-hidden="true">expand_more</span>
+        <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
         <span class="namespace-sections__more-label">Show {{ hiddenNamespaces().length }} more</span>
         @if (hiddenHasUnread()) {
           <span class="namespace-sections__more-unread" role="img" aria-label="One of them has an unread case"></span>
@@ -233,7 +273,7 @@
       </button>
     } @else if (canShowLess()) {
       <button type="button" class="namespace-sections__more" aria-expanded="true" (click)="showAllToggled.emit()">
-        <span class="material-icons" aria-hidden="true">expand_less</span>
+        <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
         <span class="namespace-sections__more-label">Show less</span>
       </button>
     }
@@ -258,7 +298,7 @@
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'create', namespaceId: sheet.namespace.id })"
     >
-      <span class="material-icons" aria-hidden="true">add</span>
+      <span class="material-symbols-outlined" aria-hidden="true">add</span>
       New case in {{ sheet.namespace.name }}
     </button>
     @if (!sheet.namespace.personal) {
@@ -273,7 +313,9 @@
           })
         "
       >
-        <span class="material-icons" aria-hidden="true">{{ sheet.namespace.favorite ? 'star' : 'star_border' }}</span>
+        <span class="material-symbols-outlined" [class.ds-icon--filled]="sheet.namespace.favorite" aria-hidden="true"
+          >star</span
+        >
         {{ sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites' }}
       </button>
     }
@@ -283,7 +325,7 @@
         class="namespace-sections__sheet-item"
         (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
       >
-        <span class="material-icons" aria-hidden="true">settings</span>
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
         Configure {{ sheet.namespace.name }}
       </button>
     }
@@ -292,7 +334,9 @@
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'toggle', namespaceId: sheet.namespace.id })"
     >
-      <span class="material-icons" aria-hidden="true">{{ sheet.expanded ? 'unfold_less' : 'unfold_more' }}</span>
+      <span class="material-symbols-outlined" aria-hidden="true">{{
+        sheet.expanded ? 'unfold_less' : 'unfold_more'
+      }}</span>
       {{ sheet.expanded ? 'Collapse' : 'Expand' }}
     </button>
   </div>

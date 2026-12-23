@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugin.filesystem
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.util.substituteJsonTokens
@@ -24,7 +25,7 @@ class ConfigPathSubstitutionUnitSpec :
             result.get("workingDirectory").textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}"
             result.get("command").textValue() shouldBe
                 "{{NAMESPACE_CONFIG_PATH}}/scripts/build.sh --config={{NAMESPACE_CONFIG_PATH}}/x.json"
-            result.get("args").map { it.textValue() } shouldBe listOf("{{NAMESPACE_CONFIG_PATH}}/../repo", "unrelated")
+            result.get("args").values().map { it.textValue() } shouldBe listOf("{{NAMESPACE_CONFIG_PATH}}/../repo", "unrelated")
             result.get("timeout").intValue() shouldBe 30
             substituteJsonTokens(result, mapOf(NAMESPACE_CONFIG_PATH_TOKEN to configPath)) shouldBe input
         }

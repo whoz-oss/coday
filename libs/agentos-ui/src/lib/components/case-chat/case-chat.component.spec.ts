@@ -17,6 +17,7 @@ import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
+  AgentConfig,
   AgentFinishedEvent,
   AgentRunningEvent,
   AnswerEvent,
@@ -41,6 +42,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -63,6 +65,7 @@ import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { ComposerAttachmentsService } from '../composer-attachments/composer-attachments.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
+import { filterMemberMentions } from '../composer-autocomplete/member-mention'
 import { EFFORT_OPTIONS } from '../composer-autocomplete/effort-command'
 import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { SideQuestionApiService } from '../../services/side-question-api.service'
@@ -297,6 +300,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             setModel: jest.fn().mockReturnValue(of({})),
           },
         },
+        { provide: ProjectStateService, useValue: { projects: signal<Array<{ id: string; name: string }>>([]) } },
         { provide: AiModelStateService, useValue: aiModels },
         {
           provide: EffectiveSettingsStateService,
@@ -470,6 +474,80 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       shareCase(ref, 1)
       expect(ref.instance['mentionableMembers']()).toEqual([])
+    })
+
+    it('offers @all to the other people of a shared case, from two of them, and to nobody otherwise', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(people(3))
+
+      shareCase(ref, 3)
+      expect(ref.instance['everyone']()?.people.map((person) => person.id)).toEqual(['u-1', 'u-2'])
+
+      ref.instance['memberDirectory'].set(people(2))
+      expect(ref.instance['everyone']()).toBeNull()
+
+      ref.instance['memberDirectory'].set(people(3))
+      shareCase(ref, 1)
+      expect(ref.instance['everyone']()).toBeNull()
+    })
+
+    it('keeps a member whose handle is `all` among the @all recipients, without a row of their own', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', email: 'me@example.com' } as MemberItem,
+        { id: 'u-1', email: 'all@example.com' } as MemberItem,
+        { id: 'u-2', email: 'bob@example.com' } as MemberItem,
+      ])
+      shareCase(ref, 3)
+
+      expect(ref.instance['everyone']()?.people.map((person) => person.id)).toEqual(['u-1', 'u-2'])
+      expect(filterMemberMentions(ref.instance['mentionableMembers'](), '').map((member) => member.id)).toEqual(['u-2'])
+    })
+
+    describe('an agent named all', () => {
+      it('is not addressed by a leading @all in a shared case, typed or picked', () => {
+        const ref = makeComponent()
+        shareCase(ref)
+        ref.instance['invitedAgents'].set([{ name: 'all', description: '' }])
+        ref.instance['inputValue'].set('@all hi')
+        expect(ref.instance['addressedAgent']()).toBeNull()
+
+        ref.instance['selectedTeamAgent'].set('all')
+        expect(ref.instance['addressedAgent']()).toBeNull()
+      })
+
+      it('is still addressed in a room without other people, and another agent still is in a shared case', () => {
+        const room = makeComponent()
+        room.instance['invitedAgents'].set([{ name: 'all', description: '' }])
+        room.instance['inputValue'].set('@all hi')
+        expect(room.instance['addressedAgent']()).toBe('all')
+
+        const team = makeComponent()
+        shareCase(team)
+        team.instance['invitedAgents'].set([{ name: 'Architect', description: '' }])
+        team.instance['inputValue'].set('@Architect hi')
+        expect(team.instance['addressedAgent']()).toBe('Architect')
+      })
+    })
+
+    it('closes the whole @ list when an agent is picked while @all is offered', () => {
+      const ref = makeComponent()
+      const autocomplete = ref.instance['autocomplete']
+      autocomplete.atSuggestions.set([{ id: 'a-1', name: 'Alfred' } as AgentConfig])
+      autocomplete.memberSuggestions.set([{ id: 'u-1', handle: 'alice', label: 'Alice', email: '' }])
+      autocomplete.everyoneSuggestion.set({ people: [{ id: 'u-1', label: 'Alice', initials: 'AL', avatarUrl: null }] })
+      ref.instance['inputValue'].set('@al')
+
+      ref.instance['onAgentSelected']({ id: 'a-1', name: 'Alfred' } as AgentConfig)
+
+      // The dropdown is rendered while one of these is not empty: all three must be.
+      expect(autocomplete.atSuggestions()).toEqual([])
+      expect(autocomplete.memberSuggestions()).toEqual([])
+      expect(autocomplete.everyoneSuggestion()).toBeNull()
     })
 
     it('mentions a person without calling an agent: the message stays a message to the team', async () => {
@@ -726,8 +804,9 @@ describe('CaseChatComponent — submit with attachments', () => {
           return { ref, host: ref.location.nativeElement as HTMLElement }
         }
 
+        // The title of the icon buttons is bound: it is read on their native button.
         const control = (host: HTMLElement, title: string): Element | null =>
-          host.querySelector(`ds-icon-button[title="${title}"]`)
+          host.querySelector(`ds-icon-button button[title="${title}"]`)
         // The title of the Share button is bound (it carries the member count): it is read on its native button.
         const shareButton = (host: HTMLElement): Element | null =>
           host.querySelector('ds-icon-button button[title^="Participants"]')
@@ -749,11 +828,38 @@ describe('CaseChatComponent — submit with attachments', () => {
           }
         })
 
-        it('says in the composer that a guest cannot address agents', () => {
+        it('keeps the composer placeholder short for a guest, and offers no /btw hint while the agent runs', () => {
           const { ref, host } = render(true)
           try {
             const placeholder = host.querySelector('textarea')?.getAttribute('placeholder')
-            expect(placeholder).toBe('Message the people of this case. As a guest, you cannot address agents.')
+            expect(placeholder).toBe('Message the people of this case…')
+            // The case runs: the activity takes the state slot, and a guest has no side question.
+            expect(host.querySelector('agentos-composer-status agentos-agent-activity')).not.toBeNull()
+            expect(host.querySelector('agentos-composer-status')?.textContent).not.toContain('/btw')
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('keeps the activity out of the timeline, in the status line, and no folder button in the toolbar', () => {
+          const { ref, host } = render(false)
+          try {
+            expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
+            expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
+            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="file_copy"]')).toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).toBeNull()
+            // The case header keeps the Files entry: it is the only one in the chat.
+            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="file_copy"]')).not.toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('gives a guest a Send button in the place of Stop, so that a message to the people still goes', () => {
+          const { ref, host } = render(true)
+          try {
+            expect(control(host, 'Interrupt')).toBeNull()
+            expect(control(host, 'Send')).not.toBeNull()
           } finally {
             ref.destroy()
           }
@@ -3154,6 +3260,36 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('project of the case in the header (#2121)', () => {
+    const projects = () =>
+      TestBed.inject(ProjectStateService) as unknown as { projects: ReturnType<typeof signal<unknown[]>> }
+    const cases = () =>
+      (TestBed.inject(CaseStateService) as unknown as { cases: ReturnType<typeof signal<unknown[]>> }).cases
+
+    it('names the project the open case is in', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBe('Roadmap')
+    })
+
+    it('names nothing for a case at namespace level', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: null }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
+    })
+
+    it('names nothing while the list of projects has not arrived, rather than a placeholder', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
+    })
+  })
+
   describe('status of the case in the header glyph', () => {
     it.each([
       ['RUNNING', 'Agent at work'],
@@ -3563,6 +3699,44 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
+    it('orders the icons of the bar like the project bar: avatars, participants, files, separator, star, menu', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        const header = host.querySelector('.case-chat__header') as HTMLElement
+        const position = (selector: string): number => {
+          const element = header.querySelector(selector)
+          return element ? Array.from(header.querySelectorAll('*')).indexOf(element) : -1
+        }
+        const share = position('.case-chat__header-share')
+        const files = position('.case-chat__header-exchange')
+        const separator = position('.case-chat__header-sep')
+        const star = position('.case-chat__header-star')
+        const menu = position('ds-kebab-menu')
+
+        expect(share).toBeGreaterThan(-1)
+        expect(share).toBeLessThan(files)
+        expect(files).toBeLessThan(separator)
+        expect(separator).toBeLessThan(star)
+        expect(star).toBeLessThan(menu)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('puts Participants before Files in the phone menu, then the favorite: the order of the bar', () => {
+      const { ref } = render()
+      try {
+        const keys = ref.instance['caseMenuItems']()
+          .map((i: { key: string }) => i.key)
+          .filter((key: string) => ['share', 'files', 'favorite'].includes(key))
+
+        expect(keys).toEqual(['share', 'files', 'favorite'])
+      } finally {
+        ref.destroy()
+      }
+    })
+
     it('says the status in words on the glyph, and follows it', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
@@ -3613,7 +3787,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('lists on a phone Files, Share, favorites, then usage, Continue, then Stop and Delete', () => {
+    it('lists on a phone Share, Files, favorites, then usage, Continue, then Stop and Delete', () => {
       const { ref } = render()
       try {
         ref.setInput('canContinue', true)
@@ -3622,8 +3796,8 @@ describe('CaseChatComponent — submit with attachments', () => {
         gitChanges.count.set(3)
 
         expect(keysOf(ref)).toEqual([
-          'files',
           'share',
+          'files',
           'favorite',
           'sep',
           'usage',
@@ -3873,6 +4047,55 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['isRunning']()).toBe(true)
       // The draft the user was writing is left alone.
       expect(ref.instance['inputValue']()).toBe('half-written draft')
+    })
+
+    it('runs the agent in a shared case, not as a plain message to the people (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+    })
+
+    it('does not let the draft of the chat composer route the selection message in a room (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+      ref.instance['invitedAgents'].set([{ name: 'Other', description: '' }])
+      ref.instance['inputValue'].set('@Other hi')
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+      expect(ref.instance['inputValue']()).toBe('@Other hi')
+    })
+
+    it('stays a plain team message for a guest, who never runs an agent', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', externalId: 'me', email: 'me@example.com', role: 'MEMBER', guest: true } as MemberItem,
+        { id: 'u-1', externalId: 'alice', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ])
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+        mode: 'HUMAN',
+      })
+      expect(ref.instance['isRunning']()).toBe(false)
     })
 
     it.each([
@@ -4689,7 +4912,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const header = group.querySelector<HTMLElement>('.case-chat__tool-group-header')!
       expect(header.querySelector('.case-chat__tool-call-icon')).toBeNull()
       expect(header.querySelector('.case-chat__tool-call-spinner')).toBeNull()
-      expect(header.querySelector('.material-icons')).toBeNull()
+      expect(header.querySelector('.material-symbols-outlined')).toBeNull()
       // What stays: the label, the count and the chevron.
       expect(header.querySelector('.case-chat__tool-group-label')).not.toBeNull()
       expect(header.querySelector('.case-chat__tool-group-count')).not.toBeNull()
@@ -4751,6 +4974,80 @@ describe('CaseChatComponent — submit with attachments', () => {
       } finally {
         ref.destroy()
       }
+    })
+
+    /**
+     * Tool calls and groups are frameless while collapsed and framed only once expanded (#2110): the `--expanded`
+     * modifier is the contract of the neutral divider frame, the status classes stay on the call.
+     */
+    describe('frameless tool calls (#2110)', () => {
+      const expandedCall = 'case-chat__tool-call--expanded'
+      const expandedGroup = 'case-chat__tool-group--expanded'
+
+      it('frames a standalone call only while it is expanded, keeping its status class', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(true)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(false)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a pending call only while it is expanded, keeping its pending class', () => {
+        const { ref, host } = renderChat([request('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a group only while it is expanded, and its inner calls only once each is expanded', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+        try {
+          const group = host.querySelector<HTMLElement>('.case-chat__tool-group')!
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(true)
+
+          const calls = Array.from(
+            group.querySelectorAll<HTMLElement>('.case-chat__tool-group-calls .case-chat__tool-call')
+          )
+          expect(calls).toHaveLength(2)
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([false, false])
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([true, false])
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
     })
   })
 
@@ -8343,6 +8640,303 @@ describe('CaseChatComponent — submit with attachments', () => {
       const a = makeComponent()
       const b = makeComponent()
       expect(a.injector.get(VoiceRecorderService)).not.toBe(b.injector.get(VoiceRecorderService))
+    })
+  })
+
+  describe('composer toolbar and status line (#2080)', () => {
+    const invite = (ref: ComponentRef<CaseChatComponent>, ...names: string[]): void =>
+      ref.instance['invitedAgents'].set(names.map((name) => ({ name, description: '' })))
+
+    const beGuest = (ref: ComponentRef<CaseChatComponent>): void => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+    }
+
+    describe('placeholder', () => {
+      it('is short in each mode', () => {
+        const solo = makeComponent()
+        expect(solo.instance['placeholder']()).toBe('Reply…')
+
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['placeholder']()).toBe('Message the room…')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['placeholder']()).toBe('Message the team…')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['placeholder']()).toBe('Message the people of this case…')
+      })
+
+      it('no longer carries the working hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['placeholder']()).toBe('Reply…')
+      })
+    })
+
+    describe('the primary button', () => {
+      it('is Send when idle', () => {
+        const ref = makeComponent()
+        expect(ref.instance['primaryAction']()).toBe('send')
+        expect(ref.instance['primaryTitle']()).toBe('Send')
+      })
+
+      it('is Stop, titled Interrupt, while the agent runs outside a room', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        ref.instance['inputValue'].set('typed')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+        expect(ref.instance['primaryTitle']()).toBe('Interrupt')
+      })
+
+      it('interrupts the case when it is Stop', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        ref.instance['onPrimaryAction']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/interrupt', {})
+      })
+
+      it('in a room that runs is Stop with an empty composer and Send as soon as there is something to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('stop')
+
+        ref.instance['inputValue'].set('hello room')
+        expect(ref.instance['primaryAction']()).toBe('send')
+
+        ref.instance['inputValue'].set('  ')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+      })
+
+      it('is never Stop for a guest', () => {
+        const ref = makeComponent()
+        beGuest(ref)
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+
+      it('sends the typed message when it is Send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+
+        ref.instance['onPrimaryAction']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'typed', userId: 'default-user' })
+      })
+    })
+
+    describe('the mic', () => {
+      const withVoice = (): void => {
+        // The public path: the capability endpoint answers available, and the state service loads it.
+        const api = TestBed.inject(VoiceMessageControllerService) as unknown as { capabilityVoiceMessage: jest.Mock }
+        api.capabilityVoiceMessage.mockReturnValue(of({ available: true }))
+        TestBed.inject(VoiceCapabilityStateService).load()
+      }
+
+      it('is absent without voice capability and for a guest', () => {
+        const ref = makeComponent()
+        expect(ref.instance['micControl']()).toBeNull()
+
+        withVoice()
+        expect(ref.instance['micControl']()).toBe('record')
+
+        beGuest(ref)
+        expect(ref.instance['micControl']()).toBeNull()
+      })
+
+      it('becomes Cancel recording while recording, and cancels the recording', () => {
+        withVoice()
+        const ref = makeComponent()
+        const cancel = jest.spyOn(ref.instance['voice'], 'cancel').mockImplementation(() => undefined)
+        ref.instance['voice'].state.set('recording')
+
+        expect(ref.instance['micControl']()).toBe('cancel')
+        expect(ref.instance['primaryTitle']()).toBe('Send voice message')
+        ref.instance['onMicAction']()
+
+        expect(cancel).toHaveBeenCalledTimes(1)
+      })
+
+      it('makes Send available in a room that runs, as there is a recording to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        ref.instance['voice'].state.set('recording')
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+    })
+
+    describe('the status line', () => {
+      let consoleError: jest.SpyInstance
+
+      beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => consoleError.mockRestore())
+
+      it('shows the agent activity with the /btw hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        const status = ref.instance['composerStatus']()
+
+        expect(status?.state?.kind).toBe('activity')
+        expect(status?.hint?.parts[0]?.key).toBe('/btw')
+      })
+
+      it('shows no activity once the agent is done', () => {
+        const ref = makeComponent()
+        expect(ref.instance['composerStatus']()?.state?.kind ?? null).not.toBe('activity')
+      })
+
+      it('offers Retry for a failed send, and Retry posts the message again', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+
+        await ref.instance['submit']()
+
+        const state = ref.instance['composerStatus']()?.state
+        expect(state?.kind).toBe('error')
+        expect(state?.text).toBe('The message was not sent. Please try again.')
+        expect(state?.retry).toBe(true)
+        // The text is kept, so that Retry has something to send.
+        expect(ref.instance['inputValue']()).toBe('typed')
+
+        ref.instance['onSendClick']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledTimes(2)
+      })
+
+      it('offers no Retry for an error that is not a failed send', () => {
+        const ref = makeComponent()
+        ref.instance['sendError'].set('The hand could not be dismissed. Try again.')
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('error')
+        expect(state?.retry).toBe(false)
+      })
+
+      it('drops Retry when another error replaces the failed send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+        await ref.instance['submit']()
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(true)
+
+        ref.instance['sendError'].set('The file could not be deleted.')
+
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(false)
+      })
+
+      it('warns to wait when an invited agent is addressed while the agent runs, in a room', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['inputValue'].set('@Architect hello')
+        ref.instance['isRunning'].set(true)
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('warning')
+        expect(state?.text).toBe('Wait for the agent to finish')
+      })
+
+      it('hints at @agent in a room and at @ in a team, and says a guest is for people only', () => {
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@agent')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['composerStatus']()?.state?.kind).toBe('guest')
+      })
+
+      it('names the first raised hand', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['handRaises'].set([
+          { agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' },
+          { agentName: 'QA', reason: 'r', raisedAt: '2026-01-01T10:00:01Z' },
+        ])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('2 hands raised')
+
+        ref.instance['handRaises'].set([{ agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' }])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('Architect raised a hand')
+      })
+
+      describe('the @all broadcast notice', () => {
+        /** A shared case of [count] members, the current user (u-0) included. */
+        function shareWith(count: number): ComponentRef<CaseChatComponent> {
+          const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+          userState.currentUser.set({ id: 'u-0' } as User)
+          const ref = makeComponent()
+          ref.instance['memberDirectory'].set(
+            Array.from({ length: count }, (_, i) => ({ id: `u-${i}`, email: `user${i}@example.com` }) as MemberItem)
+          )
+          shareCase(ref, count)
+          return ref
+        }
+
+        it('warns that @all notifies a large number of people, and still lets the message be sent', async () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+
+          const status = ref.instance['composerStatus']()
+
+          expect(status?.state).toEqual({ kind: 'broadcast', text: '@all will notify a large number of people (11)' })
+          expect(status?.hint?.parts[0]?.key).toBe('@')
+
+          await ref.instance['submit']()
+
+          expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+            content: '@all hi',
+            userId: 'default-user',
+            mode: 'HUMAN',
+          })
+        })
+
+        it('does not warn at ten people, nor without @all in the draft', () => {
+          const ref = shareWith(11)
+          ref.instance['inputValue'].set('@all hi')
+          expect(ref.instance['composerStatus']()?.state).toBeNull()
+
+          const large = shareWith(12)
+          large.instance['inputValue'].set('hi @bob')
+          expect(large.instance['composerStatus']()?.state).toBeNull()
+        })
+
+        it('goes away once @all is removed from the draft', () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+          expect(ref.instance['composerStatus']()?.state?.kind).toBe('broadcast')
+
+          ref.instance['inputValue'].set('hi')
+          expect(ref.instance['composerStatus']()?.state).toBeNull()
+        })
+
+        it('gives way to an error', () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+          ref.instance['sendError'].set('The message was not sent.')
+
+          expect(ref.instance['composerStatus']()?.state?.kind).toBe('error')
+        })
+      })
     })
   })
 })

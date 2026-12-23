@@ -37,15 +37,17 @@ open class Neo4jScheduledPromptUserRunRepository(
     private val neo4jRepository: ScheduledPromptUserRunNodeNeo4jRepository,
 ) : ScheduledPromptUserRunRepository {
 
-    override fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID): Int =
+    override fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID, targetUserIds: Set<UUID>): Int =
         neo4jRepository.materialize(
             runId = runId.toString(),
             agentConfigId = agentConfigId.toString(),
             namespaceId = namespaceId.toString(),
+            targetUserIds = targetUserIds.map { it.toString() },
         ).also { count ->
             logger.info {
                 "[Neo4jScheduledPromptUserRunRepository] materialize runId=$runId " +
-                    "agentConfigId=$agentConfigId namespaceId=$namespaceId \u2192 $count UserRun(s) created"
+                    "agentConfigId=$agentConfigId namespaceId=$namespaceId selected=${targetUserIds.size} " +
+                    "\u2192 $count UserRun(s) created"
             }
         }
 

@@ -258,6 +258,71 @@ class AgentConfigServiceImplUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // reserved name `all` — the @all mention of a shared case (WZ-36860)
+        // -------------------------------------------------------------------------
+
+        "create refuses the reserved name all, whatever its case, and saves nothing" {
+            val repo = repository()
+            val svc = service(repo)
+
+            for (reserved in listOf("all", "All", "ALL")) {
+                val thrown =
+                    shouldThrow<BadRequestException> {
+                        svc.create(config(reserved, nsId = namespaceId))
+                    }
+                thrown.message shouldBe AgentConfigNameRule.RESERVED_MESSAGE
+            }
+            repo.findByParent(namespaceId) shouldHaveSize 0
+        }
+
+        "create refuses the reserved name at platform level too" {
+            val svc = service()
+
+            shouldThrow<BadRequestException> {
+                svc.create(config("all", nsId = null))
+            }
+        }
+
+        "create accepts names that merely contain or start with all" {
+            val svc = service()
+
+            svc.create(config("allies", nsId = namespaceId)).name shouldBe "allies"
+            svc.create(config("all-hands", nsId = namespaceId)).name shouldBe "all-hands"
+            svc.create(config("small", nsId = namespaceId)).name shouldBe "small"
+        }
+
+        "update refuses renaming an agent to the reserved name all and persists nothing" {
+            val repo = repository()
+            val svc = service(repo)
+            val saved = repo.save(config("Dev", nsId = namespaceId))
+
+            val thrown =
+                shouldThrow<BadRequestException> {
+                    svc.update(saved.copy(name = "all"))
+                }
+            thrown.message shouldBe AgentConfigNameRule.RESERVED_MESSAGE
+            repo.findById(saved.metadata.id)!!.name shouldBe "Dev"
+        }
+
+        "update keeps a legacy agent named all as long as its name is not changed" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("all", nsId = namespaceId))
+
+            svc.update(legacy.copy(instructions = "updated")).instructions shouldBe "updated"
+        }
+
+        "update refuses renaming a legacy agent named all to another case of all" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("all", nsId = namespaceId))
+
+            shouldThrow<BadRequestException> {
+                svc.update(legacy.copy(name = "ALL"))
+            }
+        }
+
+        // -------------------------------------------------------------------------
         // findAvailableByUserExternalId
         // -------------------------------------------------------------------------
 

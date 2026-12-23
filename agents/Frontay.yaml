@@ -7,9 +7,7 @@ integrations:
   AI:
   MEMORY:
   GITHUB:
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-  ATLASSIAN_CONFLUENCE_SEARCH:
+  ATLASSIAN:
   GIT:
   CHROME:
 instructions: |
@@ -54,16 +52,12 @@ instructions: |
   - Do not write tests outside of established patterns. If a test pattern isn't clear, say so
   - Do not use git to fake running tests
 
-mandatoryDocs:
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./apps/client/docs/*
-  - ./libs/
-  - ./libs/design-system/GUIDELINES.md
-  - ./libs/agentos-ui/GUIDELINES.md
-  - ./libs/agentos-api-client/GUIDELINES.md
-
 docs:
-  - ../docs/to-rework/DEV_WORKFLOW.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/ux.md
+  - ../strategy/code.md
+  - ../docs/DEV_WORKFLOW.md
   - ../apps/client/docs/*
   - ../libs/
   - ../libs/design-system/GUIDELINES.md

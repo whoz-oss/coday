@@ -28,6 +28,37 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findActiveByNamespaceId(namespaceId: String): List<CaseNode>
 
     /**
+     * Find all non-removed cases of a project, sub-cases included, ordered by creation time. Same shape as
+     * [findActiveByNamespaceId], filtered on the `projectId` property.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace)
+            WHERE c.projectId = $projectId AND (c.removed IS NULL OR c.removed = false)
+            RETURN c, r, ns ORDER BY c.created ASC
+            """,
+    )
+    fun findActiveByProjectId(projectId: String): List<CaseNode>
+
+    /**
+     * The most recent `modified` of the non-removed cases of each of [projectIds], one row per project that has at least
+     * one case. Single-column `collect` of maps, like
+     * [io.whozoss.agentos.caseEvent.CaseEventNodeNeo4jRepository.findLastMessageTimestamps]; the driver returns the
+     * temporal as a `ZonedDateTime` in such a raw projection, the caller converts it to an `Instant`.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)
+            WHERE c.projectId IN $projectIds AND (c.removed IS NULL OR c.removed = false)
+            WITH c.projectId AS pid, max(c.modified) AS last
+            RETURN collect({projectId: pid, lastModified: last})
+            """,
+    )
+    fun findLastModifiedByProjectIds(
+        @Param("projectIds") projectIds: List<String>,
+    ): List<Map<String, Any>>
+
+    /**
      * Find cases in a namespace that a specific user is allowed to see.
      *
      * Access rule for Case (owner-private, FR15):

@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.mcp
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -68,7 +68,7 @@ class McpHttpToolProvider : ToolPlugin {
                 connection.close()
                 return emptyList()
             }
-            logger.info { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
+            logger.debug { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
             // The connection stays open for the duration of the agent run.
             // McpTool holds a McpConnectionPort reference; callers are responsible for
             // invoking McpConnectionPort.close() when the agent run completes.

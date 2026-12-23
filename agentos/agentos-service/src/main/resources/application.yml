@@ -6,8 +6,10 @@ spring:
   jackson:
     mapper:
       sort-properties-alphabetically: true
-    serialization:
-      write-dates-as-timestamps: false
+    # Jackson 3: date/time features moved from SerializationFeature to DateTimeFeature.
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
   jmx:
     enabled: true
   servlet:
@@ -73,6 +75,10 @@ spring:
 
 server:
   port: 8124
+  # Loopback by default: `local` security mode refuses any other address. A deployment in `auth` mode
+  # (behind its gateway) sets the address it must listen on.
+  # Override with env var: AGENTOS_SERVER_ADDRESS
+  address: ${AGENTOS_SERVER_ADDRESS:127.0.0.1}
   compression:
     enabled: false
   error:
@@ -172,6 +178,11 @@ agentos:
     # that lists the key decides for itself; an empty list opts out.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT
       namespace-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT:true}
+    # Same platform default for PROJECT_FILE_EXCHANGE, on by default. A project grant also requires the run to
+    # belong to a project case and the invoking user to read that project; write access follows the right to
+    # contribute to it (a guest never writes). An agent that lists the key decides for itself.
+    # Override with env var: AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT
+      project-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT:true}
     # Comma-separated extra patterns blocked for the agent file tools, on top of the plugin's
     # built-in sensitive-file list (.env, *.key, *.pem). Additive only, built-ins always apply.
     # A pattern matches the file or directory NAME only, never the path: *suffix, prefix*,
@@ -208,6 +219,16 @@ agentos:
     # A single table cell longer than this is truncated by readDocument.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_DOCUMENT_MAX_CELL_CHARS
     # document-max-cell-chars: 5000
+  memory:
+    # The memories of a namespace and of a project: MEMORY.md at the root of their files, created empty with them and
+    # put in the context of every agent run in them (the project memory only in a case of the project). An empty or
+    # missing memory adds nothing. A user needs Namespace READ for the namespace memory, Project READ for the project one.
+    # Most characters of one memory given to a run; a longer one is cut and the agent is told to read the file.
+    # Override with env var: AGENTOS_MEMORY_MAX_CHARS
+    max-chars: ${AGENTOS_MEMORY_MAX_CHARS:20000}
+    # Create an empty MEMORY.md with every new namespace and project, and for the existing ones at startup. Off writes
+    # nothing; a memory that exists is still read. Override with env var: AGENTOS_MEMORY_PROVISION_FILES
+    provision-files: ${AGENTOS_MEMORY_PROVISION_FILES:true}
   integrations:
   # Comma-separated integration types that cannot be created or updated in a user scope
   # (user-global or user x namespace), because a user overlay of a network-reaching type could
@@ -311,6 +332,21 @@ agentos:
     # to it. A user may also create one for themselves, to narrow their own runs.
     # Override with env var: AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT
     enabled-by-default: ${AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT:true}
+    # Instance switch of the "start a case for another user" capability (the FreeCaseStarterForUser tool).
+    #
+    # Security rationale: with this tool an ADMIN of a namespace starts a case AS another user. The case
+    # runs with that user's identity and connected accounts (e.g. OAuth integrations), the target user is
+    # never asked, and an ADMIN can read every case of the namespace, hence the result. It is therefore OFF
+    # by default, and only an instance that needs it (e.g. to run agent loop workflows) turns it on, until
+    # admin access to other users' cases is narrowed.
+    #
+    # When false (default): no CASE configuration provides FreeCaseStarterForUser, even to an agent that
+    # names it explicitly (CASE: [FreeCaseStarterForUser]), and an agent loop run aborts with an error
+    # naming this setting. The other CASE tools, FreeCaseStarter included, are unchanged.
+    # When true: unchanged behaviour (caller ADMIN of the namespace, target has access, agent deployed to
+    # the target).
+    # Override with env var: AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED
+    for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:false}
   limits:
     # Maximum number of internal steps per user message in the CaseRuntime before the case
     # transitions to ERROR status. A "step" is one processNextStep() call covering agent
@@ -332,7 +368,7 @@ agentos:
     # Maximum number of entities processed by one AgentLoop run. Each entity starts one case
     # immediately, so this bounds concurrent agent runs started by a single loop.
     # Override with env var: AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS
-    agent-loop-max-items: ${AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS:50}
+    agent-loop-max-items: ${AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS:100}
     # Maximum amount the platform accepts spending without a human check-in, in the platform's
     # currency unit. Unlike the iteration limits above, this is a NEGOTIABLE guard-rail: breaching
     # it triggers a human decision (continue or stop), never a CaseStatus.ERROR transition.
@@ -343,6 +379,14 @@ agentos:
     # confirmation on the first request, it does not disable the check.
     # Override with env var: AGENTOS_LIMITS_RUN_COST_THRESHOLD
     run-cost-threshold: ${AGENTOS_LIMITS_RUN_COST_THRESHOLD:2}
+  ai-provider:
+    # Maximum duration of one call to an AI provider (OpenAI, vLLM, Anthropic): connection, request and the whole
+    # response. For a streamed response it is the duration of the entire stream, not the delay between two chunks.
+    # Spring AI 2 applies 60s when nothing is set, which cuts long responses (e.g. a long reasoning step after many
+    # tool rounds) with "OpenAIIoException: Stream failed". 0 removes the limit. Gemini and Ollama are not covered.
+    # Format: 30s, 10m, 1h.
+    # Override with env var: AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT
+    request-timeout: ${AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT:10m}
   ai-provider-errors:
     # Append the response body of a failed AI provider call (trimmed, bounded to 4000 characters, secrets such as
     # bearer tokens and api keys masked) to the error shown in the case, so a user can understand a rejected
@@ -421,11 +465,24 @@ agentos:
     dir: ${AGENTOS_PLUGINS_DIR:plugins/}
   security:
     # Identity resolution mode: 'local' (default) or 'auth'.
-    # local: uses the OS username; auto-creates a User record on first access.
-    # auth:  decodes the Cloudflare JWT (Cf-Access-Jwt-Assertion header) or falls back
-    #        to x-forwarded-email; requires the User to be pre-registered.
+    # local: every caller is the OS user (single-user machine). AgentOS refuses to start in this mode
+    #        unless server.address is a loopback address.
+    # auth:  the identity headers (X-External-User-Id, else x-forwarded-email) are read only from a
+    #        gateway that sends the shared gateway-token in X-Gateway-Token; any other request is 401.
+    #        Cf-Access-Jwt-Assertion and Authorization bearers are never read as an identity.
     # Override with env var: AGENTOS_SECURITY_MODE
     mode: ${AGENTOS_SECURITY_MODE:local}
+    # Shared secret of the trusted gateway (Coday Express sets it from the same variable). Required in
+    # auth mode, at least 32 characters: AgentOS refuses to start without it.
+    # Override with env var: AGENTOS_SECURITY_GATEWAY_TOKEN
+    gateway-token: ${AGENTOS_SECURITY_GATEWAY_TOKEN:}
+    # Email domains accepted as identities in auth mode, comma-separated, without '@'. Empty: any.
+    # Override with env var: AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS
+    allowed-email-domains: ${AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS:}
+    # Auth mode: create a user for an unknown identity on its first request. Off by default: users are
+    # added by an administrator. An auto-created user is never made super-admin in auth mode.
+    # Override with env var: AGENTOS_SECURITY_AUTO_PROVISION_USERS
+    auto-provision-users: ${AGENTOS_SECURITY_AUTO_PROVISION_USERS:false}
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.
@@ -437,6 +494,29 @@ agentos:
     # reduce the maximum blocking window. Default: 2 minutes.
     # Override with env var: AGENTOS_OAUTH_FLOW_TIMEOUT_MINUTES
     # flow-timeout-minutes: 2
+  chat-bridge:
+    # Entry point for a chat bridge (Slack, Teams, Google Chat -> a new case), at POST /api/integrations/chat-bridge/events.
+    # Off by default: without it the endpoint does not exist. Enabled, it refuses to start unless inbound-token,
+    # signing-secret (32 characters or more, different from the token) and answer-url are set; secrets come from the
+    # environment only. The namespace is the one whose external id is the signed tenant.id of the event.
+    # Setup and known limits: agentos/docs/chat-bridge.md.
+    # Override with env var: AGENTOS_CHAT_BRIDGE_ENABLED
+    enabled: ${AGENTOS_CHAT_BRIDGE_ENABLED:false}
+    inbound-token: ${AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN:}
+    signing-secret: ${AGENTOS_CHAT_BRIDGE_SIGNING_SECRET:}
+    answer-url: ${AGENTOS_CHAT_BRIDGE_ANSWER_URL:}
+    # The bridge's signing contract (defaults = Lumisdata Product API 2.3.0): version label, HMAC algorithm (HmacSHA256,
+    # HmacSHA384 or HmacSHA512) and header names. A change in how the signed text is composed needs a code change.
+    signature:
+      version: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_VERSION:v0}
+      algorithm: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_ALGORITHM:HmacSHA256}
+      timestamp-header: ${AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER:X-Lumisdata-Timestamp}
+      signature-header: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER:X-Lumisdata-Signature}
+    # Names used in the texts written to the chat user.
+    product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Coday}
+    assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Coday}
+    # Link of a case on the web: an http(s) URL with {caseId}, optionally {namespaceId} and {namespaceExternalId}. Empty: no link.
+    case-link-template: ${AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE:}
   bootstrap:
     # Enable bootstrap service to run on startup
     # Override with env var: AGENTOS_BOOTSTRAP_ENABLED
@@ -492,8 +572,10 @@ logging:
     # INFO: some DEBUG lines of the tree carry prompts and tool payloads. For a debugging session, activate
     # the 'debug' profile (application-debug.yml), which raises it to DEBUG.
     io.whozoss.agentos: INFO
-    org.pf4j: DEBUG
-    org.springframework.ai: DEBUG
+    # INFO, not DEBUG: PF4J writes several hundred lines per startup (plugin and extension discovery) and Spring AI
+    # one line per tool call. Raise them locally when investigating plugin loading or tool calling.
+    org.pf4j: INFO
+    org.springframework.ai: INFO
     # Neo4j driver emits ClientNotification warnings (e.g. UnknownPropertyKeyWarning,
     # UnknownRelationshipTypeWarning) for optional node properties or relationship types
     # that are absent on some nodes. These are harmless — SDN queries all declared fields
@@ -504,6 +586,10 @@ logging:
     # parent logger to ERROR suppresses all notification categories at once.
     org.neo4j.driver: ERROR
     org.springframework.data.neo4j.cypher: ERROR
+    # A few repeated library messages (Neo4j id strategy, projection metadata, OpenAI streamOptions) are dropped one
+    # by one, not by logger: see io.whozoss.agentos.logging.KnownNoiseTurboFilter, installed by logback-spring.xml.
+    # The MCP SDK (io.modelcontextprotocol.client) keeps its default level on purpose: its StdioClientTransport
+    # relays the stderr of the MCP server, often the only explanation of a server that fails to start.
   pattern:
     # MDC keys (see io.whozoss.agentos.logging.LogContext) are empty outside a case run: %replace then
     # removes the whole bracket block, so Spring startup, pf4j or Neo4j lines carry no empty "[case= ...]".

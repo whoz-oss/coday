@@ -85,9 +85,6 @@ instructions: |
   - Do not modify `playwright.config.ts` without explicit instruction
   - If a test cannot be made to pass, report the blocker clearly rather than silently skipping
 
-mandatoryDocs:
-  - ./apps/client-e2e/playwright.config.ts
-
 docs:
   - ../apps/client-e2e/playwright.config.ts
 

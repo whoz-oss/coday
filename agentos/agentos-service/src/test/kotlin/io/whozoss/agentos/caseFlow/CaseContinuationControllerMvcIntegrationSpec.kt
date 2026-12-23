@@ -22,7 +22,7 @@ import io.whozoss.agentos.user.UserService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -202,6 +202,11 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 )
 
             newId shouldNotBe case.id
+            // The runtime of the new case settles in the background, and each of its status saves rewrites the case
+            // node: list once it is no longer starting or running, as the test of a target without agent does.
+            withTimeout(10_000) {
+                while (caseService.getById(newId).status in setOf(CaseStatus.PENDING, CaseStatus.RUNNING)) delay(50)
+            }
             mockMvc
                 .perform(get("/api/cases/by-parentId/${source.id}"))
                 .andExpect(status().isOk)

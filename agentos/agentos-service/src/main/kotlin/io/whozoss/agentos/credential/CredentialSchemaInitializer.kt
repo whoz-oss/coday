@@ -78,7 +78,7 @@ class CredentialSchemaInitializer(
                     "then restart. Sample pairs: ${offendingPairs.joinToString(prefix = "[", postfix = "]")}.",
             )
         }
-        logger.info { "[CredentialSchema] no duplicate (userId, authSettingId) pairs found" }
+        logger.debug { "[CredentialSchema] no duplicate (userId, authSettingId) pairs found" }
     }
 
     private fun ensureUserAuthSettingUniqueConstraint() {
@@ -87,7 +87,7 @@ class CredentialSchemaInitializer(
                 "CREATE CONSTRAINT credential_user_auth_setting_unique IF NOT EXISTS " +
                     "FOR (c:Credential) REQUIRE (c.userId, c.authSettingId) IS UNIQUE",
             ).run()
-        logger.info { "[CredentialSchema] constraint 'credential_user_auth_setting_unique' ensured" }
+        logger.debug { "[CredentialSchema] constraint 'credential_user_auth_setting_unique' ensured" }
     }
 
     private fun ensureIdUniqueConstraint() {
@@ -96,7 +96,7 @@ class CredentialSchemaInitializer(
                 "CREATE CONSTRAINT credential_id_unique IF NOT EXISTS " +
                     "FOR (c:Credential) REQUIRE c.id IS UNIQUE",
             ).run()
-        logger.info { "[CredentialSchema] constraint 'credential_id_unique' ensured" }
+        logger.debug { "[CredentialSchema] constraint 'credential_id_unique' ensured" }
     }
 
     private fun ensureUserIdIndex() {
@@ -104,7 +104,7 @@ class CredentialSchemaInitializer(
             .query(
                 "CREATE INDEX credential_user_lookup IF NOT EXISTS FOR (c:Credential) ON (c.userId)",
             ).run()
-        logger.info { "[CredentialSchema] index 'credential_user_lookup' ensured" }
+        logger.debug { "[CredentialSchema] index 'credential_user_lookup' ensured" }
     }
 
     private fun ensureAuthSettingIdIndex() {
@@ -112,7 +112,7 @@ class CredentialSchemaInitializer(
             .query(
                 "CREATE INDEX credential_auth_setting_id IF NOT EXISTS FOR (c:Credential) ON (c.authSettingId)",
             ).run()
-        logger.info { "[CredentialSchema] index 'credential_auth_setting_id' ensured" }
+        logger.debug { "[CredentialSchema] index 'credential_auth_setting_id' ensured" }
     }
 
     companion object : KLogging()

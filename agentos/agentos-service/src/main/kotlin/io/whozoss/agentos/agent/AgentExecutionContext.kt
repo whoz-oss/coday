@@ -37,6 +37,8 @@ import java.util.UUID
  * @param modelName The case-level override of the AI model ([io.whozoss.agentos.caseFlow.Case.modelName], an alias or
  *   an API model name), read at the start of the run. Null means each agent uses its own model. Replaces the model
  *   of the agent; when it no longer resolves, the agent's own model is used instead.
+ * @param projectId The project the case belongs to ([io.whozoss.agentos.caseFlow.Case.projectId]), read at the start of
+ *   the run. Null for a namespace-level case and outside a live case. It adds the project file scope to the run.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -48,6 +50,7 @@ data class AgentExecutionContext(
     val usageAccumulator: UsageAccumulator? = null,
     val reasoningEffort: ReasoningEffort? = null,
     val modelName: String? = null,
+    val projectId: UUID? = null,
 ) {
     fun toToolContext(
         userExternalId: String?,

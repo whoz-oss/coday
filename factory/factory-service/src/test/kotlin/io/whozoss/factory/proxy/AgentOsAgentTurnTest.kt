@@ -45,6 +45,7 @@ class AgentOsAgentTurnTest {
 
     private fun expectCaseLifecycle(server: MockRestServiceServer, vararg eventBodies: String) {
         server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.delegation").value(false))
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
         server.expect(requestTo(eventsUrl)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON))
         server.expect(requestTo("$baseUrl/api/cases/case-1/messages"))

@@ -9,6 +9,17 @@
   max-width: 100%;
 }
 
+// Inside the composer status line: no padding, the size of the line around it, and it may shrink.
+:host(.agent-activity-host--inline) {
+  flex-shrink: 1;
+  min-width: 0;
+
+  .agent-activity {
+    padding: 0;
+    font-size: inherit;
+  }
+}
+
 .agent-activity {
   // Keep the visually hidden live region inside the activity row's scroll context.
   position: relative;

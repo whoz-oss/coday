@@ -11,6 +11,10 @@ import { ReasoningEffort } from './reasoning-effort'
 
 export interface Case {
   created?: string
+  /**
+   * Whether the agents of the case may delegate to sub-agents. Accepted on create only (null means true); ignored on update. With false, no agent of the case gets the delegation tool, whatever its subAgents; true grants nothing beyond each agent\'s own subAgents. Sub-cases do not inherit it.
+   */
+  delegation?: boolean
   favorite: boolean
   id?: string
   /**

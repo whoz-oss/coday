@@ -8,7 +8,9 @@
 .case-settings__anchor {
   position: relative;
   display: inline-flex;
-  flex-shrink: 0;
+  // The chip shrinks (and ellipsizes) inside the one-row toolbar instead of wrapping it.
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .case-settings__picker {
@@ -43,33 +45,38 @@
 }
 
 .case-settings__chip {
-  flex-shrink: 0;
-  max-width: 16rem;
-  // Target size (WCAG 2.5.8): at least 24px tall, 44px on mobile (see below). Centered, so the label stays in the
-  // middle of a taller chip.
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(16rem, 100%);
+  // The height of the round toolbar controls (36px, 40px on a finger).
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   box-sizing: border-box;
-  min-height: 24px;
-  padding: 2px 6px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: transparent;
-  color: var(--color-neutral-700);
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--color-text-secondary);
   cursor: pointer;
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
 
-  &:hover:not(:disabled) {
-    border-color: var(--color-accent);
+  @media (pointer: coarse) {
+    height: 40px;
   }
 
-  // The picker is open: the chip says so with more than its colour (a tinted background on top of the border).
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+
+  // The picker is open: the chip says so with more than its colour (an accent tint).
   &[aria-expanded='true'] {
-    border-color: var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-accent);
   }
 
   &:focus-visible {
@@ -83,10 +90,12 @@
   }
 }
 
-// The brain pictogram, the size of the other icons of the composer.
+// The lightbulb pictogram, the size of the other icons of the composer.
 .case-settings__chip-icon {
   flex: none;
-  font-size: 16px;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
   line-height: 1;
 }
 
@@ -144,13 +153,10 @@
     --ds-option-list-item-min-height: 44px;
   }
 
-  // Comfortable to tap (WCAG 2.5.5 level, beyond the 24px minimum of 2.5.8). One chip: it can be wider than the two
-  // short ones were, so that `medium · BIG` still fits.
+  // One chip: it can be wider than the two short ones were, so that `medium · BIG` still fits. The height is the
+  // toolbar control height (40px on a finger, see above): no 44px override, the toolbar stays one row.
   .case-settings__chip {
     max-width: 10rem;
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
   }
 }
 

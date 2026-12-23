@@ -11,6 +11,7 @@
         [selectable]="selectable()"
         [selected]="selectedPaths().has(row.path)"
         [canExtract]="canExtract()"
+        [transferable]="transferable()"
         (selectionToggled)="onToggle(row)"
         (viewRequested)="onView(row)"
         (downloadRequested)="onDownload(row)"
@@ -18,6 +19,7 @@
         (deleteRequested)="onDelete(row)"
         (renameRequested)="onRename(row)"
         (moveRequested)="onMove(row)"
+        (transferRequested)="onTransfer(row)"
         (dragRefused)="dragRefused.emit($event)"
         (diffRequested)="onDiff(row)"
       />

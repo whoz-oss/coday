@@ -1,8 +1,5 @@
 package io.whozoss.agentos.caseDebugExport
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.SerializationFeature
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -38,6 +35,8 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.testutil.yamlExportMapper
 import io.whozoss.agentos.usage.UsageRecordService
 import io.whozoss.agentos.user.User
+import tools.jackson.databind.cfg.DateTimeFeature
+import tools.jackson.module.kotlin.jacksonMapperBuilder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.Clock
@@ -53,12 +52,18 @@ import java.util.zip.ZipInputStream
 class CaseDebugExportServiceUnitSpec :
     StringSpec({
         val namespaceId = UUID.randomUUID()
-        val caller = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "alice", email = "alice@example.com")
-        val objectMapper =
-            ObjectMapper().registerKotlinModule().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+        val caller =
+            User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "alice", email = "alice@example.com")
+        // Jackson 3: mappers are immutable and built once; Java time support is built in.
+        val objectMapper = jacksonMapperBuilder().disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS).build()
         val clock = Clock.fixed(Instant.parse("2026-12-08T09:00:00Z"), ZoneOffset.UTC)
 
-        val root = Case(metadata = EntityMetadata(created = Instant.parse("2026-12-01T10:00:00Z")), namespaceId = namespaceId, title = "Root")
+        val root =
+            Case(
+                metadata = EntityMetadata(created = Instant.parse("2026-12-01T10:00:00Z")),
+                namespaceId = namespaceId,
+                title = "Root",
+            )
         val readable =
             Case(
                 metadata = EntityMetadata(created = Instant.parse("2026-12-01T10:05:00Z")),
@@ -86,7 +91,8 @@ class CaseDebugExportServiceUnitSpec :
         val tester = AgentConfig(namespaceId = namespaceId, name = "Tester")
         // A Reviewer ran, then its config was deleted and a new one with the same name was created.
         val deletedReviewerId = UUID.randomUUID()
-        val newReviewer = AgentConfig(namespaceId = namespaceId, name = "Reviewer", instructions = "Not the one that ran.")
+        val newReviewer =
+            AgentConfig(namespaceId = namespaceId, name = "Reviewer", instructions = "Not the one that ran.")
         val exchange = IntegrationConfig(namespaceId = namespaceId, name = "case-exchange", integrationType = "FILE")
         val github =
             IntegrationConfig(
@@ -99,9 +105,23 @@ class CaseDebugExportServiceUnitSpec :
 
         val rootEvents: List<CaseEvent> =
             listOf(
-                AgentRunningEvent(namespaceId = namespaceId, caseId = root.id, agentId = builder.id, agentName = "Builder"),
-                AgentRunningEvent(namespaceId = namespaceId, caseId = root.id, agentId = deletedReviewerId, agentName = "Reviewer"),
-                WarnEvent(namespaceId = namespaceId, caseId = root.id, message = "No ToolCallback found for tool name: GH_PLACEHOLDER"),
+                AgentRunningEvent(
+                    namespaceId = namespaceId,
+                    caseId = root.id,
+                    agentId = builder.id,
+                    agentName = "Builder",
+                ),
+                AgentRunningEvent(
+                    namespaceId = namespaceId,
+                    caseId = root.id,
+                    agentId = deletedReviewerId,
+                    agentName = "Reviewer",
+                ),
+                WarnEvent(
+                    namespaceId = namespaceId,
+                    caseId = root.id,
+                    message = "No ToolCallback found for tool name: GH_PLACEHOLDER",
+                ),
                 SubCaseStartedEvent(
                     namespaceId = namespaceId,
                     caseId = root.id,
@@ -125,27 +145,39 @@ class CaseDebugExportServiceUnitSpec :
         fun definition(
             config: AgentConfig,
             withUser: Boolean,
-        ) =
-            ResolvedAgentDefinition(
-                agentConfigId = config.id,
-                name = config.name,
-                systemPrompt = "## Context: demo",
-                instructions = config.instructions + if (withUser) "\n- email: alice@example.com" else "",
-                resolvedModelApiName = "gpt-x",
-                resolvedProviderName = "openai",
-                resolvedModelId = UUID.randomUUID(),
-                resolvedProviderId = UUID.randomUUID(),
-                resolvedModel = AiModel(aiProviderId = UUID.randomUUID(), apiModelName = "gpt-x"),
-                resolvedProvider = AiProvider(name = "openai", apiType = AiApiType.OpenAI, apiKey = "sk-provider-secret"),
-                tools = if (withUser) listOf(tool) else emptyList(),
-                executionMode = ExecutionMode.SIMPLE,
-                namespaceId = namespaceId,
-                userId = caller.id,
-            )
+        ) = ResolvedAgentDefinition(
+            agentConfigId = config.id,
+            name = config.name,
+            systemPrompt = "## Context: demo",
+            instructions = config.instructions + if (withUser) "\n- email: alice@example.com" else "",
+            resolvedModelApiName = "gpt-x",
+            resolvedProviderName = "openai",
+            resolvedModelId = UUID.randomUUID(),
+            resolvedProviderId = UUID.randomUUID(),
+            resolvedModel = AiModel(aiProviderId = UUID.randomUUID(), apiModelName = "gpt-x"),
+            resolvedProvider =
+                AiProvider(
+                    name = "openai",
+                    apiType = AiApiType.OpenAI,
+                    apiKey = "sk-provider-secret",
+                ),
+            tools = if (withUser) listOf(tool) else emptyList(),
+            executionMode = ExecutionMode.SIMPLE,
+            namespaceId = namespaceId,
+            userId = caller.id,
+        )
 
         fun service(callerReadsHidden: Boolean = false): CaseDebugExportService {
             val caseService = mockk<CaseService> { every { findById(root.id, any()) } returns root }
-            val caseRepository = mockk<CaseRepository> { every { findDescendants(root.id) } returns listOf(belowHidden, readable, hidden) }
+            val caseRepository =
+                mockk<CaseRepository> {
+                    every { findDescendants(root.id) } returns
+                        listOf(
+                            belowHidden,
+                            readable,
+                            hidden,
+                        )
+                }
             val caseEventService =
                 mockk<CaseEventService> {
                     every { findByParent(any()) } returns emptyList()
@@ -162,21 +194,56 @@ class CaseDebugExportServiceUnitSpec :
                 }
             val agentService =
                 mockk<AgentService> {
-                    coEvery { resolveDefinition(builder.id, namespaceId, null) } returns definition(builder, withUser = false)
-                    coEvery { resolveDefinition(builder.id, namespaceId, caller.id) } returns definition(builder, withUser = true)
-                    coEvery { resolveDefinition(tester.id, namespaceId, null) } throws IllegalStateException("MCP server unreachable")
+                    coEvery { resolveDefinition(builder.id, namespaceId, null) } returns
+                        definition(
+                            builder,
+                            withUser = false,
+                        )
+                    coEvery { resolveDefinition(builder.id, namespaceId, caller.id) } returns
+                        definition(
+                            builder,
+                            withUser = true,
+                        )
+                    coEvery {
+                        resolveDefinition(
+                            tester.id,
+                            namespaceId,
+                            null,
+                        )
+                    } throws IllegalStateException("MCP server unreachable")
                 }
             val integrationConfigService =
                 // Only the namespace and platform layers: the user layer of the caller is never read.
-                mockk<IntegrationConfigService> { every { findEffective(namespaceId, null) } returns listOf(exchange, github, unrelated) }
+                mockk<IntegrationConfigService> {
+                    every { findEffective(namespaceId, null) } returns
+                        listOf(
+                            exchange,
+                            github,
+                            unrelated,
+                        )
+                }
             val permissionService =
                 mockk<PermissionService> {
                     every { filterVisibleIds(caller.id.toString(), EntityType.CASE, any(), Action.READ) } answers {
                         val ids = thirdArg<Collection<String>>()
                         ids.filter { callerReadsHidden || it != hidden.id.toString() }.toSet()
                     }
-                    every { filterVisibleIds(caller.id.toString(), EntityType.AGENT_CONFIG, any(), Action.READ) } answers { thirdArg<Collection<String>>().toSet() }
-                    every { filterVisibleIds(caller.id.toString(), EntityType.INTEGRATION_CONFIG, any(), Action.READ) } answers { thirdArg<Collection<String>>().toSet() }
+                    every {
+                        filterVisibleIds(
+                            caller.id.toString(),
+                            EntityType.AGENT_CONFIG,
+                            any(),
+                            Action.READ,
+                        )
+                    } answers { thirdArg<Collection<String>>().toSet() }
+                    every {
+                        filterVisibleIds(
+                            caller.id.toString(),
+                            EntityType.INTEGRATION_CONFIG,
+                            any(),
+                            Action.READ,
+                        )
+                    } answers { thirdArg<Collection<String>>().toSet() }
                 }
             return CaseDebugExportService(
                 caseService = caseService,
@@ -227,14 +294,14 @@ class CaseDebugExportServiceUnitSpec :
                 )
 
             val manifest = objectMapper.readTree(files.getValue("manifest.json"))
-            manifest["rootCaseId"].asText() shouldBe root.id.toString()
+            manifest["rootCaseId"].asString() shouldBe root.id.toString()
             manifest["exportedAt"].asText() shouldBe "2026-12-08T09:00:00Z"
-            manifest["cases"].map { it["id"].asText() to it["depth"].asInt() } shouldContainExactly
+            manifest["cases"].values().map { it["id"].asText() to it["depth"].asInt() } shouldContainExactly
                 listOf(root.id.toString() to 0, readable.id.toString() to 1)
             manifest["omittedSubCases"].asInt() shouldBe 2
             manifest["agents"][1]["resolutionError"].asText() shouldBe "MCP server unreachable"
             export.paths shouldBe files.keys.toList()
-            manifest["anomalies"].map { it["kind"].asText() } shouldContainExactly
+            manifest["anomalies"].values().map { it["kind"].asText() } shouldContainExactly
                 listOf("WARNING", "SUB_CASE_WITHOUT_END", "CASE_ENDED_BADLY")
         }
 
@@ -278,17 +345,32 @@ class CaseDebugExportServiceUnitSpec :
             val files = unzip(service().export(root.id, caller))
 
             val manifest = objectMapper.readTree(files.getValue("manifest.json"))
-            manifest["agents"].map { it["name"].asText() } shouldContainExactly listOf("Builder", "Tester")
-            manifest["missingAgents"].map { Triple(it["name"].asText(), it["agentConfigId"].asText(), it["reason"].asText()) } shouldContainExactly
+            manifest["agents"].values().map { it["name"].asText() } shouldContainExactly listOf("Builder", "Tester")
+            manifest["missingAgents"].values().map {
+                Triple(
+                    it["name"].asText(),
+                    it["agentConfigId"].asText(),
+                    it["reason"].asText(),
+                )
+            } shouldContainExactly
                 listOf(Triple("Reviewer", deletedReviewerId.toString(), "NOT_FOUND"))
             files.keys.filter { it.contains("reviewer") } shouldBe emptyList()
-            files.getValue("README.md") shouldContain "- Reviewer (config `$deletedReviewerId`) · not in the archive: no such config any more"
+            files.getValue("README.md") shouldContain
+                "- Reviewer (config `$deletedReviewerId`) · not in the archive: no such config any more"
         }
 
         "a sub-case the caller may read is exported with what lies below it" {
-            val manifest = objectMapper.readTree(unzip(service(callerReadsHidden = true).export(root.id, caller)).getValue("manifest.json"))
+            val manifest =
+                objectMapper.readTree(
+                    unzip(
+                        service(callerReadsHidden = true).export(
+                            root.id,
+                            caller,
+                        ),
+                    ).getValue("manifest.json"),
+                )
 
-            manifest["cases"].map { it["title"].asText() } shouldContainExactly
+            manifest["cases"].values().map { it["title"].asText() } shouldContainExactly
                 listOf("Root", "Readable sub-case", "Hidden sub-case", "Below the hidden one")
             manifest["omittedSubCases"].asInt() shouldBe 0
         }

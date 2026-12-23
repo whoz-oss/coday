@@ -52,6 +52,31 @@ data class GitHubPullRequest(
     val merged: Boolean = false,
 )
 
+/**
+ * The state of one pull request against its base branch, from `GET /pulls/{number}` (the list endpoint carries none of it).
+ * [mergeable] is null while GitHub is still computing it; [mergeableState] is GitHub's `mergeable_state`
+ * (`clean`, `dirty`, `blocked`, `behind`, `unstable`, `has_hooks`, `draft`, `unknown`).
+ */
+data class GitHubPullRequestState(
+    val headRef: String,
+    val headSha: String,
+    val baseRef: String,
+    val baseSha: String,
+    val mergeable: Boolean?,
+    val mergeableState: String,
+)
+
+/**
+ * GraphQL endpoint matching the REST API base URL: GitHub Enterprise Server serves REST on `/api/v3` and GraphQL on
+ * `/api/graphql`; `https://api.github.com` serves GraphQL on `/graphql`.
+ */
+internal fun graphqlUri(apiBaseUrl: String): URI {
+    val base = URI.create(apiBaseUrl.trimEnd('/'))
+    val path = base.path.orEmpty()
+    val graphqlPath = if (path.endsWith("/v3")) path.removeSuffix("/v3") + "/graphql" else "$path/graphql"
+    return URI(base.scheme, base.authority, graphqlPath, null, null)
+}
+
 /** The tail of a job log, trimmed to a line boundary. [truncated] is true when the beginning was dropped. */
 data class GitHubLogTail(val text: String, val truncated: Boolean)
 
@@ -60,7 +85,8 @@ data class GitHubLogTail(val text: String, val truncated: Boolean)
  *
  * It never spawns a process and never calls an LLM. The bearer token is sent ONLY to URLs that share the scheme,
  * host, port and path prefix of the configured API base URL: any other absolute URL (a `Link` header included) is
- * refused without a request. Error messages carry a status or a fixed text, never a URL with a query string.
+ * refused without a request. The one exception is the GraphQL endpoint derived from that base URL ([graphqlUri]).
+ * Error messages carry a status or a fixed text, never a URL with a query string.
  */
 @Component
 class GitHubChecksClient(
@@ -69,6 +95,9 @@ class GitHubChecksClient(
 ) {
     private val baseUri: URI = URI.create(properties.apiBaseUrl.trimEnd('/'))
     private val basePath: String = baseUri.path.orEmpty()
+
+    /** The only URI, besides the REST API base, that receives the bearer token (POST of the review decision query). */
+    private val graphqlEndpoint: URI = graphqlUri(properties.apiBaseUrl)
 
     private val http: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(properties.requestTimeoutMs))
@@ -80,10 +109,10 @@ class GitHubChecksClient(
     /**
      * Checks a token against GitHub: `GET /user` (a personal access token answers with its `login`), then
      * `GET /rate_limit` when `/user` is forbidden (an installation token cannot read `/user`).
-     * Verifies [tokenOverride] when given (a token not saved yet), otherwise the effective token.
+     * The caller always supplies the token (a key being created, replaced or tested): the client holds no credential.
      */
-    fun verifyToken(tokenOverride: String? = null): GitHubTokenVerification {
-        val token = (tokenOverride ?: properties.effectiveToken).trim()
+    fun verifyToken(rawToken: String): GitHubTokenVerification {
+        val token = rawToken.trim()
         if (token.isEmpty()) return GitHubTokenVerification.Invalid("No GitHub token is configured.")
         return when (val user = get("/user", token)) {
             is GitHubResult.Ok -> {
@@ -110,9 +139,10 @@ class GitHubChecksClient(
     private fun unreachable(result: GitHubResult.Transient) =
         GitHubTokenVerification.Unreachable("Could not reach GitHub (${result.reason}).")
 
-    fun findOpenPullRequest(owner: String, repo: String, branch: String): GitHubResult<GitHubPullRequest?> {
+    /** Every call below sends [token], the credential of the GitHub key resolved for the run's workstream. */
+    fun findOpenPullRequest(token: String, owner: String, repo: String, branch: String): GitHubResult<GitHubPullRequest?> {
         val head = URLEncoder.encode("$owner:$branch", StandardCharsets.UTF_8)
-        return getJson("/repos/$owner/$repo/pulls?head=$head&state=all&per_page=10").map { node ->
+        return getJson(token, "/repos/$owner/$repo/pulls?head=$head&state=all&per_page=10").map { node ->
             val matching = node.filter { it.path("head").path("ref").asText() == branch }
             // Prefer an open PR; otherwise accept a PR that was already merged (e.g. GitHub auto-merge completed
             // between two polls). A closed unmerged PR is ignored so CI_PR_NOT_FOUND still triggers.
@@ -131,13 +161,79 @@ class GitHubChecksClient(
         }
     }
 
+    /**
+     * Mergeability of a pull request against its base branch (`GET /repos/{o}/{r}/pulls/{n}`). Reading it also makes
+     * GitHub (re)compute the state in the background, so every poll observes the current base branch.
+     */
+    fun pullRequestState(token: String, owner: String, repo: String, number: Int): GitHubResult<GitHubPullRequestState> =
+        getJson(token, "/repos/$owner/$repo/pulls/$number").map { node ->
+            GitHubPullRequestState(
+                headRef = node.path("head").path("ref").asText(),
+                headSha = node.path("head").path("sha").asText(),
+                baseRef = node.path("base").path("ref").asText(),
+                baseSha = node.path("base").path("sha").asText(),
+                mergeable = node.path("mergeable").takeIf { it.isBoolean }?.asBoolean(),
+                mergeableState = node.path("mergeable_state").asText("").ifBlank { "unknown" },
+            )
+        }
+
+    /**
+     * GraphQL `reviewDecision` of a pull request: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null when no
+     * review is required by branch protection or rulesets. A GraphQL failure is NEVER read as "no review required":
+     * missing permissions are refused, anything else is transient.
+     */
+    fun reviewDecision(token: String, owner: String, repo: String, number: Int): GitHubResult<String?> {
+        val payload = objectMapper.writeValueAsString(
+            mapOf(
+                "query" to REVIEW_DECISION_QUERY,
+                "variables" to mapOf("owner" to owner, "repo" to repo, "number" to number),
+            ),
+        )
+        val request = HttpRequest.newBuilder(graphqlEndpoint)
+            .POST(HttpRequest.BodyPublishers.ofString(payload))
+            .timeout(timeout())
+            .header("Authorization", "Bearer $token")
+            .header("Accept", ACCEPT_JSON)
+            .header("Content-Type", "application/json")
+            .header("X-GitHub-Api-Version", API_VERSION)
+            .build()
+        val response = try {
+            http.send(request, HttpResponse.BodyHandlers.ofString())
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return GitHubResult.Transient("GitHub call interrupted")
+        } catch (error: IOException) {
+            return GitHubResult.Transient("GitHub unreachable: ${error.javaClass.simpleName}")
+        }
+        failure(response.statusCode(), response.headers(), response.body().take(SNIPPET_CHARS))?.let { return it }
+        val body = runCatching { objectMapper.readTree(response.body()) }.getOrNull()
+            ?: return GitHubResult.Transient("GitHub returned an unreadable body")
+        val errors = body.path("errors")
+        if (errors.isArray && errors.size() > 0) {
+            val types = errors.map { it.path("type").asText("") }
+            return if (types.any { it in GRAPHQL_REFUSED_ERRORS }) {
+                GitHubResult.Refused(403, "GitHub GraphQL refused the request")
+            } else {
+                GitHubResult.Transient("GitHub GraphQL returned an error")
+            }
+        }
+        val pullRequest = body.path("data").path("repository").path("pullRequest")
+        if (!pullRequest.isObject) return GitHubResult.Transient("GitHub GraphQL returned no pull request")
+        val decision = pullRequest.path("reviewDecision")
+        return when {
+            decision.isNull -> GitHubResult.Ok(null)
+            decision.isTextual -> GitHubResult.Ok(decision.asText())
+            else -> GitHubResult.Transient("GitHub GraphQL returned an unreadable review decision")
+        }
+    }
+
     /** All check runs of a commit, following pagination (at most [MAX_PAGES] pages of 100). */
-    fun checkRuns(owner: String, repo: String, sha: String): GitHubResult<List<JsonNode>> =
-        paginated("/repos/$owner/$repo/commits/$sha/check-runs?per_page=100", "check_runs")
+    fun checkRuns(token: String, owner: String, repo: String, sha: String): GitHubResult<List<JsonNode>> =
+        paginated(token, "/repos/$owner/$repo/commits/$sha/check-runs?per_page=100", "check_runs")
 
     /** All commit statuses of a commit (legacy status API), following pagination (at most [MAX_PAGES] pages). */
-    fun statuses(owner: String, repo: String, sha: String): GitHubResult<List<JsonNode>> =
-        paginated("/repos/$owner/$repo/commits/$sha/status?per_page=100", "statuses")
+    fun statuses(token: String, owner: String, repo: String, sha: String): GitHubResult<List<JsonNode>> =
+        paginated(token, "/repos/$owner/$repo/commits/$sha/status?per_page=100", "statuses")
 
     /**
      * The last [maxBytes] of a job log, trimmed to a line boundary. GitHub redirects to a pre-signed log archive:
@@ -145,8 +241,8 @@ class GitHubChecksClient(
      * tests, allows http). The body is streamed into a ring buffer and never held entirely in memory; reading stops
      * after [GitHubChecksProperties.maxLogDownloadBytes].
      */
-    fun jobLogTail(owner: String, repo: String, jobId: Long, maxBytes: Int): GitHubResult<GitHubLogTail> {
-        val first = when (val result = stream(apiRequest("/repos/$owner/$repo/actions/jobs/$jobId/logs"))) {
+    fun jobLogTail(token: String, owner: String, repo: String, jobId: Long, maxBytes: Int): GitHubResult<GitHubLogTail> {
+        val first = when (val result = stream(buildApiRequest("/repos/$owner/$repo/actions/jobs/$jobId/logs", token))) {
             is GitHubResult.Ok -> result.value
             is GitHubResult.Transient -> return result
             is GitHubResult.Refused -> return result
@@ -206,12 +302,12 @@ class GitHubChecksClient(
         return GitHubLogTail(text, truncated)
     }
 
-    private fun paginated(firstPath: String, arrayField: String): GitHubResult<List<JsonNode>> {
+    private fun paginated(token: String, firstPath: String, arrayField: String): GitHubResult<List<JsonNode>> {
         val items = ArrayList<JsonNode>()
         var next: String? = firstPath
         var pages = 0
         while (next != null && pages < MAX_PAGES) {
-            val response = when (val result = get(next)) {
+            val response = when (val result = get(next, token)) {
                 is GitHubResult.Ok -> result.value
                 is GitHubResult.Transient -> return result
                 is GitHubResult.Refused -> return result
@@ -225,8 +321,8 @@ class GitHubChecksClient(
         return GitHubResult.Ok(items)
     }
 
-    private fun getJson(path: String): GitHubResult<JsonNode> =
-        when (val result = get(path)) {
+    private fun getJson(token: String, path: String): GitHubResult<JsonNode> =
+        when (val result = get(path, token)) {
             is GitHubResult.Ok -> runCatching { objectMapper.readTree(result.value.body()) }.getOrNull()
                 ?.let { GitHubResult.Ok(it) }
                 ?: GitHubResult.Transient("GitHub returned an unreadable body")
@@ -235,7 +331,7 @@ class GitHubChecksClient(
         }
 
     /** GET of an API path or of an absolute URL, which must belong to the API origin (see [isTrusted]). */
-    private fun get(pathOrUrl: String, token: String = properties.effectiveToken): GitHubResult<HttpResponse<String>> {
+    private fun get(pathOrUrl: String, token: String): GitHubResult<HttpResponse<String>> {
         val request = when (val built = buildApiRequest(pathOrUrl, token)) {
             is GitHubResult.Ok -> built.value
             is GitHubResult.Transient -> return built
@@ -274,9 +370,7 @@ class GitHubChecksClient(
         return failure(response.statusCode(), response.headers(), snippet) ?: GitHubResult.Ok(response)
     }
 
-    private fun apiRequest(pathOrUrl: String): GitHubResult<HttpRequest> = buildApiRequest(pathOrUrl)
-
-    private fun buildApiRequest(pathOrUrl: String, token: String = properties.effectiveToken): GitHubResult<HttpRequest> {
+    private fun buildApiRequest(pathOrUrl: String, token: String): GitHubResult<HttpRequest> {
         val uri = if (pathOrUrl.startsWith("http", ignoreCase = true)) {
             val absolute = runCatching { URI.create(pathOrUrl) }.getOrNull()
             if (absolute == null || !isTrusted(absolute)) return GitHubResult.Refused(0, "CI_GITHUB_UNTRUSTED_URL")
@@ -343,6 +437,9 @@ class GitHubChecksClient(
         const val CHUNK = 8192
         const val SNIPPET_CHARS = 4096
         const val MAX_RETRY_AFTER = 3600L
+        const val REVIEW_DECISION_QUERY =
+            "query(\$owner:String!,\$repo:String!,\$number:Int!){repository(owner:\$owner,name:\$repo){pullRequest(number:\$number){reviewDecision}}}"
+        val GRAPHQL_REFUSED_ERRORS = setOf("FORBIDDEN", "NOT_FOUND", "INSUFFICIENT_SCOPES")
     }
 }
 

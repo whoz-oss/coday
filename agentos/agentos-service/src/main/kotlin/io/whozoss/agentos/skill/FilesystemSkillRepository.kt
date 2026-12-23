@@ -1,6 +1,6 @@
 package io.whozoss.agentos.skill
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
 import io.whozoss.agentos.plugin.filesystem.configPathOf

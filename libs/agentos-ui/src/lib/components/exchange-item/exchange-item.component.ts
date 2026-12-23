@@ -53,6 +53,12 @@ export class ExchangeItemComponent {
   readonly selected = input<boolean>(false)
   /** Offers "Extract" on a zip file (never on a missing row). The parent sets it for a writable scope. */
   readonly canExtract = input<boolean>(false)
+  /**
+   * Offers "Move to another place…", which crosses scopes (namespace files and project files). The parent decides from
+   * the caller's rights; the server enforces them.
+   */
+  readonly transferable = input<boolean>(false)
+
   readonly selectionToggled = output<void>()
   readonly viewRequested = output<void>()
   readonly downloadRequested = output<void>()
@@ -61,6 +67,8 @@ export class ExchangeItemComponent {
   readonly renameRequested = output<void>()
   /** The "Move to…" button was pressed: the parent asks for the destination. */
   readonly moveRequested = output<void>()
+  /** "Move to another place…" (the namespace files or a project, #2121): the parent opens the dialog. */
+  readonly transferRequested = output<void>()
   /** A drag of this row ended on a target that refused it: the reason. */
   readonly dragRefused = output<string>()
   readonly diffRequested = output<void>()
@@ -104,6 +112,14 @@ export class ExchangeItemComponent {
     if (this.canMove()) {
       items.push({ key: 'move', label: 'Move to folder…', icon: 'drive_file_move', track: track('move') })
     }
+    if (this.transferable() && !this.row().missing) {
+      items.push({
+        key: 'transfer',
+        label: 'Move to another place…',
+        icon: 'drive_file_move_rtl',
+        track: track('transfer'),
+      })
+    }
     if (this.canWrite()) {
       items.push(
         { key: 'sep', label: '', variant: 'separator' },
@@ -129,6 +145,9 @@ export class ExchangeItemComponent {
         break
       case 'move':
         this.moveRequested.emit()
+        break
+      case 'transfer':
+        this.transferRequested.emit()
         break
       case 'delete':
         this.deleteRequested.emit()

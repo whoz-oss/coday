@@ -49,6 +49,16 @@ class FakeEventSource {
 // mapAgentOsEventToRunEvent — unit tests
 // ---------------------------------------------------------------------------
 
+/**
+ * Expected clock label in the runner's own timezone, built with plain Date getters so the assertion holds
+ * whatever zone CI runs in (the mapper renders browser-local time, not UTC).
+ */
+function localClock(iso: string): string {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 describe('mapAgentOsEventToRunEvent', () => {
   const baseEvent = (type: string, extra: Partial<AgentOsCaseEvent> = {}): AgentOsCaseEvent => ({
     id: 'ev-1',
@@ -66,7 +76,19 @@ describe('mapAgentOsEventToRunEvent', () => {
     expect(result).not.toBeNull()
     expect(result!.type).toBe('agent_message')
     expect(result!.text).toBe('[Heimdall] Hello world')
-    expect(result!.time).toBe('10:30:00')
+    expect(result!.time).toBe(localClock('2024-01-15T10:30:00.000Z'))
+  })
+
+  it('renders the same local clock for equivalent instants (Z vs explicit offset), winter and summer', () => {
+    for (const [zulu, offset] of [
+      ['2024-01-15T10:30:00.000Z', '2024-01-15T11:30:00.000+01:00'],
+      ['2024-07-15T10:30:00.000Z', '2024-07-15T12:30:00.000+02:00'],
+    ] as const) {
+      const fromZulu = mapAgentOsEventToRunEvent(baseEvent('ThinkingEvent', { timestamp: zulu }))
+      const fromOffset = mapAgentOsEventToRunEvent(baseEvent('ThinkingEvent', { timestamp: offset }))
+      expect(fromZulu!.time).toBe(localClock(zulu))
+      expect(fromOffset!.time).toBe(fromZulu!.time)
+    }
   })
 
   it('falls back to role when displayName is absent on MessageEvent', () => {
@@ -330,6 +352,24 @@ describe('CaseEventStateService', () => {
     const events = await firstValueFrom(service.events$)
     expect(events).toHaveLength(2)
     expect(events[1]!.type).toBe('thinking')
+  })
+
+  it('labels history and live events with the same browser-local clock rule', async () => {
+    service.activate('case-1')
+    // Winter instant in history, summer instant (explicit offset) live: DST must not leak between them.
+    http
+      .expectOne((r) => r.url.includes('case-1'))
+      .flush([makeHistoryEvent('ev-h', 'ThinkingEvent', { timestamp: '2024-01-15T10:30:00.000Z' })])
+    FakeEventSource.instances[0]!.emit(
+      'case-event',
+      makeHistoryEvent('ev-l', 'ThinkingEvent', { timestamp: '2024-07-15T12:30:00.000+02:00' })
+    )
+
+    const events = await firstValueFrom(service.events$)
+    expect(events.map((e) => e.time)).toEqual([
+      localClock('2024-01-15T10:30:00.000Z'),
+      localClock('2024-07-15T10:30:00.000Z'),
+    ])
   })
 
   // ── Deduplication ────────────────────────────────────────────────────────────────────

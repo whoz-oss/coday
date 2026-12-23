@@ -1,6 +1,37 @@
 import { TestBed } from '@angular/core/testing'
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ExchangeFileListComponent } from './exchange-file-list.component'
+
+describe('Exchange file list move to another place (#2121)', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
+
+  function render(transferable: boolean | undefined) {
+    const fixture = TestBed.createComponent(ExchangeFileListComponent)
+    fixture.componentRef.setInput('scope', PROJECT_SCOPE)
+    fixture.componentRef.setInput('rows', [{ path: 'MEMORY.md', filename: 'MEMORY.md', meta: '', icon: 'description' }])
+    if (transferable !== undefined) fixture.componentRef.setInput('transferable', transferable)
+    const requested = jest.fn()
+    fixture.componentInstance.transferRequested.subscribe(requested)
+    fixture.detectChanges()
+    return { fixture, requested }
+  }
+
+  it('hands the host the file with its scope, project files included', () => {
+    const { fixture, requested } = render(true)
+    const item = fixture.debugElement.query((el) => el.name === 'agentos-exchange-item')
+
+    item.componentInstance.transferRequested.emit()
+
+    expect(requested).toHaveBeenCalledWith({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+  })
+
+  it.each([true, false, undefined])('relays transferable=%s to every row', (value) => {
+    const { fixture } = render(value)
+    const item = fixture.debugElement.query((el) => el.name === 'agentos-exchange-item')
+
+    expect(item.componentInstance.transferable()).toBe(value ?? false)
+  })
+})
 
 describe('Exchange file list selection', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))

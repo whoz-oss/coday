@@ -4,6 +4,8 @@
  *   FACTORY_FAKE_IDP_SECRET            the default is a public literal: always replaced
  *   AGENTOS_ENCRYPTION_KEY / _SALT     field encryption of AgentOS
  *   FACTORY_ENCRYPTION_KEY / _SALT     field encryption of Factory
+ *   gateway token                      proves to AgentOS / Factory (auth mode) that an identity header comes from
+ *                                      this Express (AGENTOS_SECURITY_GATEWAY_TOKEN / FACTORY_SECURITY_GATEWAY_TOKEN)
  *
  * MIGRATION RULE: encrypting changes how data is read. An install that already has data written
  * in plaintext must keep working, so a service only gets real keys when ITS data directory does
@@ -24,6 +26,7 @@ export interface RuntimeSecrets {
   agentosEncryptionSalt: string
   factoryEncryptionKey: string
   factoryEncryptionSalt: string
+  gatewayToken: string
 }
 
 export interface EnsureSecretsResult {
@@ -37,8 +40,12 @@ export interface EnsureSecretsResult {
 /** AgentOS wants a strong key (>= 32 chars) and a hex salt (>= 16 hex chars). */
 const randomKey = (): string => crypto.randomBytes(32).toString('base64')
 const randomSalt = (): string => crypto.randomBytes(16).toString('hex')
+const randomGatewayToken = (): string => crypto.randomBytes(32).toString('hex')
 
-function isComplete(value: Partial<RuntimeSecrets> | undefined): value is RuntimeSecrets {
+/** The secrets of an install, all but the gateway token (added later: older files do not have it). */
+type StoredSecrets = Omit<RuntimeSecrets, 'gatewayToken'> & { gatewayToken?: string }
+
+function isComplete(value: Partial<RuntimeSecrets> | undefined): value is StoredSecrets {
   return (
     !!value &&
     typeof value.factoryFakeIdpSecret === 'string' &&
@@ -56,13 +63,19 @@ export function ensureSecrets(
   const file = secretsPath(configDir)
   const existing = readJsonFile<Partial<RuntimeSecrets>>(file)
   if (isComplete(existing)) {
+    if (typeof existing.gatewayToken !== 'string' || existing.gatewayToken.length < 32) {
+      // An older file: add the gateway token, never touch the encryption keys (the data depends on them).
+      const upgraded: RuntimeSecrets = { ...existing, gatewayToken: randomGatewayToken() }
+      writeJsonFile(file, upgraded, 0o600)
+      return { secrets: upgraded, created: false, plaintextServices: [] }
+    }
     // Re-assert the permissions: the file may have been copied around.
     try {
       fs.chmodSync(file, 0o600)
     } catch {
       /* best effort (Windows) */
     }
-    return { secrets: existing, created: false, plaintextServices: [] }
+    return { secrets: existing as RuntimeSecrets, created: false, plaintextServices: [] }
   }
 
   const plaintextServices: Array<'agentos' | 'factory'> = []
@@ -77,6 +90,7 @@ export function ensureSecrets(
     agentosEncryptionSalt: agentosHasData ? NO_ENCRYPTION : randomSalt(),
     factoryEncryptionKey: factoryHasData ? NO_ENCRYPTION : randomKey(),
     factoryEncryptionSalt: factoryHasData ? NO_ENCRYPTION : randomSalt(),
+    gatewayToken: randomGatewayToken(),
   }
   for (const service of plaintextServices) {
     log(
@@ -86,4 +100,10 @@ export function ensureSecrets(
   }
   writeJsonFile(file, secrets, 0o600)
   return { secrets, created: true, plaintextServices }
+}
+
+/** The gateway token of an install, read without generating anything (undefined before provisioning). */
+export function readGatewayToken(configDir: string): string | undefined {
+  const token = readJsonFile<Partial<RuntimeSecrets>>(secretsPath(configDir))?.gatewayToken
+  return typeof token === 'string' && token.length >= 32 ? token : undefined
 }

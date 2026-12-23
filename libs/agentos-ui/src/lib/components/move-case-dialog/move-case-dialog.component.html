@@ -1,0 +1,90 @@
+@if (open()) {
+  <div class="move-case-dialog__backdrop" (click)="onBackdropClick($event)" (keydown.escape)="onCancel()" tabindex="-1">
+    <div class="move-case-dialog" role="dialog" aria-modal="true" aria-labelledby="move-case-title" tabindex="-1">
+      <h2 id="move-case-title" class="move-case-dialog__title">Move “{{ caseTitle() || 'this case' }}”</h2>
+      <p class="move-case-dialog__lead">
+        The case moves with its sub-cases, its history and its files. The agents, the integrations and the files of the
+        namespace stay available.
+      </p>
+
+      <fieldset class="move-case-dialog__options">
+        <legend class="move-case-dialog__label">Move to</legend>
+        @for (option of options(); track option.id ?? 'namespace'; let first = $first) {
+          <label class="move-case-dialog__option" [class.move-case-dialog__option--current]="option.current">
+            <input
+              #firstOption
+              type="radio"
+              name="move-case-destination"
+              [checked]="isChosen(option)"
+              [disabled]="option.current || moving()"
+              (change)="onChoose(option)"
+            />
+            <span>{{ option.label }}</span>
+            @if (option.current) {
+              <span class="move-case-dialog__current">current place</span>
+            }
+          </label>
+        }
+      </fieldset>
+
+      @if (previewing()) {
+        <p class="move-case-dialog__status" role="status">Checking what the move changes…</p>
+      }
+
+      @if (preview(); as result) {
+        <div class="move-case-dialog__preview" role="status">
+          @for (warning of result.warnings; track warning) {
+            <p class="move-case-dialog__warning">{{ warning }}</p>
+          }
+          @if (result.losingAccess.length > 0) {
+            <p class="move-case-dialog__list-title">These people will lose access to the case:</p>
+            <ul class="move-case-dialog__list">
+              @for (member of result.losingAccess; track member.id) {
+                <li>{{ who(member) }}</li>
+              }
+            </ul>
+          }
+          @if (result.keptAsCaseGuests.length > 0) {
+            <p class="move-case-dialog__list-title">These people stay on the case as case guests:</p>
+            <ul class="move-case-dialog__list">
+              @for (member of result.keptAsCaseGuests; track member.id) {
+                <li>{{ who(member) }}</li>
+              }
+            </ul>
+          }
+          @if (
+            result.warnings.length === 0 && result.losingAccess.length === 0 && result.keptAsCaseGuests.length === 0
+          ) {
+            <p class="move-case-dialog__hint">Nobody loses access, and nothing it refers to is left behind.</p>
+          }
+        </div>
+      }
+
+      @if (moving()) {
+        <p class="move-case-dialog__status" role="status">Moving the case…</p>
+      }
+      @if (error(); as message) {
+        <p class="move-case-dialog__error" role="alert">{{ message }}</p>
+      }
+
+      <div class="move-case-dialog__actions">
+        <button
+          type="button"
+          class="move-case-dialog__button move-case-dialog__button--cancel"
+          [disabled]="moving()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="move-case-dialog__button move-case-dialog__button--confirm"
+          [disabled]="!canMove()"
+          (click)="onMove()"
+        >
+          Move
+        </button>
+      </div>
+    </div>
+  </div>
+}

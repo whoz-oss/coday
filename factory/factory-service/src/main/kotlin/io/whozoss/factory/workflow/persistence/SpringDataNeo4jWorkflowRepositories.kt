@@ -165,6 +165,17 @@ interface SpringDataNeo4jWorkflowProjectionRepository : Neo4jRepository<Workflow
         @Param("lifecycleState") lifecycleState: String,
     ): List<WorkflowProjectionNode>
 
+    /** Locks the projection until transaction completion without retaining a property. */
+    @Query(
+        """
+        MATCH (p:WorkflowProjection {id: ${'$'}id})
+        SET p._lock = true
+        REMOVE p._lock
+        RETURN count(p) AS locked
+        """,
+    )
+    fun lockForUpdate(@Param("id") id: String): Long
+
     /** Transitions the lifecycle state when it currently is one of [fromStates]. */
     @Query(
         """

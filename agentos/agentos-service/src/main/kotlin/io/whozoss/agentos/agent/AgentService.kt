@@ -28,6 +28,9 @@ interface AgentService {
      * [io.whozoss.agentos.delegation.DelegationTool] is added to the agent's tool set.
      * The allowed agents list is computed by resolving the subAgents patterns against
      * the agents actually accessible to the current user in the namespace.
+     * A null [subCaseManager] in a live case means the case disables delegation
+     * ([io.whozoss.agentos.caseFlow.Case.delegation]): an agent with `subAgents` then gets no
+     * delegation tool and is told so in its instructions.
      *
      * Throws if no model matches [namePart].
      */

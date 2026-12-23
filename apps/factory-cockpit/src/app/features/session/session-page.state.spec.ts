@@ -178,9 +178,9 @@ describe('SessionPageState', () => {
   it('shows request detail without leaking the active agent phase or events', () => {
     const launchRequest = {
       name: 'Run title',
-      kind: 'demande lancement',
-      owner: 'non renseigné',
-      sections: [{ label: 'Commentaire initial', body: 'Aucun commentaire initial' }],
+      kind: 'launch request',
+      owner: 'not provided',
+      sections: [{ label: 'Initial comment', body: 'No initial comment' }],
     }
     sessions.update((current) =>
       new Map(current).set('run-1', {
@@ -233,7 +233,7 @@ describe('SessionPageState', () => {
   it('preserves an existing attempt selection across refresh and deterministically falls back when it disappears', () => {
     const session: any = {
       phase: { stepId: 'agent' },
-      launchRequest: { name: 'Run title', kind: 'demande lancement' },
+      launchRequest: { name: 'Run title', kind: 'launch request' },
       phaseByAttemptId: new Map([['attempt-1', { stepId: 'agent', name: 'Attempt 1' }]]),
       events: [],
       eventsByAttemptId: new Map([['attempt-1', [{ id: 'attempt-event' }]]]),
@@ -258,7 +258,7 @@ describe('SessionPageState', () => {
     sessions.update((current) => new Map(current).set('run-1', session))
     state.reconcileSelection()
     expect(state.selection()).toEqual({ stepId: 'launch request', kind: 'launch_request' })
-    expect(state.selectedPhase()).toEqual({ name: 'Run title', kind: 'demande lancement' })
+    expect(state.selectedPhase()).toEqual({ name: 'Run title', kind: 'launch request' })
     expect(state.selectedEvents()).toEqual([])
 
     state.reconcileSelection()

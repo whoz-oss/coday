@@ -1,7 +1,5 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.aiModel.AiModelService
@@ -15,6 +13,7 @@ import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.chat.forUtilityCall
+import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.logging.LogContext
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
@@ -24,7 +23,6 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
-import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.usage.RunCostService
 import io.whozoss.agentos.usage.UsageOutcome
 import io.whozoss.agentos.usage.UsageRecord
@@ -46,6 +44,8 @@ import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -195,7 +195,13 @@ class CaseRoomObserverService(
         val coolingDown = agentsCoolingDown(dismissed, events, caseConfig.roomObserverDismissCooldownMessages)
         val candidates =
             invited.filterNot { agent ->
-                agent.name.equals(excludeAgentName, ignoreCase = true) || coolingDown.any { it.equals(agent.name, ignoreCase = true) }
+                agent.name.equals(excludeAgentName, ignoreCase = true) ||
+                    coolingDown.any {
+                        it.equals(
+                            agent.name,
+                            ignoreCase = true,
+                        )
+                    }
             }
         val currentHands = handRaiseRegistry.list(caseId)
         // Nobody may raise a new hand (the only invited agent is the one that just spoke, or the others were just
@@ -206,7 +212,8 @@ class CaseRoomObserverService(
         val lastEventId = lastConversationEventId(events) ?: return
         val (model, provider) = findModelAndProvider(case) ?: return
 
-        val answer = ask(case, model, provider, buildPrompt(case, events, candidates, currentHands, dismissed)) ?: return
+        val answer =
+            ask(case, model, provider, buildPrompt(case, events, candidates, currentHands, dismissed)) ?: return
         currentCoroutineContext().ensureActive()
 
         // A hand already up may stay whoever the agent is, the one that just spoke included.
@@ -254,11 +261,14 @@ class CaseRoomObserverService(
      * (namespace first, then platform), else the default model of the namespace.
      */
     private fun findModelAndProvider(case: Case): Pair<AiModel, AiProvider>? {
-        val model = aiModelService.findAiModel(case.namespaceId, ROOM_ALIAS) ?: aiModelService.findAiModel(case.namespaceId)
+        val model =
+            aiModelService.findAiModel(case.namespaceId, ROOM_ALIAS) ?: aiModelService.findAiModel(case.namespaceId)
         val provider = model?.let { coRunCatching { aiProviderService.getById(it.aiProviderId) }.getOrNull() }
         return when {
             model == null -> {
-                logger.debug { "[RoomObserver] No $ROOM_ALIAS nor default model in namespace ${case.namespaceId}, skipping case ${case.id}" }
+                logger.debug {
+                    "[RoomObserver] No $ROOM_ALIAS nor default model in namespace ${case.namespaceId}, skipping case ${case.id}"
+                }
                 null
             }
 
@@ -267,7 +277,9 @@ class CaseRoomObserverService(
                 null
             }
 
-            else -> model to provider
+            else -> {
+                model to provider
+            }
         }
     }
 
@@ -320,7 +332,10 @@ class CaseRoomObserverService(
                         outcome = outcome,
                         providerName = provider.name,
                         apiModelName = model.apiModelName,
-                        costSplit = accumulator.pricedCostSplit().takeIf { group.estimatedCostUsd != null && it != CostSplit.ZERO },
+                        costSplit =
+                            accumulator
+                                .pricedCostSplit()
+                                .takeIf { group.estimatedCostUsd != null && it != CostSplit.ZERO },
                     ),
                 )
             }
@@ -338,8 +353,14 @@ class CaseRoomObserverService(
         val user =
             buildString {
                 case.summary?.takeIf { it.isNotBlank() }?.let { appendBlock("case_summary", defuse(it)) }
-                appendBlock("conversation_transcript", defuse(SideQuestionTranscript.render(events, maxChars = TRANSCRIPT_MAX_CHARS)))
-                appendBlock("candidate_agents", candidates.joinToString("\n") { "- ${defuse(it.name)}: ${defuse(it.briefing())}" })
+                appendBlock(
+                    "conversation_transcript",
+                    defuse(SideQuestionTranscript.render(events, maxChars = TRANSCRIPT_MAX_CHARS)),
+                )
+                appendBlock(
+                    "candidate_agents",
+                    candidates.joinToString("\n") { "- ${defuse(it.name)}: ${defuse(it.briefing())}" },
+                )
                 appendBlock("raised_hands", currentHands.toLines { it.agentName to it.reason })
                 appendBlock("dismissed_hands", dismissed.toLines { it.agentName to it.reason })
                 append("Answer with the JSON array only.")
@@ -351,7 +372,13 @@ class CaseRoomObserverService(
         tag: String,
         body: String,
     ) {
-        append('<').append(tag).append(">\n").append(body).append("\n</").append(tag).append(">\n\n")
+        append('<')
+            .append(tag)
+            .append(">\n")
+            .append(body)
+            .append("\n</")
+            .append(tag)
+            .append(">\n\n")
     }
 
     private fun <T> List<T>.toLines(nameAndReason: (T) -> Pair<String, String>): String =
@@ -419,7 +446,14 @@ class CaseRoomObserverService(
          * defends is written in its instructions; the observer judges in the agent's place, so it needs both.
          */
         internal fun AgentConfig.briefing(): String {
-            fun String?.clean(max: Int) = this?.replace(WHITESPACE, " ")?.trim()?.take(max)?.trim()?.ifBlank { null }
+            fun String?.clean(max: Int) =
+                this
+                    ?.replace(WHITESPACE, " ")
+                    ?.trim()
+                    ?.take(max)
+                    ?.trim()
+                    ?.ifBlank { null }
+
             val description = description.clean(MAX_DESCRIPTION_CHARS)
             val instructions = instructions.clean(MAX_INSTRUCTIONS_CHARS)
             return when {
@@ -466,13 +500,26 @@ class CaseRoomObserverService(
             val start = unfenced.indexOf('[')
             val end = unfenced.lastIndexOf(']')
             if (start < 0 || end < start) return null
-            val array: JsonNode = runCatching { MAPPER.readTree(unfenced.substring(start, end + 1)) }.getOrNull() ?: return null
+            val array: JsonNode =
+                runCatching { MAPPER.readTree(unfenced.substring(start, end + 1)) }.getOrNull() ?: return null
             if (!array.isArray) return null
             val allowed = (candidateNames + keepableNames).associateBy { it.lowercase() }
             return array
                 .mapNotNull { entry ->
-                    val name = entry.path("agentName").takeIf { it.isTextual }?.asText()?.trim()
-                    val reason = entry.path("reason").takeIf { it.isTextual }?.asText()?.trim()?.take(MAX_REASON_CHARS)?.trim()
+                    val name =
+                        entry
+                            .path("agentName")
+                            .takeIf { it.isTextual }
+                            ?.asText()
+                            ?.trim()
+                    val reason =
+                        entry
+                            .path("reason")
+                            .takeIf { it.isTextual }
+                            ?.asText()
+                            ?.trim()
+                            ?.take(MAX_REASON_CHARS)
+                            ?.trim()
                     val canonical = name?.let { allowed[it.lowercase()] }
                     if (canonical == null || reason.isNullOrBlank()) null else Proposal(canonical, reason)
                 }.distinctBy { it.agentName }

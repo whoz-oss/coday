@@ -1,5 +1,6 @@
 package io.whozoss.agentos.config
 
+import jakarta.annotation.PreDestroy
 import mu.KLogging
 import org.neo4j.configuration.GraphDatabaseSettings
 import org.neo4j.configuration.connectors.BoltConnector
@@ -19,7 +20,6 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import java.nio.file.Path
 import java.time.Duration
-import javax.annotation.PreDestroy
 
 /**
  * Starts an embedded Neo4j Community Edition instance and registers a
@@ -99,12 +99,6 @@ class EmbeddedNeo4jConfiguration(
                 .build()
 
         managementService = service
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                logger.info { "[EmbeddedNeo4j] JVM shutdown hook triggered" }
-                service.shutdown()
-            },
-        )
 
         val boltPort = resolveBoltPort(service)
         val boltUri = "bolt://${props.embeddedBoltHost}:$boltPort"

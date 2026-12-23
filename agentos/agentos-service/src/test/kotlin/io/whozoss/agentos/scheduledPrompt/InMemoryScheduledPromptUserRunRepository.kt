@@ -38,9 +38,11 @@ class InMemoryScheduledPromptUserRunRepository(
      * MERGEs a PENDING UserRun for each. Idempotent — existing records are left unchanged.
      *
      * Returns the number of UserRuns actually created (not counting pre-existing ones).
+     * A non-empty [targetUserIds] keeps only the provided users that are in it, like the Cypher filter.
      */
-    override fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID): Int {
+    override fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID, targetUserIds: Set<UUID>): Int {
         val userIds = targetUserIdsProvider(agentConfigId, namespaceId)
+            .filter { targetUserIds.isEmpty() || it in targetUserIds }
         var created = 0
         userIds.forEach { userId ->
             val existing = store.values.firstOrNull { it.runId == runId && it.userId == userId }

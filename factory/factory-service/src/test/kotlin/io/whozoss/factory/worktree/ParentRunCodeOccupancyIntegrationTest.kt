@@ -181,7 +181,7 @@ class ParentRunCodeOccupancyIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(f.service.effectiveCodeVerificationName(scope, namespace, f.workflowId, build)).isEqualTo(GITHUB_PR_CHECKS)
         assertThat(f.execute(build).outcome).isEqualTo(pending)
         assertThat(evidence.list(scope, namespace, f.workflowId).count { it.kind == "worktree-occupancy" }).isEqualTo(1)
-        io.mockk.verify(exactly = 1) { checks.check("verify", root, io.whozoss.factory.ci.PullRequestChecksContext(namespace, original.rootCaseId, null)) }
+        io.mockk.verify(exactly = 1) { checks.check("verify", root, io.whozoss.factory.ci.PullRequestChecksContext(namespace, original.rootCaseId, null, scope.organizationId, scope.workstreamId)) }
     }
 
     @Test fun `overridden local verification refuses absent workspace and releases occupation`() {

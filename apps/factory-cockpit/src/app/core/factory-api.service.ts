@@ -9,6 +9,7 @@ import {
   GetActionsResponse,
   ParentRunDetail,
   WorkflowBlocker,
+  UsageSummary,
 } from './models'
 import { extractHumanWaits } from './mappers/actions'
 
@@ -76,26 +77,97 @@ export interface RunConcurrencySettings {
 }
 
 /**
- * Connection status of the GitHub token used by the PR checks step (`/api/factory/admin/settings/github-token`).
- * It never carries the token, only a masked hint.
+ * A named GitHub key of the organization (`/api/factory/admin/github-keys`), used by the PR checks step of every
+ * workstream it is assigned to. It never carries the token, only a masked hint.
  */
-export interface FactoryGitHubSettings {
+export interface GitHubKey {
+  keyId: string
+  name: string
+  /** Always true for a stored key. */
   configured: boolean
-  connected: boolean
-  status: 'connected' | 'invalid' | 'unconfigured' | 'unreachable'
-  source: 'admin' | 'environment' | 'gh-cli' | 'none'
+  /** `ghp_…6789`, or `****` for a short token. */
+  maskedToken: string
+  /** Result of the last live verification of the token. */
+  status: 'connected' | 'invalid' | 'unreachable'
   login?: string | null
-  maskedToken?: string | null
   message?: string | null
   checkedAt?: string | null
+  /** Workstreams using this key, sorted. */
+  workstreamIds: string[]
+  createdAt: string
+  updatedAt: string
+  updatedBy?: string | null
 }
 
-/** One registered workflow definition. */
+/** A workstream as listed by the GitHub keys overview, with the key it currently uses. */
+export interface GitHubKeyWorkstream {
+  workstreamId: string
+  name: string
+  namespaceId?: string | null
+  status: 'active' | 'paused' | 'archived'
+  /** `null` = no key: the GitHub PR checks of this workstream are refused. */
+  githubKeyId: string | null
+}
+
+export interface GitHubKeysOverview {
+  keys: GitHubKey[]
+  workstreams: GitHubKeyWorkstream[]
+}
+
+export interface GitHubKeyAssignmentResult {
+  key: GitHubKey
+  workstreams: GitHubKeyWorkstream[]
+  unassignedWorkstreamIds: string[]
+  transferredWorkstreamIds: string[]
+}
+
+export interface GitHubKeyDeletion {
+  deletedKeyId: string
+  unassignedWorkstreamIds: string[]
+}
+
+/** One workstream the server refuses to take from another key without an explicit transfer (409 `details.conflicts`). */
+export interface GitHubKeyTransferConflict {
+  workstreamId: string
+  workstreamName: string
+  currentKeyId: string
+  currentKeyName: string
+  /** AgentOS namespace of the workstream, so the UI can show its real name. Absent on an older backend. */
+  namespaceId?: string | null
+}
+
+/** Where a workflow definition lives: the organization registry and/or the repository of a destination. */
+export type WorkflowDefinitionSource = 'REGISTRY' | 'REPO'
+
+/**
+ * One workflow definition of the catalog (registry and/or repository files).
+ *
+ * The provenance fields are additive: an older backend omits them, which reads as a registry-only, launchable,
+ * conflict-free definition.
+ */
 export interface WorkflowDefinition {
   workflowType?: string
   version?: string
   definitionHash?: string
   status?: WorkflowDefinitionStatus
+  /** Absent means `['REGISTRY']`. */
+  sources?: WorkflowDefinitionSource[]
+  /** Path relative to the destination config directory; `null` or absent when not in a repository. */
+  repoPath?: string | null
+  /** Destinations whose repository holds this exact content. */
+  namespaceIds?: string[]
+  /** Registry and repository hold different content for this type and version. Absent means no conflict. */
+  conflict?: boolean
+  /** On a conflict, the hash of the repository file (`definitionHash` is the registry one). */
+  repoDefinitionHash?: string | null
+  /**
+   * On a repository-only row whose type and version also exist in the registry with other content (active or
+   * archived), the hash of that registry copy (`definitionHash` is the repository one). Absent on an older backend.
+   */
+  registryDefinitionHash?: string | null
+  /** Absent means launchable. */
+  launchable?: boolean
+  blockedReason?: string | null
   /** Full authored definition, carried by the list endpoint; its optional `inputs` drive the launch form. */
   definition?: FullWorkflowDefinition
   [key: string]: unknown
@@ -121,7 +193,20 @@ export interface LegacyContract {
   exit?: string[]
 }
 
-/** One step of a full workflow definition (`GET /api/factory/workflow-definitions/:type/:version`). */
+export type CheckpointCommentRule = 'none' | 'optional' | 'required'
+
+/** Label and comment rule of one checkpoint button; both optional (defaults: Approve / Reject, optional). */
+export interface CheckpointButton {
+  label?: string
+  comment?: CheckpointCommentRule
+}
+
+export interface CheckpointSettings {
+  approve?: CheckpointButton
+  reject?: CheckpointButton
+}
+
+/** Declarative outcome routing of one step of a full workflow definition. */
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
@@ -132,12 +217,14 @@ export interface OutcomeTransitions {
 export interface FullWorkflowStep {
   id: string
   name: string
-  responsibility?: { kind?: string; name?: string; model?: string }
+  responsibility?: { kind?: string; name?: string; model?: string; delegation?: boolean }
   dependsOn?: string[]
   decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
   join?: string
   /** Declarative outcome routing. Legacy definitions omit this field. */
   outcomeTransitions?: OutcomeTransitions
+  /** Human steps only: label and comment rule of the Approve / Reject buttons. Absent keeps the defaults. */
+  checkpoint?: CheckpointSettings
   status?: string
   activation?: string
   routeDecision?: { selectedRoutes: string[] }
@@ -164,6 +251,11 @@ export interface FullWorkflowDefinition {
    * stripped before any save. Absent means the definition is active.
    */
   registryStatus?: WorkflowDefinitionStatus
+  /**
+   * Read-only provenance attached from the backend wrapper (`sources`). Never part of an authored payload, so it is
+   * stripped before any save. Absent means the definition comes from the registry.
+   */
+  registrySources?: WorkflowDefinitionSource[]
   [key: string]: unknown
 }
 
@@ -201,24 +293,54 @@ export function extractNamespaceOptions(payload: unknown): NamespaceOption[] {
   return Array.from(options.values()).sort((left, right) => left.name.localeCompare(right.name))
 }
 
-/**
- * Lifetime usage of the UNION of AgentOS case trees (AgentOS
- * `GET /api/usage-records/aggregate/case-trees`). The cost is a USD lower bound
- * when `unknownCostCount > 0`.
- */
-export interface CumulativeUsage {
-  cost: number
-  unknownCostCount: number
-  totalTokens: number
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
-  liveTokens: number
+/** A catalog problem of one repository file (invalid JSON, invalid definition, unreadable repository…). */
+export interface WorkflowDefinitionDiagnostic {
+  namespaceId: string | null
+  path: string | null
+  code: string
+  message: string
 }
 
-/** Max case ids AgentOS accepts in one cumulative-usage read. */
-export const MAX_CUMULATIVE_USAGE_CASE_IDS = 200
+function recordOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+/**
+ * Diagnostics of a workflow-definition list payload (`{ items, diagnostics }`, possibly still wrapped in a `data`
+ * envelope). Absent or malformed entries yield `[]`; nothing is fabricated.
+ */
+export function extractWorkflowDefinitionDiagnostics(payload: unknown): WorkflowDefinitionDiagnostic[] {
+  const object = recordOf(payload)
+  const nested = recordOf(object['data'])
+  const raw = Array.isArray(object['diagnostics'])
+    ? object['diagnostics']
+    : Array.isArray(nested['diagnostics'])
+      ? nested['diagnostics']
+      : []
+  return raw.flatMap((item: unknown): WorkflowDefinitionDiagnostic[] => {
+    const entry = recordOf(item)
+    const code = entry['code']
+    if (typeof code !== 'string' || !code.trim()) return []
+    const namespaceId = entry['namespaceId']
+    const path = entry['path']
+    const message = entry['message']
+    return [
+      {
+        namespaceId: typeof namespaceId === 'string' ? namespaceId : null,
+        path: typeof path === 'string' ? path : null,
+        code,
+        message: typeof message === 'string' ? message : '',
+      },
+    ]
+  })
+}
+
+/** Keeps the known sources of a backend `sources` value; `undefined` when absent or empty. */
+function normalizeSources(value: unknown): WorkflowDefinitionSource[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const sources = value.filter((item): item is WorkflowDefinitionSource => item === 'REGISTRY' || item === 'REPO')
+  return sources.length > 0 ? sources : undefined
+}
 
 /** Bounded caller-owned input of the canonical create-run use case. */
 export interface CreateWorkflowRunRequest {
@@ -410,6 +532,14 @@ export function isWorkflowConflict(error: FactoryApiError | null | undefined): b
 export class FactoryApiService {
   private readonly http = inject(HttpClient)
 
+  /**
+   * GET `/api/factory/usage/summary?namespaceId=…` → per-workflow lifetime usage of the namespace (active and removed
+   * runs), the single cost source of the cockpit.
+   */
+  getUsageSummary(namespaceId: string): Observable<UsageSummary> {
+    return this.request<UsageSummary>('/api/factory/usage/summary', {}, requireNamespaceId(namespaceId))
+  }
+
   /** GET `/api/factory/workflows?state=active|removed&namespaceId=…` → snapshot items. */
   getWorkflows(state: WorkflowState, namespaceId: string): Observable<unknown[]> {
     return this.request<unknown>('/api/factory/workflows', { state }, requireNamespaceId(namespaceId)).pipe(
@@ -486,18 +616,6 @@ export class FactoryApiService {
       { includeCaseCosts: options.includeCaseCosts ? 'true' : undefined },
       namespaceId
     )
-  }
-
-  /**
-   * GET AgentOS `usage-records/aggregate/case-trees` through the same-origin gateway: the lifetime
-   * usage of the union of the given case trees (retries, failed turns and live work included).
-   * Used for REMOVED runs, whose Factory `/metrics` read is refused. At most
-   * {@link MAX_CUMULATIVE_USAGE_CASE_IDS} ids are accepted.
-   */
-  getCumulativeUsage(caseIds: string[]): Observable<CumulativeUsage> {
-    return this.request<CumulativeUsage>('/api/agentos/api/usage-records/aggregate/case-trees', {
-      caseIds: caseIds.join(','),
-    })
   }
 
   /**
@@ -861,27 +979,58 @@ export class FactoryApiService {
     return this.put<RunConcurrencySettings>('/api/factory/admin/settings/run-concurrency', { maxParallelRuns })
   }
 
-  /** GET `/api/factory/admin/settings/github-token` — the status of the effective GitHub token, verified against GitHub. */
-  getGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.request<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', {})
+  /** GET `/api/factory/admin/github-keys` — the GitHub keys of the organization and its workstreams with their key. */
+  getGitHubKeys(): Observable<GitHubKeysOverview> {
+    return this.request<GitHubKeysOverview>('/api/factory/admin/github-keys', {})
   }
 
   /**
-   * PUT `/api/factory/admin/settings/github-token` — verifies the token live, then saves it unless GitHub rejects it
-   * (the answer then has `status: 'invalid'`). 400 `INVALID_VALUE` when the token is blank.
+   * POST `/api/factory/admin/github-keys` — verifies the token live, then stores it encrypted. Errors: 400
+   * `INVALID_GITHUB_KEY_NAME` / `INVALID_VALUE`, 409 `GITHUB_KEY_NAME_CONFLICT`, 422 `GITHUB_TOKEN_REJECTED` (not stored).
    */
-  updateGitHubToken(token: string): Observable<FactoryGitHubSettings> {
-    return this.put<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', { token })
+  createGitHubKey(name: string, token: string): Observable<GitHubKey> {
+    return this.post<GitHubKey>('/api/factory/admin/github-keys', { name, token })
   }
 
-  /** DELETE `/api/factory/admin/settings/github-token` — removes the Admin token; the environment / `gh` token takes over. */
-  clearGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.delete<FactoryGitHubSettings>('/api/factory/admin/settings/github-token')
+  /**
+   * PUT `/api/factory/admin/github-keys/:keyId` — renames the key and/or replaces its token (verified first; a rejected
+   * token leaves the previous one in place). The replaced token is used by the next operation of every assigned workstream.
+   */
+  updateGitHubKey(keyId: string, changes: { name?: string; token?: string }): Observable<GitHubKey> {
+    return this.put<GitHubKey>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}`, changes)
   }
 
-  /** POST `/api/factory/admin/settings/github-token/test` — re-tests the effective token now, bypassing the server cache. */
-  testGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.post<FactoryGitHubSettings>('/api/factory/admin/settings/github-token/test', {})
+  /**
+   * PUT `/api/factory/admin/github-keys/:keyId/workstreams` — sets exactly the workstreams of the key. A workstream that
+   * holds another key is refused with 409 `GITHUB_KEY_TRANSFER_REQUIRED` (`details.conflicts`) unless `transfer` is true;
+   * workstreams left out of the list stay without a key.
+   *
+   * `namespaceIds` targets namespaces by id, even when they never had a run: the server checks that the caller can read
+   * each one in AgentOS, initializes its workstream if it has none (the same idempotent call the first run makes, without
+   * creating or starting any run) and assigns the key. An unknown or inaccessible namespace is refused with 404
+   * `NAMESPACE_NOT_FOUND` and an unreachable AgentOS with 502 `AGENTOS_UNAVAILABLE`, nothing being written. The field is
+   * only sent when non-empty, so an older backend keeps receiving the body it knows.
+   */
+  assignGitHubKeyWorkstreams(
+    keyId: string,
+    workstreamIds: string[],
+    transfer: boolean,
+    namespaceIds: string[] = []
+  ): Observable<GitHubKeyAssignmentResult> {
+    return this.put<GitHubKeyAssignmentResult>(
+      `/api/factory/admin/github-keys/${encodeURIComponent(keyId)}/workstreams`,
+      namespaceIds.length > 0 ? { workstreamIds, namespaceIds, transfer } : { workstreamIds, transfer }
+    )
+  }
+
+  /** DELETE `/api/factory/admin/github-keys/:keyId` — the workstreams that used it are left without a key. */
+  deleteGitHubKey(keyId: string): Observable<GitHubKeyDeletion> {
+    return this.delete<GitHubKeyDeletion>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}`)
+  }
+
+  /** POST `/api/factory/admin/github-keys/:keyId/test` — re-verifies the stored token against GitHub now. */
+  testGitHubKey(keyId: string): Observable<GitHubKey> {
+    return this.post<GitHubKey>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}/test`, {})
   }
 
   /** Existing AgentOS discovery through the same-origin gateway, scoped by namespace. */
@@ -1146,14 +1295,17 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
       definition: FullWorkflowDefinition
       legacyContracts?: Record<string, LegacyContract>
       status?: unknown
+      sources?: unknown
     }
     const definition = response.definition
     if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
     const registryStatus =
       response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
+    const registrySources = normalizeSources(response.sources)
     return {
       ...definition,
       ...(registryStatus ? { registryStatus } : {}),
+      ...(registrySources ? { registrySources } : {}),
       steps: Array.isArray(definition.steps)
         ? definition.steps.map((step) => {
             const legacyContract = response.legacyContracts?.[step.id]

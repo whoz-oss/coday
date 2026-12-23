@@ -32,7 +32,11 @@ export function stepCardLines(step: FullWorkflowStep, context: DiagramRunContext
   if (step.join) lines.push(`Join · ${step.join}`)
   if (step.status) lines.push(`${step.status} · ${step.activation ?? ''}`)
   const fail = step.outcomeTransitions?.fail
-  if (fail?.action === 'return') lines.push(`FAIL → ${fail.target ?? ''} · ≤${fail.maxCycles ?? 2} cycles`)
+  if (fail?.action === 'return') {
+    // On a human gate the return is the reviewer's Reject, not an agent FAIL.
+    const trigger = step.responsibility?.kind === 'human' ? 'REJECT' : 'FAIL'
+    lines.push(`${trigger} → ${fail.target ?? ''} · ≤${fail.maxCycles ?? 2} cycles`)
+  }
   const research = step.outcomeTransitions?.needsResearch
   if (research?.action === 'return') {
     lines.push(`NEEDS_RESEARCH → ${research.target ?? ''} · ≤${research.maxCycles ?? 2} cycles`)
@@ -54,7 +58,10 @@ export function estimateCardHeight(name: string, lines: string[]): number {
 }
 
 /** Deterministic DAG layout; definition order breaks ties, never changes dependency data. */
-export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunContext = {}): {
+export function layoutDefinition(
+  steps: FullWorkflowStep[],
+  context: DiagramRunContext = {}
+): {
   nodes: { step: FullWorkflowStep; x: number; y: number }[]
   edges: {
     from: string
@@ -86,7 +93,11 @@ export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunC
   )
   const returnSpecs = steps.flatMap((step) => {
     const specs = [
-      { kind: 'fail-return' as const, outcome: step.outcomeTransitions?.fail, label: 'FAIL' },
+      {
+        kind: 'fail-return' as const,
+        outcome: step.outcomeTransitions?.fail,
+        label: step.responsibility?.kind === 'human' ? 'REJECT' : 'FAIL',
+      },
       { kind: 'research-return' as const, outcome: step.outcomeTransitions?.needsResearch, label: 'NEEDS_RESEARCH' },
     ]
     return specs.flatMap((spec) =>
@@ -233,7 +244,7 @@ export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunC
       max-width: 100%;
       box-sizing: border-box;
       overflow: auto;
-      border: 1px solid var(--sf-outline);
+      border: 1px solid var(--color-divider);
       border-radius: 8px;
     }
     .diagram {
@@ -243,7 +254,7 @@ export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunC
       position: absolute;
       inset: 0;
       pointer-events: none;
-      fill: var(--sf-text-secondary, currentColor);
+      fill: var(--color-text-secondary);
     }
     svg text {
       paint-order: stroke;
@@ -252,33 +263,33 @@ export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunC
     }
     .edge {
       fill: none;
-      stroke: var(--sf-text-secondary, currentColor);
+      stroke: var(--color-text-secondary);
       stroke-width: 2;
     }
     .edge--fail-return {
-      stroke: var(--color-error, #b3261e);
+      stroke: var(--color-error);
       stroke-dasharray: 5 4;
     }
     .edge--research-return {
-      stroke: var(--color-warning, #b26a00);
+      stroke: var(--color-warning);
       stroke-dasharray: 2 4;
     }
     button {
       position: absolute;
       width: 216px;
       padding: 12px;
-      border: 1px solid var(--sf-outline);
+      border: 1px solid var(--color-divider);
       border-radius: 8px;
-      background: var(--sf-surface-2);
+      background: var(--color-surface-muted);
       color: inherit;
       cursor: pointer;
       text-align: left;
     }
     button[aria-pressed='true'] {
-      outline: 2px solid var(--sf-primary, #9fa8ff);
+      outline: 2px solid var(--color-accent);
     }
     button:focus-visible {
-      outline: 3px solid var(--sf-primary, #9fa8ff);
+      outline: 3px solid var(--color-focus-ring);
       outline-offset: 3px;
     }
     strong,

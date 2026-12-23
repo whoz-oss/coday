@@ -76,6 +76,7 @@ initLogger(app, 'coday-desktop.log')
  * Setup the native application menu: the full macOS menu on darwin, a minimal one elsewhere
  * (the macOS-only roles such as services/hide/front have no meaning on Windows).
  * AI provider keys are entered in the web wizard, so there is no Preferences entry.
+ * The View menu must keep the zoom roles: this custom menu replaces Electron's default one, which carried them.
  */
 function setupApplicationMenu(): void {
   const isMac = process.platform === 'darwin'
@@ -96,6 +97,17 @@ function setupApplicationMenu(): void {
     submenu: [
       { role: 'reload', label: 'Reload' },
       { role: 'toggleDevTools', label: 'Toggle Developer Tools' },
+      { type: 'separator' },
+      { role: 'resetZoom', label: 'Actual Size' },
+      { role: 'zoomIn', label: 'Zoom In' },
+      { role: 'zoomOut', label: 'Zoom Out' },
+      // Hidden aliases: depending on the keyboard layout, Cmd + arrives as Cmd = (QWERTY, no Shift)
+      // or from the numpad; zoomIn alone only listens to 'Plus'.
+      { role: 'zoomIn', accelerator: 'CommandOrControl+=', visible: false, acceleratorWorksWhenHidden: true },
+      { role: 'zoomIn', accelerator: 'CommandOrControl+numadd', visible: false, acceleratorWorksWhenHidden: true },
+      { role: 'zoomOut', accelerator: 'CommandOrControl+numsub', visible: false, acceleratorWorksWhenHidden: true },
+      { type: 'separator' },
+      { role: 'togglefullscreen', label: 'Toggle Full Screen' },
     ],
   }
   const template = isMac

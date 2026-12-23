@@ -4,7 +4,9 @@ describe('filterFileTree', () => {
   it('matches the full path case-insensitively and retains ancestors in order', () => {
     const result = filterFileTree(['z/readme.md', 'docs/api/Guide.md', 'docs/api/spec.txt'], 'DOCS/api')
     expect(result.rows.map((row) => [row.kind, row.path, row.depth])).toEqual([
-      ['folder', 'docs', 0], ['folder', 'docs/api', 1], ['file', 'docs/api/Guide.md', 2],
+      ['folder', 'docs', 0],
+      ['folder', 'docs/api', 1],
+      ['file', 'docs/api/Guide.md', 2],
       ['file', 'docs/api/spec.txt', 2],
     ])
   })
@@ -17,7 +19,14 @@ describe('filterFileTree', () => {
   })
   it('sorts folders before files at every level and reports exact limits', () => {
     const result = filterFileTree(['z.txt', 'docs/z.txt', 'docs/sub/a.txt', 'a.txt'], '.txt', 4)
-    expect(result.rows.map((row) => row.path)).toEqual(['docs', 'docs/sub', 'docs/sub/a.txt', 'docs/z.txt', 'a.txt', 'z.txt'])
+    expect(result.rows.map((row) => row.path)).toEqual([
+      'docs',
+      'docs/sub',
+      'docs/sub/a.txt',
+      'docs/z.txt',
+      'a.txt',
+      'z.txt',
+    ])
     expect(result.truncated).toBe(false)
     const limited = filterFileTree(['x/a.txt', 'y/b.txt'], '.txt', 1)
     expect(limited.rows.map((row) => row.path)).toEqual(['x', 'x/a.txt'])
@@ -41,10 +50,18 @@ describe('filterFileTree', () => {
 
 // Preserve the independently added base-branch examples as well as the PR boundary tests.
 describe('filterFileTree base branch examples', () => {
-  const paths = ['README.md', 'docs/api/guide.md', 'docs/api/spec.yaml', 'docs/intro.md', 'src/app/main.ts', 'notes.txt']
-  const view = (items: string[], query: string) => filterFileTree(items, query).rows.map(
-    (row) => `${'  '.repeat(row.depth)}${row.kind === 'folder' ? row.name + '/' : row.name}`
-  )
+  const paths = [
+    'README.md',
+    'docs/api/guide.md',
+    'docs/api/spec.yaml',
+    'docs/intro.md',
+    'src/app/main.ts',
+    'notes.txt',
+  ]
+  const view = (items: string[], query: string) =>
+    filterFileTree(items, query).rows.map(
+      (row) => `${'  '.repeat(row.depth)}${row.kind === 'folder' ? row.name + '/' : row.name}`
+    )
 
   it('returns nothing for blank queries', () => {
     expect(filterFileTree(paths, '')).toEqual({ rows: [], matchCount: 0, truncated: false })
@@ -78,7 +95,10 @@ describe('filterFileTree base branch examples', () => {
     expect(view(['/a/b.md', 'a/b.md', ''], 'b')).toEqual(['a/', '  b.md'])
   })
   it('cuts a large tree without a trailing orphan folder', () => {
-    const many = Array.from({ length: MAX_FILTER_MATCHES + 20 }, (_, i) => `dir${i % 2}/f${String(i).padStart(4, '0')}.txt`)
+    const many = Array.from(
+      { length: MAX_FILTER_MATCHES + 20 },
+      (_, i) => `dir${i % 2}/f${String(i).padStart(4, '0')}.txt`
+    )
     const result = filterFileTree(many, 'f0')
     expect(result.matchCount).toBe(MAX_FILTER_MATCHES + 20)
     expect(result.truncated).toBe(true)

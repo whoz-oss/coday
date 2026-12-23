@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { agentosDataDir, factoryDataDir, secretsPath } from './paths'
-import { ensureSecrets, NO_ENCRYPTION } from './secrets'
+import { ensureSecrets, NO_ENCRYPTION, readGatewayToken, RuntimeSecrets } from './secrets'
 
 let configDir: string
 beforeEach(() => {
@@ -21,7 +21,26 @@ describe('ensureSecrets on a fresh install', () => {
     expect(secrets.factoryEncryptionSalt).toMatch(/^[0-9a-f]{32}$/)
     expect(secrets.factoryFakeIdpSecret.length).toBeGreaterThanOrEqual(32)
     expect(secrets.factoryFakeIdpSecret).not.toBe('dev-fake-idp-secret-key-change-in-prod-32bytes')
-    expect(new Set(Object.values(secrets)).size).toBe(5)
+    expect(secrets.gatewayToken).toMatch(/^[0-9a-f]{64}$/)
+    expect(new Set(Object.values(secrets)).size).toBe(6)
+  })
+
+  it('adds a gateway token to an older file without touching its encryption keys', () => {
+    const older: Partial<RuntimeSecrets> = { ...ensureSecrets(configDir).secrets }
+    delete older.gatewayToken
+    fs.writeFileSync(secretsPath(configDir), JSON.stringify(older))
+
+    const upgraded = ensureSecrets(configDir)
+
+    expect(upgraded.created).toBe(false)
+    expect(upgraded.secrets).toMatchObject(older)
+    expect(upgraded.secrets.gatewayToken).toMatch(/^[0-9a-f]{64}$/)
+    expect(readGatewayToken(configDir)).toBe(upgraded.secrets.gatewayToken)
+    expect(ensureSecrets(configDir).secrets.gatewayToken).toBe(upgraded.secrets.gatewayToken)
+  })
+
+  it('reads no gateway token before provisioning', () => {
+    expect(readGatewayToken(configDir)).toBeUndefined()
   })
 
   it('stores the file with 0600 permissions', () => {

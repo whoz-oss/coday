@@ -1,7 +1,7 @@
 package io.whozoss.agentos.exchange
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.util.SensitiveFileDetector
@@ -62,6 +62,10 @@ class ExchangeToolGrantService(
     /** The namespace exchange grant implied by an agent's [integrations] map, or null. */
     fun resolveNamespaceGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
         resolveGrant(ExchangeIntegrationTypes.NAMESPACE, properties.namespaceEnabledByDefault, integrations)
+
+    /** The project exchange grant implied by an agent's [integrations] map, or null. */
+    fun resolveProjectGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
+        resolveGrant(ExchangeIntegrationTypes.PROJECT, properties.projectEnabledByDefault, integrations)
 
     /**
      * Whether [allowedTools] leaves the scope a way to write, asked through the same matcher
@@ -136,7 +140,8 @@ class ExchangeToolGrantService(
             null -> emptyList()
             else -> {
                 Files.createDirectories(root)
-                logger.info {
+                // DEBUG: one line per exchange and per agent run, and the path holds the OS user name.
+                logger.debug {
                     "Granting $configName (FILE_ACCESS, readOnly=$readOnly, " +
                         "scopeGuidance=${scopeGuidance != null}) " +
                         "to agent '${toolContext.agentName}' at $root"

@@ -5,14 +5,17 @@ import { MatIconModule } from '@angular/material/icon'
 import {
   AgentQuestion,
   AllowedAction,
+  CheckpointCommentRule,
   CorrectionCycle,
   CorrectionDecision,
   HumanInteraction,
+  HumanInteractionAction,
   StopFeedback,
   WorkflowBlocker,
 } from '../../../core/models'
 import { blockerGroupTitle, blockerIcon, classifyBlockers } from '../../../core/blocker-classification'
 import { buildAgentOsCaseUrl } from '../../../core/factory.store'
+import { linkify } from '../../../core/linkify'
 import { StepFeedback } from '../../../core/step-command-feedback'
 import { StepContextFormComponent } from '../step-context-form/step-context-form.component'
 
@@ -108,6 +111,9 @@ export class ActionBarComponent {
   } | null>(null)
   readonly answeringQuestionId = input<string | null>(null)
   readonly questionFeedback = input<{ interactionId: string; kind: 'conflict' | 'error'; message: string } | null>(null)
+  /** The gate and button being sent right now. It only covers the click itself: the server state wins afterwards. */
+  readonly replyingInteraction = input<{ interactionId: string; actionId: string } | null>(null)
+  readonly replyFeedback = input<{ interactionId: string; kind: 'conflict' | 'error'; message: string } | null>(null)
   readonly resumingResearchStepId = input<string | null>(null)
   readonly retryingStepId = input<string | null>(null)
   readonly retryFeedback = input<StepFeedback | null>(null)
@@ -179,12 +185,13 @@ export class ActionBarComponent {
   protected readonly codeRetryActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'retry' && action.stepKind === 'code')
   )
-  protected readonly codeRetryFailureCodes = computed(() =>
-    new Map(
-      this.blockers()
-        .filter((blocker) => blocker.code === 'ATTEMPT_FAILED')
-        .map((blocker) => [blocker.stepId, blocker.details])
-    )
+  protected readonly codeRetryFailureCodes = computed(
+    () =>
+      new Map(
+        this.blockers()
+          .filter((blocker) => blocker.code === 'ATTEMPT_FAILED')
+          .map((blocker) => [blocker.stepId, blocker.details])
+      )
   )
   protected readonly subCaseRetryActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'retry_in_sub_case')
@@ -249,13 +256,73 @@ export class ActionBarComponent {
   }
 
   protected submitReply(action: AllowedAction, actionId?: string): void {
-    if (!action.interactionId) return
+    if (!action.interactionId || this.replyingInteraction()) return
+    const choice = this.interactionFor(action)?.actions?.find((candidate) => candidate.id === actionId)
+    const rule = this.commentRule(choice)
     const text = this.draftFor(action.interactionId).trim()
+    // A button that takes no comment never sends one, even if the box was filled before.
+    if (rule === 'required' && !text) return
     const intent: ReplyIntent = { interactionId: action.interactionId }
     if (actionId) intent.actionId = actionId
-    if (text) intent.text = text
+    if (text && rule !== 'none') intent.text = text
     if (action.expectedRevision !== undefined) intent.expectedRevision = action.expectedRevision
     this.reply.emit(intent)
+  }
+
+  /** The comment rule pinned in the gate; a gate opened before the rules existed takes an optional comment. */
+  protected commentRule(choice: HumanInteractionAction | undefined): CheckpointCommentRule {
+    return choice?.comment ?? 'optional'
+  }
+
+  /** The comment box is hidden when no button of the gate takes a comment. */
+  protected showsCommentBox(interaction: HumanInteraction | undefined): boolean {
+    const choices = interaction?.actions ?? []
+    return choices.length > 0 && choices.some((choice) => this.commentRule(choice) !== 'none')
+  }
+
+  protected commentPlaceholder(interaction: HumanInteraction | undefined): string {
+    const rules = new Set(
+      (interaction?.actions ?? []).map((choice) => this.commentRule(choice)).filter((r) => r !== 'none')
+    )
+    if (rules.size === 1) return rules.has('required') ? 'Comment (required)' : 'Comment (optional)'
+    const required = (interaction?.actions ?? []).filter((choice) => this.commentRule(choice) === 'required')
+    return `Comment (required to ${required.map((choice) => choice.label).join(', ')})`
+  }
+
+  /** A button is locked while any reply is in flight, or while its required comment is still empty. */
+  protected replyDisabled(action: AllowedAction, choice: HumanInteractionAction): boolean {
+    if (this.replyingInteraction() !== null) return true
+    return this.commentRule(choice) === 'required' && !this.draftFor(action.interactionId ?? '').trim()
+  }
+
+  protected isSendingChoice(action: AllowedAction, choice: HumanInteractionAction): boolean {
+    const sending = this.replyingInteraction()
+    return sending?.interactionId === action.interactionId && sending?.actionId === choice.id
+  }
+
+  protected replyFeedbackFor(action: AllowedAction) {
+    const feedback = this.replyFeedback()
+    return feedback && feedback.interactionId === action.interactionId ? feedback : null
+  }
+
+  /** The submitted work shown above the buttons: text split into plain and link segments, never raw HTML. */
+  protected readonly segments = linkify
+
+  /** One read-only line for a decision that is recorded and being applied, e.g. "Approved by alice at 14:32...". */
+  protected processingLine(blocker: WorkflowBlocker): string {
+    const decision = blocker.decision
+    if (!decision) return blocker.label
+    const who = decision.actorId ? ` by ${decision.actorId}` : ''
+    const parsed = decision.decidedAt ? new Date(decision.decidedAt) : null
+    const at =
+      parsed && !Number.isNaN(parsed.getTime())
+        ? ` at ${parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        : ''
+    return decision.actionId === 'reject'
+      ? decision.targetStepId
+        ? `Changes requested${who}${at}. Sending back to ${decision.targetStepId}...`
+        : `Rejected${who}${at}. Stopping the run...`
+      : `Approved${who}${at}. Starting next step...`
   }
 
   protected requestRetry(action: AllowedAction, additionalContext: string): void {

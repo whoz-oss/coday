@@ -66,12 +66,14 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         // --- Features ---
         property("agentos.usage.enabled", "LLM usage accounting and the run-cost guard"),
         property("agentos.anthropic.prompt-caching-enabled", "Anthropic prompt caching"),
+        property("agentos.ai-provider.request-timeout", "Maximum duration of one call to an AI provider (OpenAI, vLLM, Anthropic)"),
         property("agentos.personal-namespace.enabled", "A private namespace for every user"),
         property("agentos.defaults.coday-agent.enabled", "A 'Coday' agent in every personal namespace"),
         property("agentos.defaults.searcher-agent.enabled", "A read-only 'Searcher' sub-agent in every personal namespace"),
         property("agentos.query-user.enabled-by-default", "Seed the auto-granted QUERY_USER integration"),
         property("agentos.user-group.enabled-by-default", "Seed the USER_GROUP integration"),
         property("agentos.case-plugin.enabled-by-default", "Seed the CASE integration"),
+        property("agentos.case-plugin.for-user-enabled", "Starting a case for another user (FreeCaseStarterForUser)"),
         property("agentos.integrations.user-scope-denied-types", "Integration types refused in user scopes"),
         property("agentos.integrations.auto-grantable-types", "Integration types that may be auto-granted"),
         // --- Git ---
@@ -93,6 +95,7 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.exchange.extract.max-depth", "Deepest folder an extraction may create"),
         property("agentos.exchange.tools.case-enabled-by-default", "Case file tools granted to every agent"),
         property("agentos.exchange.tools.namespace-enabled-by-default", "Namespace file tools granted to every agent"),
+        property("agentos.exchange.tools.project-enabled-by-default", "Project file tools granted to every agent"),
         property("agentos.exchange.tools.extra-deny-patterns", "Extra file names denied to the file tools"),
         property("agentos.exchange.tools.image-max-dimension", "Longest edge of images handed to the LLM"),
         property("agentos.exchange.tools.image-jpeg-quality", "JPEG quality of those images"),

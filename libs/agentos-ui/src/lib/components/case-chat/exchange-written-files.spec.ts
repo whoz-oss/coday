@@ -1,4 +1,4 @@
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ToolCall } from './case-chat.models'
 import { writtenExchangeFiles, writtenFilesOfCalls } from './exchange-written-files'
 
@@ -10,6 +10,19 @@ function edits(...paths: string[]): string {
 }
 
 describe('writtenExchangeFiles', () => {
+  it('reads the project scope from the project prefix, MEMORY.md included (#2121)', () => {
+    expect(writtenExchangeFiles('project-exchange__editFiles', edits('MEMORY.md'), true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'MEMORY.md' },
+    ])
+  })
+
+  it('reads the project as the destination scope of a transfer', () => {
+    const args = JSON.stringify({ from: 'a.md', fromScope: 'namespace', to: 'MEMORY.md', toScope: 'project' })
+    expect(writtenExchangeFiles('exchange__transferFile', args, true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'MEMORY.md' },
+    ])
+  })
+
   it('reads the path of every edit, write and patch alike, in the case scope', () => {
     const args = JSON.stringify({
       edits: [
@@ -71,13 +84,17 @@ describe('writtenExchangeFiles', () => {
     expect(writtenExchangeFiles('exchange__transferFile', toNamespace, true)).toEqual([
       { scope: NAMESPACE, path: 'shared/a.png' },
     ])
+    const toProject = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'project', to: 'a.png' })
+    expect(writtenExchangeFiles('exchange__transferFile', toProject, true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'a.png' },
+    ])
   })
 
   it('offers nothing for a failed transfer or an unknown toScope', () => {
     const args = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'namespace', to: 'a.png' })
     expect(writtenExchangeFiles('exchange__transferFile', args, false)).toEqual([])
     expect(writtenExchangeFiles('exchange__transferFile', args, undefined)).toEqual([])
-    const unknown = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'project', to: 'a.png' })
+    const unknown = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'galaxy', to: 'a.png' })
     expect(writtenExchangeFiles('exchange__transferFile', unknown, true)).toEqual([])
     expect(writtenExchangeFiles('exchange__transferFile', '{"to":"a.png"}', true)).toEqual([])
   })

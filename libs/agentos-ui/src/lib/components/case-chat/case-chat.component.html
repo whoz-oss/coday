@@ -50,10 +50,10 @@
             aria-label="Run cost threshold"
           />
           <button type="button" class="case-chat__header-edit-save" title="Save" (click)="commitEdit()">
-            <span class="material-icons" aria-hidden="true">check</span>
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
           </button>
           <button type="button" class="case-chat__header-edit-cancel" title="Cancel" (click)="cancelEdit()">
-            <span class="material-icons" aria-hidden="true">close</span>
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </div>
       } @else {
@@ -86,6 +86,12 @@
           <button type="button" class="case-chat__header-title" title="Edit title and cost limit" (click)="startEdit()">
             {{ activeCase()?.title ?? '' }}
           </button>
+          @if (projectName(); as project) {
+            <span class="case-chat__header-project" [title]="'Project: ' + project">
+              <span class="material-symbols-outlined" aria-hidden="true">folder</span>
+              {{ project }}
+            </span>
+          }
           @if (!isPhone()) {
             @if (invitedAgents().length > 0) {
               <!-- The agents listening to the discussion: the chip opens the Participants panel, where they are managed. -->
@@ -97,7 +103,7 @@
                 [disabled]="isGuest()"
                 (click)="onInvitedAgentsClick()"
               >
-                <span class="material-icons" aria-hidden="true">smart_toy</span>
+                <span class="material-symbols-outlined" aria-hidden="true">smart_toy</span>
                 {{ invitedAgents().length }}
               </button>
             }
@@ -119,20 +125,6 @@
             </ul>
           }
 
-          <!-- Exchange toggle -->
-          <div class="case-chat__header-exchange">
-            <ds-icon-button
-              icon="folder"
-              variant="default"
-              inputTrack="CaseChat-openFiles"
-              [title]="filesButtonTitle()"
-              (action)="openFilesPanel()"
-            />
-            @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
-              <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
-            }
-          </div>
-
           <!-- Participants: a guest cannot share, the case is not theirs to manage -->
           @if (!isGuest()) {
             <div class="case-chat__header-share">
@@ -142,6 +134,20 @@
               }
             </div>
           }
+
+          <!-- Exchange toggle -->
+          <div class="case-chat__header-exchange">
+            <ds-icon-button
+              icon="file_copy"
+              variant="default"
+              inputTrack="CaseChat-openFiles"
+              [title]="filesButtonTitle()"
+              (action)="openFilesPanel()"
+            />
+            @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
+              <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
+            }
+          </div>
 
           <!-- Separator -->
           <span class="case-chat__header-sep"></span>
@@ -161,7 +167,8 @@
         @if (!isPhone()) {
           <!-- Star -->
           <ds-icon-button
-            [icon]="activeCase()?.favorite ? 'star' : 'star_border'"
+            icon="star"
+            [iconFilled]="!!activeCase()?.favorite"
             variant="default"
             [title]="activeCase()?.favorite ? 'Remove from favorites' : 'Add to favorites'"
             class="case-chat__header-star"
@@ -201,7 +208,7 @@
     >
       @if (attachments.isDragOver()) {
         <div class="case-chat__drop-overlay" aria-hidden="true">
-          <span class="material-icons">upload_file</span>
+          <span class="material-symbols-outlined">upload_file</span>
           <span>Drop files to attach</span>
         </div>
       }
@@ -551,7 +558,7 @@
               } @else if (item.kind === 'handoff') {
                 <!-- A person gave the floor to an agent that raised its hand: a compact marker of the room, not a bubble. -->
                 <div class="case-chat__handoff" role="status">
-                  <span class="material-icons case-chat__handoff-icon" aria-hidden="true">pan_tool</span>
+                  <span class="material-symbols-outlined case-chat__handoff-icon" aria-hidden="true">pan_tool</span>
                   <span class="case-chat__handoff-text">
                     <strong>{{ handoffGiver(item.event) }}</strong> gave the floor to
                     <strong>{{ item.handRaise.agentName }}</strong>
@@ -570,7 +577,10 @@
                 <agentos-delegation-card [delegation]="item.delegation" [namespaceId]="namespaceId" />
               } @else if (item.kind === 'toolGroup') {
                 @let summary = toolGroupSummary(item.calls);
-                <div class="case-chat__tool-group">
+                <div
+                  class="case-chat__tool-group"
+                  [class.case-chat__tool-group--expanded]="isToolGroupExpanded(item.groupId)"
+                >
                   <button
                     type="button"
                     class="case-chat__tool-group-header"
@@ -608,10 +618,6 @@
                 <ng-container *ngTemplateOutlet="toolCallCard; context: { $implicit: item.call }" />
               }
             }
-          }
-
-          @if (isRunning()) {
-            <agentos-agent-activity [activity]="activity()" />
           }
         </div>
 
@@ -687,7 +693,7 @@
                   [title]="yieldFloorTitle()"
                   (click)="yieldFloor(hand)"
                 >
-                  <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
+                  <span class="material-symbols-outlined case-chat__hand-icon" aria-hidden="true">pan_tool</span>
                   <span class="case-chat__hand-text">
                     <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
                     <span class="case-chat__hand-reason"> &mdash; {{ hand.reason }}</span>
@@ -709,10 +715,10 @@
                   [attr.aria-label]="'Dismiss the hand of ' + hand.agentName"
                   (click)="dismissHandRaise(hand)"
                 >
-                  <span class="material-icons" aria-hidden="true">close</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
               } @else {
-                <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
+                <span class="material-symbols-outlined case-chat__hand-icon" aria-hidden="true">pan_tool</span>
                 <span class="case-chat__hand-text">
                   <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
                   <span class="case-chat__hand-reason"> &mdash; {{ hand.reason }}</span>
@@ -723,17 +729,29 @@
         </section>
       }
 
+      @if (!runCostPaused()) {
+        @if (composerStatus(); as status) {
+          <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->
+          <agentos-composer-status [status]="status" (retry)="onSendClick()" />
+        }
+      }
+
       <div class="case-chat__composer" dsBlueprint [class.case-chat__composer--paused]="runCostPaused()">
         @if (runCostPaused()) {
           <!-- A run stopped at its cost threshold asks its decision in place of the composer, like a question to the
                user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
           <agentos-cost-pause-card />
         } @else {
-          @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
+          @if (
+            autocomplete.atSuggestions().length > 0 ||
+            autocomplete.memberSuggestions().length > 0 ||
+            autocomplete.everyoneSuggestion()
+          ) {
             <div class="case-chat__autocomplete">
               <agentos-agent-autocomplete
                 [agents]="autocomplete.atSuggestions()"
                 [members]="autocomplete.memberSuggestions()"
+                [everyone]="autocomplete.everyoneSuggestion()"
                 (selected)="onAgentSelected($event)"
                 (memberSelected)="onMemberMentioned($event)"
                 (dismissed)="closeAtAutocomplete()"
@@ -790,17 +808,7 @@
           <textarea
             #composerInput
             class="case-chat__input"
-            [placeholder]="
-              isGuest()
-                ? 'Message the people of this case. As a guest, you cannot address agents.'
-                : teamChat()
-                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
-                  : roomChat()
-                    ? 'Message the room — the invited agents listen; @mention one to get a reply'
-                    : isRunning()
-                      ? 'Agent is working — use /btw to ask a side question'
-                      : 'Reply…'
-            "
+            [placeholder]="placeholder()"
             rows="1"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
@@ -816,11 +824,20 @@
             [sendKey]="sendKeyLabel"
             (keyPressed)="onRecordingKeydown($event)"
           />
-          <div class="case-chat__actions">
+          <agentos-composer-toolbar
+            class="case-chat__actions"
+            [primary]="primaryAction()"
+            [primaryTitle]="primaryTitle()"
+            [primaryDisabled]="!canSendNow"
+            [mic]="micControl()"
+            [micDisabled]="micControl() === 'record' && !canRecord"
+            (primaryAction)="onPrimaryAction()"
+            (micAction)="onMicAction()"
+          >
             @if (canAttach()) {
               <ds-icon-button
                 icon="attach_file"
-                variant="default"
+                variant="neutral"
                 title="Attach files"
                 [disabled]="!canStageFiles()"
                 (action)="attachmentsUi.openPicker()"
@@ -837,41 +854,7 @@
                 (effortSelected)="onEffortSelected($event)"
               />
             }
-            <span class="case-chat__actions-hint"></span>
-            @if (roomChat() && addressedAgent() && isRunning()) {
-              <div class="case-chat__notice-bar" role="status">
-                <span>Wait for the agent to finish before calling another one.</span>
-              </div>
-            }
-            @if (sendError()) {
-              <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
-            }
-            <div class="case-chat__actions">
-              <!-- Right next to the send button, on its left -->
-              @if (voiceCapability.available() && !isGuest()) {
-                <ds-icon-button
-                  icon="mic"
-                  variant="default"
-                  title="Record a voice message"
-                  [disabled]="!canRecord"
-                  (action)="startRecording()"
-                />
-              }
-
-              @if (isRunning() && !isGuest()) {
-                <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
-              }
-              @if (!isRunning() || roomChat()) {
-                <ds-icon-button
-                  icon="send"
-                  variant="primary"
-                  [title]="voice.isRecording() ? 'Send voice message' : preferences.composerHint()"
-                  [disabled]="!canSendNow"
-                  (action)="onSendClick()"
-                />
-              }
-            </div>
-          </div>
+          </agentos-composer-toolbar>
         }
         @if (isTerminal()) {
           <div class="case-chat__notice-bar">
@@ -903,12 +886,12 @@
     @if (isGuestAuthor(actor)) {
       <span class="case-chat__guest-tag">(Guest)</span>
       <span
-        class="material-icons case-chat__guest-info"
+        class="material-symbols-outlined case-chat__guest-info"
         role="img"
         tabindex="0"
         [title]="guestInfo"
         [attr.aria-label]="guestInfo"
-        >info_outline</span
+        >info</span
       >
     }
   </span>
@@ -918,7 +901,7 @@
 <ng-template #agentAuthor let-label="label" let-model="model">
   <span class="case-chat__agent-author">
     <span class="case-chat__agent-avatar" aria-hidden="true">
-      <span class="material-icons">smart_toy</span>
+      <span class="material-symbols-outlined">smart_toy</span>
     </span>
     <span class="case-chat__role-label">
       {{ label }}
@@ -941,7 +924,7 @@
           [attr.aria-label]="openFileTitle(file)"
           (click)="openExchangeFile(file)"
         >
-          <span class="material-icons" aria-hidden="true">open_in_new</span>
+          <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
           <span class="case-chat__tool-call-open-name">{{ fileLabel(file) }}</span>
         </button>
       }
@@ -956,6 +939,7 @@
     [class.case-chat__tool-call--pending]="!call.response"
     [class.case-chat__tool-call--success]="call.response?.success === true"
     [class.case-chat__tool-call--error]="call.response?.success === false"
+    [class.case-chat__tool-call--expanded]="isToolCallExpanded(call.requestId)"
   >
     <button
       type="button"
@@ -968,9 +952,9 @@
         @if (!call.response) {
           <span class="case-chat__tool-call-spinner"></span>
         } @else if (call.response.success) {
-          <span class="material-icons case-chat__tool-call-icon--success">check_circle</span>
+          <span class="material-symbols-outlined case-chat__tool-call-icon--success">check_circle</span>
         } @else {
-          <span class="material-icons case-chat__tool-call-icon--error">error</span>
+          <span class="material-symbols-outlined case-chat__tool-call-icon--error">error</span>
         }
       </span>
       <span class="case-chat__tool-call-name">{{ toolCallLabel(call) }}</span>

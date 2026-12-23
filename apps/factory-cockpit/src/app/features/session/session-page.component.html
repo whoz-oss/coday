@@ -143,6 +143,8 @@
       [agentQuestionsError]="s.agentQuestionsError ?? null"
       [answeringQuestionId]="store.answeringQuestionId()"
       [questionFeedback]="store.questionFeedback()"
+      [replyingInteraction]="store.replyingInteractionId()"
+      [replyFeedback]="store.replyFeedback()"
       [resumingResearchStepId]="store.resumingResearchStepId()"
       [researchResumptionFeedback]="store.researchResumptionFeedback()"
       [stopFeedback]="sessionStopFeedback()"
@@ -254,7 +256,16 @@
     }
     @if (s.correction; as correction) {
       <section class="sf-panel flow-panel" aria-label="Correction cycle">
-        <h2>Correction cycle {{ correction.cycleNumber }} of {{ correction.maxCycles }}</h2>
+        <h2>
+          {{
+            correctionHeading(
+              correction.triggeringStepId,
+              correction.returnTargetStepId,
+              correction.cycleNumber,
+              correction.maxCycles
+            )
+          }}
+        </h2>
         <p>
           {{
             correction.status === 'waiting_human'
@@ -263,7 +274,8 @@
                 ? 'stopped by a human'
                 : correction.status
           }}
-          · FAIL/NEEDS_RESEARCH from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
+          · {{ correctionTrigger(correction.triggeringStepId) }} from
+          <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
           <b class="sf-mono">{{ correction.returnTargetStepId }}</b
           >.
         </p>

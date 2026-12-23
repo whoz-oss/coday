@@ -1,11 +1,10 @@
 package io.whozoss.agentos.chat
 
+import com.openai.models.audio.AudioResponseFormat
 import org.springframework.ai.audio.transcription.TranscriptionModel
 import org.springframework.ai.openai.OpenAiAudioTranscriptionModel
 import org.springframework.ai.openai.OpenAiAudioTranscriptionOptions
-import org.springframework.ai.openai.api.OpenAiAudioApi
 import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
 
 /**
  * Builds Spring AI audio transcription models (OpenAI Whisper API, also served by vLLM).
@@ -13,13 +12,14 @@ import org.springframework.util.LinkedMultiValueMap
  * Sibling of [ChatModelFactory]: the caller (see [io.whozoss.agentos.transcription.TranscriptionService])
  * resolves the model/provider and passes the connectivity details, this factory only wires Spring AI.
  *
- * TODO: remove this specific implementation once the project is on Spring AI 2, which makes it unnecessary
- *  (review of PR #1578).
+ * The base URL is normalised like the chat models' ([ChatModelFactory.toOpenAiSdkBaseUrl]): the OpenAI SDK behind
+ * Spring AI 2 expects it to end with `/v1`, which provider configurations written for Spring AI 1 do not.
  */
 @Component
 class TranscriptionModelFactory {
     /**
-     * @param language optional ISO-639-1 code (e.g. "fr"); null lets the model auto-detect the language.
+     * @param language ISO-639-1 code of the spoken language, or null to let the model detect it.
+     * @param headers extra HTTP headers sent with every request (e.g. a vLLM gateway key).
      */
     fun createTranscriptionModel(
         baseUrl: String?,
@@ -28,30 +28,27 @@ class TranscriptionModelFactory {
         language: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): TranscriptionModel {
-        val apiBuilder =
-            OpenAiAudioApi
-                .builder()
-                .baseUrl(baseUrl ?: OPENAI_DEFAULT_BASE_URL)
-                .apiKey(apiKey ?: "")
-        if (headers.isNotEmpty()) {
-            apiBuilder.headers(LinkedMultiValueMap<String, String>(headers.mapValues { (_, value) -> listOf(value) }))
-        }
-
         val optionsBuilder =
             OpenAiAudioTranscriptionOptions
                 .builder()
+                .baseUrl(sdkBaseUrl(baseUrl))
+                .apiKey(apiKey ?: "")
                 .model(modelName)
-                // JSON: Spring AI parses the `text` field itself. TEXT returns the raw body, which OpenAI-compatible
-                // routers (e.g. Requesty) may still answer as a JSON document.
-                .responseFormat(OpenAiAudioApi.TranscriptResponseFormat.JSON)
-        if (language != null) {
-            optionsBuilder.language(language)
-        }
+                .responseFormat(AudioResponseFormat.JSON)
+        if (language != null) optionsBuilder.language(language)
+        if (headers.isNotEmpty()) optionsBuilder.customHeaders(headers)
 
-        return OpenAiAudioTranscriptionModel(apiBuilder.build(), optionsBuilder.build())
+        return OpenAiAudioTranscriptionModel
+            .builder()
+            .options(optionsBuilder.build())
+            .build()
     }
 
     companion object {
         private const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com"
+
+        /** The base URL the OpenAI SDK receives: the configured one (or OpenAI's), ending with `/v1`. */
+        internal fun sdkBaseUrl(baseUrl: String?): String =
+            ChatModelFactory.toOpenAiSdkBaseUrl(baseUrl?.takeIf { it.isNotBlank() } ?: OPENAI_DEFAULT_BASE_URL)
     }
 }

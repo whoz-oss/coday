@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.summaryText
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -132,10 +133,15 @@ data class SearchResult(
  *
  * ## Scope
  *
- * The only source of case ids is [CaseRepository.findConcerningUserInNamespace]: the cases the user is directly
+ * The source of case ids is [CaseRepository.findConcerningUserInNamespace]: the cases the user is directly
  * ADMIN or MEMBER of (the shared ones included) in the namespace, which is the "Mine" list of the UI. Nothing here
  * widens it: a case of another namespace, or one that a namespace ADMIN could only see transitively, is never
  * read. The messages are searched only among the ids of that list.
+ *
+ * Projects: the namespace-level cases of that list only, whoever calls, so that a namespace case never finds a project
+ * case. Called from a project case, the scope is those cases **and** every case of the current project, whether the
+ * user holds a relation on it or not, provided the user reads the project ([ProjectAccessPolicy.canRead]). Never the
+ * cases of another project.
  *
  * A sub-case is folded into its root case (a root being a case whose parent is not in the list): the user thinks
  * in conversations, and a delegation is a detail of one. The activity of a root is the most recent message of its
@@ -152,6 +158,8 @@ data class SearchResult(
 class CaseHistoryService(
     private val caseRepository: CaseRepository,
     private val caseEventService: CaseEventService,
+    /** Decides whether the user reads the project of the current case. Null: no project scope, as before projects. */
+    private val projectAccessPolicy: ProjectAccessPolicy? = null,
 ) {
     /** A root case, the cases of its tree, and the activity of the tree. */
     private class Group(
@@ -232,7 +240,7 @@ class CaseHistoryService(
         currentCaseId: UUID?,
         period: CasePeriod,
     ): List<Group> {
-        val cases = caseRepository.findConcerningUserInNamespace(userId, namespaceId)
+        val cases = casesInScope(userId, namespaceId, currentCaseId)
         val byId = cases.associateBy { it.id }
         val currentRootId = currentCaseId?.let { byId[it] }?.let { rootOf(it, byId).id }
         val treesByRootId = cases.groupBy { rootOf(it, byId).id }.filterKeys { it != currentRootId }
@@ -248,6 +256,29 @@ class CaseHistoryService(
                 }
             }.filter { period.contains(it.lastMessageAt) }
             .sortedByDescending { it.lastMessageAt }
+    }
+
+    /**
+     * The cases the history covers: the namespace-level ones of the user, plus every case of the project of the
+     * current case when the user reads it. The cases of any other project are never in it.
+     */
+    private fun casesInScope(
+        userId: UUID,
+        namespaceId: UUID,
+        currentCaseId: UUID?,
+    ): List<Case> {
+        val namespaceLevel = caseRepository.findConcerningUserInNamespace(userId, namespaceId).filter { it.projectId == null }
+        val projectId =
+            currentCaseId
+                ?.let { caseRepository.findByIds(listOf(it)).firstOrNull() }
+                ?.takeIf { it.namespaceId == namespaceId }
+                ?.projectId
+        val ofProject =
+            projectId
+                ?.takeIf { projectAccessPolicy?.canRead(userId, it) == true }
+                ?.let { caseRepository.findByProject(it) }
+                .orEmpty()
+        return (namespaceLevel + ofProject).distinctBy { it.id }
     }
 
     /** The root of [case]: its highest ancestor that is in [byId], at most [MAX_HOPS] levels up. */

@@ -8,10 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.media.SchemaProperty
 import io.swagger.v3.oas.annotations.parameters.RequestBody as SwaggerRequestBody
 import io.whozoss.agentos.caseFlow.CaseService
-import io.whozoss.agentos.exception.BadRequestException
-import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
-import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.sdk.api.exchange.ExchangeApi
@@ -25,9 +22,6 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeManifest
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
-import mu.KLogging
-import org.springframework.http.ContentDisposition
-import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PreAuthorize
@@ -40,12 +34,6 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
-import java.io.IOException
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.StandardCharsets
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.NoSuchFileException
-import java.nio.file.NotDirectoryException
 import java.nio.file.Path
 import java.util.UUID
 
@@ -79,6 +67,9 @@ class ExchangeController(
     private val userService: UserService,
     private val exchangeRootResolver: ExchangeRootResolver,
 ) : ExchangeApi {
+    /** The operations shared with the project controller: one implementation of every scope operation. */
+    private val operations = ExchangeScopeOperations(exchangeStorageService)
+
     // ========================================
     // Case scope
     // ========================================
@@ -483,30 +474,16 @@ class ExchangeController(
         entityType: EntityType,
         entityId: UUID,
         archive: String? = null,
-    ): ExchangeDirectoryListing {
-        val pageSize = size.coerceIn(1, MAX_PAGE_SIZE)
-        val safePage = page.coerceAtLeast(0)
-        val (entries, total) =
-            mapStorageErrors {
-                try {
-                    when {
-                        archive.isNullOrBlank() -> exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
-                        else -> exchangeStorageService.listArchiveDirectory(root, archive, path, safePage, pageSize, sort)
-                    }
-                } catch (e: NotDirectoryException) {
-                    throw BadRequestException("Not a directory")
-                }
-            }
-        return ExchangeDirectoryListing(
-            path = path.trim().trim('/'),
-            entries = entries,
-            totalEntries = total,
-            page = safePage,
-            pageSize = pageSize,
-            hasMore = (safePage.toLong() + 1) * pageSize < total,
-            capability = exchangeCapabilityService.capability(currentUserId(), entityType, entityId.toString()),
+    ): ExchangeDirectoryListing =
+        operations.listing(
+            root,
+            path,
+            page,
+            size,
+            sort,
+            exchangeCapabilityService.capability(currentUserId(), entityType, entityId.toString()),
+            archive,
         )
-    }
 
     private fun manifestFor(
         root: Path,
@@ -514,39 +491,21 @@ class ExchangeController(
         entityType: EntityType,
         entityId: UUID,
     ): ExchangeManifest =
-        ExchangeManifest(
-            exchangeStorageService.listManifest(root, scope),
-            exchangeCapabilityService.capability(currentUserId(), entityType, entityId.toString()),
-        )
+        operations.manifest(root, scope, exchangeCapabilityService.capability(currentUserId(), entityType, entityId.toString()))
 
     /** Read a file's text content under [root], or that of an entry of the archive [archive], mapping storage failures. */
     private fun contentFor(
         root: Path,
         path: String,
         archive: String?,
-    ): ExchangeFileContent =
-        mapStorageErrors {
-            when {
-                archive.isNullOrBlank() -> exchangeStorageService.readContent(root, path)
-                else -> exchangeStorageService.readArchiveContent(root, archive, path)
-            }
-        }
+    ): ExchangeFileContent = operations.content(root, path, archive)
 
     /** Stream a file's raw bytes under [root], or those of an archive entry, as an attachment download. */
     private fun downloadFor(
         root: Path,
         path: String,
         archive: String?,
-    ): ResponseEntity<ByteArray> =
-        downloadResponse(
-            mapStorageErrors {
-                when {
-                    archive.isNullOrBlank() -> exchangeStorageService.readBytes(root, path)
-                    else -> exchangeStorageService.readArchiveBytes(root, archive, path)
-                }
-            },
-            path,
-        )
+    ): ResponseEntity<ByteArray> = operations.download(root, path, archive)
 
     /**
      * Validate the upload against the extension allow-list, then create the file in the folder [directory]
@@ -558,79 +517,50 @@ class ExchangeController(
         file: MultipartFile,
         directory: String,
         logTarget: String,
-    ): ExchangeFileEntry {
-        val filename = uploadFilename(file)
-        if (!exchangeStorageService.isUploadAllowed(filename)) {
-            throw BadRequestException("File type not allowed for upload: '$filename'")
-        }
-        logger.debug { "Uploading file '$filename' to '$directory' of $logTarget" }
-        return mapStorageErrors { exchangeStorageService.writeNewIn(root, directory, filename, file.bytes, scope) }
-    }
+    ): ExchangeFileEntry = operations.upload(root, scope, file, directory, logTarget)
 
     private fun createFolderIn(
         root: Path,
         request: ExchangeFolderCreateRequest,
         logTarget: String,
-    ): ExchangeDirectoryEntry {
-        logger.debug { "Creating folder '${request.path}' in $logTarget" }
-        return mapStorageErrors { exchangeStorageService.createDirectory(root, request.path) }
-    }
+    ): ExchangeDirectoryEntry = operations.createFolder(root, request, logTarget)
 
     private fun moveIn(
         root: Path,
         request: ExchangeMoveRequest,
         logTarget: String,
-    ): ExchangeDirectoryEntry {
-        logger.debug { "Moving '${request.from}' to '${request.to}' in $logTarget" }
-        return mapStorageErrors { exchangeStorageService.move(root, request.from, request.to) }
-    }
+    ): ExchangeDirectoryEntry = operations.move(root, request, logTarget)
 
     private fun extractIn(
         root: Path,
         request: ExchangeArchiveExtractRequest,
         logTarget: String,
-    ): ExchangeDirectoryEntry {
-        logger.debug { "Extracting archive '${request.path}' in $logTarget" }
-        return mapStorageErrors { exchangeStorageService.extractArchive(root, request.path) }
-    }
+    ): ExchangeDirectoryEntry = operations.extract(root, request, logTarget)
 
     private fun summaryFor(
         root: Path,
         path: String,
-    ): ExchangeFolderSummary = mapStorageErrors { exchangeStorageService.folderSummary(root, path) }
+    ): ExchangeFolderSummary = operations.summary(root, path)
 
     private fun deleteFolderFrom(
         root: Path,
         path: String,
         logTarget: String,
-    ): ExchangeDeleteResponse {
-        val count = mapStorageErrors { exchangeStorageService.deleteDirectory(root, path) }
-        logger.debug { "Deleted folder '$path' ($count items) from $logTarget" }
-        return ExchangeDeleteResponse(true, "Deleted $count items")
-    }
+    ): ExchangeDeleteResponse = operations.deleteFolder(root, path, logTarget)
 
     /** Delete a file under [root], mapping storage failures to HTTP statuses. */
     private fun deleteFrom(
         root: Path,
         path: String,
         logTarget: String,
-    ): ExchangeDeleteResponse {
-        mapStorageErrors { exchangeStorageService.delete(root, path) }
-        logger.debug { "Deleted file '$path' from $logTarget" }
-        return ExchangeDeleteResponse(true, "Deleted $path")
-    }
+    ): ExchangeDeleteResponse = operations.delete(root, path, logTarget)
 
     /** Overwrite a file's text under [root], mapping storage failures to HTTP statuses. */
     private fun updateIn(
         root: Path,
         request: ExchangeFileUpdateRequest,
         logTarget: String,
-    ): ExchangeFileContent {
-        logger.debug { "Updating file '${request.path}' in $logTarget" }
-        return mapStorageErrors {
-            exchangeStorageService.writeContent(root, request.path, request.content, request.etag)
-        }
-    }
+    ): ExchangeFileContent = operations.update(root, request, logTarget)
 
     /**
      * Where this case's files live; 404 when the case does not exist.
@@ -669,107 +599,4 @@ class ExchangeController(
     ) = exchangeCapabilityService.caseCapability(currentUserId(), caseId, root)
 
     private fun currentUserId(): String = userService.getCurrentUser().id.toString()
-
-    /**
-     * The multipart filename. It is a name, not a path: the storage refuses one that holds a separator,
-     * `.` or `..` (400), and the target folder comes from the `path` query parameter.
-     */
-    private fun uploadFilename(file: MultipartFile): String =
-        file.originalFilename?.takeIf { it.isNotBlank() }
-            ?: throw BadRequestException("Uploaded file must have a filename")
-
-    /**
-     * Translate storage-layer failures into the project's `@ResponseStatus` exceptions:
-     * - [FileExistsException] / [FileAlreadyExistsException] (create-only collision) -> 409 [ConflictException]
-     * - [ExchangeEditConflictException] (the file changed since the editor opened it) -> 409 [ConflictException]
-     * - a missing target -> 404 [ResourceNotFoundException] ([NoSuchFileException]).
-     * - a non-UTF-8 file read -> 400 [BadRequestException] ([CharacterCodingException]).
-     * - a file above the read limit -> 422 [UnprocessableEntityException] ([ExchangeFileTooLargeException]).
-     * - an invalid, corrupt or unsafe zip archive -> 400 [BadRequestException] ([ExchangeArchiveException]).
-     * - an extraction above a configured limit -> 422 [UnprocessableEntityException] ([ExchangeExtractLimitException]).
-     * - an invalid path (traversal, over-long segment, blank, illegal chars) -> 400 [BadRequestException]
-     *   ([InvalidExchangePathException]).
-     * - any other I/O failure -> 400 [BadRequestException] ([IOException]; generic message, since the
-     *   raw one carries the absolute path).
-     */
-    private fun <T> mapStorageErrors(block: () -> T): T =
-        try {
-            block()
-        } catch (e: FileExistsException) {
-            logger.debug(e) { "Exchange conflict (FileExistsException): ${e.message}" }
-            throw ConflictException(e.message ?: "File already exists", e)
-        } catch (e: ExchangeEditConflictException) {
-            logger.debug(e) { "Exchange edit conflict: ${e.message}" }
-            throw ConflictException(e.message ?: "The file was modified since it was opened", e)
-        } catch (e: FileAlreadyExistsException) {
-            // Generic message on purpose: a raw FileAlreadyExistsException carries the absolute server
-            // path and must not leak in the 409 body.
-            logger.debug(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
-            throw ConflictException("File already exists", e)
-        } catch (e: NoSuchFileException) {
-            // Generic message on purpose: NoSuchFileException.message is the absolute server path.
-            logger.warn(e) { "Exchange file not found (NoSuchFileException): ${e.message}" }
-            throw ResourceNotFoundException("File not found")
-        } catch (e: CharacterCodingException) {
-            logger.warn(e) { "Exchange file encoding error (CharacterCodingException)" }
-            throw BadRequestException("File is not valid UTF-8 text and cannot be displayed")
-        } catch (e: ExchangeFileTooLargeException) {
-            logger.warn(e) { "Exchange file too large: ${e.message}" }
-            throw UnprocessableEntityException(e.message ?: "File is too large to read")
-        } catch (e: ExchangeExtractLimitException) {
-            logger.warn(e) { "Exchange extraction limit exceeded: ${e.message}" }
-            throw UnprocessableEntityException(e.message ?: "Archive exceeds the extraction limits")
-        } catch (e: ExchangeArchiveException) {
-            logger.warn(e) { "Exchange archive error: ${e.message}" }
-            throw BadRequestException(e.message ?: "Not a valid zip archive")
-        } catch (e: IOException) {
-            // Generic message on purpose: a raw FileSystemException carries the absolute server path.
-            logger.warn(e) { "Exchange I/O error (${e::class.simpleName}): ${e.message}" }
-            throw BadRequestException("Invalid file operation")
-        } catch (e: InvalidExchangePathException) {
-            logger.warn(e) { "Exchange invalid path: ${e.message}" }
-            throw BadRequestException(e.message ?: "Invalid path")
-        }
-
-    /** Build an attachment download response, deriving a header-safe filename from [path]. */
-    private fun downloadResponse(
-        payload: Pair<ByteArray, String?>,
-        path: String,
-    ): ResponseEntity<ByteArray> {
-        val (bytes, mimeType) = payload
-        val contentType =
-            mimeType?.let { runCatching { MediaType.parseMediaType(it) }.getOrNull() }
-                ?: MediaType.APPLICATION_OCTET_STREAM
-        // Keep a clean `filename="report.txt"` for ASCII names (interoperable everywhere); only
-        // switch to RFC 5987 `filename*=UTF-8''...` for names with non-ASCII chars.
-        val filename = dispositionFilename(path)
-        val isAscii = filename.all { it.code in 0x20..0x7E }
-        val disposition =
-            ContentDisposition
-                .attachment()
-                .let { if (isAscii) it.filename(filename) else it.filename(filename, StandardCharsets.UTF_8) }
-                .build()
-        return ResponseEntity.ok()
-            .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
-            .contentType(contentType)
-            .body(bytes)
-    }
-
-    /**
-     * Leaf filename safe for a `Content-Disposition` header: drop any path components and
-     * strip quotes and CR/LF so a crafted path cannot inject header tokens.
-     */
-    private fun dispositionFilename(path: String): String =
-        path
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .replace("\"", "")
-            .replace("\r", "")
-            .replace("\n", "")
-            .ifBlank { "download" }
-
-    companion object : KLogging() {
-        /** Upper bound on a requested page, so one call cannot ask for a whole repository. */
-        private const val MAX_PAGE_SIZE = 500
-    }
 }

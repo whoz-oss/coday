@@ -1,11 +1,12 @@
 package io.whozoss.agentos.plugins.gradle
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 
 class GradleToolProviderUnitSpec :
@@ -42,7 +43,12 @@ class GradleToolProviderUnitSpec :
         }
 
         "configSchema should document the path tokens of projectDirectory" {
-            val description = provider.configSchema.get("properties").get("projectDirectory").get("description").asText()
+            val description =
+                provider.configSchema
+                    .get("properties")
+                    .get("projectDirectory")
+                    .get("description")
+                    .asText()
 
             description shouldContain "{{NAMESPACE_CONFIG_PATH}}"
             description shouldContain "follows the case's Git worktree"
@@ -74,19 +80,58 @@ class GradleToolProviderUnitSpec :
             val properties = provider.configSchema.get("properties")
 
             properties.has("gradlewDirectory") shouldBe true
-            properties.get("gradlewDirectory").get("description").asText() shouldContain "relative to the project directory"
+            properties
+                .get("gradlewDirectory")
+                .get("description")
+                .asText() shouldContain "relative to the project directory"
             provider.configSchema.get("required").toString() shouldBe """["projectDirectory"]"""
         }
 
         "a gradlewDirectory that climbs out of the project directory should return an empty tool list" {
             withTempProject { dir ->
-                provider.provideTools(json("""{"projectDirectory": "$dir", "gradlewDirectory": "../elsewhere"}"""), "TEST").shouldBeEmpty()
+                provider
+                    .provideTools(
+                        json("""{"projectDirectory": "$dir", "gradlewDirectory": "../elsewhere"}"""),
+                        "TEST",
+                    ).shouldBeEmpty()
             }
         }
 
         "a gradlewDirectory inside the project directory should return the three tools" {
             withTempProject { dir ->
-                provider.provideTools(json("""{"projectDirectory": "$dir", "gradlewDirectory": "backend"}"""), "TEST") shouldHaveSize 3
+                provider.provideTools(
+                    json("""{"projectDirectory": "$dir", "gradlewDirectory": "backend"}"""),
+                    "TEST",
+                ) shouldHaveSize 3
+            }
+        }
+
+        "configSchema should declare the optional worktreesDirectory, never required" {
+            val properties = provider.configSchema.get("properties")
+
+            properties.has("worktreesDirectory") shouldBe true
+            properties.get("worktreesDirectory").get("description").asText() shouldContain "relative to the project directory"
+            provider.configSchema.get("required").toString() shouldBe """["projectDirectory"]"""
+        }
+
+        "a worktreesDirectory that climbs out of the project directory should return an empty tool list" {
+            withTempProject { dir ->
+                provider
+                    .provideTools(
+                        json("""{"projectDirectory": "$dir", "worktreesDirectory": "../elsewhere"}"""),
+                        "TEST",
+                    ).shouldBeEmpty()
+            }
+        }
+
+        "tools mention the worktree parameter only when worktreesDirectory is configured" {
+            withTempProject { dir ->
+                val without = provider.provideTools(json("""{"projectDirectory": "$dir"}"""), null)
+                val with = provider.provideTools(json("""{"projectDirectory": "$dir", "worktreesDirectory": ".worktrees"}"""), null)
+
+                with shouldHaveSize 3
+                without.forEach { it.inputSchema shouldNotContain "worktree" }
+                with.forEach { it.inputSchema shouldContain "\"worktree\"" }
             }
         }
 
@@ -96,7 +141,11 @@ class GradleToolProviderUnitSpec :
 
                 tools shouldHaveSize 3
                 tools.map { it.name } shouldBe
-                    listOf("MY_PROJECT__gradle_tests", "MY_PROJECT__gradle_compile", "MY_PROJECT__gradle_dependency_insight")
+                    listOf(
+                        "MY_PROJECT__gradle_tests",
+                        "MY_PROJECT__gradle_compile",
+                        "MY_PROJECT__gradle_dependency_insight",
+                    )
             }
         }
 

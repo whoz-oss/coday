@@ -400,7 +400,9 @@ describe('ModelEffortPopoverComponent', () => {
     const { host } = render()
 
     const stops = Array.from(
-      host.querySelectorAll<HTMLElement>('input[role="combobox"], [role="listbox"], [role="slider"], ds-icon-button button')
+      host.querySelectorAll<HTMLElement>(
+        'input[role="combobox"], [role="listbox"], [role="slider"], ds-icon-button button'
+      )
     ).map((el) => el.getAttribute('role') ?? el.tagName.toLowerCase())
 
     expect(stops).toEqual(['combobox', 'listbox', 'slider', 'button'])

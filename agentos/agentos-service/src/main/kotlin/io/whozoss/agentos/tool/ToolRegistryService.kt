@@ -47,7 +47,7 @@ class ToolRegistryService(
         registerBuiltInExchangeTypes()
         // Built into the service, so always available; granted by io.whozoss.agentos.configAgent.ConfigToolGrantService.
         integrationTypeRegistry.registerBuiltIn(ConfigAgentIntegration.descriptor())
-        logger.info { "Tool Registry initialized with ${pluginsByType.size} plugin(s)" }
+        logger.info { "Tool Registry initialized with ${pluginsByType.size} plugin(s): ${pluginsByType.keys.sorted().joinToString()}" }
     }
 
     /**
@@ -60,6 +60,7 @@ class ToolRegistryService(
                 .builtInDescriptors(
                     caseEnabledByDefault = exchangeToolsConfigProperties.caseEnabledByDefault,
                     namespaceEnabledByDefault = exchangeToolsConfigProperties.namespaceEnabledByDefault,
+                    projectEnabledByDefault = exchangeToolsConfigProperties.projectEnabledByDefault,
                 ).forEach(integrationTypeRegistry::registerBuiltIn)
         } else {
             logger.info { "File-plugin (FILE_ACCESS) not loaded — built-in exchange integration types not registered" }
@@ -73,7 +74,7 @@ class ToolRegistryService(
         // Spring-managed internal plugins are registered first so PF4J plugins can
         // override them by type if needed (last-write-wins in pluginsByType).
         springToolPlugins.forEach { toolPlugin ->
-            logger.info { "Registering Spring plugin: ${toolPlugin::class.simpleName} (integrationType='${toolPlugin.integrationType}')" }
+            logger.debug { "Registering Spring plugin: ${toolPlugin::class.simpleName} (integrationType='${toolPlugin.integrationType}')" }
             try {
                 integrationTypeRegistry.registerFromPlugin(toolPlugin)
                 pluginsByType[toolPlugin.integrationType] = toolPlugin
@@ -94,16 +95,16 @@ class ToolRegistryService(
                 "unknown"
             }
 
-            logger.info { "Registering PF4J plugin: $pluginId (integrationType='${toolPlugin.integrationType}')" }
+            logger.debug { "Registering PF4J plugin: $pluginId (integrationType='${toolPlugin.integrationType}')" }
 
             try {
                 integrationTypeRegistry.registerFromPlugin(toolPlugin)
                 pluginsByType[toolPlugin.integrationType] = toolPlugin
 
                 if (toolPlugin.configSchema == null) {
-                    logger.info { "Plugin '$pluginId' requires no config — will be instantiated per agent run" }
+                    logger.debug { "Plugin '$pluginId' requires no config — will be instantiated per agent run" }
                 } else {
-                    logger.info { "Plugin '$pluginId' requires config — tools will be resolved per namespace" }
+                    logger.debug { "Plugin '$pluginId' requires config — tools will be resolved per namespace" }
                 }
             } catch (e: Exception) {
                 logger.error(e) { "Error loading PF4J plugin $pluginId: ${e.message}" }

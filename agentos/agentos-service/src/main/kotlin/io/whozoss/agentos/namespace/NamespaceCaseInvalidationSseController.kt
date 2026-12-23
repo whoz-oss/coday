@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -55,6 +56,8 @@ class NamespaceCaseInvalidationSseController(
     @HideOnAccessDenied
     fun streamCaseInvalidations(@PathVariable namespaceId: UUID): SseEmitter {
         val emitter = SseEmitter(0L)
+        // Nothing else is sent before an invalidation or the first heartbeat: the headers would wait (sendOpenFrame).
+        emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         startInvalidationJob(scope, emitter, namespaceId)

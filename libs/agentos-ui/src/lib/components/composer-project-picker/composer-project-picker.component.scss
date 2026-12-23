@@ -1,0 +1,189 @@
+// No box of its own: the chip joins the actions row of the composer.
+:host {
+  display: contents;
+}
+
+// The chip, its remove button and the popover: the popover is positioned against this box, so that it opens just
+// above the chip.
+.project-picker__anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  // The chip shrinks (and ellipsizes) inside the one-row toolbar instead of wrapping it.
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.project-picker__chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(14rem, 100%);
+  // The height of the round toolbar controls (36px, 40px on a finger).
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+
+  @media (pointer: coarse) {
+    height: 40px;
+  }
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+
+  // A project is chosen, or the popover is open: the chip says so with more than its colour (an accent tint).
+  &--chosen,
+  &[aria-expanded='true'] {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+.project-picker__icon {
+  flex: none;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+}
+
+// The chip is a flex container, which cannot ellipsize its own text: the text does.
+.project-picker__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-picker__remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+
+  .material-symbols-outlined {
+    font-size: 16px;
+  }
+
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  @media (pointer: coarse) {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+// The popover: just above the chip, left-aligned with it. The list scrolls inside it.
+.project-picker__popover {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  width: min(18rem, calc(100vw - 2rem));
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  // Clips the hover/active rows of the list to the rounded corners.
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+  z-index: 20;
+  animation: project-picker-in 0.12s ease;
+  --ds-option-list-max-height: min(240px, 40dvh);
+}
+
+// Dims the page behind the bottom sheet; mobile only.
+.project-picker__backdrop {
+  display: none;
+}
+
+// ── Mobile: the popover is a bottom sheet ────────────────────────────────────────────────────────────────
+// Against the composer it would be clipped by the viewport and the overflow-hidden ancestors: it is pinned to the
+// viewport instead, over a backdrop whose tap closes it.
+@media (max-width: 600px) {
+  .project-picker__backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: rgba(0, 0, 0, 0.35);
+  }
+
+  .project-picker__popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    z-index: 40;
+    box-sizing: border-box;
+    max-height: 70dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
+    border-bottom: none;
+    --ds-option-list-max-height: calc(70dvh - env(safe-area-inset-bottom));
+    --ds-option-list-item-min-height: 44px;
+  }
+
+  .project-picker__chip {
+    max-width: 10rem;
+  }
+}
+
+@keyframes project-picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-picker__popover {
+    animation: none;
+  }
+}

@@ -123,6 +123,36 @@ abstract class AbstractScheduledPromptPersistenceSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // target users (#2227)
+        // -------------------------------------------------------------------------
+
+        "a ScheduledPrompt saved with two target users is read back with both" {
+            val ns = namespaceRepo.save(namespace())
+            val targets = listOf(UUID.randomUUID(), UUID.randomUUID())
+            val saved = scheduledPromptRepo.save(
+                ScheduledPrompt(
+                    namespaceId = ns.id,
+                    agentConfigId = UUID.randomUUID(),
+                    promptTemplateId = UUID.randomUUID(),
+                    name = "with-targets-${UUID.randomUUID()}",
+                    recurrence = Recurrence(unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(9, 0)),
+                    planning = Planning(startDate = LocalDate.of(2025, 1, 1)),
+                    targetUserIds = targets,
+                    nextRunAt = Instant.parse("2025-01-06T09:00:00Z"),
+                ),
+            )
+
+            scheduledPromptRepo.findByIds(listOf(saved.id)).single().targetUserIds shouldBe targets
+        }
+
+        "a ScheduledPrompt stored before the selection existed (no targetUserIds property) targets every member" {
+            val ns = namespaceRepo.save(namespace())
+            val id = insertScheduledPromptNode(ns.id, UUID.randomUUID())
+
+            scheduledPromptRepo.findByIds(listOf(id)).single().targetUserIds shouldBe emptyList()
+        }
+
+        // -------------------------------------------------------------------------
         // interval (#1935)
         // -------------------------------------------------------------------------
 
