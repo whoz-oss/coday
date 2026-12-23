@@ -5,33 +5,38 @@
   align-self: center;
 }
 
-// Same size, radius and colours as the chip of the settings (case-settings__chip).
+// Same geometry and tint as the settings chip (case-settings__chip), at the ux.md sizes: 14 px label, 36 px high,
+// 44 px on touch.
 .recipient-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   box-sizing: border-box;
-  // Target size (WCAG 2.5.8): at least 24px tall, 44px on mobile (see below).
-  min-height: 24px;
+  height: 36px;
   max-width: 10rem;
-  padding: 2px 8px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  background: transparent;
-  color: var(--color-neutral-700);
+  padding: 0 12px 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--color-text-secondary);
   cursor: pointer;
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
 
-  &:hover:not(:disabled) {
-    border-color: var(--color-accent);
+  @media (pointer: coarse) {
+    height: 44px;
   }
 
-  // The menu is open: more than a colour says so.
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+
+  // The menu is open: more than a colour says so (an accent tint, the check of the chosen entry).
   &[aria-expanded='true'] {
-    border-color: var(--color-accent);
-    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-accent);
   }
 
   &:focus-visible {
@@ -39,19 +44,29 @@
     outline-offset: 1px;
   }
 
+  // Locked: the pill still says who receives the message, so its text keeps its full contrast (no opacity).
   &:disabled {
     cursor: default;
   }
 }
 
-// To the team: the icon and the border tell it apart from an agent, not only the colour.
+// To the team: the icon and the word tell it apart from an agent, and the dashed outline gives it a shape cue.
 .recipient-pill--team {
-  border-style: dashed;
+  outline: 1px dashed var(--color-divider);
+  outline-offset: -1px;
+}
+
+// Declared after the team rule so that the focus outline wins.
+.recipient-pill--team:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 
 .recipient-pill__icon {
   flex: none;
-  font-size: 16px;
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
   line-height: 1;
 }
 
@@ -69,8 +84,5 @@
 @media (max-width: 600px) {
   .recipient-pill {
     max-width: 7rem;
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
   }
 }
