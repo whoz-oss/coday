@@ -47,7 +47,7 @@
                     [attr.aria-label]="'Remove ' + member.label"
                     (click)="removeMember(member.userId)"
                   >
-                    <span class="material-icons" aria-hidden="true">close</span>
+                    <span class="material-symbols-outlined" aria-hidden="true">close</span>
                   </button>
                 }
               </li>
@@ -93,7 +93,7 @@
                   [attr.aria-label]="'Remove ' + guest.label"
                   (click)="removeMember(guest.userId)"
                 >
-                  <span class="material-icons" aria-hidden="true">close</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
               </li>
             }
@@ -128,7 +128,7 @@
             @for (agent of selectedAgents(); track agent.name) {
               <li class="case-members__member">
                 <span class="case-members__agent-avatar" aria-hidden="true">
-                  <span class="material-icons">smart_toy</span>
+                  <span class="material-symbols-outlined">smart_toy</span>
                 </span>
                 <div class="case-members__member-info">
                   <span class="case-members__member-name" [title]="'@' + agent.name">&#64;{{ agent.name }}</span>
@@ -149,7 +149,7 @@
                   [attr.aria-label]="'Remove ' + agent.name"
                   (click)="removeAgent(agent.name)"
                 >
-                  <span class="material-icons" aria-hidden="true">close</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
               </li>
             }

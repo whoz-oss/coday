@@ -502,7 +502,8 @@ export class CaseDrawerComponent {
         return {
           key: 'star',
           label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
-          icon: node.favorite ? 'star' : 'star_border',
+          icon: 'star',
+          iconFilled: node.favorite,
           track: 'CaseDrawer-star',
         }
       }

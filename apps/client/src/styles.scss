@@ -3,6 +3,8 @@
 @use './app/styles/colors.scss';
 /* Global primitives of the design system (dsButton, dsControl, dsTable…): plain CSS, included once, after the tokens. */
 @use 'libs/design-system/src/styles/primitives';
+/* The icon font axes (Material Symbols Outlined, outlined by default, `ds-icon--filled` for a state): plain CSS, included once. */
+@use 'libs/design-system/src/styles/icons';
 
 /* The Angular Material theme and its overrides, mapped on the DS tokens, included once in `html` below. */
 @use 'libs/design-system/src/styles/material-adapter' as ds-material;

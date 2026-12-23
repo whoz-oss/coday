@@ -39,7 +39,7 @@ describe('MarkdownRendererService code blocks', () => {
     expect(el.querySelector('.ds-md-code > pre > code')?.textContent).toBe('const a = 1\n')
     expect(button?.getAttribute('type')).toBe('button')
     expect(button?.getAttribute('aria-label')).toBe('Copy code')
-    expect(button?.querySelector('.material-icons')?.textContent).toBe('content_copy')
+    expect(button?.querySelector('.material-symbols-outlined')?.textContent).toBe('content_copy')
   })
 
   it('renders the wrapper without a button when the copy button is off', () => {
@@ -65,7 +65,7 @@ describe('MarkdownRendererService code blocks', () => {
   it('copies the exact code text, shows a check, then restores the icon', async () => {
     jest.useFakeTimers()
     const el = mount('```\nline 1\n  line 2\n```')
-    const icon = el.querySelector('.ds-md-code__copy .material-icons') as HTMLElement
+    const icon = el.querySelector('.ds-md-code__copy .material-symbols-outlined') as HTMLElement
     await click(icon)
     expect(writeText).toHaveBeenCalledWith('line 1\n  line 2')
     expect(icon.textContent).toBe('check')

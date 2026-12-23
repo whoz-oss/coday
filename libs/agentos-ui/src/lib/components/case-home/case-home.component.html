@@ -53,7 +53,7 @@
     >
       @if (attachments.isDragOver()) {
         <div class="case-home__drop-overlay" aria-hidden="true">
-          <span class="material-icons">upload_file</span>
+          <span class="material-symbols-outlined">upload_file</span>
           <span>Drop files to attach</span>
         </div>
       }
@@ -70,7 +70,7 @@
           }
           @if (parentCaseId()) {
             <button type="button" class="case-home__parent" title="Back to parent case" (click)="returnToParent()">
-              <span class="material-icons" aria-hidden="true">subdirectory_arrow_right</span>
+              <span class="material-symbols-outlined" aria-hidden="true">subdirectory_arrow_right</span>
               Parent case: {{ parentCaseTitle() }}
             </button>
           }

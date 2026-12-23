@@ -10,7 +10,7 @@
         data-track="ProjectTree-new"
         (click)="emit({ kind: 'create-project' })"
       >
-        <span class="material-icons" aria-hidden="true">add</span>
+        <span class="material-symbols-outlined" aria-hidden="true">add</span>
       </button>
     }
   </div>
@@ -37,10 +37,10 @@
         data-track="ProjectTree-archives"
         (click)="toggleArchives()"
       >
-        <span class="project-tree__icon material-icons" aria-hidden="true">{{
+        <span class="project-tree__icon material-symbols-outlined" aria-hidden="true">{{
           archivesOpen() ? 'expand_more' : 'chevron_right'
         }}</span>
-        <span class="project-tree__icon material-icons" aria-hidden="true">inventory_2</span>
+        <span class="project-tree__icon material-symbols-outlined" aria-hidden="true">inventory_2</span>
         <span class="project-tree__name">Archives</span>
         <span class="project-tree__count" aria-label="{{ archivedProjects().length }} archived projects">{{
           archivedProjects().length
@@ -79,7 +79,9 @@
           data-track="ProjectTree-toggle"
           (click)="emit({ kind: 'toggle', projectId: project.id })"
         >
-          <span class="material-icons" aria-hidden="true">{{ expanded ? 'expand_more' : 'chevron_right' }}</span>
+          <span class="material-symbols-outlined" aria-hidden="true">{{
+            expanded ? 'expand_more' : 'chevron_right'
+          }}</span>
         </button>
       }
 
@@ -95,16 +97,18 @@
         data-track="ProjectTree-project"
         (click)="open(project)"
       >
-        <span class="project-tree__icon material-icons" aria-hidden="true">{{
+        <span class="project-tree__icon material-symbols-outlined" aria-hidden="true">{{
           project.accessible ? 'folder' : 'lock'
         }}</span>
         <span class="project-tree__name">{{ project.name }}</span>
         @if (project.favorite) {
-          <span class="project-tree__star material-icons" title="Favorite" aria-hidden="true">star</span>
+          <span class="project-tree__star material-symbols-outlined ds-icon--filled" title="Favorite" aria-hidden="true"
+            >star</span
+          >
           <span class="project-tree__sr-only">, favorite</span>
         }
         @if (project.visibility === 'PRIVATE') {
-          <span class="project-tree__private material-icons" [attr.title]="privateHint" aria-hidden="true"
+          <span class="project-tree__private material-symbols-outlined" [attr.title]="privateHint" aria-hidden="true"
             >visibility_off</span
           >
           <span class="project-tree__sr-only">, private project</span>

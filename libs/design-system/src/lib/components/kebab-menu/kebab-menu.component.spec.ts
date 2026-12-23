@@ -11,9 +11,11 @@ describe('KebabMenuComponent', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [KebabMenuComponent] }))
   afterEach(() => TestBed.resetTestingModule())
 
-  function setup(inputs: { label?: string; trackId?: string; appearance?: KebabMenuAppearance } = {}) {
+  function setup(
+    inputs: { label?: string; trackId?: string; appearance?: KebabMenuAppearance; items?: KebabMenuItem[] } = {}
+  ) {
     const fixture = TestBed.createComponent(KebabMenuComponent)
-    fixture.componentRef.setInput('items', ITEMS)
+    fixture.componentRef.setInput('items', inputs.items ?? ITEMS)
     if (inputs.label) fixture.componentRef.setInput('label', inputs.label)
     if (inputs.trackId) fixture.componentRef.setInput('trackId', inputs.trackId)
     if (inputs.appearance) fixture.componentRef.setInput('appearance', inputs.appearance)
@@ -56,6 +58,20 @@ describe('KebabMenuComponent', () => {
     expect(rename?.getAttribute('data-variant')).toBe('default')
     expect(del?.textContent).toContain('Delete')
     expect(del?.getAttribute('data-variant')).toBe('danger')
+  })
+
+  it('fills the icon of an item flagged iconFilled, and only that one', () => {
+    const { fixture, trigger } = setup({
+      items: [
+        { key: 'unstar', label: 'Remove from favorites', icon: 'star', iconFilled: true, track: 'Menu-unstar' },
+        { key: 'rename', label: 'Rename', icon: 'edit', track: 'Menu-rename' },
+      ],
+    })
+    trigger().click()
+    fixture.detectChanges()
+    const iconOf = (track: string) => document.querySelector(`[data-track="${track}"] mat-icon`)!
+    expect(iconOf('Menu-unstar').classList).toContain('ds-icon--filled')
+    expect(iconOf('Menu-rename').classList).not.toContain('ds-icon--filled')
   })
 
   it('emits the key of the clicked item', () => {

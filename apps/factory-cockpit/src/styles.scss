@@ -4,6 +4,8 @@
 @use 'libs/design-system/src/styles' as ds;
 // The Angular Material theme and its overrides, mapped on the DS tokens (shared with the Coday client).
 @use 'libs/design-system/src/styles/material-adapter' as ds-material;
+// The icon font axes (Material Symbols Outlined, outlined by default, `ds-icon--filled` for a state), shared with the client.
+@use 'libs/design-system/src/styles/icons';
 
 /*
  * Software Factory cockpit — global styles.
@@ -261,13 +263,6 @@ agentos-shell {
     rgba(255, 255, 255, 0.025) 3px,
     rgba(255, 255, 255, 0.025) 6px
   );
-}
-
-/* Material Symbols icons */
-.material-symbols-outlined {
-  font-variation-settings:
-    'wght' 400,
-    'opsz' 20;
 }
 
 @media (prefers-reduced-motion: reduce) {

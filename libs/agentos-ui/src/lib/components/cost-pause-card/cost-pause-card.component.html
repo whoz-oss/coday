@@ -1,7 +1,7 @@
 @if (state.paused() && state.run(); as run) {
   <div class="cost-pause" data-cost-pause-controls>
     <div class="cost-pause__head">
-      <span class="material-icons cost-pause__icon" aria-hidden="true">pause_circle</span>
+      <span class="material-symbols-outlined cost-pause__icon" aria-hidden="true">pause_circle</span>
       <p class="cost-pause__lead" role="alert">
         Cost threshold reached: {{ run.cost | agentosCost: run.unknownCostCount }} consumed. Continue?
       </p>
