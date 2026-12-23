@@ -103,7 +103,13 @@ import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autoc
 import { EffortOption, messageEffortLabel, parseEffortCommand } from '../composer-autocomplete/effort-command'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { CaseSettingsComponent } from '../case-settings/case-settings.component'
-import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
+import {
+  findModelChoice,
+  ModelChoice,
+  modelChoices,
+  parseModelCommand,
+  sameModel,
+} from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
@@ -1105,6 +1111,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The chat models the case can be switched to, loaded once for the namespace (empty until then, or on failure). */
   private readonly availableModels = signal<ModelOption[]>([])
 
+  /**
+   * Whether the models of the namespace were read, so that a model of the composer can be checked against them. A read
+   * that failed or found nothing (the service reads a refused call as an empty list) is not "loaded": the choice is then
+   * left as it is, and the server, which falls back to the agent's own model, has the last word.
+   */
+  private readonly modelsLoaded = signal(false)
+
   /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
   private readonly availableAiModels = signal<AiModel[]>([])
   private readonly modelProviders = signal<AiProvider[]>([])
@@ -1308,6 +1321,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       })
     })
     this.autocomplete.init(this.namespaceId)
+    // A model of the stored choice that the picker no longer lists (deleted or renamed) is dropped for good, keeping the
+    // effort next to it: it would otherwise stay on every message with nothing to reset it (#2142).
+    effect(() => {
+      const choice = this.composerSettings()
+      if (!this.modelsLoaded() || !choice?.modelName || this.isListedModel(choice.modelName)) return
+      untracked(() => this.rememberChoice({ modelName: null, reasoningEffort: choice.reasoningEffort }))
+    })
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
       () => this.canChangeEffort(),
@@ -1991,6 +2011,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         tap((models) => {
           this.availableAiModels.set(models)
           this.availableModels.set(chatModelOptions(models))
+          this.modelsLoaded.set(models.length > 0)
         }),
         // The providers only tell whether the effort applies: the list is usable before they are known.
         switchMap((models) => this.aiModels.listProvidersOf(models)),
@@ -2569,11 +2590,19 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /**
    * The model the next message runs with when the user chose one, else the default of the case (set at its creation);
    * null when the agent's own applies. A stored choice wins as a whole, so "default" picked on purpose stays default.
+   * A model that the picker no longer lists, once the models are loaded, is not offered nor sent: the agent's own
+   * model applies, so that a deleted or renamed model never stands in the way of a message.
    */
   protected readonly chosenModel = computed(() => {
     const choice = this.composerSettings()
-    return choice ? choice.modelName : (this.activeCase()?.modelName ?? null)
+    const model = choice ? choice.modelName : (this.activeCase()?.modelName ?? null)
+    return model === null || !this.modelsLoaded() || this.isListedModel(model) ? model : null
   })
+
+  /** Whether the picker lists [model], matched the way the server does (case-insensitively). */
+  private isListedModel(model: string): boolean {
+    return this.modelChoiceList().some((entry) => entry.model !== null && sameModel(entry.model, model))
+  }
 
   /** The effort the next message runs with: the user's choice, else the default of the case, else null. */
   protected readonly chosenEffort = computed(() => {

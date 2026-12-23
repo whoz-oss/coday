@@ -3001,6 +3001,173 @@ describe('CaseChatComponent — submit with attachments', () => {
       })
     })
 
+    describe('a model that the picker no longer lists (AC12)', () => {
+      /** The models the namespace offers, as the chat reads them once loaded. */
+      const loadModels = (ref: ComponentRef<CaseChatComponent>, ...values: string[]): void => {
+        ref.instance['availableModels'].set(values.map((value) => ({ value, label: value })))
+        ref.instance['modelsLoaded'].set(true)
+      }
+      const store = (modelName: string | null, reasoningEffort: ReasoningEffort | null): void =>
+        localStorage.setItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1', JSON.stringify({ modelName, reasoningEffort }))
+
+      /**
+       * The chat rendered, so that its effects run (they run with the view), and opened: the models of the namespace
+       * (BIG, SMALL, claude-haiku, claude-opus) are read as ngOnInit does.
+       */
+      function renderChat(): { ref: ComponentRef<CaseChatComponent> } {
+        const original = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        loadCase()
+        const ref = makeComponent()
+        try {
+          TestBed.inject(ApplicationRef).attachView(ref.hostView)
+          ref.changeDetectorRef.detectChanges()
+          // The effect that drops the stale model wrote a signal: one more pass settles the view.
+          ref.changeDetectorRef.detectChanges()
+        } finally {
+          globalThis.EventSource = original
+        }
+        return { ref }
+      }
+      const askAgent = async (ref: ComponentRef<CaseChatComponent>): Promise<Record<string, unknown>> => {
+        addressAgent(ref)
+        ref.instance['inputValue'].set('@code-review hi')
+        await ref.instance['submit']()
+        return http.post.mock.calls[0]![1] as Record<string, unknown>
+      }
+
+      it('drops a stored model that is gone, keeps its effort, and sends no model with the message', async () => {
+        store('GONE', ReasoningEffort.HIGH)
+        const ref = sharedChat()
+        loadModels(ref, 'BIG', 'SMALL')
+
+        expect(ref.instance['chosenModel']()).toBeNull()
+        expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.HIGH)
+        const body = await askAgent(ref)
+
+        expect(body).toMatchObject({ mode: 'AGENT', reasoningEffort: ReasoningEffort.HIGH })
+        expect(body).not.toHaveProperty('modelName')
+      })
+
+      it('rewrites the stored choice without the model that is gone', () => {
+        store('GONE', ReasoningEffort.HIGH)
+        const { ref } = renderChat()
+        try {
+          expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')!)).toEqual({
+            modelName: null,
+            reasoningEffort: ReasoningEffort.HIGH,
+          })
+          expect(ref.instance['composerSettings']()).toEqual({ modelName: null, reasoningEffort: ReasoningEffort.HIGH })
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('removes the stored choice when the model that is gone was all of it', () => {
+        store('GONE', null)
+        const { ref } = renderChat()
+        try {
+          expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')).toBeNull()
+          expect(ref.instance['chosenModel']()).toBeNull()
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('keeps a stored model that the loaded models list', () => {
+        store('BIG', ReasoningEffort.LOW)
+        const { ref } = renderChat()
+        try {
+          expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')!)).toEqual({
+            modelName: 'BIG',
+            reasoningEffort: ReasoningEffort.LOW,
+          })
+          expect(ref.instance['chosenModel']()).toBe('BIG')
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('does not send a case default model that is gone either', async () => {
+        const ref = sharedChat(false, { modelName: 'GONE' })
+        loadModels(ref, 'BIG')
+
+        expect(ref.instance['chosenModel']()).toBeNull()
+        const body = await askAgent(ref)
+
+        expect(body).not.toHaveProperty('modelName')
+      })
+
+      it('asks the effective settings of what will run, not of the model that is gone', () => {
+        store('GONE', null)
+        const ref = sharedChat()
+
+        loadModels(ref, 'BIG')
+
+        expect(effectiveQuery()).toEqual(expect.objectContaining({ modelName: null }))
+      })
+
+      it('keeps a model that is listed, whatever its case', async () => {
+        store('big', null)
+        const ref = sharedChat()
+        loadModels(ref, 'BIG')
+
+        expect(ref.instance['chosenModel']()).toBe('big')
+        const body = await askAgent(ref)
+
+        expect(body).toMatchObject({ modelName: 'big' })
+      })
+
+      it('leaves the choice alone until the models are loaded, and when none could be read', async () => {
+        store('GONE', null)
+        const ref = sharedChat()
+
+        expect(ref.instance['chosenModel']()).toBe('GONE')
+        expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')).not.toBeNull()
+        // The server falls back to the agent's own model when it does not resolve: the message goes.
+        const body = await askAgent(ref)
+        expect(body).toMatchObject({ modelName: 'GONE' })
+      })
+
+      it('lets the user pick a listed model again after the stale one was dropped', () => {
+        store('GONE', ReasoningEffort.LOW)
+        const ref = sharedChat()
+        loadModels(ref, 'BIG')
+
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+
+        expect(ref.instance['chosenModel']()).toBe('BIG')
+        expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.LOW)
+      })
+    })
+
     describe('what travels with the message', () => {
       it('sends the choice with a message addressed to an agent of a shared case', async () => {
         const ref = sharedChat()

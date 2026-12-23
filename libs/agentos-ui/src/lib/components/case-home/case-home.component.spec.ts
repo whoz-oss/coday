@@ -1835,6 +1835,70 @@ describe('CaseHomeComponent — first message with attachments', () => {
       ref.destroy()
     })
 
+    describe('a model that the picker no longer lists (AC12)', () => {
+      it('is neither sent nor kept, and the effort next to it is', async () => {
+        const ref = open()
+        ref.instance['modelName'].set('GONE')
+        ref.instance['reasoningEffort'].set(ReasoningEffort.HIGH)
+
+        await submitText(ref, 'hello')
+
+        expect(api.addMessageCase).toHaveBeenCalledWith('case-9', {
+          content: 'hello',
+          reasoningEffort: ReasoningEffort.HIGH,
+        })
+        expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'case-9')!)).toEqual({
+          modelName: null,
+          reasoningEffort: ReasoningEffort.HIGH,
+        })
+        ref.destroy()
+      })
+
+      it('is not sent with a voice message either', async () => {
+        const ref = open()
+        ref.instance['modelName'].set('GONE')
+        ref.instance['startRecording']()
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+        ref.instance['sendRecording']()
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+
+        const form = voiceApi.postVoiceMessage.mock.calls[0]![1] as FormData
+        expect(form.has('modelName')).toBe(false)
+        expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'case-9')).toBeNull()
+        ref.destroy()
+      })
+
+      it('asks the effective settings of what will run', () => {
+        const ref = open()
+        ref.instance['modelName'].set('GONE')
+
+        TestBed.tick()
+
+        expect(effectiveQuery()).toEqual(expect.objectContaining({ modelName: null }))
+        ref.destroy()
+      })
+
+      it('keeps a listed model, whatever its case', async () => {
+        const ref = open()
+        ref.instance['modelName'].set('big')
+
+        await submitText(ref, 'hello')
+
+        expect(api.addMessageCase).toHaveBeenCalledWith('case-9', { content: 'hello', modelName: 'big' })
+        ref.destroy()
+      })
+
+      it('is sent as chosen while the models are not loaded', async () => {
+        const ref = makeComponent()
+        ref.instance['modelName'].set('GONE')
+
+        await submitText(ref, 'hello')
+
+        expect(api.addMessageCase).toHaveBeenCalledWith('case-9', { content: 'hello', modelName: 'GONE' })
+        ref.destroy()
+      })
+    })
+
     it('keeps the choices once the case exists: a retry reuses it and nothing can change them', async () => {
       const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
       const ref = open()

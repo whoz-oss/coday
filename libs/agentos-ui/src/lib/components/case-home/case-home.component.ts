@@ -58,7 +58,13 @@ import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autoc
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { EffortOption, parseEffortCommand } from '../composer-autocomplete/effort-command'
-import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
+import {
+  findModelChoice,
+  ModelChoice,
+  modelChoices,
+  parseModelCommand,
+  sameModel,
+} from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { FileAutocompleteComponent } from '../file-autocomplete/file-autocomplete.component'
 import {
@@ -372,6 +378,8 @@ export class CaseHomeComponent implements OnInit {
   /** The reasoning effort chosen for the new case, held here until it is created; null keeps the models' own. */
   protected readonly reasoningEffort = signal<ReasoningEffort | null>(null)
   private readonly modelNamespace = new Subject<string>()
+  /** The models of the namespace were read (and found): only then can a chosen model be checked against them. */
+  private readonly modelsLoaded = signal(false)
   /**
    * The model and the effort the first message will run with, as the server resolves them for the default agent
    * with what is chosen here (null while unknown). An `@mention` typed in the first message is not followed: the
@@ -380,8 +388,7 @@ export class CaseHomeComponent implements OnInit {
   protected readonly effectiveSettings = this.effectiveSettingsState.follow(
     computed(() => ({
       namespaceId: this.namespaceIdSignal(),
-      modelName: this.modelName(),
-      reasoningEffort: this.reasoningEffort(),
+      ...this.chosenSettings(),
     }))
   )
   /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
@@ -462,6 +469,7 @@ export class CaseHomeComponent implements OnInit {
         this.modelName.set(null)
         this.reasoningEffort.set(null)
         this.modelOptions.set([])
+        this.modelsLoaded.set(false)
         this.aiModelList.set([])
         this.modelProviders.set([])
         this.modelNamespace.next(newNs)
@@ -512,6 +520,7 @@ export class CaseHomeComponent implements OnInit {
             tap((models) => {
               this.aiModelList.set(models)
               this.modelOptions.set(chatModelOptions(models))
+              this.modelsLoaded.set(models.length > 0)
             }),
             // The providers only tell whether the effort applies: the list is usable before they are known.
             switchMap((models) => this.aiModels.listProvidersOf(models))
@@ -1019,7 +1028,16 @@ export class CaseHomeComponent implements OnInit {
 
   /** What is chosen here for the first message, as the choice the case chat keeps. */
   private chosenSettings(): ComposerSettings {
-    return { modelName: this.modelName(), reasoningEffort: this.reasoningEffort() }
+    const model = this.modelName()
+    // A model that the picker does not list once the models are read is neither sent nor kept (#2142): the agent's own
+    // model applies, so that a stale name never stands in the way of the first message.
+    const listed = !model || !this.modelsLoaded() || this.isListedModel(model)
+    return { modelName: listed ? model : null, reasoningEffort: this.reasoningEffort() }
+  }
+
+  /** Whether the picker lists [model], matched the way the server does (case-insensitively). */
+  private isListedModel(model: string): boolean {
+    return this.modelChoiceList().some((entry) => entry.model !== null && sameModel(entry.model, model))
   }
 
   /** The choice as the fields of a message: only what was chosen. */
