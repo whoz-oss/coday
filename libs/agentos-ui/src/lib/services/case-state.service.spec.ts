@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { Case, CaseControllerService, ProjectApiService, ReasoningEffort } from '@whoz-oss/agentos-api-client'
+import { Case, CaseControllerService, ProjectApiService } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
 import { CaseContinuationApiService } from './case-continuation-api.service'
 import { CaseStateService } from './case-state.service'
@@ -14,8 +14,6 @@ describe('CaseStateService', () => {
     starCase: jest.Mock
     unstarCase: jest.Mock
     updateCase: jest.Mock
-    setReasoningEffortCase: jest.Mock
-    setModelCase: jest.Mock
   }
   let continuationMock: { continueCase: jest.Mock }
 
@@ -29,16 +27,6 @@ describe('CaseStateService', () => {
       starCase: jest.fn().mockReturnValue(of(undefined)),
       unstarCase: jest.fn().mockReturnValue(of(undefined)),
       updateCase: jest.fn().mockImplementation((_id: string, body: Case) => of(body)),
-      setReasoningEffortCase: jest
-        .fn()
-        .mockImplementation((id: string, body: { reasoningEffort?: string }) =>
-          of({ id, namespaceId: 'ns', favorite: false, reasoningEffort: body.reasoningEffort } as unknown as Case)
-        ),
-      setModelCase: jest
-        .fn()
-        .mockImplementation((id: string, body: { modelName?: string }) =>
-          of({ id, namespaceId: 'ns', favorite: false, modelName: body.modelName } as unknown as Case)
-        ),
     }
     TestBed.configureTestingModule({
       providers: [
@@ -707,128 +695,6 @@ describe('CaseStateService', () => {
 
       expect(failed).toBe(true)
       expect(controllerMock.updateCase).not.toHaveBeenCalled()
-    })
-  })
-  describe('setModel', () => {
-    const modelCase = (id: string, extra: Partial<Case> = {}): Case =>
-      ({ id, namespaceId: 'ns', favorite: false, title: 't', ...extra }) as unknown as Case
-
-    it('patches the model optimistically and sends the name to the dedicated endpoint', () => {
-      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
-      svc.loadCases('ns')
-
-      svc.setModel('a', 'BIG').subscribe()
-
-      expect(controllerMock.setModelCase).toHaveBeenCalledWith('a', { modelName: 'BIG' })
-      expect(controllerMock.updateCase).not.toHaveBeenCalled()
-      expect(svc.cases()[0].modelName).toBe('BIG')
-    })
-
-    it('removes the override with null by omitting the name', () => {
-      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a', { modelName: 'SMALL' })])))
-      svc.loadCases('ns')
-
-      svc.setModel('a', null).subscribe()
-
-      expect(controllerMock.setModelCase).toHaveBeenCalledWith('a', { modelName: undefined })
-      expect(svc.cases()[0].modelName).toBeUndefined()
-    })
-
-    it('reverts the optimistic model when the request fails, an unknown model included', () => {
-      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a', { modelName: 'SMALL' })])))
-      svc.loadCases('ns')
-      controllerMock.setModelCase.mockReturnValue(throwError(() => ({ status: 400 })))
-
-      svc.setModel('a', 'nope').subscribe({ error: () => undefined })
-
-      expect(svc.cases()[0].modelName).toBe('SMALL')
-    })
-
-    it('keeps the model when a rename follows, and the new title when the model follows a rename', () => {
-      const rename = new Subject<Case>()
-      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
-      svc.loadCases('ns')
-      controllerMock.updateCase.mockReturnValueOnce(rename)
-
-      svc.renameCase('a', 'renamed').subscribe()
-      svc.setModel('a', 'BIG').subscribe()
-      expect(controllerMock.setModelCase).not.toHaveBeenCalled()
-
-      rename.next(modelCase('a', { title: 'renamed' }))
-      rename.complete()
-
-      expect(controllerMock.setModelCase).toHaveBeenCalledTimes(1)
-      expect(svc.cases()[0].title).toBe('renamed')
-      expect(svc.cases()[0].modelName).toBe('BIG')
-    })
-
-    it('errors without calling the controller when the case is not in the list', () => {
-      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
-      svc.loadCases('ns')
-      let failed = false
-
-      svc.setModel('gone', 'BIG').subscribe({ error: () => (failed = true) })
-
-      expect(failed).toBe(true)
-      expect(controllerMock.setModelCase).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('setReasoningEffort', () => {
-    const effortCase = (id: string, extra: Partial<Case> = {}): Case =>
-      ({ id, namespaceId: 'ns', favorite: false, title: 't', ...extra }) as unknown as Case
-
-    it('patches the effort optimistically and sends the level to the dedicated endpoint', () => {
-      const svc = makeService(jest.fn().mockReturnValue(of([effortCase('a')])))
-      svc.loadCases('ns')
-
-      svc.setReasoningEffort('a', ReasoningEffort.HIGH).subscribe()
-
-      expect(controllerMock.setReasoningEffortCase).toHaveBeenCalledWith('a', { reasoningEffort: 'HIGH' })
-      expect(controllerMock.updateCase).not.toHaveBeenCalled()
-      expect(svc.cases()[0].reasoningEffort).toBe(ReasoningEffort.HIGH)
-    })
-
-    it('removes the override with null by omitting the level', () => {
-      const svc = makeService(
-        jest.fn().mockReturnValue(of([effortCase('a', { reasoningEffort: ReasoningEffort.LOW })]))
-      )
-      svc.loadCases('ns')
-
-      svc.setReasoningEffort('a', null).subscribe()
-
-      expect(controllerMock.setReasoningEffortCase).toHaveBeenCalledWith('a', { reasoningEffort: undefined })
-      expect(svc.cases()[0].reasoningEffort).toBeUndefined()
-    })
-
-    it('reverts the optimistic effort when the request fails', () => {
-      const svc = makeService(
-        jest.fn().mockReturnValue(of([effortCase('a', { reasoningEffort: ReasoningEffort.LOW })]))
-      )
-      svc.loadCases('ns')
-      controllerMock.setReasoningEffortCase.mockReturnValue(throwError(() => new Error('boom')))
-
-      svc.setReasoningEffort('a', ReasoningEffort.MAX).subscribe({ error: () => undefined })
-
-      expect(svc.cases()[0].reasoningEffort).toBe(ReasoningEffort.LOW)
-    })
-
-    it('waits for a pending rename and keeps the new effort after the rename settles', () => {
-      const rename = new Subject<Case>()
-      const svc = makeService(jest.fn().mockReturnValue(of([effortCase('a')])))
-      svc.loadCases('ns')
-      controllerMock.updateCase.mockReturnValueOnce(rename)
-
-      svc.renameCase('a', 'renamed').subscribe()
-      svc.setReasoningEffort('a', ReasoningEffort.XHIGH).subscribe()
-      expect(controllerMock.setReasoningEffortCase).not.toHaveBeenCalled()
-
-      rename.next(effortCase('a', { title: 'renamed' }))
-      rename.complete()
-
-      expect(controllerMock.setReasoningEffortCase).toHaveBeenCalledTimes(1)
-      expect(svc.cases()[0].title).toBe('renamed')
-      expect(svc.cases()[0].reasoningEffort).toBe(ReasoningEffort.XHIGH)
     })
   })
 

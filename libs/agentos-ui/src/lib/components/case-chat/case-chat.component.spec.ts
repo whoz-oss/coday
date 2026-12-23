@@ -71,6 +71,7 @@ import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { SideQuestionApiService } from '../../services/side-question-api.service'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
 import { COMPOSER_DRAFT_KEY_PREFIX } from '../../services/composer-draft.service'
+import { COMPOSER_SETTINGS_KEY_PREFIX } from '../../services/composer-settings.service'
 import { ConfirmDialogComponent, DrawerComponent, KebabMenuComponent } from '@whoz-oss/design-system'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseUsageComponent } from '../case-usage/case-usage.component'
@@ -296,8 +297,6 @@ describe('CaseChatComponent — submit with attachments', () => {
             updateCaseTitle: jest.fn(),
             updateCaseStatus: jest.fn(),
             notifyAgentMessageEvent: jest.fn(),
-            setReasoningEffort: jest.fn().mockReturnValue(of({})),
-            setModel: jest.fn().mockReturnValue(of({})),
           },
         },
         { provide: ProjectStateService, useValue: { projects: signal<Array<{ id: string; name: string }>>([]) } },
@@ -2132,7 +2131,8 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).not.toHaveBeenCalled()
+      expect(ref.instance['composerSettings']()).toBeNull()
+      expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
       expect(ref.instance['inputValue']()).toBe('/effort high')
     })
@@ -2792,14 +2792,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
     }
 
-    it('sets the case effort and sends nothing to the agent', async () => {
+    it('sets the effort of the composer and sends nothing to the agent', async () => {
       loadCase()
       const ref = makeComponent()
       ref.instance['inputValue'].set('/effort high')
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).toHaveBeenCalledWith('c-1', ReasoningEffort.HIGH)
+      expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.HIGH)
       expect(http.post).not.toHaveBeenCalled()
       expect(ref.instance['inputValue']()).toBe('')
     })
@@ -2810,7 +2810,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).not.toHaveBeenCalled()
+      expect(ref.instance['chosenEffort']()).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
       expect(ref.instance['inputValue']()).toBe('/effort high')
     })
@@ -2823,24 +2823,36 @@ describe('CaseChatComponent — submit with attachments', () => {
       await ref.instance['submit']()
 
       expect(ref.injector.get(ComposerAutocompleteService).effortSuggestions()).toHaveLength(EFFORT_OPTIONS.length)
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).not.toHaveBeenCalled()
+      expect(ref.instance['chosenEffort']()).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
+    })
+
+    it('works in a shared case too, without addressing an agent', async () => {
+      loadCase()
+      const ref = makeComponent()
+      shareCase(ref, 2)
+      ref.instance['inputValue'].set('/effort low')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.LOW)
+      expect(http.post).not.toHaveBeenCalled()
+      expect(ref.instance['inputValue']()).toBe('')
     })
   })
 
-  describe('model and effort chip of a shared case', () => {
-    const loadCase = (): void => {
-      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
+  describe('model and effort chip of a shared case (#2142)', () => {
+    const loadCase = (extra: Partial<Case> = {}): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', ...extra } as Case])
     }
-    const HINT = 'Address an agent with @ to change its model or effort'
     const members = (guest = false): MemberItem[] => [
       { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
       { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
     ]
 
     /** A chat of the current user (u-0) on a case shared with one other person, with the case in the loaded list. */
-    function sharedChat(guest = false): ComponentRef<CaseChatComponent> {
-      loadCase()
+    function sharedChat(guest = false, extra: Partial<Case> = {}): ComponentRef<CaseChatComponent> {
+      loadCase(extra)
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
@@ -2855,48 +2867,33 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['onAgentSelected'](agent)
     }
 
-    it('is inert, with its reason, while no agent is addressed', () => {
+    it('is usable by a member of a shared case without addressing an agent', () => {
       const ref = sharedChat()
       const autocomplete = ref.injector.get(ComposerAutocompleteService)
 
-      expect(ref.instance['canChangeEffort']()).toBe(false)
-      expect(autocomplete.canChangeEffort()).toBe(false)
-      expect(autocomplete.canChangeModel()).toBe(false)
-      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
-      expect(ref.instance['settingsHint']()).toBe(HINT)
-    })
-
-    it('is usable once an agent is addressed, and saves the choice on the case', () => {
-      const ref = sharedChat()
-      const autocomplete = ref.injector.get(ComposerAutocompleteService)
-      addressAgent(ref)
-
-      expect(ref.instance['inputValue']()).toBe('@code-review ')
-      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
-      expect(ref.instance['settingsHint']()).toBeNull()
+      expect(ref.instance['addressedAgent']()).toBeNull()
+      expect(ref.instance['canChangeEffort']()).toBe(true)
       expect(autocomplete.canChangeEffort()).toBe(true)
       expect(autocomplete.canChangeModel()).toBe(true)
+    })
+
+    it('keeps the choice in the composer: no call to the case state, nothing saved on the case', () => {
+      const ref = sharedChat()
 
       ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
       ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).toHaveBeenCalled()
+      expect(ref.instance['chosenModel']()).toBe('BIG')
+      expect(ref.instance['chosenEffort']()).toBe(EFFORT_OPTIONS[4]!.effort)
+      expect(http.post).not.toHaveBeenCalled()
+      expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')!)).toEqual({
+        modelName: 'BIG',
+        reasoningEffort: EFFORT_OPTIONS[4]!.effort,
+      })
     })
 
-    it('is inert again once the agent is no longer the first word of the message', () => {
+    it('is inert while the agent runs, and on an ended case', () => {
       const ref = sharedChat()
-      addressAgent(ref)
-
-      ref.instance['inputValue'].set('hello @code-review ')
-
-      expect(ref.instance['canChangeEffort']()).toBe(false)
-      expect(ref.instance['settingsHint']()).toBe(HINT)
-    })
-
-    it('stays inert while the agent runs, and on an ended case', () => {
-      const ref = sharedChat()
-      addressAgent(ref)
 
       ref.instance['isRunning'].set(true)
       expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
@@ -2906,17 +2903,16 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
     })
 
-    it('is inert for a guest, who cannot address an agent, and gives no hint about @', () => {
+    it('is inert for a guest, who cannot address an agent', () => {
       const ref = sharedChat(true)
-      addressAgent(ref)
 
-      expect(ref.instance['addressedAgent']()).toBeNull()
       expect(ref.instance['canChangeEffort']()).toBe(false)
-      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
-      expect(ref.instance['settingsHint']()).toBeNull()
+      ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+      expect(ref.instance['chosenModel']()).toBeNull()
+      expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'c-1')).toBeNull()
     })
 
-    it('is unchanged in a solo case: usable without addressing anybody, and no hint', () => {
+    it('is unchanged in a solo case: usable without addressing anybody', () => {
       loadCase()
       const ref = makeComponent()
       shareCase(ref, 1)
@@ -2924,8 +2920,6 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       expect(autocomplete.canChangeEffort()).toBe(true)
       expect(autocomplete.canChangeModel()).toBe(true)
-      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
-      expect(ref.instance['settingsHint']()).toBeNull()
     })
 
     it('forgets an open /model picker when the case becomes shared', () => {
@@ -2937,6 +2931,159 @@ describe('CaseChatComponent — submit with attachments', () => {
       shareCase(ref, 2)
 
       expect(autocomplete.modelSuggestions()).toEqual([])
+    })
+
+    describe('the choice and the default of the case', () => {
+      it('starts from the default the case was created with', () => {
+        const ref = sharedChat(false, { modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+        expect(ref.instance['chosenModel']()).toBe('SMALL')
+        expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.LOW)
+      })
+
+      it('lets the own choice win over the default, field by field once one is made', () => {
+        const ref = sharedChat(false, { modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+
+        expect(ref.instance['chosenModel']()).toBe('BIG')
+        // The effort the choice was made on is kept next to it.
+        expect(ref.instance['chosenEffort']()).toBe(ReasoningEffort.LOW)
+      })
+
+      it("lets the user go back to each agent's own model, over a default of the case", () => {
+        const ref = sharedChat(false, { modelName: 'SMALL' })
+
+        ref.instance['onModelSelected'](AGENT_MODEL_CHOICE)
+
+        expect(ref.instance['chosenModel']()).toBeNull()
+      })
+
+      it('asks the effective settings of what is chosen', () => {
+        const ref = sharedChat(false, { modelName: 'SMALL' })
+        ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
+
+        expect(effectiveQuery()).toEqual(
+          expect.objectContaining({ modelName: 'SMALL', reasoningEffort: EFFORT_OPTIONS[4]!.effort })
+        )
+      })
+
+      it('remembers the choice of the case, which survives a reload of the chat', () => {
+        const first = sharedChat()
+        first.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+        first.destroy()
+
+        const second = makeComponent()
+
+        expect(second.instance['chosenModel']()).toBe('BIG')
+      })
+
+      it('reads the choice of the case on display again when the chat moves to it', () => {
+        const ref = sharedChat()
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+        const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+        const original = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        try {
+          ref.instance['caseId'] = 'c-2'
+          ref.instance['reinitialise']()
+          expect(ref.instance['chosenModel']()).toBeNull()
+
+          ref.instance['caseId'] = 'c-1'
+          ref.instance['reinitialise']()
+          expect(ref.instance['chosenModel']()).toBe('BIG')
+        } finally {
+          globalThis.EventSource = original
+          log.mockRestore()
+        }
+      })
+    })
+
+    describe('what travels with the message', () => {
+      it('sends the choice with a message addressed to an agent of a shared case', async () => {
+        const ref = sharedChat()
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+        ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
+        addressAgent(ref)
+        ref.instance['inputValue'].set('@code-review check this')
+
+        await ref.instance['submit']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+          content: '@code-review check this',
+          userId: 'default-user',
+          mode: 'AGENT',
+          agentName: 'code-review',
+          modelName: 'BIG',
+          reasoningEffort: EFFORT_OPTIONS[4]!.effort,
+        })
+      })
+
+      it('sends the choice with the message of a solo case', async () => {
+        loadCase()
+        const ref = makeComponent()
+        ref.instance['onEffortSelected'](EFFORT_OPTIONS[3]!)
+        ref.instance['inputValue'].set('hello')
+
+        await ref.instance['submit']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+          content: 'hello',
+          userId: 'default-user',
+          reasoningEffort: EFFORT_OPTIONS[3]!.effort,
+        })
+      })
+
+      it('sends the default of the case when nothing was chosen in the composer', async () => {
+        const ref = sharedChat(false, { modelName: 'SMALL' })
+        addressAgent(ref)
+        ref.instance['inputValue'].set('@code-review hi')
+
+        await ref.instance['submit']()
+
+        expect(http.post.mock.calls[0]![1]).toMatchObject({ mode: 'AGENT', modelName: 'SMALL' })
+      })
+
+      it('sends nothing of it with a message for the people only', async () => {
+        const ref = sharedChat()
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+        ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
+        ref.instance['inputValue'].set('hello team')
+
+        await ref.instance['submit']()
+
+        const body = http.post.mock.calls[0]![1] as Record<string, unknown>
+        expect(body['mode']).toBe('HUMAN')
+        expect(body).not.toHaveProperty('modelName')
+        expect(body).not.toHaveProperty('reasoningEffort')
+      })
+
+      it('sends nothing of it with the answer to a question of the agent', () => {
+        loadCase()
+        const ref = makeComponent()
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+
+        ref.instance['onQuestionAnswered']({ id: 'q-1' } as never, 'blue')
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'blue', answerToEventId: 'q-1' })
+      })
+
+      it('sends the choice with a voice message', async () => {
+        const ref = sharedChat()
+        ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+        let settings: unknown
+        const start = jest.spyOn(ref.instance['voice'], 'start').mockImplementation((_target, handlers) => {
+          settings = handlers.messageSettings?.()
+          return Promise.resolve()
+        })
+
+        ref.instance['startRecording']()
+
+        expect(start).toHaveBeenCalled()
+        expect(settings).toEqual({ modelName: 'BIG' })
+      })
     })
 
     describe('as rendered', () => {
@@ -2956,7 +3103,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       })
 
       /** Renders the chat of u-0 on a case shared with u-1 (the members are read when it opens). */
-      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+      function render(guest = false): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
         TestBed.overrideComponent(CaseChatComponent, {
           remove: {
             imports: [
@@ -2984,7 +3131,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         loadCase()
         const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
         userState.currentUser.set({ id: 'u-0' } as User)
-        memberState.listMembers.mockReturnValue(of(members()))
+        memberState.listMembers.mockReturnValue(of(members(guest)))
         const ref = makeComponent()
         TestBed.inject(ApplicationRef).attachView(ref.hostView)
         ref.changeDetectorRef.detectChanges()
@@ -2992,32 +3139,36 @@ describe('CaseChatComponent — submit with attachments', () => {
         return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
       }
 
-      it('disables the chip, with the reason as its tooltip, until an agent is addressed', () => {
+      it('enables the chip of a member of a shared case with an empty composer', () => {
         const { ref, chip } = render()
         try {
           expect(ref.instance['teamChat']()).toBe(true)
-          expect(chip().disabled).toBe(true)
-          expect(chip().title).toBe(HINT)
-
-          addressAgent(ref)
-          ref.changeDetectorRef.detectChanges()
-
+          expect(ref.instance['addressedAgent']()).toBeNull()
           expect(chip().disabled).toBe(false)
-          expect(chip().title).toContain('Reasoning effort and AI model of this case')
+          expect(chip().title).toContain('Reasoning effort and AI model')
         } finally {
           ref.destroy()
         }
       })
 
-      it('cannot change the settings while the agent runs, even with an agent addressed', () => {
+      it('disables the chip while the agent runs', () => {
         const { ref, chip } = render()
         try {
-          addressAgent(ref)
           ref.instance['isRunning'].set(true)
           ref.changeDetectorRef.detectChanges()
 
-          expect(chip().disabled).toBe(false)
+          expect(chip().disabled).toBe(true)
           expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('disables the chip for a guest', () => {
+        const { ref, chip } = render(true)
+        try {
+          expect(ref.instance['isGuest']()).toBe(true)
+          expect(chip()?.disabled ?? true).toBe(true)
         } finally {
           ref.destroy()
         }
@@ -3051,14 +3202,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.destroy()
     })
 
-    it('sets the case model and sends nothing to the agent', async () => {
+    it('sets the model of the composer and sends nothing to the agent', async () => {
       loadCase()
       const ref = open()
       ref.instance['inputValue'].set('/model big')
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
+      expect(ref.instance['chosenModel']()).toBe('BIG')
       expect(http.post).not.toHaveBeenCalled()
       expect(ref.instance['inputValue']()).toBe('')
       ref.destroy()
@@ -3071,18 +3222,18 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', null)
+      expect(ref.instance['chosenModel']()).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
       ref.destroy()
     })
 
-    it('picking the way back in the picker clears the override', () => {
+    it('picking the way back in the picker clears the choice, over the default of the case', () => {
       loadCase({ modelName: 'BIG' })
       const ref = makeComponent()
 
       ref.instance['onModelSelected'](AGENT_MODEL_CHOICE)
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', null)
+      expect(ref.instance['chosenModel']()).toBeNull()
     })
 
     it('picking from the chip keeps the text of the composer: nothing typed is lost', () => {
@@ -3093,8 +3244,8 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
       ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
-      expect(TestBed.inject(CaseStateService).setReasoningEffort).toHaveBeenCalled()
+      expect(ref.instance['chosenModel']()).toBe('BIG')
+      expect(ref.instance['chosenEffort']()).toBe(EFFORT_OPTIONS[4]!.effort)
       expect(ref.instance['inputValue']()).toBe('hello world')
     })
 
@@ -3117,7 +3268,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setModel).not.toHaveBeenCalled()
+      expect(ref.instance['chosenModel']()).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
       expect(ref.instance['inputValue']()).toBe('/model BIG')
       ref.destroy()
@@ -3134,7 +3285,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         await ref.instance['submit']()
         expect(autocomplete.modelSuggestions().map((c) => c.model)).toEqual(MODELS)
       }
-      expect(TestBed.inject(CaseStateService).setModel).not.toHaveBeenCalled()
+      expect(ref.instance['chosenModel']()).toBeNull()
       expect(http.post).not.toHaveBeenCalled()
       ref.destroy()
     })
@@ -3146,7 +3297,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setModel).not.toHaveBeenCalled()
+      expect(ref.instance['chosenModel']()).toBeNull()
       expect(http.post).toHaveBeenCalledTimes(1)
       ref.destroy()
     })
@@ -3163,7 +3314,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.destroy()
     })
 
-    it('lets the user choose a model, then address an agent: the case model applies to the next message', async () => {
+    it('lets the user choose a model, then address an agent: the choice goes with that message', async () => {
       loadCase()
       const ref = open()
       ref.instance['inputValue'].set('/model BIG')
@@ -3172,10 +3323,11 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       await ref.instance['submit']()
 
-      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
+      expect(http.post).toHaveBeenCalledTimes(1)
       expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
         content: '@reviewer check this',
         userId: 'default-user',
+        modelName: 'BIG',
       })
       ref.destroy()
     })
@@ -8183,6 +8335,13 @@ describe('CaseChatComponent — submit with attachments', () => {
         postVoiceMessage: jest.fn().mockReturnValue(of({ transcript: 'hello', path: 'voice-messages/v.webm' })),
         capabilityVoiceMessage: jest.fn().mockReturnValue(of({ available: true })),
       }
+      // The recorder posts its form with HttpClient: the voice endpoint is routed to [voiceApi.postVoiceMessage],
+      // called with the case id of the URL and the form; every other post keeps the default of the spec.
+      const defaultPost = http.post.getMockImplementation()!
+      http.post.mockImplementation((url: string, body: unknown) => {
+        const caseId = /\/api\/cases\/([^/]+)\/voice-messages$/.exec(url)?.[1]
+        return caseId ? voiceApi.postVoiceMessage(caseId, body) : defaultPost(url, body)
+      })
       const media = {
         isTypeSupported: () => true,
         getUserMedia: () => Promise.resolve({ getTracks: () => [track] } as unknown as MediaStream),
@@ -8492,7 +8651,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
         expect(voiceApi.postVoiceMessage).toHaveBeenCalledTimes(1)
         expect(submit).not.toHaveBeenCalled()
-        expect(http.post).not.toHaveBeenCalled()
+        expect(http.post).not.toHaveBeenCalledWith('/api/cases/c-1/messages', expect.anything())
       })
 
       it('the cancel button of the action bar discards the recording', async () => {

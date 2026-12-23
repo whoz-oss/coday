@@ -11,10 +11,12 @@ import {
   WritableSignal,
 } from '@angular/core'
 import { fakeAsync, TestBed, tick } from '@angular/core/testing'
+import { HttpClient } from '@angular/common/http'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   CaseControllerService,
   CaseWorkspaceViewStatusEnum,
+  Configuration,
   EffectiveSettings,
   ExchangeFileEntryScopeEnum,
   IntegrationTypeControllerService,
@@ -44,6 +46,7 @@ import { EFFORT_OPTIONS } from '../composer-autocomplete/effort-command'
 import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VOICE_ERRORS } from '../voice-recorder/voice-recorder.utils'
+import { COMPOSER_SETTINGS_KEY_PREFIX } from '../../services/composer-settings.service'
 import { CaseHomeComponent } from './case-home.component'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
@@ -181,6 +184,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       }),
       capabilityVoiceMessage: jest.fn().mockReturnValue(of({ available: true })),
     }
+    // The recorder posts its form with HttpClient: the voice endpoint is routed to [voiceApi.postVoiceMessage],
+    // called with the case id of the URL and the form.
+    const http = {
+      post: jest.fn().mockImplementation((url: string, form: unknown) => {
+        const caseId = /\/api\/cases\/([^/]+)\/voice-messages$/.exec(url)?.[1]
+        return caseId ? voiceApi.postVoiceMessage(caseId, form) : of({})
+      }),
+    }
     // MediaRecorder / getUserMedia do not exist in jsdom: a fake media port stands in for them.
     const media = {
       isTypeSupported: () => true,
@@ -229,6 +240,8 @@ describe('CaseHomeComponent — first message with attachments', () => {
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
         { provide: VOICE_MEDIA_PORT, useValue: media },
         { provide: VoiceMessageControllerService, useValue: voiceApi },
+        { provide: HttpClient, useValue: http },
+        { provide: Configuration, useValue: { basePath: '' } },
         {
           provide: USER_PREFERENCES_PORT,
           useValue: {
@@ -1623,6 +1636,8 @@ describe('CaseHomeComponent — first message with attachments', () => {
       const body = api.createCase.mock.calls[0][0]
       expect(body).not.toHaveProperty('modelName')
       expect(body).not.toHaveProperty('reasoningEffort')
+      expect(api.addMessageCase).toHaveBeenCalledWith('case-9', { content: 'hello' })
+      expect(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'case-9')).toBeNull()
       ref.destroy()
     })
 
@@ -1742,7 +1757,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
       ref.destroy()
     })
 
-    it('sends the held model and effort when the case is created', async () => {
+    it('sends the held model and effort with the first message, not on the case', async () => {
       const ref = open()
       await submitText(ref, '/model SMALL')
       await submitText(ref, '/effort xhigh')
@@ -1750,9 +1765,42 @@ describe('CaseHomeComponent — first message with attachments', () => {
       await submitText(ref, '@reviewer look at this')
 
       expect(api.createCase).toHaveBeenCalledTimes(1)
-      expect(api.createCase).toHaveBeenCalledWith(
-        expect.objectContaining({ namespaceId: 'ns-1', modelName: 'SMALL', reasoningEffort: ReasoningEffort.XHIGH })
-      )
+      const created = api.createCase.mock.calls[0][0]
+      expect(created).toEqual(expect.objectContaining({ namespaceId: 'ns-1' }))
+      expect(created).not.toHaveProperty('modelName')
+      expect(created).not.toHaveProperty('reasoningEffort')
+      expect(api.addMessageCase).toHaveBeenCalledWith('case-9', {
+        content: '@reviewer look at this',
+        modelName: 'SMALL',
+        reasoningEffort: ReasoningEffort.XHIGH,
+      })
+      ref.destroy()
+    })
+
+    it('keeps the choice for the chat composer of the new case', async () => {
+      const ref = open()
+      await submitText(ref, '/model SMALL')
+      await submitText(ref, '/effort xhigh')
+
+      await submitText(ref, 'hello')
+
+      expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'case-9')!)).toEqual({
+        modelName: 'SMALL',
+        reasoningEffort: ReasoningEffort.XHIGH,
+      })
+      ref.destroy()
+    })
+
+    it('sends only the field that was chosen', async () => {
+      const ref = open()
+      await submitText(ref, '/effort low')
+
+      await submitText(ref, 'hello')
+
+      expect(api.addMessageCase).toHaveBeenCalledWith('case-9', {
+        content: 'hello',
+        reasoningEffort: ReasoningEffort.LOW,
+      })
       ref.destroy()
     })
 
@@ -1765,9 +1813,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       ref.instance['sendRecording']()
       for (let i = 0; i < 20; i++) await Promise.resolve()
 
-      expect(api.createCase).toHaveBeenCalledWith(
-        expect.objectContaining({ modelName: 'BIG', reasoningEffort: ReasoningEffort.LOW })
-      )
+      expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('modelName')
+      const form = voiceApi.postVoiceMessage.mock.calls[0]![1] as FormData
+      expect(form.get('modelName')).toBe('BIG')
+      expect(form.get('reasoningEffort')).toBe(ReasoningEffort.LOW)
+      expect(JSON.parse(localStorage.getItem(COMPOSER_SETTINGS_KEY_PREFIX + 'case-9')!)).toEqual({
+        modelName: 'BIG',
+        reasoningEffort: ReasoningEffort.LOW,
+      })
       ref.destroy()
     })
 
@@ -1778,7 +1831,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
 
       await submitText(ref, 'hello')
 
-      expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('modelName')
+      expect(api.addMessageCase).toHaveBeenCalledWith('case-9', { content: 'hello' })
       ref.destroy()
     })
 

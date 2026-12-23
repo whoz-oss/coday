@@ -133,7 +133,6 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
             updateCaseTitle: jest.fn(),
             updateCaseStatus: jest.fn(),
             notifyAgentMessageEvent: jest.fn(),
-            setReasoningEffort: jest.fn().mockReturnValue(of({})),
             agentMessageEvent$: answers.asObservable(),
             refreshCaseThreshold: jest.fn(),
           },

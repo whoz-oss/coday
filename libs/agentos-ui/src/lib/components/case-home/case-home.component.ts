@@ -36,6 +36,7 @@ import {
 } from 'rxjs'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  AddMessageRequest,
   AgentConfig,
   AiModel,
   AiProvider,
@@ -101,6 +102,12 @@ import { DefaultAgentStateService } from '../../services/default-agent-state.ser
 import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
+import {
+  ComposerSettings,
+  ComposerSettingsService,
+  MessageSettings,
+  toMessageSettings,
+} from '../../services/composer-settings.service'
 
 const GIT_INTEGRATION_TYPE = 'GIT'
 
@@ -171,6 +178,8 @@ export class CaseHomeComponent implements OnInit {
   private readonly aiModels = inject(AiModelStateService)
   private readonly defaultAgents = inject(DefaultAgentStateService)
   private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
+  /** Keeps the model and effort chosen for the first message, so the chat composer of the new case shows them. */
+  private readonly composerChoices = inject(ComposerSettingsService)
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly caseState = inject(CaseStateService)
@@ -601,6 +610,8 @@ export class CaseHomeComponent implements OnInit {
     const projectId = this.targetProjectId()
     const creationContext = this.creationContext
     let caseId = ''
+    // What is chosen when the recording is sent is what the case chat keeps, like for a typed first message.
+    let chosen: ComposerSettings = { modelName: null, reasoningEffort: null }
     this.submitError.set('')
     void this.voice.start(
       async () => {
@@ -615,15 +626,19 @@ export class CaseHomeComponent implements OnInit {
         // Abandoned: the recorder was reset by the switch and ignores this.
         if (created === null) throw new Error('Voice message abandoned')
         caseId = created
+        chosen = this.chosenSettings()
         return created
       },
       {
+        // The choice made here travels with the recording, read when it is sent.
+        messageSettings: () => this.messageSettings(),
         onSending: () => this.isCreating.set(true),
         onSendFailed: () => {
           if (!this.abandoned(creationContext)) this.isCreating.set(false)
         },
         onSent: () => {
           if (this.abandoned(creationContext)) return
+          this.composerChoices.save(caseId, chosen)
           this.pendingCaseId.set(null)
           this.router.navigate(['/agentos/home'], {
             queryParams: this.caseQueryParams(namespaceId, caseId, projectId),
@@ -932,13 +947,13 @@ export class CaseHomeComponent implements OnInit {
         content = joinAttachmentMentions(content, joinMentionLines(mentions))
       }
 
-      // Step 3: send the first message before navigating.
-      await firstValueFrom(
-        this.caseApi.addMessageCase(caseId, {
-          content,
-        })
-      )
+      // Step 3: send the first message before navigating. The model and effort chosen here travel with it: they are
+      // not set on the case (#2142), and the case chat shows them from the choice kept below.
+      const firstBody: AddMessageRequest & MessageSettings = { content, ...this.messageSettings() }
+      const chosen = this.chosenSettings()
+      await firstValueFrom(this.caseApi.addMessageCase(caseId, firstBody))
       if (this.abandoned(creationContext)) return
+      this.composerChoices.save(caseId, chosen)
 
       // Step 4: navigate — no firstMessage in state, the message is already posted.
       this.attachments.reset()
@@ -980,9 +995,7 @@ export class CaseHomeComponent implements OnInit {
         // When the box is offered for a top-level case, the creator's explicit choice is sent (true or false).
         // Nothing is sent otherwise: the backend rejects a worktree choice on a sub-case.
         ...(this.worktreeOffered() && !parentCaseId ? { worktree: this.worktree() } : {}),
-        // Only a chosen model or effort is sent: nothing keeps each agent on its own model and effort.
-        ...(this.modelName() ? { modelName: this.modelName() as string } : {}),
-        ...(this.reasoningEffort() ? { reasoningEffort: this.reasoningEffort() as ReasoningEffort } : {}),
+        // The model and effort chosen are not set on the case: they go with the first message.
         status: CaseStatusEnum.PENDING,
         favorite: false,
         removed: false,
@@ -1002,6 +1015,16 @@ export class CaseHomeComponent implements OnInit {
         })
       )
     }).pipe(map((caseId) => (this.abandoned(creationContext) ? null : caseId)))
+  }
+
+  /** What is chosen here for the first message, as the choice the case chat keeps. */
+  private chosenSettings(): ComposerSettings {
+    return { modelName: this.modelName(), reasoningEffort: this.reasoningEffort() }
+  }
+
+  /** The choice as the fields of a message: only what was chosen. */
+  private messageSettings(): MessageSettings {
+    return toMessageSettings(this.chosenSettings())
   }
 
   /** What the creator is told when creating the case or sending the first message failed. */
