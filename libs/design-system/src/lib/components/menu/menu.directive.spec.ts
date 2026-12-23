@@ -14,7 +14,7 @@ class ChildItemComponent {}
 @Component({
   imports: [MenuDirective, MenuItemDirective, MenuSeparatorDirective, ChildItemComponent],
   template: `
-    <div id="outer" (keydown)="outerKeydowns = outerKeydowns + 1">
+    <div id="outer" tabindex="-1" (keydown)="outerKeydowns = outerKeydowns + 1">
       <button id="trigger" type="button">Open</button>
       <button id="elsewhere" type="button">Elsewhere</button>
       @if (open()) {
