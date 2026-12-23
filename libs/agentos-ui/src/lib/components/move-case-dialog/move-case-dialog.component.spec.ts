@@ -254,6 +254,38 @@ describe('MoveCaseDialogComponent', () => {
     expect(cancelled).toBe(2)
   })
 
+  describe('focus', () => {
+    const settle = async () => {
+      fixture.detectChanges()
+      await fixture.whenStable()
+      fixture.detectChanges()
+    }
+    const pressShiftTab = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      )
+
+    it('starts on the first enabled radio: the current place is disabled', async () => {
+      render()
+      await settle()
+
+      expect(radios()[0].disabled).toBe(true)
+      expect(document.activeElement).toBe(radios()[1])
+    })
+
+    it('stays in the dialog on Shift+Tab from the chosen radio, on the last enabled action', async () => {
+      render()
+      await settle()
+      choose(1)
+      radios()[1].focus()
+
+      pressShiftTab(radios()[1])
+
+      expect(host().querySelector('.ds-dialog__panel')?.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).toBe(moveButton())
+    })
+  })
+
   it('starts clean at each opening', () => {
     render()
     choose(1)

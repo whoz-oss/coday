@@ -80,6 +80,14 @@ describe('NewProjectDialogComponent', () => {
     expect(host().querySelector('form')).toBeNull()
   })
 
+  it('puts the initial focus on the name input', async () => {
+    render()
+    fixture.detectChanges()
+    await fixture.whenStable()
+
+    expect(document.activeElement).toBe(host().querySelector('input[type="text"]'))
+  })
+
   it('keeps Create disabled until a name is typed', () => {
     render()
     const button = () => host().querySelector('button[type="submit"]') as HTMLButtonElement

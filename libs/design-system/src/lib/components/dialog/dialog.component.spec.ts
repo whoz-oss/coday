@@ -22,6 +22,18 @@ import { DsDialogSize } from './dialog-size'
           <input id="content-field" type="text" />
           <button id="content-last" type="button" [attr.data-ds-dialog-focus]="marked() ? '' : null">Last</button>
         }
+        @if (withRadios()) {
+          <input id="radio-1" type="radio" name="g" />
+          <input id="radio-2" type="radio" name="g" checked />
+          <input id="radio-3" type="radio" name="g" />
+          <input id="after-radios" type="text" />
+        }
+        @if (withUnreachable()) {
+          <button id="hidden-attr" type="button" hidden>Hidden</button>
+          <button id="inert-button" type="button" inert>Inert</button>
+          <button id="display-none" type="button" style="display: none">None</button>
+          <fieldset disabled><button id="in-fieldset" type="button">Fieldset</button></fieldset>
+        }
         <p id="explainer">Explained</p>
         <ng-container ngProjectAs="[dsDialogActions]">
           <button id="action-cancel" type="button">Cancel</button>
@@ -38,6 +50,8 @@ class HostComponent {
   readonly size = signal<DsDialogSize>('md')
   readonly role = signal<DsDialogRole>('dialog')
   readonly withContent = signal(true)
+  readonly withRadios = signal(false)
+  readonly withUnreachable = signal(false)
   readonly marked = signal(false)
   dismissed = 0
 }
@@ -184,13 +198,89 @@ describe('DialogComponent', () => {
       expect(document.activeElement).toBe(el('#action-main'))
     })
 
-    it('lets the browser move between two focusables in the middle', async () => {
+    it('moves the focus itself between two stops in the middle', async () => {
       await render()
       el('#content-last').focus()
 
       const event = press(el('#content-last'), 'Tab')
 
-      expect(event.defaultPrevented).toBe(false)
+      expect(event.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(el('#action-cancel'))
+    })
+
+    it('goes to the first stop on Tab and the last on Shift+Tab when the focus is on the panel', async () => {
+      await render()
+      panel().focus()
+      press(panel(), 'Tab')
+      expect(document.activeElement).toBe(el('#content-field'))
+
+      panel().focus()
+      press(panel(), 'Tab', { shiftKey: true })
+      expect(document.activeElement).toBe(el('#action-main'))
+    })
+
+    it('never focuses what is hidden, inert, display none or in a disabled fieldset', async () => {
+      await render((h) => h.withUnreachable.set(true))
+      const reached = new Set<string>()
+      el('#content-field').focus()
+      for (let i = 0; i < 8; i++) {
+        press(document.activeElement as HTMLElement, 'Tab')
+        reached.add((document.activeElement as HTMLElement).id)
+      }
+      for (let i = 0; i < 8; i++) {
+        press(document.activeElement as HTMLElement, 'Tab', { shiftKey: true })
+        reached.add((document.activeElement as HTMLElement).id)
+      }
+
+      expect([...reached].sort()).toEqual(['action-cancel', 'action-main', 'content-field', 'content-last'])
+    })
+
+    describe('with a radio group', () => {
+      const withRadios = (h: HostComponent) => {
+        h.withContent.set(false)
+        h.withRadios.set(true)
+      }
+
+      it('puts the initial focus on the checked radio', async () => {
+        await render(withRadios)
+
+        expect(document.activeElement).toBe(el('#radio-2'))
+      })
+
+      it('leaves the group on Shift+Tab to the last action, and stays in the dialog', async () => {
+        await render(withRadios)
+
+        const event = press(el('#radio-2'), 'Tab', { shiftKey: true })
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(document.activeElement).toBe(el('#action-main'))
+      })
+
+      it('comes back to the checked radio on Tab from the last action', async () => {
+        await render(withRadios)
+        el('#action-main').focus()
+
+        press(el('#action-main'), 'Tab')
+
+        expect(document.activeElement).toBe(el('#radio-2'))
+      })
+
+      it('goes from the checked radio to the next stop, not to the third radio', async () => {
+        await render(withRadios)
+
+        press(el('#radio-2'), 'Tab')
+
+        expect(document.activeElement).toBe(el('#after-radios'))
+      })
+
+      it('treats a radio of the group that is focused but not checked as the group stop', async () => {
+        await render(withRadios)
+        el('#radio-3').focus()
+
+        press(el('#radio-3'), 'Tab')
+
+        expect(document.activeElement).toBe(el('#after-radios'))
+      })
     })
 
     it('keeps the focus on the panel when nothing inside can take it', async () => {
@@ -202,6 +292,14 @@ describe('DialogComponent', () => {
 
       expect(event.defaultPrevented).toBe(true)
       expect(document.activeElement).toBe(panel())
+    })
+
+    it('brings back into the panel a focus moved outside while open', async () => {
+      await render()
+
+      el('#opener').focus()
+
+      expect(panel().contains(document.activeElement)).toBe(true)
     })
   })
 

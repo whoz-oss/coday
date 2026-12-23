@@ -97,14 +97,7 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [
-    FormsModule,
-    ButtonDirective,
-    IconButtonDirective,
-    MatIconModule,
-    MatProgressSpinnerModule,
-    StatusComponent,
-  ],
+  imports: [FormsModule, ButtonDirective, IconButtonDirective, MatIconModule, MatProgressSpinnerModule, StatusComponent],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -24,7 +24,8 @@ import { DialogComponent } from '../dialog/dialog.component'
  *   title="Delete configuration"
  *   message="This action cannot be undone."
  *   confirmLabel="Delete"
- *   [destructive]="true" *   (confirmed)="onConfirm()"
+ *   [destructive]="true"
+ *   (confirmed)="onConfirm()"
  *   (cancelled)="confirmOpen = false"
  * />
  */

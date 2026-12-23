@@ -97,6 +97,10 @@ describe('ContinueCaseDialogComponent', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('puts the initial focus on the namespace select', () => {
+    expect(document.activeElement).toBe(select())
+  })
+
   it('lists the targets in the order given, with the case namespace selected and flagged, and the personal one flagged', () => {
     const options = Array.from(select().options).map((o) => (o.textContent ?? '').trim())
 
