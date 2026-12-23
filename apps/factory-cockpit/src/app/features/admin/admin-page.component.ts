@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { FactoryApiError } from '../../core/factory-api.service'
 import { RunConcurrencyStateService } from '../../core/run-concurrency-state.service'
 import { ShellState } from '../../core/shell-state'
@@ -17,7 +17,7 @@ import { GitHubKeysPanelComponent } from './github-keys-panel/github-keys-panel.
  */
 @Component({
   selector: 'sf-admin-page',
-  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule, GitHubKeysPanelComponent],
+  imports: [FormsModule, ButtonDirective, MatIconModule, MatProgressSpinnerModule, GitHubKeysPanelComponent],
   templateUrl: './admin-page.component.html',
   styleUrl: './admin-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -283,6 +283,15 @@ configurations.all {
     exclude(group = "org.neo4j", module = "neo4j-slf4j-provider")
 }
 
+// Writes META-INF/build-info.properties (build.version = project.version, stamped by the release pipeline) so the
+// service can tell clients which release it runs (GET /api/version). No time: it would change every build and
+// defeat the Gradle and Nx caches.
+springBoot {
+    buildInfo {
+        excludes.set(setOf("time"))
+    }
+}
+
 // Configure the bootJar task
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName.set("agentos-service.jar")

@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -59,7 +60,7 @@ class CaseWorkspaceSweep(
         } catch (e: Exception) {
             // Startup must not fail because reconciliation did: the sweep still works for everything
             // that was REQUESTED, and these bindings stay visible as PREPARING.
-            logger.error(e) { "Could not reclaim interrupted workspace preparations" }
+            logger.errorSafe(e) { "Could not reclaim interrupted workspace preparations" }
         }
     }
 
@@ -105,7 +106,7 @@ class CaseWorkspaceSweep(
             // back to the gate, which reads the binding again: one still pending keeps them waiting.
             meterRegistry.counter(CaseWorkspaceWorker.ERROR_COUNTER, "operation", CaseWorkspaceWorker.OPERATION_WORKTREE)
                 .increment()
-            logger.error(e) { "Could not provision workspace ${binding.id} for case ${binding.rootCaseId}" }
+            logger.errorSafe(e) { "Could not provision workspace ${binding.id} for case ${binding.rootCaseId}" }
             CaseResourceStatus.FAILED
         }
 
@@ -138,7 +139,7 @@ class CaseWorkspaceSweep(
         caseService.resumeIfPending(rootCaseId)
         val descendants =
             runCatching { caseRepository.findActiveDescendants(rootCaseId) }
-                .onFailure { logger.error(it) { "Could not list descendants of $rootCaseId to resume them" } }
+                .onFailure { logger.errorSafe(it) { "Could not list descendants of $rootCaseId to resume them" } }
                 .getOrDefault(emptyList())
         descendants.forEach { caseService.resumeIfPending(it.id) }
     }

@@ -169,8 +169,8 @@
 
   <!-- Expand button — floats top-left when sidebar is collapsed -->
   @if (!sidebarOpen()) {
-    <button class="case-shell__expand-btn" type="button" title="Open sidebar" (click)="expandSidebar()">
-      <span class="material-symbols-outlined">menu</span>
+    <button dsIconButton size="sm" class="case-shell__expand-btn" label="Open sidebar" (click)="expandSidebar()">
+      <span class="material-symbols-outlined" aria-hidden="true">menu</span>
     </button>
   }
 

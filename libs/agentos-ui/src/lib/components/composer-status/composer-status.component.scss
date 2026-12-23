@@ -72,25 +72,9 @@
     color: var(--color-text-tertiary, var(--color-neutral-500, #8e8e93));
   }
 
+  // A `dsButton` (ghost): only its place in the line is local.
   &__retry {
     flex: none;
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-weight: 500;
-    color: var(--color-accent, var(--color-primary, #007aff));
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent, var(--color-primary, #007aff));
-      outline-offset: 2px;
-      border-radius: 4px;
-    }
   }
 
   kbd {

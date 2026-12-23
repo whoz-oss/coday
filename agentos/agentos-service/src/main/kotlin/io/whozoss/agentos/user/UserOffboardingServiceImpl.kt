@@ -1,6 +1,7 @@
 package io.whozoss.agentos.user
 
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.userGroup.UserGroupRepository
@@ -27,7 +28,7 @@ class UserOffboardingServiceImpl(
 
         runCatching {
             permissionService.applyShareBatch(EntityType.NAMESPACE, namespaceIdStr, listOf(userIdStr to null))
-        }.onFailure { e -> logger.warn(e) { "Failed to revoke permissions on namespace $namespaceId for user $userIdStr" } }
+        }.onFailure { e -> logger.warnSafe(e) { "Failed to revoke permissions on namespace $namespaceId for user $userIdStr" } }
 
         // removeUserFromGroupsInNamespace bypasses the permission cache (direct Cypher write on
         // the group edges); applyShareBatch clears the whole cache, but not when the revoke failed.

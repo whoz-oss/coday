@@ -4,6 +4,7 @@ import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -178,7 +179,7 @@ class NamespaceController(
                 PermissionRelation.ADMIN,
             )
         }.onFailure { e ->
-            logger.warn(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
+            logger.warnSafe(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
         }
         // Best effort, never blocks: a namespace without its memory file is a normal state.
         memoryFileProvisioner?.ensureNamespaceMemory(namespaceId)
@@ -295,7 +296,7 @@ class NamespaceController(
         val affectedUserIds = permissionService.listUsersWithPermission(EntityType.NAMESPACE, nsStr, null).distinct()
         runCatching {
             permissionService.applyShareBatch(EntityType.NAMESPACE, nsStr, affectedUserIds.map { it to null })
-        }.onFailure { e -> logger.warn(e) { "Failed to revoke permissions on namespace $namespaceId for users $affectedUserIds" } }
+        }.onFailure { e -> logger.warnSafe(e) { "Failed to revoke permissions on namespace $namespaceId for users $affectedUserIds" } }
     }
 
     companion object : KLogging() {

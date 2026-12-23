@@ -161,6 +161,7 @@
               <ds-icon-button
                 icon="attach_file"
                 variant="neutral"
+                shape="round"
                 title="Attach files"
                 [disabled]="!canStageFiles"
                 (action)="attachmentsUi.openPicker()"
@@ -168,6 +169,7 @@
               <ds-icon-button
                 icon="file_copy"
                 variant="neutral"
+                shape="round"
                 title="Browse namespace files"
                 [disabled]="voice.isBusy()"
                 (action)="openProjectFiles()"

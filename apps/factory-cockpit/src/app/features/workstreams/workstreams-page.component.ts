@@ -2,12 +2,12 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { summarizeRuns } from '../../core/cost-aggregation'
-import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
@@ -29,7 +29,7 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
   selector: 'sf-workstreams-page',
   imports: [
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
     MatChipsModule,
     MatIconModule,
     MatFormFieldModule,

@@ -37,8 +37,10 @@ import {
   validateEntryName,
 } from '../../services/exchange-state.service'
 import {
+  ButtonDirective,
   EmptyStateComponent,
   IconButtonComponent,
+  IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
   PanelSectionComponent,
@@ -108,8 +110,10 @@ interface ExchangeNameForm {
   selector: 'agentos-exchange-drawer',
   standalone: true,
   imports: [
+    ButtonDirective,
     ExchangeEnvironmentComponent,
     IconButtonComponent,
+    IconButtonDirective,
     KebabMenuComponent,
     PanelSectionComponent,
     SidePanelComponent,

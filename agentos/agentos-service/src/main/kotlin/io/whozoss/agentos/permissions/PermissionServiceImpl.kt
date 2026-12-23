@@ -1,6 +1,8 @@
 package io.whozoss.agentos.permissions
 
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
@@ -74,7 +76,7 @@ class PermissionServiceImpl(
 
             hasPermission
         } catch (e: Exception) {
-            logger.error(e) { "Error checking permission for user=$userId, entity=$entityType:$entityId, action=$action" }
+            logger.errorSafe(e) { "Error checking permission for user=$userId, entity=$entityType:$entityId, action=$action" }
             false // Fail-closed: any error denies permission
         }
     }
@@ -119,7 +121,7 @@ class PermissionServiceImpl(
             permissionCache.clear()
             logger.info { "Granted $relation permission to user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to grant permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Failed to grant permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
             throw e
         }
     }
@@ -136,7 +138,7 @@ class PermissionServiceImpl(
             permissionCache.clear()
             logger.info { "Revoked $relation permission from user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to revoke permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Failed to revoke permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
             throw e
         }
     }
@@ -149,7 +151,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listUsersWithPermission(entityType, entityId, relation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list users with permission on $entityType:$entityId, relation=$relation" }
+            logger.errorSafe(e) { "Failed to list users with permission on $entityType:$entityId, relation=$relation" }
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -161,7 +163,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listEntitiesForUser(userId, entityType, action.minimumRelation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list entities for user=$userId, type=$entityType, action=$action" }
+            logger.errorSafe(e) { "Failed to list entities for user=$userId, type=$entityType, action=$action" }
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -175,7 +177,7 @@ class PermissionServiceImpl(
         return try {
             permissionRepository.filterVisibleIds(userId, entityType, ids, action.minimumRelation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to filter visible ids for user=$userId, type=$entityType, action=$action" }
+            logger.errorSafe(e) { "Failed to filter visible ids for user=$userId, type=$entityType, action=$action" }
             emptySet() // Fail-closed: any error denies access
         }
     }
@@ -188,7 +190,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listRelationsForUsers(entityType, entityId, userIds)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list relations for users on $entityType:$entityId" }
+            logger.errorSafe(e) { "Failed to list relations for users on $entityType:$entityId" }
             throw e
         }
 
@@ -199,7 +201,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listRelationsForUser(userId, entityType)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list relations of user=$userId on type=$entityType" }
+            logger.errorSafe(e) { "Failed to list relations of user=$userId on type=$entityType" }
             throw e
         }
 
@@ -217,7 +219,7 @@ class PermissionServiceImpl(
             logger.info { "applyShareBatch on $entityType:$entityId — ${result.size} user(s) affected" }
             result
         } catch (e: Exception) {
-            logger.error(e) { "Failed to apply share batch on $entityType:$entityId" }
+            logger.errorSafe(e) { "Failed to apply share batch on $entityType:$entityId" }
             throw e
         }
     }
@@ -242,7 +244,7 @@ class PermissionServiceImpl(
             permissionCache.invalidateUser(userId)
             logger.info { "Cleared permission cache for user: $userId" }
         } catch (e: Exception) {
-            logger.warn(e) { "Failed to clear cache for user: $userId — cache clearing is best-effort, not rethrowing" }
+            logger.warnSafe(e) { "Failed to clear cache for user: $userId — cache clearing is best-effort, not rethrowing" }
         }
     }
 }

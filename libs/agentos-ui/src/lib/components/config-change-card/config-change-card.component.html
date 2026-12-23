@@ -170,6 +170,7 @@
         ></textarea>
         <div class="config-change__actions">
           <button
+            dsButton
             class="config-change__btn config-change__btn--secondary"
             type="button"
             [disabled]="busy()"
@@ -178,6 +179,8 @@
             Back
           </button>
           <button
+            dsButton
+            variant="danger-solid"
             class="config-change__btn config-change__btn--danger"
             type="button"
             [disabled]="busy() || disabled()"
@@ -193,6 +196,7 @@
           <p class="config-change__hint" role="status">{{ hint }}</p>
         }
         <button
+          dsButton
           class="config-change__btn config-change__btn--secondary"
           type="button"
           [disabled]="busy() || disabled()"
@@ -201,6 +205,8 @@
           Reject
         </button>
         <button
+          dsButton
+          variant="primary"
           class="config-change__btn config-change__btn--primary"
           type="button"
           [disabled]="!canApply()"
@@ -212,6 +218,7 @@
     } @else if (plan.canReject) {
       <div class="config-change__actions">
         <button
+          dsButton
           class="config-change__btn config-change__btn--secondary"
           type="button"
           [disabled]="busy() || disabled()"

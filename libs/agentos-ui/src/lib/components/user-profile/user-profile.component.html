@@ -202,7 +202,9 @@
                   <span class="ds-meta">{{ entry.subtitle }}</span>
                   @if (isPendingDelete(entry)) {
                     <span class="ds-error">Delete?</span>
-                    <button dsButton variant="danger" type="button" (click)="confirmDelete(entry)">Confirm</button>
+                    <button dsButton variant="ghost-danger" type="button" (click)="confirmDelete(entry)">
+                      Confirm
+                    </button>
                     <button dsButton variant="ghost" type="button" (click)="cancelDelete()">Cancel</button>
                   } @else {
                     <button dsButton variant="ghost" type="button" (click)="armDelete(entry)">Delete</button>

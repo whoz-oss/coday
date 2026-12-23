@@ -345,14 +345,6 @@
       "count": 2
     }
   },
-  "libs/design-system/src/lib/components/icon-button/icon-button.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 17
-    },
-    "design-tokens/no-literal-color": {
-      "count": 3
-    }
-  },
   "libs/design-system/src/lib/components/json-schema-form/json-schema-field.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 23
@@ -433,7 +425,7 @@
   },
   "libs/design-system/src/styles/_primitives.scss": {
     "design-tokens/no-color-fallback": {
-      "count": 58
+      "count": 40
     }
   },
   "libs/design-system/src/styles/_surfaces.scss": {

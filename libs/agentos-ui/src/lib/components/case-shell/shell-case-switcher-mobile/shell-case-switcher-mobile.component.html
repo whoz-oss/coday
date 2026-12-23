@@ -21,10 +21,9 @@
              No namespace picker and no footer. -->
         <div class="mobile-drawer__header">
           <button
+            dsIconButton
             class="mobile-drawer__close-btn mobile-drawer__close-btn--leading"
-            type="button"
-            title="Close"
-            aria-label="Close"
+            label="Close"
             (click)="closed.emit()"
           >
             <svg
@@ -172,7 +171,7 @@
             }
           </div>
           <agentos-notification-bell variant="topbar" />
-          <button class="mobile-drawer__close-btn" type="button" title="Close" (click)="closed.emit()">
+          <button dsIconButton class="mobile-drawer__close-btn" label="Close" (click)="closed.emit()">
             <svg
               width="17"
               height="17"

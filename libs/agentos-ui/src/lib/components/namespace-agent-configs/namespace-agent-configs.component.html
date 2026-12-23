@@ -86,16 +86,34 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {
-                  <button type="button" [attr.aria-label]="'Inspect ' + row.config.name" (click)="inspect(row)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Inspect ' + row.config.name"
+                    (click)="inspect(row)"
+                  >
                     Inspect
                   </button>
                   @if (canLaunch(row)) {
-                    <button type="button" [attr.aria-label]="'Launch ' + row.config.name" (click)="launch(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Launch ' + row.config.name"
+                      (click)="launch(row)"
+                    >
                       Launch
                     </button>
                   }
                   @if (row.scope === 'namespace' && canMaintain()) {
-                    <button type="button" [attr.aria-label]="'Edit ' + row.config.name" (click)="edit(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.config.name"
+                      (click)="edit(row)"
+                    >
                       Edit
                     </button>
                   }
@@ -105,7 +123,6 @@
                     [rowKey]="row.key"
                     [rowLabel]="row.config.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"

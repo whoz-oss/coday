@@ -348,6 +348,27 @@ test.describe('desktop sidebar', () => {
     await expect(row.locator('.case-tree-node__status-label')).toHaveCount(0)
   })
 
+  test('gives every row action and the inline kebab a target of at least 32 x 32px', async ({ page }) => {
+    await page.goto(`/home?ns=${NAMESPACE_ID}`)
+    const row = page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'Running case' })
+    await expect(row).toBeVisible()
+
+    await row.hover()
+
+    const targets = [
+      row.locator('[title="Add to favorites"]'),
+      row.locator('[title="Delete case"]'),
+      row.locator('[title^="Stop case"]'),
+      row.locator(`[data-track="CaseDrawer-menu_${RUNNING_ID}"]`),
+    ]
+    for (const target of targets) {
+      await expect(target).toBeVisible()
+      const box = await size(target)
+      expect(box.width).toBeGreaterThanOrEqual(32)
+      expect(box.height).toBeGreaterThanOrEqual(32)
+    }
+  })
+
   test('draws the kebab like the star', async ({ page }) => {
     await page.goto(`/home?ns=${NAMESPACE_ID}`)
     const row = page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'Running case' })

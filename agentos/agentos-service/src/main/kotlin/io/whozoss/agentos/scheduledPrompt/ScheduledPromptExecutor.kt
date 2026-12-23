@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.JsonNode
@@ -257,7 +259,7 @@ class ScheduledPromptExecutor(
                             } catch (e: Exception) {
                                 consecutiveErrors++
                                 val backoffMs = exponentialBackoffMs(consecutiveErrors)
-                                logger.error(e) {
+                                logger.errorSafe(e) {
                                     "[Executor] poller error (attempt=$consecutiveErrors), backing off ${backoffMs}ms"
                                 }
                                 delay(backoffMs)
@@ -289,7 +291,8 @@ class ScheduledPromptExecutor(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        logger.error(e) {
+                        // The run starts a case with the user's prompt: the failure can echo it. Class above DEBUG.
+                        logger.errorSafe(e) {
                             "[Executor] worker=$workerId failed on UserRun=${userRun.id} — lease expires, will be reclaimed"
                         }
                     }
@@ -450,7 +453,7 @@ class ScheduledPromptExecutor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
+            logger.errorSafe(e) { "[Executor] UserRun=${userRun.id} failed for user=${userRun.userId} — marking FAILED" }
             markFailed(userRun.id, Instant.now(clock), e.message ?: "Unknown error")
         }
     }
@@ -716,7 +719,8 @@ class ScheduledPromptExecutor(
                             " (promptId=${prompt.id})"
                     }
                 }.onFailure { e ->
-                    logger.warn(e) {
+                    // The prompt text goes to the model: the provider's error can echo it.
+                    logger.warnSafe(e) {
                         "[Executor] Prompt translation failed for user=$userId" +
                             " (promptId=${prompt.id})" +
                             " — using original content and title"
@@ -770,7 +774,7 @@ class ScheduledPromptExecutor(
         runCatching {
             userRunRepository.markTerminal(userRunId, UserRunStatus.FAILED, now, error)
         }.onFailure { e ->
-            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
+            logger.errorSafe(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
         }
     }
 

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { ExchangePathSegment, ExchangeScope } from '../../services/exchange-state.service'
 import { ExchangeDropTarget } from '../../services/exchange-drag-drop.utils'
 import {
@@ -17,7 +18,7 @@ import {
  */
 @Component({
   selector: 'agentos-exchange-folder-nav',
-  imports: [ExchangeDropTargetDirective],
+  imports: [ButtonDirective, ExchangeDropTargetDirective],
   templateUrl: './exchange-folder-nav.component.html',
   styleUrl: './exchange-folder-nav.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

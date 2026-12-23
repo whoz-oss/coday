@@ -19,6 +19,7 @@ import io.whozoss.agentos.sdk.api.configChange.ConfigOperationViewDto
 import io.whozoss.agentos.sdk.api.configChange.ConfigResultStatus
 import io.whozoss.agentos.sdk.api.configChange.ConfigSecretInputDto
 import io.whozoss.agentos.user.User
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.http.HttpStatus
 import org.springframework.security.access.AccessDeniedException
@@ -213,7 +214,7 @@ class ConfigChangeService(
     ): ConfigOperationResultDto {
         val evaluation =
             runCatching { configChangeStatus.evaluate(op, plan, caller.id, createdIds) }
-                .onFailure { logger.warn(it) { "[ConfigChange] could not evaluate ${op.ref}" } }
+                .onFailure { logger.warnSafe(it) { "[ConfigChange] could not evaluate ${op.ref}" } }
                 .getOrNull()
         evaluation?.entityId?.let { createdIds[op.ref] = it }
         val result =
@@ -344,7 +345,8 @@ class ConfigChangeService(
             }
 
             else -> {
-                logger.warn(e) { "[ConfigChange] ${op.ref} ${op.action} ${op.kind} failed" }
+                // The failure comes out of an entity write (names, instructions, integration parameters): DEBUG only.
+                logger.warnSafe(e) { "[ConfigChange] ${op.ref} ${op.action} ${op.kind} failed" }
                 ConfigResultStatus.FAILED to UNEXPECTED_ERROR
             }
         }

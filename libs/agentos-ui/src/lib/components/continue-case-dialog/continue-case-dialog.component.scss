@@ -120,47 +120,4 @@
   gap: 0.5rem;
   margin-top: 0.5rem;
 }
-
-.continue-case-dialog__button {
-  appearance: none;
-  cursor: pointer;
-  padding: 0.5rem 1rem;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-
-  &:focus-visible {
-    outline: 2px solid var(--color-primary, #007aff);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-
-  &--cancel {
-    background: transparent;
-    border-color: var(--color-border, rgba(0, 0, 0, 0.1));
-    color: var(--color-text, #1d1d1f);
-
-    &:hover:not(:disabled) {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-    }
-  }
-
-  &--confirm {
-    background: var(--color-primary, #007aff);
-    color: var(--color-text-inverse, #ffffff);
-
-    &:hover:not(:disabled) {
-      background: var(--color-primary-hover, #0066d6);
-    }
-  }
-}
+// The buttons are `dsButton` (secondary / primary); the __button classes are hooks for the specs.

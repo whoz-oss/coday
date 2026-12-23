@@ -140,7 +140,7 @@ describe('ActionBarComponent', () => {
         'Recheck CI',
         'Stop run',
       ])
-      expect(choices[1]?.classList.contains('sf-secondary')).toBe(true)
+      expect(choices[1]?.classList.contains('ds-button--secondary')).toBe(true)
       choices[1]!.click()
       expect(emitted).toEqual([{ interactionId: 'i', stepId: 'ci', expectedRevision: 7, decision: 'recheck_ci' }])
     })

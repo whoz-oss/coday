@@ -15,6 +15,8 @@ import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.chat.forUtilityCall
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
@@ -148,7 +150,7 @@ class CaseRoomObserverService(
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to caseId), start = CoroutineStart.LAZY) {
                 if (delayMs > 0) delay(delayMs)
                 coRunCatching { evaluate(caseId, excludeAgentName) }
-                    .onFailure { e -> logger.error(e) { "[RoomObserver] Evaluation failed for case $caseId" } }
+                    .onFailure { e -> logger.errorSafe(e) { "[RoomObserver] Evaluation failed for case $caseId" } }
             }
         job.invokeOnCompletion { jobs.remove(caseId, job) }
         jobs.put(caseId, job)?.cancel()
@@ -302,7 +304,7 @@ class CaseRoomObserverService(
                     ).prompt(prompt)
                     .call()
                     .content()
-            }.onFailure { e -> logger.warn(e) { "[RoomObserver] LLM call failed for case ${case.id}" } }
+            }.onFailure { e -> logger.warnSafe(e) { "[RoomObserver] LLM call failed for case ${case.id}" } }
         // Recorded whatever happens next: the call was paid for, even when its answer turns out stale.
         if (accumulator != null) {
             val failed = result.isFailure || accumulator.failed
@@ -339,7 +341,9 @@ class CaseRoomObserverService(
                     ),
                 )
             }
-        }.onFailure { e -> logger.error(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" } }
+        }.onFailure { e ->
+            logger.errorSafe(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" }
+        }
     }
 
     private fun buildPrompt(

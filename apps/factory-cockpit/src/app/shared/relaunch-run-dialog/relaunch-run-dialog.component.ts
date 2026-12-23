@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
-import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { FactoryApiError, generateCorrelationId } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchContext } from '../../core/mappers'
@@ -24,7 +24,7 @@ export interface RelaunchRunDialogResult {
   selector: 'sf-relaunch-run-dialog',
   imports: [
     ReactiveFormsModule,
-    MatButtonModule,
+    ButtonDirective,
     MatDialogModule,
     MatFormFieldModule,
     MatInputModule,
@@ -71,9 +71,9 @@ export interface RelaunchRunDialogResult {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
+      <button dsButton variant="ghost" [mat-dialog-close]="undefined" [disabled]="busy()">Close</button>
       <button
-        mat-stroked-button
+        dsButton
         type="submit"
         form="relaunch-form"
         [disabled]="busy() || loading() || !context() || form.invalid"

@@ -78,7 +78,7 @@
     <p class="exchange-content-viewer__save-error" role="alert">
       {{ saveError() || 'Save failed' }}
       @if (saveStatus() === 'conflict') {
-        <button type="button" class="exchange-content-viewer__link" (click)="onReload()">
+        <button dsButton variant="ghost" type="button" class="exchange-content-viewer__link" (click)="onReload()">
           Reload the latest version (discards your edits)
         </button>
       }
@@ -97,7 +97,9 @@
         title="Preview not available"
         hint="This file is binary or too large to display. Download it to view the contents."
       >
-        <button class="exchange-content-viewer__cta" type="button" (click)="onDownload()">Download instead</button>
+        <button dsButton variant="primary" class="exchange-content-viewer__cta" type="button" (click)="onDownload()">
+          Download instead
+        </button>
       </ds-empty-state>
     } @else if (status() === 'loading') {
       <div class="exchange-content-viewer__center">
@@ -105,7 +107,9 @@
       </div>
     } @else if (status() === 'error') {
       <ds-empty-state icon="error" title="Couldn't load this file" hint="The content could not be retrieved.">
-        <button class="exchange-content-viewer__cta" type="button" (click)="onDownload()">Download instead</button>
+        <button dsButton variant="primary" class="exchange-content-viewer__cta" type="button" (click)="onDownload()">
+          Download instead
+        </button>
       </ds-empty-state>
     } @else if (textEditor()) {
       <!-- Edited in place, as the document: no inner box. The mirror layer behind it paints the selection highlight. -->
@@ -138,7 +142,15 @@
             title="Preview not available"
             hint="This image could not be displayed. Download it to view it."
           >
-            <button class="exchange-content-viewer__cta" type="button" (click)="onDownload()">Download instead</button>
+            <button
+              dsButton
+              variant="primary"
+              class="exchange-content-viewer__cta"
+              type="button"
+              (click)="onDownload()"
+            >
+              Download instead
+            </button>
           </ds-empty-state>
         } @else {
           <a
@@ -274,22 +286,36 @@
               }
               <div class="exchange-content-viewer__card-actions">
                 @if (editMode()) {
-                  <button type="button" class="exchange-content-viewer__cta" (click)="onAccept()">Accept</button>
+                  <button
+                    dsButton
+                    variant="primary"
+                    type="button"
+                    class="exchange-content-viewer__cta"
+                    (click)="onAccept()"
+                  >
+                    Accept
+                  </button>
                 }
-                <button type="button" class="exchange-content-viewer__secondary" (click)="onReject()">Reject</button>
-                <button type="button" class="exchange-content-viewer__secondary" (click)="onAskAgain()">
+                <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="onReject()">
+                  Reject
+                </button>
+                <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="onAskAgain()">
                   Ask again
                 </button>
               </div>
             } @else if (req.status === 'answered') {
               <p class="exchange-content-viewer__card-text">{{ req.answer }}</p>
               <div class="exchange-content-viewer__card-actions">
-                <button type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">Dismiss</button>
+                <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">
+                  Dismiss
+                </button>
               </div>
             } @else {
               <p class="exchange-content-viewer__card-error" role="alert">{{ req.answer || 'The agent failed' }}</p>
               <div class="exchange-content-viewer__card-actions">
-                <button type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">Dismiss</button>
+                <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">
+                  Dismiss
+                </button>
               </div>
             }
           </section>

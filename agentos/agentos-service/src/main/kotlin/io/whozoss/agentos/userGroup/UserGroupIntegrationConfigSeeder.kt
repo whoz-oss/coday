@@ -3,6 +3,7 @@ package io.whozoss.agentos.userGroup
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
+import io.whozoss.agentos.logging.infoSafe
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
 import org.springframework.boot.ApplicationArguments
@@ -83,7 +84,7 @@ class UserGroupIntegrationConfigSeeder(
                     "Assign it to specific agents to grant them the USER_GROUP tools."
             }
         } catch (e: ConflictException) {
-            logger.info(e) {
+            logger.infoSafe(e) {
                 "[UserGroupSeeder] Platform '$DEFAULT_CONFIG_NAME' configuration created concurrently, skipping."
             }
         }

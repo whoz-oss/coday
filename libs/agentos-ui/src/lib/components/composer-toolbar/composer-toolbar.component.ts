@@ -13,7 +13,7 @@ export type ComposerMicControl = 'record' | 'cancel'
  *
  * Usage:
  *   <agentos-composer-toolbar primary="send" primaryTitle="Send" (primaryAction)="send()">
- *     <ds-icon-button icon="attach_file" variant="neutral" title="Attach files" />
+ *     <ds-icon-button icon="attach_file" variant="neutral" shape="round" title="Attach files" />
  *   </agentos-composer-toolbar>
  */
 @Component({

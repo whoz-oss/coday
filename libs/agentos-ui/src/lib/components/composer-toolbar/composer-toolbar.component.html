@@ -5,6 +5,7 @@
       <ds-icon-button
         icon="mic"
         variant="neutral"
+        shape="round"
         title="Record a voice message"
         [disabled]="micDisabled()"
         (action)="micAction.emit()"
@@ -13,6 +14,7 @@
       <ds-icon-button
         icon="close"
         variant="neutral"
+        shape="round"
         title="Cancel recording"
         [disabled]="micDisabled()"
         (action)="micAction.emit()"
@@ -21,6 +23,7 @@
     <ds-icon-button
       class="composer-toolbar__primary"
       variant="filled"
+      shape="round"
       [icon]="primary() === 'stop' ? 'stop' : 'arrow_upward'"
       [title]="primaryTitle()"
       [disabled]="primary() === 'send' && primaryDisabled()"

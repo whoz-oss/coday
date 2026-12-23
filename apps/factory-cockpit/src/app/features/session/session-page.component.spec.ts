@@ -208,7 +208,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     fixture.detectChanges()
     const control = (fixture.nativeElement as HTMLElement).querySelector(selector)
     expect(control).not.toBeNull()
-    expect(control?.classList.contains('sf-secondary')).toBe(true)
+    expect(control?.classList.contains('ds-button--secondary')).toBe(true)
     expect(control?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
     expect(control?.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true')
     expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')

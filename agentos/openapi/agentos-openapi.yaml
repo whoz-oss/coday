@@ -6544,6 +6544,18 @@ paths:
       summary: "Revoke a user's UserGroup and Namespace access, scoped to one namespace"
       tags:
       - user-controller
+  /api/version:
+    get:
+      operationId: getVersion
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentosVersion"
+          description: OK
+      tags:
+      - version-controller
   /api/voice-messages/capability:
     get:
       operationId: capabilityVoiceMessage
@@ -6899,6 +6911,14 @@ components:
       - namespaceId
       - timestamp
       - type
+    AgentosVersion:
+      type: object
+      properties:
+        version:
+          type:
+          - string
+          - "null"
+          description: Deployed AgentOS release version or null if none
     AiModel:
       type: object
       properties:

@@ -4,9 +4,19 @@ import java.util.UUID
 
 /** Result of a [LoopWorkflowRunnerService.run]. */
 sealed interface LoopRunOutcome {
-    /** The run could not proceed at all; [reason] is shown to the user. */
+    /**
+     * The run could not proceed at all.
+     *
+     * @param reason    Shown to the user in the case (`WarnEvent`). May carry content produced by a tool or an
+     *                  exception message, since the user is entitled to see what failed.
+     * @param logReason What the logs say about it (above DEBUG). Contract: **metadata only**, never external content:
+     *                  no tool output, no exception message, no business identifier of an external system. State it
+     *                  explicitly at every construction site (tool name, error type, output length, our own ids),
+     *                  even when it is the same text as [reason]. See "Log volume" in `AGENTOS.md`.
+     */
     data class Aborted(
         val reason: String,
+        val logReason: String,
     ) : LoopRunOutcome
 
     /**

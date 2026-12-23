@@ -1,7 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import type { Case, ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { KebabMenuComponent, type KebabMenuItem } from '@whoz-oss/design-system'
+import { IconButtonDirective, KebabMenuComponent, type KebabMenuItem } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseDrawerComponent, caseMatchesQuery } from '../../case-drawer/case-drawer.component'
 import { CaseItemComponent } from '../../case-item/case-item.component'
@@ -60,7 +60,7 @@ export type ProjectTreeAction =
  */
 @Component({
   selector: 'agentos-project-tree',
-  imports: [CaseDrawerComponent, KebabMenuComponent, NgTemplateOutlet],
+  imports: [CaseDrawerComponent, IconButtonDirective, KebabMenuComponent, NgTemplateOutlet],
   templateUrl: './project-tree.component.html',
   styleUrl: './project-tree.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

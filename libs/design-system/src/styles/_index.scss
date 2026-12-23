@@ -32,8 +32,8 @@
 // ── Surfaces — card, clickable-card, dropdown, mark ──────────────────────────
 @forward 'surfaces';
 
-// ── Interactive — chip, icon-button, menu-item, focus-ring, button-reset ─────
+// ── Interactive — chip, menu-item, focus-ring, button-reset ─────
 @forward 'interactive';
 
-// ── AgentOS primitives — .btn, .input, .tag, .blueprint-corner (include inside `agentos-shell`) ──
+// ── AgentOS primitives — .input, .tag, .blueprint-corner (include inside `agentos-shell`) ──
 @forward 'agentos-primitives';

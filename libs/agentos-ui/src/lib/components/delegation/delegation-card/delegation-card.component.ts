@@ -11,14 +11,14 @@ import {
 } from '@angular/core'
 import { Router } from '@angular/router'
 import { Configuration, CaseEvent } from '@whoz-oss/agentos-api-client'
-import { StatusComponent } from '@whoz-oss/design-system'
+import { ButtonDirective, StatusComponent } from '@whoz-oss/design-system'
 import { DELEGATION_STATUS_TONES } from '../../../utils/status-tones'
 import { DelegationPresentation } from '../models/delegation.models'
 import { describeDelegationActivity } from '../models/delegation-activity.models'
 import { DelegationResultComponent } from '../delegation-result/delegation-result.component'
 @Component({
   selector: 'agentos-delegation-card',
-  imports: [DelegationResultComponent, StatusComponent],
+  imports: [ButtonDirective, DelegationResultComponent, StatusComponent],
   templateUrl: './delegation-card.component.html',
   styleUrl: './delegation-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

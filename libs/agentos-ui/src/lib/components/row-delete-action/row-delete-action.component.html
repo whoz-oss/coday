@@ -1,8 +1,9 @@
 @if (isConfirming()) {
   <span [class]="confirmLabelClass()">Delete?</span>
   <button
+    dsButton
+    variant="ghost-danger"
     class="row-delete-action__confirm"
-    [class]="deleteClass()"
     type="button"
     [attr.aria-label]="'Confirm deletion of ' + rowLabel()"
     [disabled]="isDeleting()"
@@ -11,6 +12,8 @@
     {{ isDeleting() ? 'Deleting…' : 'Confirm' }}
   </button>
   <button
+    dsButton
+    variant="ghost"
     class="row-delete-action__cancel"
     type="button"
     [attr.aria-label]="'Cancel deletion of ' + rowLabel()"
@@ -21,8 +24,9 @@
   </button>
 } @else {
   <button
+    dsButton
+    variant="ghost-danger"
     class="row-delete-action__trigger"
-    [class]="deleteClass()"
     type="button"
     [attr.aria-label]="'Delete ' + rowLabel()"
     (click)="requestDelete()"

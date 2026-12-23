@@ -7,6 +7,8 @@ import { IconButtonComponent } from '../icon-button/icon-button.component'
  * Displays a `content_copy` icon button. On click, writes `text` to the clipboard
  * and switches the icon to `check` for 2 seconds as visual feedback.
  *
+ * Adds the clipboard responsibility only: the look is delegated to `ds-icon-button` (dsIconButton).
+ *
  * @example
  * <ds-copy-button text="Hello world" title="Copy" />
  */

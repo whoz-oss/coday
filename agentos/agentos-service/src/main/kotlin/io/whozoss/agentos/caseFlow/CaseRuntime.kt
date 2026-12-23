@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.orchestration.CaseEventEmitter
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -678,14 +679,16 @@ class CaseRuntime(
                 // restart it from its AgentRunningEvent). Each step is best-effort: a store failure
                 // must not replace the cancellation.
                 runCatching { closeAgentLeftOpenByCurrentTurn() }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not close the cancelled turn" } }
+                    .onFailure { err -> logger.errorSafe(err) { "[CaseRuntime $id] Could not close the cancelled turn" } }
                 runCatching { updateStatus(status) }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not publish status $status" } }
+                    .onFailure { err -> logger.errorSafe(err) { "[CaseRuntime $id] Could not publish status $status" } }
                 logResponseFinished(status)
             }
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[CaseRuntime $id] Unexpected error during execution" }
+            // Whatever escaped the agent run: it can come from a provider, a tool or a template and carry their
+            // content. Status and class above DEBUG; the status of the case (ERROR) is what the user sees.
+            logger.errorSafe(e) { "[CaseRuntime $id] Unexpected error during execution" }
             commandQueue.clear()
             updateStatus(CaseStatus.ERROR)
             logResponseFinished(CaseStatus.ERROR)

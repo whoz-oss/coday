@@ -1,5 +1,10 @@
 package io.whozoss.agentos.plugins.ktlint
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -9,6 +14,7 @@ import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolTimeout
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.UUID
 
@@ -133,6 +139,39 @@ class KtlintCheckToolUnitSpec :
                 error shouldContain "A.kt:1:1 violation (test:rule)"
                 error shouldContain "Failing file: B.kt"
                 error shouldNotContain "C.kt:1:1"
+            }
+        }
+
+        "check logs the number of files above DEBUG, never their names, which stay at DEBUG" {
+            val marker = "CustomerSecretModule"
+            withProject { projectDir ->
+                listOf("$marker.kt", "Other.kt").forEach { projectDir.writeFile(relativePath = it) }
+                val tool =
+                    KtlintCheckTool(
+                        bounded = BoundedKtlintRun(projectRoot = projectDir, runner = FailingRunner(failingOn = setOf("$marker.kt"))),
+                    )
+                val logger = LoggerFactory.getLogger(BoundedKtlintRun::class.java) as Logger
+                val previousLevel = logger.level
+                logger.level = Level.DEBUG
+                val appender = ListAppender<ILoggingEvent>().also { it.start() }
+                logger.addAppender(appender)
+                try {
+                    tool.check(files = listOf("$marker.kt", "Other.kt"), timeoutSeconds = TIMEOUT_SECONDS).errorText()
+                } finally {
+                    logger.detachAppender(appender)
+                    appender.stop()
+                    logger.level = previousLevel
+                }
+
+                val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+                // not vacuous: the INFO line with the count and the WARN of the failure exist
+                aboveDebug.any { it.level == Level.INFO && it.formattedMessage.contains("2 file(s)") } shouldBe true
+                aboveDebug.any { it.level == Level.WARN && it.formattedMessage.contains("ktlint failed") && it.formattedMessage.contains("2 file(s)") } shouldBe true
+                aboveDebug.forEach {
+                    it.formattedMessage shouldNotContain marker
+                    it.formattedMessage shouldNotContain "(null)"
+                }
+                appender.list.any { it.level == Level.DEBUG && it.formattedMessage.contains(marker) } shouldBe true
             }
         }
 

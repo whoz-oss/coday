@@ -22,11 +22,18 @@
       }
 
       <div class="ds-confirm-dialog__actions">
-        <button class="ds-confirm-dialog__button ds-confirm-dialog__button--cancel" type="button" (click)="onCancel()">
+        <button
+          dsButton
+          class="ds-confirm-dialog__button ds-confirm-dialog__button--cancel"
+          type="button"
+          (click)="onCancel()"
+        >
           {{ cancelLabel() }}
         </button>
         <button
           #confirmButton
+          dsButton
+          variant="primary"
           class="ds-confirm-dialog__button ds-confirm-dialog__button--confirm"
           type="button"
           (click)="onConfirm()"

@@ -7,6 +7,7 @@ import io.whozoss.agentos.caseFlow.saveChange
 import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
@@ -351,7 +352,7 @@ class RunCostService(
         } catch (failure: Exception) {
             if (!allowHistoryFailure || failure is CancellationException || failure is InterruptedException) throw failure
             historyUnavailable = true
-            logger.warn(failure) { "Usage history unavailable for unlimited case ${case.id}; run cost remains unavailable" }
+            logger.warnSafe(failure) { "Usage history unavailable for unlimited case ${case.id}; run cost remains unavailable" }
             null
         }
         return Session(

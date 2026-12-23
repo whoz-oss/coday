@@ -54,14 +54,26 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {
-                  <button type="button" [attr.aria-label]="'View ' + row.prompt.name" (click)="inspect(row)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'View ' + row.prompt.name"
+                    (click)="inspect(row)"
+                  >
                     View
                   </button>
                 }
                 @if (row.scope === 'namespace') {
                   @if (canMaintain()) {
                     @if (deletion.confirmingId() !== row.key) {
-                      <button type="button" [attr.aria-label]="'Edit ' + row.prompt.name" (click)="edit(row)">
+                      <button
+                        dsButton
+                        variant="ghost"
+                        type="button"
+                        [attr.aria-label]="'Edit ' + row.prompt.name"
+                        (click)="edit(row)"
+                      >
                         Edit
                       </button>
                     }
@@ -69,7 +81,6 @@
                       [rowKey]="row.key"
                       [rowLabel]="row.prompt.name"
                       [state]="deletion"
-                      deleteClass="settings-table__delete"
                       confirmLabelClass="settings-table__confirm-label"
                       (deleteRequested)="deletion.request(row.key)"
                       (deleteConfirmed)="confirmDelete(row)"
@@ -77,7 +88,7 @@
                     />
                   }
                 } @else {
-                  <button type="button" disabled>Inherited</button>
+                  <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                 }
               </div>
             </td>
