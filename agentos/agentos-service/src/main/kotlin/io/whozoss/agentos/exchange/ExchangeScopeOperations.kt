@@ -254,10 +254,10 @@ internal class ExchangeScopeOperations(
             logger.warnSafe(e) { "Exchange file too large" }
             throw UnprocessableEntityException(e.message ?: "File is too large to read")
         } catch (e: ExchangeExtractLimitException) {
-            logger.warn(e) { "Exchange extraction limit exceeded: ${e.message}" }
+            logger.warnSafe(e) { "Exchange extraction limit exceeded" }
             throw UnprocessableEntityException(e.message ?: "Archive exceeds the extraction limits")
         } catch (e: ExchangeArchiveException) {
-            logger.warn(e) { "Exchange archive error: ${e.message}" }
+            logger.warnSafe(e) { "Exchange archive error" }
             throw BadRequestException(e.message ?: "Not a valid zip archive")
         } catch (e: IOException) {
             // Generic message on purpose: a raw FileSystemException carries the absolute server path.

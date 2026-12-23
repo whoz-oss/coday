@@ -1,5 +1,6 @@
 package io.whozoss.agentos.exchange
 
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.api.exchange.ExchangeDirectoryEntry
 import mu.KLogging
 import java.io.Closeable
@@ -234,7 +235,7 @@ internal class ExchangeArchive(
             try {
                 zip.getInputStream(archiveEntry.entry).use { it.readNBytes(probe) }
             } catch (e: ZipException) {
-                logger.warn(e) { "Unreadable archive entry: ${e.message}" }
+                logger.warnSafe(e) { "Unreadable archive entry" }
                 throw ExchangeArchiveException(INVALID_ARCHIVE_MESSAGE)
             }
         if (bytes.size.toLong() > limit) {
@@ -272,7 +273,7 @@ internal class ExchangeArchive(
                 moveIntoPlace(staging, target)
             } catch (t: Throwable) {
                 runCatching { deleteTree(staging) }
-                    .onFailure { e -> logger.warn(e) { "Could not remove the staging folder of a failed extraction" } }
+                    .onFailure { e -> logger.warnSafe(e) { "Could not remove the staging folder of a failed extraction" } }
                 throw t
             }
         }
@@ -361,7 +362,7 @@ internal class ExchangeArchive(
         try {
             Files.move(staging, target)
         } catch (e: FileAlreadyExistsException) {
-            logger.warn(e) { "Extraction target appeared meanwhile" }
+            logger.warnSafe(e) { "Extraction target appeared meanwhile" }
             throw FileExistsException("A folder named \"${target.fileName}\" already exists")
         }
     }
@@ -387,10 +388,10 @@ internal class ExchangeArchive(
         try {
             scan(archive, CP437)
         } catch (e: ZipException) {
-            logger.warn(e) { "Not a valid zip archive (first attempt: ${first.message})" }
+            logger.warnSafe(e, detail = { "first attempt: ${first.message}" }) { "Not a valid zip archive" }
             throw ExchangeArchiveException(INVALID_ARCHIVE_MESSAGE)
         } catch (e: IllegalArgumentException) {
-            logger.warn(e) { "Not a valid zip archive (first attempt: ${first.message})" }
+            logger.warnSafe(e, detail = { "first attempt: ${first.message}" }) { "Not a valid zip archive" }
             throw ExchangeArchiveException(INVALID_ARCHIVE_MESSAGE)
         }
 
