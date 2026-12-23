@@ -7,8 +7,8 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { MessageAnnotationRequest } from './message-annotation-request'
 import { ReasoningEffort } from './reasoning-effort'
+import { MessageAnnotationRequest } from './message-annotation-request'
 
 export interface AddMessageRequest {
   agentName?: string

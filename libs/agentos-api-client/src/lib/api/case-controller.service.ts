@@ -45,7 +45,7 @@ export class CaseControllerService extends BaseService {
 
   /**
    * Add a message
-   * POST /api/cases/{caseId}/messages — add a user message to a running case. Any mode other than HUMAN (an agent is addressed) needs Case READ and not to be a guest of the case. The optional modelName and reasoningEffort are the sender\'s choice for the agent turn this message starts.
+   * POST /api/cases/{caseId}/messages — add a user message to a running case. Any mode other than HUMAN (an agent is addressed) needs Case READ and not to be a guest of the case. The optional modelName and reasoningEffort are the sender\&#39;s choice for the agent turn this message starts.
    * @param caseId
    * @param addMessageRequest
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
@@ -777,6 +777,77 @@ export class CaseControllerService extends BaseService {
     }
 
     let localVarPath = `/api/cases/by-parentId/${this.configuration.encodeParam({ name: 'parentId', value: parentId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<Array<Case>>('get', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * List the cases of a project
+   * Every case of the project, sub-cases included.
+   * @param projectId
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public listByProjectCase(
+    projectId: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<Array<Case>>
+  public listByProjectCase(
+    projectId: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<Array<Case>>>
+  public listByProjectCase(
+    projectId: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<Array<Case>>>
+  public listByProjectCase(
+    projectId: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (projectId === null || projectId === undefined) {
+      throw new Error('Required parameter projectId was null or undefined when calling listByProjectCase.')
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/by-project/${this.configuration.encodeParam({ name: 'projectId', value: projectId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}`
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<Array<Case>>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,

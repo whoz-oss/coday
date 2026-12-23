@@ -44,4 +44,5 @@ export interface ExchangeFileEntry {
 export enum ExchangeFileEntryScopeEnum {
   CASE = 'CASE',
   NAMESPACE = 'NAMESPACE',
+  PROJECT = 'PROJECT',
 }

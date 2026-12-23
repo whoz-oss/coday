@@ -30,6 +30,10 @@ export interface Case {
   namespaceId: string
   parentCaseId?: string
   /**
+   * Project the case belongs to, null for a namespace-level case. Accepted on create only (a sub-case takes its parent\'s); changed afterwards through POST /api/cases/{id}/move only.
+   */
+  projectId?: string
+  /**
    * Timestamp of the caller\'s last read. Null = never read (unread).
    */
   readAt?: string

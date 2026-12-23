@@ -7137,10 +7137,11 @@ components:
           format: date-time
         modelName:
           type: string
-          description: Case default of the AI model of the agents running in the case
-            (an alias or an API model name), set at creation and never changed afterwards.
-            Null means each agent uses its own model. Applies to the turns whose message
-            carries no model of its own; sub-cases do not inherit it.
+          description: "Case default of the AI model of the agents running in the\
+            \ case (an alias or an API model name), set at creation and never changed\
+            \ afterwards. Null means each agent uses its own model. Applies to the\
+            \ turns whose message carries no model of its own; sub-cases do not inherit\
+            \ it."
         modified:
           type: string
           format: date-time
