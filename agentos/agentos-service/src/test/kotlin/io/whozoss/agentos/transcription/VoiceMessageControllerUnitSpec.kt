@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.case.VoiceMessageResponse
 import org.springframework.mock.web.MockMultipartFile
 import java.util.UUID
@@ -27,12 +28,29 @@ class VoiceMessageControllerUnitSpec :
             val bytes = byteArrayOf(4, 5, 6)
             val expected = VoiceMessageResponse(transcript = "hello", path = "voice-messages/voice.webm")
             val service = mockk<VoiceMessageService>()
-            every { service.postVoiceMessage(caseId, "audio/webm", bytes, answerTo, 1500L) } returns expected
+            every { service.postVoiceMessage(caseId, "audio/webm", bytes, answerTo, 1500L, null, null) } returns expected
 
             val audio = MockMultipartFile("audio", "rec.webm", "audio/webm", bytes)
-            val response = VoiceMessageController(service).postVoiceMessage(caseId, audio, answerTo, 1500L)
+            val response = VoiceMessageController(service).postVoiceMessage(caseId, audio, answerTo, 1500L, null, null)
 
             response shouldBe expected
-            verify(exactly = 1) { service.postVoiceMessage(caseId, "audio/webm", bytes, answerTo, 1500L) }
+            verify(exactly = 1) { service.postVoiceMessage(caseId, "audio/webm", bytes, answerTo, 1500L, null, null) }
+        }
+
+        "postVoiceMessage forwards the model and the effort chosen for the turn" {
+            val caseId = UUID.randomUUID()
+            val bytes = byteArrayOf(4, 5, 6)
+            val expected = VoiceMessageResponse(transcript = "hello", path = "voice-messages/voice.webm")
+            val service = mockk<VoiceMessageService>()
+            every {
+                service.postVoiceMessage(caseId, "audio/webm", bytes, null, null, "BIG", ReasoningEffort.HIGH)
+            } returns expected
+
+            val audio = MockMultipartFile("audio", "rec.webm", "audio/webm", bytes)
+            VoiceMessageController(service).postVoiceMessage(caseId, audio, null, null, "BIG", ReasoningEffort.HIGH) shouldBe expected
+
+            verify(exactly = 1) {
+                service.postVoiceMessage(caseId, "audio/webm", bytes, null, null, "BIG", ReasoningEffort.HIGH)
+            }
         }
     })

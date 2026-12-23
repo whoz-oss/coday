@@ -1,6 +1,7 @@
 package io.whozoss.agentos.sdk.api.case
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import java.util.UUID
 
 /**
@@ -26,6 +27,12 @@ import java.util.UUID
  * message (see [io.whozoss.agentos.sdk.caseEvent.MessageContent.Annotation]). With annotations, [content] may be
  * blank. They cannot come with [answerToEventId] or [rerunOf]: a re-run keeps the comments of the message it
  * replaces, and may then have a blank [content].
+ *
+ * [modelName] (an alias or an API model name) and [reasoningEffort] are the choice of the sender for the agent
+ * turn this message starts. They are stored on the message and win, field by field, over the case default and
+ * over the agent's own settings; absent means no choice. An unknown [modelName] is refused with 400. Only a new
+ * message that starts an agent turn carries a choice: it is refused with 400 together with `mode` HUMAN,
+ * [answerToEventId] or [rerunOf] (a re-run copies the choice of the message it replaces).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AddMessageRequest(
@@ -36,6 +43,8 @@ data class AddMessageRequest(
     val content: String,
     /** Exact deployed agent name, required only in AGENT mode. */
     val mode: CaseMessageMode? = null,
+    val modelName: String? = null,
+    val reasoningEffort: ReasoningEffort? = null,
     val rerunOf: UUID? = null,
     val sessionContext: Map<String, Any?>? = null,
 )

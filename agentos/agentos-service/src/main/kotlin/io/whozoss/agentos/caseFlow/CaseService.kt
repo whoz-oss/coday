@@ -164,6 +164,12 @@ interface CaseService : EntityService<Case, UUID> {
      * - the target is not a user message of this case (`BadRequestException`)
      * - a run is in flight, or the target is no longer part of the conversation (`ConflictException`)
      * - [actor] is not the author of the target (`AccessDeniedException`)
+     *
+     * [modelName] and [reasoningEffort] are the sender's choice for the agent turn this message starts: stored on
+     * the message, they win over the case default (field by field) when the turn runs. [modelName] is an alias or
+     * an API model name, blank read as absent. Refused with `BadRequestException`, before anything is stored, when
+     * no model answers to [modelName], or when a choice comes with HUMAN [mode], [answerToEventId] or [rerunOf]
+     * (a re-run copies the choice of the message it replaces).
      */
     fun addMessage(
         caseId: UUID,
@@ -174,6 +180,8 @@ interface CaseService : EntityService<Case, UUID> {
         rerunOf: UUID? = null,
         mode: CaseMessageMode? = null,
         agentName: String? = null,
+        modelName: String? = null,
+        reasoningEffort: ReasoningEffort? = null,
     )
 
     // ========================================
@@ -269,36 +277,6 @@ interface CaseService : EntityService<Case, UUID> {
         eventId: UUID,
         actorId: String,
     ): List<UUID>
-
-    /**
-     * Set the case-level reasoning effort ([Case.reasoningEffort]), or remove it with null.
-     *
-     * Goes through [edit], so only that field changes: the status stays as the runtime left it, and
-     * the change is applied again to a fresh read when a concurrent write wins (a run ending, a
-     * generated title).
-     *
-     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist or is soft-deleted
-     * @throws [io.whozoss.agentos.exception.ConflictException] if concurrent writes keep winning
-     */
-    fun setReasoningEffort(
-        caseId: UUID,
-        reasoningEffort: ReasoningEffort?,
-    ): Case
-
-    /**
-     * Set the case-level AI model ([Case.modelName]), or remove it with null.
-     *
-     * [modelName] is an alias or an API model name, resolved among the models of the case's namespace and the
-     * platform. A blank name is read as null. Goes through [edit], so only that field changes.
-     *
-     * @throws [io.whozoss.agentos.exception.BadRequestException] if no model answers to [modelName]
-     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist or is soft-deleted
-     * @throws [io.whozoss.agentos.exception.ConflictException] if concurrent writes keep winning
-     */
-    fun setModel(
-        caseId: UUID,
-        modelName: String?,
-    ): Case
 
     /**
      * Replace the agents invited into the case as silent observers ([Case.invitedAgentNames]) with [agentNames].

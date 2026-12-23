@@ -15,6 +15,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.case.VoiceMessageResponse
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -35,8 +36,9 @@ import kotlin.time.measureTimedValue
  * Voice messages: a recording is transcribed with Whisper, stored in the case exchange, and posted to the
  * case as one user message made of the audio and its transcript.
  *
- * The access check on the case itself (Case WRITE) is declared by [VoiceMessageController]. This service adds
- * two rules: the caller must still hold READ on the namespace of the case (see [requireNamespaceRead]), and the
+ * The access check on the case itself (Case READ) is declared by [VoiceMessageController]. This service adds
+ * two rules: the caller must still hold READ on the namespace of the case, which keeps the guests of the case out
+ * (see [requireNamespaceRead]), and the
  * owner-access rule applies when the exchange directory is shared with another case (see [storeAudio]).
  */
 @Service
@@ -63,6 +65,8 @@ class VoiceMessageService(
      *
      * @param contentType the declared MIME type of the upload, possibly with parameters (`audio/webm;codecs=opus`)
      * @param bytes the recording
+     * @param modelName the sender's choice of model for the turn the message starts, validated by [CaseService.addMessage]
+     * @param reasoningEffort the sender's choice of effort for that turn
      */
     fun postVoiceMessage(
         caseId: UUID,
@@ -70,6 +74,8 @@ class VoiceMessageService(
         bytes: ByteArray,
         answerToEventId: UUID?,
         durationMs: Long?,
+        modelName: String? = null,
+        reasoningEffort: ReasoningEffort? = null,
     ): VoiceMessageResponse {
         val case = caseService.findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
         val user = userService.getCurrentUser()
@@ -97,14 +103,17 @@ class VoiceMessageService(
                 ),
             answerToEventId = answerToEventId,
             sessionContext = null,
+            modelName = modelName,
+            reasoningEffort = reasoningEffort,
         )
         logger.info { "Voice message posted to case $caseId: stored at '$relativePath'" }
         return VoiceMessageResponse(transcript = transcript, path = relativePath)
     }
 
     /**
-     * Same gate as creating a case (`CaseController.create`): READ on the namespace. Writing to the case itself
-     * (Case WRITE) is declared by the controller; WRITE on the namespace would be the namespace admin right,
+     * Same gate as creating a case (`CaseController.create`): READ on the namespace. It is what keeps a guest of the
+     * case, who reads it without any relation on its namespace, from starting an agent turn with a recording; the
+     * controller only declares Case READ. WRITE on the namespace would be the namespace admin right,
      * which a member who posts a text message in their own case does not have.
      */
     private fun requireNamespaceRead(

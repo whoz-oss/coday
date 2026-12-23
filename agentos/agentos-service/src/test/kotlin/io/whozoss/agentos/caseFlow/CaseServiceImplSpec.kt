@@ -853,7 +853,7 @@ class CaseServiceImplSpec :
             mockk(relaxed = true),
             NoOpCaseReadService(),
             caseListUpdateBroadcaster,
-            mockk(relaxed = true), mockk(relaxed = true)
+            mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)
           )
         val request =
           jacksonObjectMapper().readValue(

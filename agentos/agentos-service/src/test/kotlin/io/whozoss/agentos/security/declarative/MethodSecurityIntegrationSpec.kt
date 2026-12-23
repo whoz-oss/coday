@@ -6,6 +6,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.whozoss.agentos.caseFlow.CaseGuestPolicy
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -60,6 +61,8 @@ class MethodSecurityIntegrationSpec : StringSpec() {
 
     @MockkBean(relaxed = true) lateinit var permissionService: PermissionService
 
+    @MockkBean(relaxed = true) lateinit var caseGuestPolicy: CaseGuestPolicy
+
     private val regularUser = User(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         externalId = "alice@example.com",
@@ -98,24 +101,40 @@ class MethodSecurityIntegrationSpec : StringSpec() {
                 .andExpect(status().isOk)
         }
 
-        "agent message modes require case WRITE, while team (HUMAN) messages only need case READ" {
+        "agent message modes are refused to a guest of the case, while team (HUMAN) messages only need case READ" {
             val caseId = UUID.randomUUID()
             val userId = regularUser.id.toString()
             every { userService.getCurrentUser() } returns regularUser
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
-            // READ without WRITE (a guest, or a plain case member): an agent turn is refused with 403, not hidden as 404.
+            every { caseGuestPolicy.isGuest(regularUser.id, caseId) } returns true
+            // READ as a guest: an agent turn is refused with 403, not hidden as 404.
             listOf(
                 """{"content":"hello","mode":"AGENT","agentName":"helper"}""",
                 """{"content":"hello","agentName":"helper"}""",
                 """{"content":"hello"}""",
+                """{"content":"hello","modelName":"BIG","reasoningEffort":"HIGH"}""",
             ).forEach { body ->
                 mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isForbidden)
             }
+            mockMvc.perform(post("/api/cases/$caseId/interrupt")).andExpect(status().isForbidden)
             // ...while a team message gets through the gate (the case does not exist, so the service answers 404, not 403).
             mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON)
                 .content("""{"content":"hello","mode":"HUMAN"}"""))
+                .andExpect(status().isNotFound)
+        }
+
+        "a non-guest with case READ only, no WRITE, gets through the gate to address an agent" {
+            val caseId = UUID.randomUUID()
+            val userId = regularUser.id.toString()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            every { caseGuestPolicy.isGuest(regularUser.id, caseId) } returns false
+            // Not refused as a guest: the case does not exist, so the service answers 404, not 403.
+            mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"content":"hello","mode":"AGENT","agentName":"helper"}"""))
                 .andExpect(status().isNotFound)
         }
 
