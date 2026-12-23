@@ -1,0 +1,13 @@
+spring:
+  servlet:
+    multipart:
+      enabled: false
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+server:
+  address: 127.0.0.1
+  port: 7700
+  error:
+    include-message: never

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "environment-manager-service",
+  "projectType": "application",
+  "sourceRoot": "environments/environment-manager-service/src",
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "./factory/gradlew -p environments/environment-manager-service build" }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "./factory/gradlew -p environments/environment-manager-service test" }
+    },
+    "bootJar": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "./factory/gradlew -p environments/environment-manager-service bootJar" }
+    },
+    "bootRun": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "continuous": true,
+      "options": { "command": "./factory/gradlew -p environments/environment-manager-service bootRun" }
+    }
+  }
+}

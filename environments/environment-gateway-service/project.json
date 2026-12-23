@@ -1,0 +1,11 @@
+{
+  "name": "environment-gateway-service",
+  "projectType": "application",
+  "sourceRoot": "environments/environment-gateway-service/src",
+  "targets": {
+    "bootJar": {"executor":"nx:run-commands","cache":false,"options":{"command":"./factory/gradlew -p environments/environment-gateway-service bootJar"}},
+    "build": {"executor":"nx:run-commands","cache":false,"options":{"command":"./factory/gradlew -p environments/environment-gateway-service build"}},
+    "test": {"executor":"nx:run-commands","cache":false,"options":{"command":"./factory/gradlew -p environments/environment-gateway-service test"}},
+    "bootRun": {"executor":"nx:run-commands","continuous":true,"cache":false,"options":{"command":"./factory/gradlew -p environments/environment-gateway-service bootRun"}}
+  }
+}

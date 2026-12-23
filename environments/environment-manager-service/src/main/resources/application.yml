@@ -1,0 +1,8 @@
+server:
+  address: 127.0.0.1
+  port: 7701
+  error:
+    include-message: never
+manager:
+  installation: ${ENV_INSTALLATION_ID}
+  backend: ${ENV_BACKEND}
