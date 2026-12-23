@@ -14,7 +14,7 @@
 
     <ds-card [heading]="'File ' + entry.path">
       @if (loading()) {
-        <p class="ds-hint" role="status">Loading the differences&hellip;</p>
+        <ds-spinner size="sm" showLabel label="Loading the differences…" />
       } @else if (loadError()) {
         <ds-notice>Couldn't load the differences with the file.</ds-notice>
       } @else if (diff(); as result) {

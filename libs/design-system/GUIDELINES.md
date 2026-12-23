@@ -130,6 +130,10 @@ Three primitives, three meanings. A local banner, callout, placeholder or spinne
 
 A notice is rendered by an `@if` of the consumer, so it is announced once when it appears; never re-create it on a timer.
 
+An item of a timeline or a history (a chat notice) sets `[announce]="false"`: loading the history must not read out every past error, and the live state is announced by the page's own live channel.
+
+The states of a list page are: loading `ds-spinner showLabel`, empty and no match `ds-empty-state`, failed load `ds-empty-state tone="error"`, action results `ds-notice`.
+
 **`ds-spinner`**: `size` `sm` / `md` / `lg`, `label`, `showLabel` (prints the label next to the circle), `decorative`. Under `prefers-reduced-motion` it turns slowly (1.6 s) instead of stopping.
 
 **`ds-empty-state`**: `heading` (the main message; never `title`, which printed a native tooltip), `hint`, `icon`, `tone` (`neutral` or `error`), `compact` (a panel or a card). Actions are projected content.

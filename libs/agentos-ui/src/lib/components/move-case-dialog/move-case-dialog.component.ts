@@ -14,7 +14,14 @@ import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { CaseMovePreview, CaseWithProject, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { ProjectApiService } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, CheckDirective, DialogComponent, FieldsetComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  DialogComponent,
+  FieldsetComponent,
+  NoticeComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 
 /** The destination of a move: a project id, or null for the namespace level. */
 export type MoveDestination = string | null
@@ -74,7 +81,7 @@ export function moveErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'agentos-move-case-dialog',
-  imports: [ButtonDirective, CheckDirective, DialogComponent, FieldsetComponent],
+  imports: [ButtonDirective, CheckDirective, DialogComponent, FieldsetComponent, NoticeComponent, SpinnerComponent],
   templateUrl: './move-case-dialog.component.html',
   styleUrl: './move-case-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

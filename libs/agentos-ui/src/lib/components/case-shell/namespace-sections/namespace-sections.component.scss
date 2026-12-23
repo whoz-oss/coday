@@ -29,12 +29,7 @@
     background: var(--color-divider);
   }
 
-  &__empty {
-    margin: 0;
-    padding: 12px;
-    font-size: 13px;
-    color: var(--color-neutral-500);
-  }
+  // A `ds-empty-state` / `ds-spinner`: the look comes from the primitive (`__empty` is a hook without a rule).
 
   // "Show N more" / "Show less": expands or collapses the namespaces the visibility rule hides.
   &__more {
@@ -294,12 +289,10 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
+  // A `ds-spinner` (hook of the specs): the look comes from the primitive.
   &__loading {
     flex: none;
-    margin: 0;
     padding: 8px 16px;
-    font-size: 13px;
-    color: var(--color-neutral-500);
   }
 }
 

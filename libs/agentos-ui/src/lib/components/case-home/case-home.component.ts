@@ -52,7 +52,7 @@ import {
 import { CaseStateService } from '../../services/case-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ProjectPanelRequestService } from '../../services/project-panel-request.service'
-import { BlueprintDirective, DrawerComponent, IconButtonComponent } from '@whoz-oss/design-system'
+import { BlueprintDirective, DrawerComponent, IconButtonComponent, NoticeComponent } from '@whoz-oss/design-system'
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { CaseSettingsComponent } from '../case-settings/case-settings.component'
@@ -150,6 +150,7 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
     ProjectMembersPanelComponent,
     ProjectToolbarComponent,
     IconButtonComponent,
+    NoticeComponent,
     PromptAutocompleteComponent,
     AgentAutocompleteComponent,
     CaseSettingsComponent,

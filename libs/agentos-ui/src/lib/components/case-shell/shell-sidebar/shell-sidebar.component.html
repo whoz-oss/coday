@@ -287,7 +287,7 @@
             (renameRequested)="renameRequested.emit($event)"
           />
         } @else {
-          <p class="shell-sidebar__recent-loading">Loading…</p>
+          <ds-spinner size="sm" showLabel label="Loading…" class="shell-sidebar__recent-loading" />
         }
       }
     </div>

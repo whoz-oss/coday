@@ -282,16 +282,11 @@
     min-width: 0;
   }
 
-  &__report {
+  // `ds-notice` of the card (hooks): the look comes from the notice.
+  &__report,
+  &__error,
+  &__hint {
     margin: 0;
-    font-size: 0.85rem;
-    color: var(--color-text, #1d1d1f);
-  }
-
-  &__error {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--color-error, #d70015);
   }
 
   &__reject {
@@ -311,13 +306,6 @@
     justify-content: flex-end;
     align-items: center;
     gap: 0.5rem;
-  }
-
-  &__hint {
-    flex: 1 1 12rem;
-    margin: 0;
-    font-size: 0.8rem;
-    color: var(--color-warning, #b25000);
   }
 
   // The look is `dsButton` (secondary / primary / danger-solid); the class names are hooks.

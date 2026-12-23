@@ -309,14 +309,14 @@
 }
 
 .usage__empty,
-.usage__note,
-.usage__warning {
+.usage__note {
   margin: 0;
   font-size: 0.75rem;
   color: var(--color-text-secondary, inherit);
 }
+// A `ds-notice`: layout only, the look comes from the notice.
 .usage__warning {
-  padding: 0 1rem;
+  margin: 0 1rem;
 }
 
 @media (max-width: 600px) {

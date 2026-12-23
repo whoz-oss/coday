@@ -1,12 +1,5 @@
-// The backdrop, surface, title and actions are drawn by `ds-dialog`; the name field is a `dsControl`.
-
-// Outside the notice: the status line keeps its own look.
-.delete-project-dialog__status {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-}
+// The backdrop, surface, title and actions are drawn by `ds-dialog`; the name field is a `dsControl`; the checking and
+// deleting lines are `ds-spinner`, the failure is a `ds-notice` (`__error` is a hook for the specs).
 
 // Inside a ds-notice: layout only, the size and the colour come from the notice.
 .delete-project-dialog__lead,
@@ -34,10 +27,4 @@
   overflow-wrap: anywhere;
 }
 
-.delete-project-dialog__error {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--color-error-strong);
-}
 // The buttons are `dsButton` (secondary / danger-solid); the __button classes are hooks for the specs.

@@ -7,7 +7,7 @@
     (dismissed)="onCancel()"
   >
     @if (loading()) {
-      <p class="delete-project-dialog__status" role="status">Checking what the deletion removes…</p>
+      <ds-spinner size="sm" showLabel label="Checking what the deletion removes…" />
     }
 
     @if (preview() && blocked()) {
@@ -57,10 +57,10 @@
     }
 
     @if (deleting()) {
-      <p class="delete-project-dialog__status" role="status">Deleting the project…</p>
+      <ds-spinner size="sm" showLabel label="Deleting the project…" />
     }
     @if (error(); as message) {
-      <p class="delete-project-dialog__error" role="alert">{{ message }}</p>
+      <ds-notice class="delete-project-dialog__error">{{ message }}</ds-notice>
     }
 
     <ng-container ngProjectAs="[dsDialogActions]">

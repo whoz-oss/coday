@@ -32,12 +32,9 @@
     font-weight: 600;
   }
 
+  // A `ds-empty-state` (hook of the specs): the look comes from the primitive.
   &__empty {
-    padding: 24px 20px;
-    font-size: 15px;
-    color: var(--color-neutral-500);
-    text-align: center;
-    margin: 0;
+    display: block;
   }
 
   // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.

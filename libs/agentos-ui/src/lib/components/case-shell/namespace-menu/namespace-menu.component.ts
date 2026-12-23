@@ -12,7 +12,12 @@ import {
 } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
-import { ControlDirective, IconButtonDirective, SearchFieldComponent } from '@whoz-oss/design-system'
+import {
+  ControlDirective,
+  EmptyStateComponent,
+  IconButtonDirective,
+  SearchFieldComponent,
+} from '@whoz-oss/design-system'
 import { NamespaceVisibilityStateService } from '../../../services/namespace-visibility-state.service'
 import { buildNamespaceMenu } from './namespace-menu'
 
@@ -30,7 +35,7 @@ import { buildNamespaceMenu } from './namespace-menu'
  */
 @Component({
   selector: 'agentos-namespace-menu',
-  imports: [ControlDirective, IconButtonDirective, SearchFieldComponent],
+  imports: [ControlDirective, EmptyStateComponent, IconButtonDirective, SearchFieldComponent],
   templateUrl: './namespace-menu.component.html',
   styleUrl: './namespace-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

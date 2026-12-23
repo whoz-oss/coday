@@ -1,8 +1,10 @@
 @if (configuration.state() === 'loading') {
-  <p role="status">Loading usage settings…</p>
+  <ds-spinner showLabel label="Loading usage settings…" />
 } @else if (configuration.state() === 'error') {
-  <p role="alert">Could not load usage settings. Please try again.</p>
-  <button dsButton type="button" (click)="configuration.retry()">Retry usage settings</button>
+  <ds-notice>
+    Could not load usage settings. Please try again.
+    <button dsButton dsNoticeActions type="button" (click)="configuration.retry()">Retry usage settings</button>
+  </ds-notice>
 } @else if (configuration.enabled()) {
   @if (run(); as state) {
     <div class="usage" [class.usage--paused]="state.paused || state.pausedCases.length > 0">
@@ -197,7 +199,7 @@
     </div>
   }
   @if (error(); as message) {
-    <p role="status" class="usage__warning">{{ message }}</p>
+    <ds-notice tone="warning" class="usage__warning">{{ message }}</ds-notice>
   }
 }
 

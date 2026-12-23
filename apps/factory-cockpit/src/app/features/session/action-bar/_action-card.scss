@@ -33,17 +33,6 @@
     font-size: 13px;
     line-height: 1.4;
   }
-  .action-feedback {
-    margin: 0;
-    color: var(--color-text-secondary);
-    font-size: 12px;
-  }
-  .action-feedback--conflict {
-    color: var(--status-waiting-text);
-  }
-  .action-feedback--error {
-    color: var(--color-error-strong);
-  }
   .action-row {
     display: flex;
     flex-wrap: wrap;

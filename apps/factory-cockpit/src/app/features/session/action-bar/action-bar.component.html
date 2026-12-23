@@ -185,14 +185,9 @@
             </div>
             @if (correctionDecisionFeedback(); as feedback) {
               @if (feedback.stepId === first.stepId) {
-                <p
-                  class="action-feedback"
-                  [class.action-feedback--conflict]="feedback.kind === 'conflict'"
-                  [class.action-feedback--error]="feedback.kind !== 'conflict'"
-                  role="alert"
-                >
-                  {{ feedback.message }}
-                </p>
+                <ds-notice class="action-feedback" [tone]="feedback.kind === 'conflict' ? 'warning' : 'error'">{{
+                  feedback.message
+                }}</ds-notice>
               }
             }
           }
@@ -204,7 +199,7 @@
             <mat-icon aria-hidden="true">warning</mat-icon>
             <span>Question available in AgentOS</span>
           </div>
-          <p class="action-feedback" role="alert">{{ error.message }}</p>
+          <ds-notice class="action-feedback" tone="warning">{{ error.message }}</ds-notice>
           @if (error.caseId) {
             <div class="action-row">
               <a dsButton [href]="caseLink(error.caseId, error.namespaceId)">Open Case</a>
@@ -226,7 +221,7 @@
             <a dsButton [href]="caseLink(question.caseId, question.case?.namespaceId)">Open Case</a>
           </div>
           @if (!supportedQuestion(question)) {
-            <p class="action-feedback" role="alert">Unsupported question type.</p>
+            <ds-notice class="action-feedback" tone="warning">Unsupported question type.</ds-notice>
           } @else {
             @if (question.questionType === 'SINGLE_CHOICE') {
               <div class="action-row">
@@ -273,9 +268,9 @@
           }
           @if (questionFeedback(); as feedback) {
             @if (feedback.interactionId === question.questionEventId) {
-              <p class="action-feedback" [class.action-feedback--conflict]="feedback.kind === 'conflict'" role="alert">
-                {{ feedback.message }}
-              </p>
+              <ds-notice class="action-feedback" [tone]="feedback.kind === 'conflict' ? 'warning' : 'error'">{{
+                feedback.message
+              }}</ds-notice>
             }
           }
         </div>
@@ -354,14 +349,9 @@
             />
           }
           @if (replyFeedbackFor(action); as feedback) {
-            <p
-              class="action-feedback"
-              [class.action-feedback--conflict]="feedback.kind === 'conflict'"
-              [class.action-feedback--error]="feedback.kind === 'error'"
-              role="alert"
-            >
-              {{ feedback.message }}
-            </p>
+            <ds-notice class="action-feedback" [tone]="feedback.kind === 'conflict' ? 'warning' : 'error'">{{
+              feedback.message
+            }}</ds-notice>
           }
         </div>
       }
@@ -388,14 +378,9 @@
           </div>
           @if (continueAgentFeedback(); as feedback) {
             @if (feedback.stepId === action.stepId) {
-              <p
-                class="action-feedback"
-                [class.action-feedback--conflict]="feedback.kind !== 'error'"
-                [class.action-feedback--error]="feedback.kind === 'error'"
-                role="alert"
-              >
-                {{ feedback.message }}
-              </p>
+              <ds-notice class="action-feedback" [tone]="feedback.kind === 'error' ? 'error' : 'warning'">{{
+                feedback.message
+              }}</ds-notice>
             }
           }
         </div>
@@ -429,14 +414,9 @@
             </div>
             @if (retryFeedback(); as feedback) {
               @if (feedback.stepId === action.stepId) {
-                <p
-                  class="action-feedback"
-                  [class.action-feedback--conflict]="feedback.kind !== 'error'"
-                  [class.action-feedback--error]="feedback.kind === 'error'"
-                  role="alert"
-                >
-                  {{ feedback.message }}
-                </p>
+                <ds-notice class="action-feedback" [tone]="feedback.kind === 'error' ? 'error' : 'warning'">{{
+                  feedback.message
+                }}</ds-notice>
               }
             }
           </div>
@@ -514,7 +494,7 @@
             <span class="action-meta sf-mono">attempt {{ action.attemptId }}</span>
           }
           @if (stopFeedback(); as feedback) {
-            <p class="action-feedback action-feedback--error" role="alert">{{ feedback.message }}</p>
+            <ds-notice class="action-feedback">{{ feedback.message }}</ds-notice>
           }
           <div class="action-row">
             <button dsButton variant="danger" (click)="requestCancel(action)">

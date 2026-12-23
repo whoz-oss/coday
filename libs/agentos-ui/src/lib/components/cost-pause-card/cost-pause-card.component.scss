@@ -38,10 +38,9 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
+  // A `ds-notice`: layout only, the look comes from the notice.
   &__error {
     margin: 0;
-    font-size: 0.85rem;
-    color: var(--color-error, #b3261e);
   }
 
   &__actions {

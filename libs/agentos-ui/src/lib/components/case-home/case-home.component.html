@@ -79,9 +79,9 @@
 
         @if (readOnlyProject()) {
           <!-- A guest of the project reads its cases and posts in them, but never starts a case or an agent turn. -->
-          <p class="case-home__readonly" role="status">
+          <ds-notice tone="info" class="case-home__readonly" [announce]="false">
             You are a guest of this project: open one of its cases to read it and post a message to the team.
-          </p>
+          </ds-notice>
         } @else {
           @if (composerStatus(); as status) {
             <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->

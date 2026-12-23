@@ -19,6 +19,8 @@ import {
   ControlDirective,
   DialogComponent,
   FormFieldComponent,
+  NoticeComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseStateService } from '../../services/case-state.service'
 
@@ -53,7 +55,15 @@ function randomUuid(): string {
  */
 @Component({
   selector: 'agentos-continue-case-dialog',
-  imports: [ButtonDirective, CheckDirective, ControlDirective, DialogComponent, FormFieldComponent],
+  imports: [
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    DialogComponent,
+    FormFieldComponent,
+    NoticeComponent,
+    SpinnerComponent,
+  ],
   templateUrl: './continue-case-dialog.component.html',
   styleUrl: './continue-case-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

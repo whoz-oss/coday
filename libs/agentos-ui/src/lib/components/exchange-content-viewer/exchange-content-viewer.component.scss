@@ -247,9 +247,9 @@
   overflow-wrap: anywhere;
 }
 
+// A `ds-notice`: the hook of the specs, the look comes from the notice.
 .exchange-content-viewer__card-error {
   margin: 0;
-  color: var(--color-error, #ff3b30);
 }
 
 .exchange-content-viewer__card-note {

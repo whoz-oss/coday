@@ -2,7 +2,7 @@
   <ds-section-header title="My profile" />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading…</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else if (currentUser(); as user) {
     <!-- Appearance is mode-independent: visible and editable in both read and edit modes (it is not part of the
          profile form). -->
@@ -212,6 +212,6 @@
       </ds-disclosure>
     }
   } @else {
-    <p class="ds-hint">Unable to load profile.</p>
+    <ds-empty-state tone="error" heading="Unable to load profile." />
   }
 </ds-page>

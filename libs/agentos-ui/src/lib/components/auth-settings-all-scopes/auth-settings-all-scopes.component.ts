@@ -4,7 +4,10 @@ import { ActivatedRoute, Router } from '@angular/router'
 import { AuthSettingDto } from '@whoz-oss/agentos-api-client'
 import {
   ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
   SectionHeaderComponent,
+  SpinnerComponent,
   StatusComponent,
   TableDirective,
   TagComponent,
@@ -52,7 +55,10 @@ interface AuthSettingRow {
   selector: 'agentos-auth-settings-all-scopes',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     StatusComponent,

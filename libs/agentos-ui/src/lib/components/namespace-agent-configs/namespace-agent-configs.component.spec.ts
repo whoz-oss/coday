@@ -43,7 +43,7 @@ describe('NamespaceAgentConfigsComponent (enabled column)', () => {
   const root = () => fixture.nativeElement as HTMLElement
   const switchOf = (name: string) =>
     root().querySelector<HTMLInputElement>(`input[role="switch"][aria-label="Enabled: ${name}"]`)
-  const alert = () => root().querySelector('.settings-table__error')
+  const alert = () => root().querySelector('ds-notice')
 
   function render(namespace: AgentConfig[], platform: AgentConfig[] = []): void {
     controller.listByParentAgentConfig.mockReturnValue(of(namespace))

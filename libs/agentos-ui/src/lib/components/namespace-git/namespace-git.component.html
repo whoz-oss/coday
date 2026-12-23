@@ -5,7 +5,7 @@
   />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     @if (errorMessage()) {
       <ds-notice>{{ errorMessage() }}</ds-notice>

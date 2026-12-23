@@ -231,12 +231,4 @@
     color: var(--color-text-secondary, var(--color-neutral-600));
     font-size: 11px;
   }
-
-  &__empty {
-    margin: 0;
-    padding: 20px 12px;
-    color: var(--color-text-secondary, var(--color-neutral-600));
-    font-size: 13px;
-    text-align: center;
-  }
 }

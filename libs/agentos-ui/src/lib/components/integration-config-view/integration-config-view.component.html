@@ -2,7 +2,7 @@
   <ds-section-header title="Integration configuration" />
 
   @if (isLoading()) {
-    <p class="ds-hint" role="status">Loading integration…</p>
+    <ds-spinner showLabel label="Loading integration…" />
   } @else if (hasError()) {
     <ds-notice>Failed to load this integration configuration.</ds-notice>
   } @else if (config(); as integration) {

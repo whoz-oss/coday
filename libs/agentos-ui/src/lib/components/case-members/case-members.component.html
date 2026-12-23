@@ -1,11 +1,11 @@
 <ds-side-panel icon="group" heading="Participants" closeLabel="Close participants panel" (closed)="cancel()">
   @if (isLoading()) {
-    <p class="case-members__loading">Loading&hellip;</p>
+    <ds-spinner size="sm" showLabel label="Loading…" />
   } @else {
     <div class="case-members__sections">
       <ds-panel-section class="case-members__section" heading="Members" hint="ADMIN or MEMBER">
         @if (members().length === 0) {
-          <p class="case-members__empty-hint">No members yet.</p>
+          <ds-empty-state compact heading="No members yet." />
         } @else {
           <ul class="case-members__members">
             @for (member of members(); track member.userId) {
@@ -56,7 +56,7 @@
         }
 
         @if (wouldLockOutAdmins()) {
-          <p class="case-members__warning">At least one ADMIN must remain on the case.</p>
+          <ds-notice tone="warning">At least one ADMIN must remain on the case.</ds-notice>
         }
 
         <ds-autocomplete-input
@@ -69,7 +69,7 @@
 
       <ds-panel-section class="case-members__section" heading="Guests" hint="outside the namespace">
         @if (guests().length === 0) {
-          <p class="case-members__empty-hint">No guests.</p>
+          <ds-empty-state compact heading="No guests." />
         } @else {
           <ul class="case-members__members case-members__guests">
             @for (guest of guests(); track guest.userId) {
@@ -112,16 +112,16 @@
           (itemSelected)="onGuestPicked($event)"
         />
         @if (invitedGuest(); as invited) {
-          <p class="case-members__hint" role="status">
+          <ds-notice tone="success">
             {{ invited }} was added as a guest. Send them the link to this case:
-            <ds-copy-button [text]="caseLink" title="Copy the link to this case" />
-          </p>
+            <ds-copy-button dsNoticeActions [text]="caseLink" title="Copy the link to this case" />
+          </ds-notice>
         }
       </ds-panel-section>
 
       <ds-panel-section class="case-members__section" heading="Agents" hint="listening to the discussion">
         @if (selectedAgents().length === 0) {
-          <p class="case-members__empty-hint">No agents invited.</p>
+          <ds-empty-state compact heading="No agents invited." />
         } @else {
           <ul class="case-members__members case-members__agents">
             @for (agent of selectedAgents(); track agent.name) {
@@ -158,9 +158,7 @@
         }
 
         @if (agentLimitReached()) {
-          <p class="case-members__hint" role="status">
-            At most {{ maxInvitedAgents }} agents can be invited into a case.
-          </p>
+          <ds-notice tone="warning">At most {{ maxInvitedAgents }} agents can be invited into a case.</ds-notice>
         }
 
         <ds-autocomplete-input
@@ -174,7 +172,7 @@
     </div>
 
     @if (errorMessage()) {
-      <p class="case-members__error">{{ errorMessage() }}</p>
+      <ds-notice class="case-members__error">{{ errorMessage() }}</ds-notice>
     }
   }
 

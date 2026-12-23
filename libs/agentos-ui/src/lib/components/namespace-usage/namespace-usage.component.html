@@ -1,14 +1,14 @@
 <ds-page full>
   <ds-section-header title="Usage" description="Recorded LLM token usage across this namespace." />
   @if (report.configuration.state() === 'loading') {
-    <p class="settings-table__status" role="status">Loading usage settings…</p>
+    <ds-spinner showLabel label="Loading usage settings…" />
   } @else if (report.configuration.state() === 'error') {
     <ds-notice>Could not load usage settings. Please try again.</ds-notice>
     <div>
       <button dsButton type="button" (click)="report.configuration.retry()">Retry usage settings</button>
     </div>
   } @else if (report.configuration.state() === 'disabled') {
-    <p class="settings-table__status" role="status">Usage tracking is disabled.</p>
+    <ds-empty-state heading="Usage tracking is disabled." />
   } @else {
     <form class="ds-inline ds-inline--wrap ds-inline--end" (ngSubmit)="report.load()">
       <ds-form-field label="From (UTC)" controlId="usage-from">
@@ -23,7 +23,7 @@
       <ds-notice>{{ message }}</ds-notice>
     }
     @if (report.loading()) {
-      <p class="settings-table__status" role="status">Loading usage…</p>
+      <ds-spinner showLabel label="Loading usage…" />
     } @else if (!report.error()) {
       @for (
         group of [
@@ -34,7 +34,7 @@
       ) {
         <h3 class="ds-micro">{{ group.title }}</h3>
         @if (group.rows.length === 0) {
-          <p class="settings-table__status">No recorded usage for this period.</p>
+          <ds-empty-state compact heading="No recorded usage for this period." />
         } @else {
           <div class="settings-table__wrap">
             <table dsTable role="table" [attr.aria-label]="'Usage ' + group.title.toLowerCase()">

@@ -2,7 +2,7 @@
   <ds-section-header [title]="isEditMode() ? 'Edit namespace' : 'New namespace'" />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field label="Namespace name" controlId="ns-name" required>

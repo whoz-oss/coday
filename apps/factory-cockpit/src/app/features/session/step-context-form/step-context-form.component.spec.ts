@@ -100,6 +100,6 @@ describe('StepContextFormComponent', () => {
     })
     fixture.detectChanges()
     expect(host().textContent).toContain('The workflow has changed.')
-    expect(host().querySelector('.action-feedback--conflict')).not.toBeNull()
+    expect(host().querySelector('.ds-notice--warning')).not.toBeNull()
   })
 })

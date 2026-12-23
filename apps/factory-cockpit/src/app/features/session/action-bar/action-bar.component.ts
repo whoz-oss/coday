@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import { MatIconModule } from '@angular/material/icon'
-import { ButtonDirective, ControlDirective, FormFieldComponent } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective, FormFieldComponent, NoticeComponent } from '@whoz-oss/design-system'
 
 import {
   AgentQuestion,
@@ -85,7 +85,14 @@ export interface ContinueCostIntent {
  */
 @Component({
   selector: 'sf-action-bar',
-  imports: [ButtonDirective, ControlDirective, FormFieldComponent, MatIconModule, StepContextFormComponent],
+  imports: [
+    ButtonDirective,
+    ControlDirective,
+    FormFieldComponent,
+    MatIconModule,
+    NoticeComponent,
+    StepContextFormComponent,
+  ],
   templateUrl: './action-bar.component.html',
   styleUrl: './action-bar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

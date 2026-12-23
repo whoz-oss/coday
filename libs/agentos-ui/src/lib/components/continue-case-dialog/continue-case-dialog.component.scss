@@ -1,18 +1,10 @@
 // The backdrop, surface, title, description and actions are drawn by `ds-dialog`; the fields by the design-system
-// primitives (ds-form-field, dsControl, dsCheck).
+// primitives (ds-form-field, dsControl, dsCheck); the progress and the error by `ds-spinner` and `ds-notice`.
 // The buttons are `dsButton` (secondary / primary); the __button classes are hooks for the specs.
 
-.continue-case-dialog__notice,
-.continue-case-dialog__status {
+.continue-case-dialog__notice {
   margin: 0;
   font-size: 0.875rem;
   color: var(--color-text-secondary);
-  line-height: 1.5;
-}
-
-.continue-case-dialog__error {
-  margin: 0;
-  font-size: 0.875rem;
-  color: var(--color-error-strong);
   line-height: 1.5;
 }

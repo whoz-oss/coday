@@ -115,13 +115,6 @@
   flex-shrink: 0;
 }
 
-.project-members__empty {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary);
-  line-height: 1.4;
-}
-
 .project-members__hint {
   margin: 0;
   display: flex;
@@ -139,11 +132,9 @@
   color: var(--color-warning);
 }
 
+// A `ds-notice`: layout only, the look comes from the notice.
 .project-members__error {
-  margin: 0;
-  padding: 0 12px 12px;
-  font-size: 0.8125rem;
-  color: var(--color-error);
+  margin: 0 12px 12px;
 }
 
 // Save and Cancel, projected in the footer of the panel.

@@ -228,7 +228,7 @@
         <div #messagesContainer class="case-chat__messages">
           @if (timeline().length === 0) {
             <div class="case-chat__empty">
-              <p>No messages yet.</p>
+              <ds-empty-state heading="No messages yet." />
             </div>
           } @else {
             @for (item of timeline(); track trackTimelineItem($index, item)) {
@@ -397,7 +397,7 @@
                     />
                   }
                   @if (rerunErrorOf(item.event); as rerunFailure) {
-                    <p class="case-chat__rerun-error" role="alert">{{ rerunFailure }}</p>
+                    <ds-notice class="case-chat__rerun-error">{{ rerunFailure }}</ds-notice>
                   }
                   <!-- What this answer cost, from the usage the service attached to the turn. -->
                   @if (item.metrics; as metrics) {
@@ -439,15 +439,12 @@
                   ></div>
                 </div>
               } @else if (item.kind === 'notice') {
-                <div
+                <ds-notice
                   class="case-chat__execution-notice"
-                  [class.case-chat__execution-notice--warning]="item.notice.severity === 'warning'"
-                  [class.case-chat__execution-notice--error]="
-                    item.notice.severity === 'error' || item.notice.severity === 'terminal'
-                  "
-                  role="status"
+                  [tone]="item.notice.severity === 'warning' ? 'warning' : 'error'"
+                  [heading]="item.notice.title"
+                  [announce]="false"
                 >
-                  <span class="case-chat__execution-notice-title">{{ item.notice.title }}</span>
                   @if (item.notice.detail) {
                     <span class="case-chat__execution-notice-detail">{{ item.notice.detail }}</span>
                   }
@@ -458,16 +455,9 @@
                     !composerClosed() &&
                     !attachments.isUploading()
                   ) {
-                    <button
-                      dsButton
-                      type="button"
-                      class="case-chat__execution-notice-action"
-                      (click)="continueAfterLimit()"
-                    >
-                      Continue
-                    </button>
+                    <button dsButton dsNoticeActions type="button" (click)="continueAfterLimit()">Continue</button>
                   }
-                </div>
+                </ds-notice>
               } @else if (item.kind === 'technical') {
                 <details class="case-chat__log">
                   <summary class="case-chat__log-summary">
@@ -681,9 +671,9 @@
           </header>
           <p class="case-chat__aside-question">{{ sideQuestions.question() }}</p>
           @if (sideQuestions.pending()) {
-            <p class="case-chat__aside-pending" role="status">Thinking…</p>
+            <ds-spinner size="sm" showLabel label="Thinking…" class="case-chat__aside-pending" />
           } @else if (sideQuestions.error(); as sideError) {
-            <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
+            <ds-notice class="case-chat__aside-error">{{ sideError }}</ds-notice>
           } @else if (sideQuestions.answer(); as sideAnswer) {
             <div
               class="case-chat__aside-answer case-chat__message-text--markdown"
@@ -973,7 +963,7 @@
     >
       <span class="case-chat__tool-call-icon" aria-hidden="true">
         @if (!call.response) {
-          <span class="case-chat__tool-call-spinner"></span>
+          <ds-spinner size="sm" decorative class="case-chat__tool-call-spinner" />
         } @else if (call.response.success) {
           <span class="material-symbols-outlined case-chat__tool-call-icon--success">check_circle</span>
         } @else {

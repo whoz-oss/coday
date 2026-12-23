@@ -235,21 +235,8 @@
   --case-tree-offset: 31px;
 }
 
-// "No cases yet." / "Loading…" of an unfolded node: on the case title column (8 margin + 45).
-.project-tree__cases .project-tree__empty {
-  padding-left: 53px;
-}
-
-.project-tree__empty {
-  margin: 0;
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--color-text-secondary, #6e6e73);
-
-  &--none {
-    padding-left: 12px;
-  }
-}
+// "No cases yet." / "Loading…" of an unfolded node and "No project yet.": a `ds-empty-state` / `ds-spinner`, the look comes from
+// the primitive (`project-tree__empty` is a hook without a rule).
 
 .project-tree__sr-only {
   position: absolute;
@@ -291,10 +278,6 @@
   // Titles on the project name column: 1 + 24 (mobile row start) + offset = 77.
   .project-tree__cases {
     --case-tree-offset: 52px;
-  }
-
-  .project-tree__cases .project-tree__empty {
-    padding-left: 85px;
   }
 
   .project-tree__menu {

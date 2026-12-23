@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
 import { ExchangeFileEntry, ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
-import { ConfirmDialogComponent } from '@whoz-oss/design-system'
+import { ConfirmDialogComponent, NoticeComponent } from '@whoz-oss/design-system'
 import {
   FilePlace,
   FileToMove,
@@ -66,7 +66,7 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
 @Component({
   selector: 'agentos-exchange-shell',
   standalone: true,
-  imports: [ExchangeDrawerComponent, ConfirmDialogComponent, MoveFileDialogComponent],
+  imports: [ExchangeDrawerComponent, ConfirmDialogComponent, MoveFileDialogComponent, NoticeComponent],
   templateUrl: './exchange-shell.component.html',
   styleUrl: './exchange-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

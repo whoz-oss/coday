@@ -25,7 +25,7 @@
         />
       } @else {
         @if (namespaces().length === 0) {
-          <p class="settings-table__status">No namespaces yet. Create one before managing groups.</p>
+          <ds-empty-state heading="No namespaces yet. Create one before managing groups." />
         } @else if (groupsNamespaceId(); as namespaceId) {
           <agentos-user-group-list
             [namespaceId]="namespaceId"

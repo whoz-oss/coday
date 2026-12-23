@@ -1,6 +1,6 @@
 <div class="companion">
   @if (groups().length === 0) {
-    <div class="companion__empty">No pending notifications</div>
+    <ds-empty-state compact heading="No pending notifications" />
   }
 
   @for (group of groups(); track group.caseId) {

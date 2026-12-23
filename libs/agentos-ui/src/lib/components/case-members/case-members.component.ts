@@ -22,9 +22,12 @@ import {
   ConfirmDialogComponent,
   ControlDirective,
   CopyButtonComponent,
+  EmptyStateComponent,
   IconButtonDirective,
+  NoticeComponent,
   PanelSectionComponent,
   SidePanelComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { forkJoin, from, of } from 'rxjs'
 import { catchError, map, switchMap, tap } from 'rxjs/operators'
@@ -95,10 +98,13 @@ const AVATAR_SIZE = 22
     ConfirmDialogComponent,
     ControlDirective,
     CopyButtonComponent,
+    EmptyStateComponent,
     IconButtonDirective,
     LowerCasePipe,
+    NoticeComponent,
     PanelSectionComponent,
     SidePanelComponent,
+    SpinnerComponent,
   ],
   templateUrl: './case-members.component.html',
   styleUrl: './case-members.component.scss',

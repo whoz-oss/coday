@@ -24,11 +24,16 @@
     </ds-fieldset>
 
     @if (previewing()) {
-      <p class="move-case-dialog__status" role="status">Checking what the move changes…</p>
+      <ds-spinner size="sm" showLabel label="Checking what the move changes…" />
     }
 
     @if (preview(); as result) {
-      <div class="move-case-dialog__preview" role="status">
+      <ds-notice
+        class="move-case-dialog__preview"
+        [tone]="
+          result.warnings.length || result.losingAccess.length || result.keptAsCaseGuests.length ? 'warning' : 'info'
+        "
+      >
         @for (warning of result.warnings; track warning) {
           <p class="move-case-dialog__warning">{{ warning }}</p>
         }
@@ -51,14 +56,14 @@
         @if (result.warnings.length === 0 && result.losingAccess.length === 0 && result.keptAsCaseGuests.length === 0) {
           <p class="move-case-dialog__hint">Nobody loses access, and nothing it refers to is left behind.</p>
         }
-      </div>
+      </ds-notice>
     }
 
     @if (moving()) {
-      <p class="move-case-dialog__status" role="status">Moving the case…</p>
+      <ds-spinner size="sm" showLabel label="Moving the case…" />
     }
     @if (error(); as message) {
-      <p class="move-case-dialog__error" role="alert">{{ message }}</p>
+      <ds-notice>{{ message }}</ds-notice>
     }
 
     <ng-container ngProjectAs="[dsDialogActions]">
