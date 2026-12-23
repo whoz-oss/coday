@@ -87,7 +87,9 @@
   @if (state.result(); as res) {
     <ds-card [heading]="'Result — ' + res.toolName">
       <div>
-        <ds-tag [variant]="res.success ? 'accent' : 'outline'">{{ res.success ? 'Success' : 'Tool error' }}</ds-tag>
+        <ds-status [tone]="res.success ? 'success' : 'failed'" [icon]="res.success ? 'check' : 'close'">{{
+          res.success ? 'Success' : 'Tool error'
+        }}</ds-status>
       </div>
 
       <span class="ds-micro">Output</span>

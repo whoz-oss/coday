@@ -10,22 +10,23 @@
 // `:host(...)`: a plain `.tag--accent` would only reach elements of the template, and there are none.
 
 :host(.tag--accent) {
-  background: var(--color-accent-100, #eef6ff);
-  color: var(--color-accent-800, #2c455d);
+  background: var(--color-accent-100);
+  color: var(--color-accent-800);
 }
 
 :host(.tag--neutral) {
-  background: var(--color-neutral-100, #f5f5f8);
+  background: var(--color-neutral-100);
   color: var(--color-neutral-700);
 }
 
+// The border keeps the accent colour; the text uses accent 700, readable on the page background.
 :host(.tag--outline) {
-  border: 1px solid var(--color-accent, #5980a6);
-  color: var(--color-accent, #5980a6);
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent-700);
 }
 
-// Something that needs attention, with the tokens of `ds-notice` warning.
+// Something that needs attention: the tint of the waiting status, with its readable text.
 :host(.tag--warning) {
-  background: color-mix(in srgb, var(--color-warning, #ff9500) 14%, transparent);
-  color: var(--color-warning, #ff9500);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--status-waiting-text);
 }

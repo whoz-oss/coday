@@ -11,7 +11,7 @@
       (keydown.enter)="onItemClick(file)"
       (mouseenter)="activeIndex.set(i)"
     >
-      <span class="file-autocomplete__icon material-icons" aria-hidden="true">{{ iconFor(file) }}</span>
+      <span class="file-autocomplete__icon material-symbols-outlined" aria-hidden="true">{{ iconFor(file) }}</span>
       <span class="file-autocomplete__name">{{ file.filename }}</span>
       <span class="file-autocomplete__path" [title]="file.path">{{ directoryOf(file.path) }}</span>
       <span class="file-autocomplete__scope">{{ file.scope }}</span>

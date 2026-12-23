@@ -24,18 +24,19 @@
     />
     <!-- Roboto: Whoz OSS skin -->
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
-    <!-- Icons: the app uses mat-icon with Material Symbols names (MatIconRegistry default font set, see app.config.ts) -->
+    <!-- Icons: Material Symbols Outlined, the only icon font (mat-icon: provideDsIcons, libs/design-system) -->
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&display=block"
     />
   </head>
   <body>
     <!--
       Not an Angular component: a plain custom element. The AgentOS design tokens (Industry, Terminal, Whoz OSS, light and
-      dark: apps/client/src/app/styles/colors.scss) are declared on the root and inherited from there. `agentos-shell`
-      stays the element that carries the Material theme, its overrides and the shared primitives (.btn, .input, .tag...).
-      The CDK overlays (dialogs, select panels, menus, tooltips) are moved inside it too, to get those overrides: see
+      dark: apps/client/src/app/styles/colors.scss) are declared on the root and inherited from there, and so are the
+      Angular Material theme and its overrides (shared adapter, libs/design-system/src/styles/_material-adapter.scss).
+      `agentos-shell` stays the element that carries the shared primitives (.btn, .input, .tag...).
+      The CDK overlays (dialogs, select panels, menus, tooltips) are moved inside it too, to get those primitives: see
       core/shell-overlay-container.ts.
     -->
     <agentos-shell>

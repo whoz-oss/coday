@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { DsStatusTone, StatusComponent } from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
 import {
   FactoryApiError,
@@ -14,11 +15,11 @@ import {
 import { GitHubKeysStateService } from '../../../core/github-keys-state.service'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../confirm-dialog.component'
 
-/** Pill of the last verification of a key: label, icon and tone (a CSS modifier). */
-const STATUS_PILLS: Record<GitHubKey['status'], { label: string; icon: string }> = {
-  connected: { label: 'Connected', icon: 'check_circle' },
-  invalid: { label: 'Invalid token', icon: 'error' },
-  unreachable: { label: 'Not verified', icon: 'warning' },
+/** Pill of the last verification of a key: label, icon and `ds-status` tone. */
+export const STATUS_PILLS: Record<GitHubKey['status'], { label: string; icon: string; tone: DsStatusTone }> = {
+  connected: { label: 'Connected', icon: 'check_circle', tone: 'success' },
+  invalid: { label: 'Invalid token', icon: 'error', tone: 'failed' },
+  unreachable: { label: 'Not verified', icon: 'warning', tone: 'waiting' },
 }
 
 const TRANSFER_REQUIRED = 'GITHUB_KEY_TRANSFER_REQUIRED'
@@ -91,7 +92,7 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule, StatusComponent],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

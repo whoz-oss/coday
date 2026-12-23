@@ -128,6 +128,19 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun findActiveRuntime(caseId: UUID): CaseRuntime?
 
+    /** The live view of [caseId] if its runtime is in memory, or null. Never rehydrates: safe for pure observation. */
+    fun findLiveView(caseId: UUID): CaseLiveView?
+
+    /**
+     * The live view of [caseId], rehydrating its runtime from persistence if needed.
+     *
+     * @throws ResourceNotFoundException if no persisted [Case] exists for [caseId]
+     */
+    fun getOrLoadLiveView(caseId: UUID): CaseLiveView
+
+    /** The live views of every case whose runtime is in memory. */
+    fun getAllLiveViews(): List<CaseLiveView>
+
     /** Whether any of [caseIds] has a run in progress or admitted and about to start. */
     fun hasRunningExecutions(caseIds: Collection<UUID>): Boolean = caseIds.any { findActiveRuntime(it)?.isRunning() == true }
 

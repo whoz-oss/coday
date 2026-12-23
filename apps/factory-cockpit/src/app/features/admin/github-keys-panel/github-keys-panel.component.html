@@ -68,11 +68,9 @@
               <tr data-key-row [attr.data-key-id]="row.key.keyId">
                 <th scope="row" data-key-name>{{ row.key.name }}</th>
                 <td>
-                  <span class="pill" [class]="'pill pill--' + row.key.status" data-key-pill>
-                    <span class="pill__dot" aria-hidden="true"></span>
-                    <mat-icon aria-hidden="true">{{ row.pill.icon }}</mat-icon>
-                    <span>{{ row.pill.label }}</span>
-                  </span>
+                  <ds-status [tone]="row.pill.tone" [icon]="row.pill.icon" data-key-pill>{{
+                    row.pill.label
+                  }}</ds-status>
                   @if (row.key.message && row.key.status !== 'connected') {
                     <p class="sf-muted cell-note" data-key-message>{{ row.key.message }}</p>
                   }

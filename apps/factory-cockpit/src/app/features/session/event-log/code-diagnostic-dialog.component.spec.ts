@@ -32,6 +32,20 @@ describe('CodeDiagnosticDialogComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('truncated')
   })
 
+  it.each([
+    ['running', 'running', 'progress_activity'],
+    ['passed', 'success', 'check'],
+    ['failed', 'failed', 'close'],
+    ['timed_out', 'failed', 'close'],
+    ['refused', 'failed', 'close'],
+  ] as const)('shows the %s state as a %s ds-status with the %s icon', (state, tone, icon) => {
+    const fixture = render({ state })
+    const pill = fixture.nativeElement.querySelector('ds-status') as HTMLElement
+    expect(pill.classList.contains(`ds-status--${tone}`)).toBe(true)
+    expect(pill.querySelector('mat-icon')?.textContent?.trim()).toBe(icon)
+    expect(pill.textContent).toContain(state)
+  })
+
   it('provides a dialog close action', () => {
     const fixture = render({ state: 'failed' })
     const close = fixture.nativeElement.querySelector('button[mat-dialog-close]') as HTMLButtonElement

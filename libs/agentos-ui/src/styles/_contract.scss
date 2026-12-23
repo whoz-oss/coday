@@ -99,6 +99,8 @@
  *   Case and run statuses, one family per status, three tokens each:
  *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
  *     -color  glyph / border     -text  readable text     -bg  tinted background
+ *   `ds-status` reads the -color and -text of running, waiting, blocked, failed, success and paused (neutral:
+ *   --color-neutral-500 / --color-text-secondary).
  *
  *   Text on a coloured fill (declared per skin, the value depends on the mode):
  *   --color-text-on-accent, --color-text-on-success, --color-text-on-warning, --color-text-on-error
@@ -139,13 +141,6 @@
  * ── Utility ───────────────────────────────────────────────────────────────
  *   --color-overlay           Modal / overlay background
  *
- * ── Glass morphism (legacy — apps/client only) ───────────────────────────
- *   @deprecated Not consumed by agentos-ui. Kept for apps/client legacy components.
- *   --glass-bg
- *   --glass-border
- *   --glass-shadow
- *   --glass-backdrop-blur
- *
  * ── Theme variants ───────────────────────────────────────────────────────
  *   The variants are listed in ONE table, THEME_VARIANT_DEFINITIONS in
  *   libs/design-system/src/lib/theme/theme.service.ts (id, label, description, supported modes), owned by
@@ -178,8 +173,7 @@
  *
  *   Policy: an alias is defined only in the `deprecated-aliases` mixin of colors.scss; new code uses the canonical
  *   name; an alias is removed one version after this release, and only when `no-undefined-token` proves nothing
- *   reads it any more (remove the alias, run the report: 0 undefined). Not applicable to the legacy `:root`
- *   palette of apps/client, which keeps its own --color-primary / --color-border.
+ *   reads it any more (remove the alias, run the report: 0 undefined).
  *
  * ── Example host setup (minimal) ─────────────────────────────────────────
  *

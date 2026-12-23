@@ -176,7 +176,7 @@ class CaseEventSseController(
         caseId: UUID,
         emitter: SseEmitter,
     ) {
-        val runtime = caseService.getCaseRuntime(caseId)
+        val liveCase = caseService.getOrLoadLiveView(caseId)
         val liveEvents = Channel<CaseEvent>(LIVE_BUFFER_CAPACITY)
         val invalidated = AtomicBoolean(false)
 
@@ -192,19 +192,19 @@ class CaseEventSseController(
 
         // UNDISPATCHED: the subscription to the hot SharedFlow is in place when startCaseJob returns.
         // trySend is deliberately non-blocking: this collector must never feed back pressure
-        // into CaseRuntime. A full queue is an explicit reconnect signal, never a drop.
+        // into the case. A full queue is an explicit reconnect signal, never a drop.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runtime.events.collect { event ->
+            liveCase.events.collect { event ->
                 if (liveEvents.trySend(event).isFailure) {
                     invalidateForSaturation(SseConnectionSaturatedException(caseId))
                 }
             }
         }
-        // The runtime never blocks: a rejected tryEmit means its own live buffer
+        // The case never blocks: a rejected tryEmit means its own live buffer
         // cannot preserve the stream. Close this connection so EventSource reconnects
         // and the client refetches the history rather than continuing with a gap.
         scope.launch {
-            runtime.deliveryFailureCount.drop(1).first()
+            liveCase.deliveryFailureCount.drop(1).first()
             invalidateForSaturation(SseConnectionSaturatedException(caseId))
         }
 
@@ -333,7 +333,7 @@ class CaseEventSseController(
                     // A failed keep-alive write is the most reliable signal of client disconnection:
                     // SseEmitter does not always fire onError/onCompletion on a broken pipe.
                     // Cancelling the whole scope also tears down the startCaseJob collector and
-                    // releases its SharedFlow subscription in CaseRuntime, preventing a coroutine leak.
+                    // releases its SharedFlow subscription on the case live view, preventing a coroutine leak.
                     scope.cancel()
                 }
             }

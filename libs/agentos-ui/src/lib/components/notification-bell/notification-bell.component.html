@@ -10,7 +10,7 @@
   title="Notifications"
   (click)="toggle($event)"
 >
-  <span class="material-icons notification-bell__icon" aria-hidden="true">notifications</span>
+  <span class="material-symbols-outlined notification-bell__icon" aria-hidden="true">notifications</span>
   @if (unreadCount() > 0) {
     <span class="notification-bell__badge" aria-hidden="true">{{ badge() }}</span>
   }
@@ -63,7 +63,7 @@
                 title="Delete"
                 (click)="deleteGroup(group)"
               >
-                <span class="material-icons" aria-hidden="true">delete</span>
+                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
               </button>
             </div>
           }
@@ -104,7 +104,7 @@
                 title="Delete"
                 (click)="deleteEntry(view)"
               >
-                <span class="material-icons" aria-hidden="true">delete</span>
+                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
               </button>
             </div>
           }

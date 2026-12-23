@@ -11,7 +11,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.actor.Actor
@@ -66,7 +66,7 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
     fun caseOf(status: CaseStatus) = Case(namespaceId = namespaceId, status = status)
 
     fun runtimeOf(liveFlow: MutableSharedFlow<CaseEvent> = MutableSharedFlow()) =
-        mockk<CaseRuntime> {
+        mockk<CaseLiveView> {
             every { events } returns liveFlow
             every { deliveryFailureCount } returns MutableStateFlow(0L)
         }
@@ -75,10 +75,10 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
     fun serviceOf(
         caseId: UUID,
         status: CaseStatus,
-        runtime: CaseRuntime = runtimeOf(),
+        runtime: CaseLiveView = runtimeOf(),
     ) = mockk<CaseService> {
         every { findById(caseId, any()) } returns caseOf(status)
-        every { getCaseRuntime(caseId) } returns runtime
+        every { getOrLoadLiveView(caseId) } returns runtime
     }
 
     fun controllerOf(
@@ -183,8 +183,8 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             shouldThrow<ResourceNotFoundException> { controllerOf(caseService).streamEvents(caseId) }
 
             // Refused before any work: no runtime looked up.
-            verify(exactly = 0) { caseService.getCaseRuntime(caseId) }
-            verify(exactly = 0) { caseService.findActiveRuntime(caseId) }
+            verify(exactly = 0) { caseService.getOrLoadLiveView(caseId) }
+            verify(exactly = 0) { caseService.findLiveView(caseId) }
         }
 
         // -------------------------------------------------------------------------
@@ -211,8 +211,8 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
                 frames shouldNotContain "event:"
                 // Completed: nothing more can be written to it.
                 emitter.isCompleted() shouldBe true
-                verify(exactly = 0) { caseService.getCaseRuntime(caseId) }
-                verify(exactly = 0) { caseService.findActiveRuntime(caseId) }
+                verify(exactly = 0) { caseService.getOrLoadLiveView(caseId) }
+                verify(exactly = 0) { caseService.findLiveView(caseId) }
                 verify(exactly = 0) { userService.getCurrentUser() }
                 presence.usersOf(caseId) shouldBe emptySet()
             }
@@ -229,9 +229,9 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
 
             val emitter = controllerOf(caseService).streamEvents(caseId)
 
-            verify(exactly = 1) { caseService.getCaseRuntime(caseId) }
-            // The runtime is the one of getCaseRuntime (rehydrating), never of findActiveRuntime (which may be null).
-            verify(exactly = 0) { caseService.findActiveRuntime(caseId) }
+            verify(exactly = 1) { caseService.getOrLoadLiveView(caseId) }
+            // The live view is the one of getOrLoadLiveView (rehydrating), never of findLiveView (which may be null).
+            verify(exactly = 0) { caseService.findLiveView(caseId) }
             // UNDISPATCHED: subscribed when the handler returns, so that the emission below cannot be missed.
             liveFlow.subscriptionCount.value shouldBe 1
 
