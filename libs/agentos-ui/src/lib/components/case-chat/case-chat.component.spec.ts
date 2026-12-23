@@ -5081,7 +5081,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const header = group.querySelector<HTMLElement>('.case-chat__tool-group-header')!
       expect(header.querySelector('.case-chat__tool-call-icon')).toBeNull()
       expect(header.querySelector('.case-chat__tool-call-spinner')).toBeNull()
-      expect(header.querySelector('.material-icons')).toBeNull()
+      expect(header.querySelector('.material-symbols-outlined')).toBeNull()
       // What stays: the label, the count and the chevron.
       expect(header.querySelector('.case-chat__tool-group-label')).not.toBeNull()
       expect(header.querySelector('.case-chat__tool-group-count')).not.toBeNull()

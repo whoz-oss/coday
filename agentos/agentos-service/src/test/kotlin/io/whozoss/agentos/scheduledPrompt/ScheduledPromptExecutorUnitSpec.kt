@@ -16,7 +16,7 @@ import io.mockk.verify
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
-import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.caseFlow.CaseLiveView
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.context.UserSessionContextResolver
@@ -162,10 +162,10 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         } returns emptyList()
     }
 
-    private fun makeIdleRuntime(): CaseRuntime {
-        val rt = mockk<CaseRuntime>(relaxed = true)
-        every { rt.statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
-        every { rt.isRunning() } returns false
+    private fun makeIdleRuntime(): CaseLiveView {
+        val rt = mockk<CaseLiveView>(relaxed = true)
+        every { rt.status } returns MutableStateFlow(CaseStatus.IDLE)
+        every { rt.isRunning } returns false
         return rt
     }
 
@@ -246,7 +246,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
         return mockk<CaseService>(relaxed = true).also {
             every { it.create(any(), any()) } returns createdCase
-            every { it.findActiveRuntime(caseId) } returns null
+            every { it.findLiveView(caseId) } returns null
             every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
         }
     }
@@ -487,7 +487,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                 }
             val permissionService = mockk<PermissionService>(relaxed = true)
             val userService =
@@ -691,13 +691,13 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val runtime =
-                mockk<CaseRuntime>(relaxed = true).also {
-                    every { it.statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
+                mockk<CaseLiveView>(relaxed = true).also {
+                    every { it.status } returns MutableStateFlow(CaseStatus.IDLE)
                 }
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns runtime
+                    every { it.findLiveView(caseId) } returns runtime
                 }
 
             executor(
@@ -739,13 +739,13 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val runtime =
-                mockk<CaseRuntime>(relaxed = true).also {
-                    every { it.statusFlow } returns MutableStateFlow(CaseStatus.ERROR)
+                mockk<CaseLiveView>(relaxed = true).also {
+                    every { it.status } returns MutableStateFlow(CaseStatus.ERROR)
                 }
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns runtime
+                    every { it.findLiveView(caseId) } returns runtime
                 }
 
             executor(
@@ -797,13 +797,13 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val statusFlow = MutableStateFlow(CaseStatus.RUNNING)
             val runtime =
-                mockk<CaseRuntime>(relaxed = true).also {
-                    every { it.statusFlow } returns statusFlow
+                mockk<CaseLiveView>(relaxed = true).also {
+                    every { it.status } returns statusFlow
                 }
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns runtime
+                    every { it.findLiveView(caseId) } returns runtime
                 }
 
             ScheduledPromptExecutor(
@@ -858,7 +858,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(capture(caseSlot), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -927,7 +927,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(capture(caseSlot), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -991,7 +991,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -1047,7 +1047,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(capture(caseSlot), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -1114,7 +1114,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -1169,7 +1169,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -1225,7 +1225,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
             // Provider also sends 'preferredLanguage' — should NOT override the user's stored value
@@ -1299,7 +1299,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 val caseService =
                     mockk<CaseService>(relaxed = true).also {
                         every { it.create(any(), any()) } returns createdCase
-                        every { it.findActiveRuntime(caseId) } returns null
+                        every { it.findLiveView(caseId) } returns null
                         every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                     }
                 // the provider sends a key of the same name, and other context that must be kept
@@ -1434,7 +1434,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
             val expectedContext = mapOf("userContext" to mapOf("talentId" to "t1"))
@@ -1703,7 +1703,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
                     // No active runtime → closeUserRun is called with findById result
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 
@@ -1774,17 +1774,17 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     }
                 }
             // Each Case immediately reaches IDLE so processUserRun marks UserRun DONE quickly.
-            val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
+            val runtimeMap = mutableMapOf<UUID, CaseLiveView>()
             val caseService =
                 mockk<CaseService>(relaxed = true).also { svc ->
                     every { svc.create(any(), any()) } answers {
                         val id = UUID.randomUUID()
                         val flow = MutableStateFlow(CaseStatus.IDLE)
-                        val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
+                        val rt = mockk<CaseLiveView>(relaxed = true).also { every { it.status } returns flow }
                         runtimeMap[id] = rt
                         Case(metadata = EntityMetadata(id = id), namespaceId = namespaceId)
                     }
-                    every { svc.findActiveRuntime(any()) } answers { runtimeMap[firstArg<UUID>()] }
+                    every { svc.findLiveView(any()) } answers { runtimeMap[firstArg<UUID>()] }
                 }
 
             val testDispatcher = UnconfinedTestDispatcher()
@@ -1843,17 +1843,17 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     every { svc.findById(userId1) } returns user1
                     every { svc.findById(userId2) } returns user2
                 }
-            val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
+            val runtimeMap = mutableMapOf<UUID, CaseLiveView>()
             val caseService =
                 mockk<CaseService>(relaxed = true).also { svc ->
                     every { svc.create(any(), any()) } answers {
                         val id = UUID.randomUUID()
                         val flow = MutableStateFlow(CaseStatus.IDLE)
-                        val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
+                        val rt = mockk<CaseLiveView>(relaxed = true).also { every { it.status } returns flow }
                         runtimeMap[id] = rt
                         Case(metadata = EntityMetadata(id = id), namespaceId = namespaceId)
                     }
-                    every { svc.findActiveRuntime(any()) } answers { runtimeMap[firstArg<UUID>()] }
+                    every { svc.findLiveView(any()) } answers { runtimeMap[firstArg<UUID>()] }
                 }
 
             val testDispatcher = UnconfinedTestDispatcher()
@@ -1920,17 +1920,17 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     // Simulate missing user for the failing UserRun — resolveContext will throw.
                     every { svc.findById(failingUserId) } returns null
                 }
-            val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
+            val runtimeMap = mutableMapOf<UUID, CaseLiveView>()
             val caseService =
                 mockk<CaseService>(relaxed = true).also { svc ->
                     every { svc.create(any(), any()) } answers {
                         val id = UUID.randomUUID()
                         val flow = MutableStateFlow(CaseStatus.IDLE)
-                        val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
+                        val rt = mockk<CaseLiveView>(relaxed = true).also { every { it.status } returns flow }
                         runtimeMap[id] = rt
                         Case(metadata = EntityMetadata(id = id), namespaceId = namespaceId)
                     }
-                    every { svc.findActiveRuntime(any()) } answers { runtimeMap[firstArg<UUID>()] }
+                    every { svc.findLiveView(any()) } answers { runtimeMap[firstArg<UUID>()] }
                 }
 
             val testDispatcher = UnconfinedTestDispatcher()
@@ -2068,7 +2068,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
             // Provider returns Success(null) — intentional no-context
@@ -2179,7 +2179,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseService =
                 mockk<CaseService>(relaxed = true).also {
                     every { it.create(any(), any()) } returns createdCase
-                    every { it.findActiveRuntime(caseId) } returns null
+                    every { it.findLiveView(caseId) } returns null
                     every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 }
 

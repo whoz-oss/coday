@@ -1,10 +1,10 @@
 <header class="project-toolbar">
   <div class="project-toolbar__title-group">
-    <span class="project-toolbar__icon material-icons" aria-hidden="true">folder</span>
+    <span class="project-toolbar__icon material-symbols-outlined" aria-hidden="true">folder</span>
     <span class="project-toolbar__title">{{ projectName() ?? 'Project' }}</span>
     @if (archived()) {
       <span class="project-toolbar__archived" title="This project is archived: it keeps working">
-        <span class="material-icons" aria-hidden="true">inventory_2</span>
+        <span class="material-symbols-outlined" aria-hidden="true">inventory_2</span>
         Archived
       </span>
     }
@@ -62,7 +62,8 @@
 
     @if (showStar()) {
       <ds-icon-button
-        [icon]="favorite() ? 'star' : 'star_border'"
+        icon="star"
+        [iconFilled]="favorite()"
         variant="default"
         [title]="favorite() ? 'Remove from favorites' : 'Add to favorites'"
         class="project-toolbar__star"

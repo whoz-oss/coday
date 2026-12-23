@@ -106,14 +106,12 @@
               {{ definition.workflowType }}&#64;{{ definition.version }}
             </p>
             @if (isArchived(definition)) {
-              <span class="wf-card__archived" data-workflow-archived-badge>Archived</span>
+              <ds-tag class="wf-card__archived" variant="neutral" data-workflow-archived-badge>Archived</ds-tag>
             }
             <div class="wf-card__chips">
-              <span class="wf-chip" data-workflow-provenance>{{ provenance(definition) }}</span>
+              <ds-tag variant="neutral" data-workflow-provenance>{{ provenance(definition) }}</ds-tag>
               @if (isConflict(definition)) {
-                <span class="wf-chip wf-chip--conflict" data-workflow-conflict [title]="conflictHint(definition)"
-                  >Conflict</span
-                >
+                <ds-tag variant="warning" data-workflow-conflict [title]="conflictHint(definition)">Conflict</ds-tag>
               }
             </div>
             @if (isConflict(definition)) {

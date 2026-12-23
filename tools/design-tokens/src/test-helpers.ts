@@ -2,7 +2,7 @@ import { Linter } from 'eslint'
 
 const plugin = require('./plugin.cjs')
 
-export const FIXED_INDEX = { tokens: ['--color-text', '--color-primary', '--radius-md'], prefixes: ['--mat-', '--mdc-'] }
+export const FIXED_INDEX = { tokens: ['--color-text', '--color-primary', '--radius-md'], prefixes: ['--mat-'] }
 
 /** Lints SCSS text with the plugin; `options` is the rule option (e.g. an injected token index). */
 export function lint(code: string, rule: string, options?: unknown): Linter.LintMessage[] {

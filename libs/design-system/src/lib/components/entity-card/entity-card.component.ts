@@ -2,18 +2,17 @@ import { ChangeDetectionStrategy, Component, ContentChild, EventEmitter, Input, 
 import { MatRippleModule } from '@angular/material/core'
 import { MatTooltipModule } from '@angular/material/tooltip'
 import { CardActionsDirective } from './card-actions.directive'
-
-export type EntityCardBadgeVariant = 'warning' | 'info' | 'success' | 'error'
+import { DsStatusTone, StatusComponent } from '../status/status.component'
 
 export interface EntityCardBadge {
   label: string
-  variant: EntityCardBadgeVariant
+  tone: DsStatusTone
 }
 
 /**
  * DsEntityCard — a generic card for entity list pages.
  *
- * Displays a name, optional description, optional badges, and an optional
+ * Displays a name, optional description, optional state badges (`ds-status`), and an optional
  * actions slot via the `dsCardActions` directive.
  *
  * When actions are projected, the card surface is not clickable — only the
@@ -21,9 +20,8 @@ export interface EntityCardBadge {
  * their own events. When no actions are projected, the whole card is a
  * keyboard-accessible clickable surface.
  *
- * CSS contract: --color-text, --color-text-secondary, --color-text-inverse,
- * --color-bg-secondary, --color-bg-hover, --color-border, --color-primary,
- * --color-warning, --color-success, --color-error, --color-info
+ * CSS contract: --color-text, --color-text-secondary,
+ * --color-bg-secondary, --color-bg-hover, --color-border, --color-primary
  *
  * @example Basic (project-list style)
  * <ds-entity-card id="my-project" name="My Project" (selected)="onSelect($event)" />
@@ -39,7 +37,7 @@ export interface EntityCardBadge {
 @Component({
   selector: 'ds-entity-card',
   standalone: true,
-  imports: [MatRippleModule, MatTooltipModule],
+  imports: [MatRippleModule, MatTooltipModule, StatusComponent],
   templateUrl: './entity-card.component.html',
   styleUrl: './entity-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

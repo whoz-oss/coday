@@ -806,7 +806,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
-        icon: favorite ? 'star' : 'star_border',
+        icon: 'star',
+        iconFilled: favorite,
       })
       sections.push(phone)
     }

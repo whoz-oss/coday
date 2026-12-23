@@ -36,14 +36,14 @@
                 </span>
                 <span class="config-change__badge">{{ scopeLabel(op) }}</span>
                 @if (needsSecret(op)) {
-                  <span class="config-change__badge config-change__badge--secret">Secret needed</span>
+                  <ds-tag variant="warning">Secret needed</ds-tag>
                 }
               </span>
-              <span
+              <ds-status
                 class="config-change__status"
-                [class.config-change__status--done]="isDone(op)"
-                [class.config-change__status--problem]="isProblem(op)"
-                >{{ statusLabel(op) }}</span
+                size="sm"
+                [tone]="isDone(op) ? 'success' : isProblem(op) ? 'failed' : 'neutral'"
+                >{{ statusLabel(op) }}</ds-status
               >
             </summary>
 

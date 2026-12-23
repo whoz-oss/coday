@@ -800,6 +800,11 @@ describe('NamespaceSectionsComponent', () => {
       all(el, '.namespace-sections__sheet-item').map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
     const sheetItem = (el: HTMLElement, label: string): HTMLButtonElement =>
       all<HTMLButtonElement>(el, '.namespace-sections__sheet-item').find((item) => item.textContent?.includes(label))!
+    /** The icon of the favorite item of the sheet: the glyph is `star` in both states, the FILL class tells them apart. */
+    const sheetStar = (el: HTMLElement): HTMLElement | null =>
+      all<HTMLButtonElement>(el, '.namespace-sections__sheet-item')
+        .find((item) => item.textContent?.includes('favorites'))
+        ?.querySelector<HTMLElement>('.material-symbols-outlined') ?? null
     const open = (el: HTMLElement): void => {
       moreBtn(el).click()
       fixture.detectChanges()
@@ -896,7 +901,7 @@ describe('NamespaceSectionsComponent', () => {
 
       open(el)
 
-      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star_border Add to favorites', 'unfold_less Collapse'])
+      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star Add to favorites', 'unfold_less Collapse'])
     })
 
     it('offers Configure only where the caller may, between favorite and Collapse', () => {
@@ -906,7 +911,7 @@ describe('NamespaceSectionsComponent', () => {
 
       expect(sheetItems(el)).toEqual([
         'add New case in Alpha',
-        'star_border Add to favorites',
+        'star Add to favorites',
         'settings Configure Alpha',
         'unfold_more Expand',
       ])
@@ -933,12 +938,14 @@ describe('NamespaceSectionsComponent', () => {
     it('follows a new favorite state while the sheet is open', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
-      expect(sheetItems(el)[1]).toBe('star_border Add to favorites')
+      expect(sheetItems(el)[1]).toBe('star Add to favorites')
+      expect(sheetStar(el)?.classList.contains('ds-icon--filled')).toBe(false)
 
       fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha', { favorite: true }))])
       fixture.detectChanges()
 
       expect(sheetItems(el)[1]).toBe('star Remove from favorites')
+      expect(sheetStar(el)?.classList.contains('ds-icon--filled')).toBe(true)
     })
 
     it.each([

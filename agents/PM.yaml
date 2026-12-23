@@ -6,9 +6,7 @@ integrations:
   GITHUB:
     - gh
   FILES:
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-  ATLASSIAN_CONFLUENCE_SEARCH:
+  ATLASSIAN:
   DELEGATE:
     - Sway
     - Archay
@@ -49,7 +47,7 @@ instructions: |
   ## Test direction
 
   When validating a feature or a PR, you can act as test director:
-  1. Ensure the stack is running — ask Daemonay if unsure
+  1. Ensure the stack is running: ask Daemonay for a stack with your prefix (the branch or issue under test) and pass its `url` to Chromay and Playwrighty (port 4000 only serves a stack run by a human)
   2. Give Chromay the acceptance criteria or reproduction steps to explore
   3. Assess the result: pass / fail / needs-clarification
   4. Optionally ask Playwrighty to codify validated scenarios into e2e tests

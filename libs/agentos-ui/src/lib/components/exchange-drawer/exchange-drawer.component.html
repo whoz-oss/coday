@@ -177,7 +177,7 @@
                               [attr.data-track]="'ExchangeDrawer-folder_CASE:' + folder.path"
                               (click)="onFolderOpen(CASE, folder.path)"
                             >
-                              <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true"
+                              <span class="exchange-drawer__folder-icon material-symbols-outlined" aria-hidden="true"
                                 >folder_open</span
                               >
                               <span class="exchange-drawer__folder-name">{{ folder.name }}</span>
@@ -194,7 +194,7 @@
                                   >●</span
                                 >
                               }
-                              <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true"
+                              <span class="exchange-drawer__folder-chevron material-symbols-outlined" aria-hidden="true"
                                 >chevron_right</span
                               >
                             </button>
@@ -340,11 +340,11 @@
                             [attr.data-track]="'ExchangeDrawer-folder_PROJECT:' + folder.path"
                             (click)="onFolderOpen(PROJECT, folder.path)"
                           >
-                            <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true"
+                            <span class="exchange-drawer__folder-icon material-symbols-outlined" aria-hidden="true"
                               >folder_open</span
                             >
                             <span class="exchange-drawer__folder-name">{{ folder.name }}</span>
-                            <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true"
+                            <span class="exchange-drawer__folder-chevron material-symbols-outlined" aria-hidden="true"
                               >chevron_right</span
                             >
                           </button>
@@ -514,11 +514,11 @@
                               [attr.data-track]="'ExchangeDrawer-folder_NAMESPACE:' + folder.path"
                               (click)="onFolderOpen(NAMESPACE, folder.path)"
                             >
-                              <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true"
+                              <span class="exchange-drawer__folder-icon material-symbols-outlined" aria-hidden="true"
                                 >folder_open</span
                               >
                               <span class="exchange-drawer__folder-name">{{ folder.name }}</span>
-                              <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true"
+                              <span class="exchange-drawer__folder-chevron material-symbols-outlined" aria-hidden="true"
                                 >chevron_right</span
                               >
                             </button>
@@ -649,7 +649,7 @@
 
   <ng-template #filterField let-scope="scope" let-value="value" let-status="status">
     <div class="exchange-drawer__filter">
-      <span class="exchange-drawer__filter-icon material-icons" aria-hidden="true">search</span>
+      <span class="exchange-drawer__filter-icon material-symbols-outlined" aria-hidden="true">search</span>
       <input
         #filterInput
         class="exchange-drawer__filter-input"
@@ -673,7 +673,7 @@
           [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseClearFilter' : 'ExchangeDrawer-namespaceClearFilter'"
           (click)="clearFilterAndFocus(scope, filterInput)"
         >
-          <span class="material-icons" aria-hidden="true">close</span>
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
         </button>
       }
     </div>
@@ -703,7 +703,9 @@
                     [attr.data-track]="'ExchangeDrawer-filteredFolder_' + scope + ':' + node.path"
                     (click)="openFilteredFolder(scope, node.path)"
                   >
-                    <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true">folder_open</span>
+                    <span class="exchange-drawer__folder-icon material-symbols-outlined" aria-hidden="true"
+                      >folder_open</span
+                    >
                     <span class="exchange-drawer__folder-name">{{ node.name }}</span>
                     @if (scope === CASE) {
                       @if (gitTree().folders.get(node.path); as count) {
@@ -715,7 +717,9 @@
                         >
                       }
                     }
-                    <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true">chevron_right</span>
+                    <span class="exchange-drawer__folder-chevron material-symbols-outlined" aria-hidden="true"
+                      >chevron_right</span
+                    >
                   </button>
                 } @else if (node.row; as row) {
                   <agentos-exchange-item

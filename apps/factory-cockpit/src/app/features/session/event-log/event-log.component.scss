@@ -34,7 +34,7 @@
   }
 }
 
-/* Button toggle look (height, shape, selected tone) comes from the global Material overrides (styles/_material.scss). */
+/* Button toggle look (height, shape, selected tone) comes from the global Material adapter (libs/design-system/src/styles/_material-adapter.scss). */
 .filters {
   font-family: var(--font-heading);
   .f-tool_call {

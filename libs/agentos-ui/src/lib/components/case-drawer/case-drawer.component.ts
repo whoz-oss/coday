@@ -18,11 +18,12 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
-import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem, StatusComponent } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
 import { relativeTime } from '../../utils/relative-time'
+import { caseStatusTone } from '../../utils/status-tones'
 import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 
 /**
@@ -73,6 +74,7 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
     CaseGitBadgeComponent,
     ConfirmDialogComponent,
     KebabMenuComponent,
+    StatusComponent,
   ],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
@@ -502,7 +504,8 @@ export class CaseDrawerComponent {
         return {
           key: 'star',
           label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
-          icon: node.favorite ? 'star' : 'star_border',
+          icon: 'star',
+          iconFilled: node.favorite,
           track: 'CaseDrawer-star',
         }
       }
@@ -606,8 +609,8 @@ export class CaseDrawerComponent {
     this.starToggled.emit({ id: item.id, starred: !item.favorite })
   }
 
-  // Exposed to the template for use in @switch / [class] bindings
-  protected readonly Status = CaseStatusEventStatusEnum
+  // Exposed to the template: the tone of a case status (the tooltip status pill)
+  protected readonly caseStatusTone = caseStatusTone
 
   /**
    * What the row shows of the tree and the status: chevron, glyph status (shown at the end of the row, nothing for

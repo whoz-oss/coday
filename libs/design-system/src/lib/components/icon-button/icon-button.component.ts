@@ -11,8 +11,9 @@ export type IconButtonVariant = 'default' | 'primary' | 'danger' | 'neutral' | '
  * Contextual animations (pulse, gradient shift...) remain the host's responsibility.
  *
  * The `neutral` and `filled` variants are the composer toolbar controls: round, fixed size (36px, 40px on a
- * coarse pointer), outlined icon font, no hover scale. `neutral` is a quiet tinted button, `filled` is the single
- * accent-filled primary action of a toolbar.
+ * coarse pointer), no hover scale. `neutral` is a quiet tinted button, `filled` is the single
+ * accent-filled primary action of a toolbar. Every variant renders its icon with the app icon font (the `mat-icon`
+ * default font set, see `provideDsIcons`).
  *
  * CSS contract: relies on --color-primary, --color-error, --color-text-secondary,
  * --color-text-inverse, --color-bg-hover from the host theme.
@@ -39,13 +40,10 @@ export class IconButtonComponent {
   @Input() variant: IconButtonVariant = 'default'
   /** Optional automation identifier forwarded to the native button. */
   @Input() inputTrack: string | null = null
+  /** Fills the glyph (FILL axis), for an icon whose filled form is a state, such as a favourite. */
+  @Input() iconFilled = false
 
   @Output() action = new EventEmitter<void>()
-
-  /** Round toolbar variants use the outlined icon font; an empty font set keeps the registry default. */
-  protected get iconFontSet(): string {
-    return this.isRound ? 'material-icons-outlined' : ''
-  }
 
   get isRound(): boolean {
     return this.variant === 'neutral' || this.variant === 'filled'
