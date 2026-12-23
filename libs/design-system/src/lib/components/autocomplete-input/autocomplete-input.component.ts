@@ -11,6 +11,7 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Subject, debounceTime, distinctUntilChanged, switchMap, of } from 'rxjs'
+import { ControlDirective } from '../control/control.directive'
 import { AutocompleteDataSource, AutocompleteItem } from './autocomplete-data-source'
 
 /**
@@ -20,8 +21,8 @@ import { AutocompleteDataSource, AutocompleteItem } from './autocomplete-data-so
  * Debounces keystrokes and cancels stale in-flight searches via switchMap.
  * Emits `itemSelected` when the user picks a suggestion; clears its own state afterwards.
  *
- * CSS contract: relies on --color-border, --color-primary, --color-bg-surface,
- * --color-bg-hover, --color-text, --color-text-secondary from the host theme.
+ * The input is a `dsControl` (same look, focus and sizes as every text field); the dropdown uses tokens only.
+ * `label` is its accessible name (falls back to the placeholder).
  *
  * @example
  * <ds-autocomplete-input
@@ -33,7 +34,7 @@ import { AutocompleteDataSource, AutocompleteItem } from './autocomplete-data-so
 @Component({
   selector: 'ds-autocomplete-input',
   standalone: true,
-  imports: [],
+  imports: [ControlDirective],
   templateUrl: './autocomplete-input.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './autocomplete-input.component.scss',
@@ -42,8 +43,8 @@ export class AutocompleteInputComponent implements OnInit {
   @Input({ required: true }) dataSource!: AutocompleteDataSource
   @Input() placeholder: string = ''
   @Input() disabled: boolean = false
-  /** `compact` matches the small filter fields of the side panels; the default look is unchanged. */
-  @Input() appearance: 'default' | 'compact' = 'default'
+  /** Accessible name of the input; the placeholder is used when empty. */
+  @Input() label: string = ''
 
   @Output() itemSelected = new EventEmitter<AutocompleteItem>()
 

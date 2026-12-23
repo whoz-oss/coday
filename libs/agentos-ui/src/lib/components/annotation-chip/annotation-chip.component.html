@@ -10,5 +10,5 @@
     <span class="annotation-chip__quote">“{{ shownQuote() }}”</span>
     <span class="annotation-chip__comment">{{ shownComment() }}</span>
   </button>
-  <ds-icon-button icon="close" title="Remove the comment" [disabled]="disabled()" (action)="removed.emit()" />
+  <ds-icon-button icon="close" size="sm" title="Remove the comment" [disabled]="disabled()" (action)="removed.emit()" />
 </div>

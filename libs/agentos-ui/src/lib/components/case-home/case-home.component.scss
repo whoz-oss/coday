@@ -165,25 +165,6 @@
 
   // The toolbar component owns its layout (one row, never wraps); the status line sits above the composer.
 
-  // Attach button: 30x30, border:1px solid var(--color-divider)
-  &__attach-btn {
-    @include ds.button-reset;
-
-    width: 30px;
-    height: 30px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-divider);
-    background: transparent;
-    color: var(--color-neutral-600);
-    cursor: not-allowed;
-    opacity: 0.5;
-    flex-shrink: 0;
-    justify-content: space-between;
-    padding: 0.5rem 0.5rem 0.5rem 0.5rem;
-  }
-
   &__attachments {
     display: block;
     padding: 0.75rem 0.75rem 0;

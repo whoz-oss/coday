@@ -4,7 +4,7 @@
       <div class="ready__badge" aria-hidden="true">✓</div>
       <h2 class="step__title">You are all set</h2>
       <p class="step__lead">Your workspace is ready and the Coday agent is waiting for you.</p>
-      <button class="btn btn--primary btn--big" type="button" data-testid="start-with-coday" (click)="start()">
+      <button dsButton variant="primary" size="lg" type="button" data-testid="start-with-coday" (click)="start()">
         Start with Coday
       </button>
     </div>
@@ -27,7 +27,7 @@
         >
           <span class="item__icon" aria-hidden="true">
             @if (item.state === 'running') {
-              <span class="spinner"></span>
+              <ds-spinner size="sm" decorative />
             } @else {
               {{ icon(item.state) }}
             }
@@ -54,21 +54,19 @@
     </ul>
 
     @if (state.javaBlocked()) {
-      <div class="callout" role="alert" data-testid="java-hint">
-        <strong>Java 25 is required.</strong>
-        <span>{{ javaHint() }}</span>
-        <span>Install it, then come back: this page continues by itself.</span>
-      </div>
+      <ds-notice tone="warning" heading="Java 25 is required." data-testid="java-hint">
+        <p class="progress-step__line">{{ javaHint() }}</p>
+        <p class="progress-step__line">Install it, then come back: this page continues by itself.</p>
+      </ds-notice>
     }
 
     @if (!loading() && state.failed()) {
-      <div class="callout callout--error" role="alert" data-testid="apply-error">
-        <strong>Something went wrong.</strong>
-        <span>{{ applyError() }}</span>
-        <span>Fix your answers and run the setup again, or retry as is.</span>
-        <div class="callout__actions">
+      <ds-notice heading="Something went wrong." data-testid="apply-error">
+        <p class="progress-step__line">{{ applyError() }}</p>
+        <p class="progress-step__line">Fix your answers and run the setup again, or retry as is.</p>
+        <ng-container ngProjectAs="[dsNoticeActions]">
           <button
-            class="btn"
+            dsButton
             type="button"
             data-testid="edit-providers"
             (click)="state.editAfterFailure('providers')"
@@ -77,7 +75,7 @@
             Change the API keys
           </button>
           <button
-            class="btn"
+            dsButton
             type="button"
             data-testid="edit-folder"
             (click)="state.editAfterFailure('folder')"
@@ -85,15 +83,22 @@
           >
             Change the folder
           </button>
-          <button class="btn btn--ghost" type="button" data-testid="retry" (click)="retry()" [disabled]="state.busy()">
+          <button
+            dsButton
+            variant="ghost"
+            type="button"
+            data-testid="retry"
+            (click)="retry()"
+            [disabled]="state.busy()"
+          >
             Try again
           </button>
-        </div>
-      </div>
+        </ng-container>
+      </ds-notice>
     }
 
     @if (state.statusError()) {
-      <p class="step__error" role="status">{{ state.statusError() }}</p>
+      <ds-notice tone="warning">{{ state.statusError() }}</ds-notice>
     }
   }
 </section>

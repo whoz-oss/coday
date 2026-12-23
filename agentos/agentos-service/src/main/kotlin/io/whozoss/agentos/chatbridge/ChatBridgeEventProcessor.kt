@@ -6,6 +6,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.context.UserSessionContextResolver
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -145,7 +146,9 @@ class ChatBridgeEventProcessor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[ChatBridge] event $id failed (${e::class.java.simpleName}), case=$startedCaseId" }
+            // The exception is that of a case run (a provider, a tool) or of the bridge answer (its URL): its message
+            // and causes stay at DEBUG, the chat message and the user email never reach the log.
+            logger.errorSafe(e) { "[ChatBridge] event $id failed, case=$startedCaseId" }
             post(eventId, startedCaseId, texts.withLink(texts.error, startedLink))
         }
     }

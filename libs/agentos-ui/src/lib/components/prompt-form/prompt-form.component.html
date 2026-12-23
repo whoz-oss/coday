@@ -45,8 +45,18 @@
       <!-- Agent Config (optional, immutable post-creation) -->
       @if (availableAgentConfigs().length > 0) {
         @if (isEditMode() && agentConfigIdControl.value) {
-          <ds-form-field label="Agent Config" hint="Agent Config cannot be changed after creation.">
-            <input dsControl type="text" [value]="resolveAgentConfigName(agentConfigIdControl.value)" readonly />
+          <ds-form-field
+            label="Agent Config"
+            controlId="prompt-agent-config-readonly"
+            hint="Agent Config cannot be changed after creation."
+          >
+            <input
+              dsControl
+              id="prompt-agent-config-readonly"
+              type="text"
+              [value]="resolveAgentConfigName(agentConfigIdControl.value)"
+              readonly
+            />
           </ds-form-field>
         } @else if (!isEditMode()) {
           <ds-form-field
@@ -127,14 +137,13 @@
                 </ds-form-field>
               </div>
               <button
-                dsButton
-                variant="icon-danger"
-                type="button"
-                title="Remove this parameter"
-                aria-label="Remove this parameter"
+                dsIconButton
+                variant="danger"
+                size="sm"
+                label="Remove this parameter"
                 (click)="removeParameter($index)"
               >
-                &times;
+                <mat-icon aria-hidden="true">close</mat-icon>
               </button>
             </div>
           }
@@ -165,15 +174,14 @@
                 ></textarea>
               </ds-form-field>
               <button
-                dsButton
-                variant="icon-danger"
-                type="button"
-                title="Remove this entry"
-                aria-label="Remove this entry"
+                dsIconButton
+                variant="danger"
+                size="sm"
+                label="Remove this entry"
                 [disabled]="contentArray.length === 1"
                 (click)="removeContentEntry($index)"
               >
-                &times;
+                <mat-icon aria-hidden="true">close</mat-icon>
               </button>
             </div>
           }

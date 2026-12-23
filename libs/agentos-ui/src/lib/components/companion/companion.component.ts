@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core'
 import { CaseControllerService } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
 import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import {
   CompanionStateService,
@@ -22,7 +23,7 @@ import { NotificationPresentationPipe } from '../../pipes/notification-presentat
  */
 @Component({
   selector: 'agentos-companion',
-  imports: [NotificationPresentationPipe],
+  imports: [ButtonDirective, IconButtonDirective, NotificationPresentationPipe],
   templateUrl: './companion.component.html',
   styleUrl: './companion.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

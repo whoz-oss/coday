@@ -4,6 +4,7 @@ import { CaseGitChangesStateService } from '../../services/case-git-changes-stat
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { BreakpointObserver } from '@angular/cdk/layout'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
+import { MatIcon } from '@angular/material/icon'
 import { firstValueFrom, from, map, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
@@ -64,10 +65,12 @@ import {
 import {
   AvatarComponent,
   BlueprintDirective,
+  ButtonDirective,
   ConfirmDialogComponent,
   CopyButtonComponent,
   DrawerComponent,
   IconButtonComponent,
+  IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
 } from '@whoz-oss/design-system'
@@ -270,6 +273,7 @@ function hasActiveSelection(): boolean {
     AudioMessageComponent,
     AvatarComponent,
     BlueprintDirective,
+    ButtonDirective,
     CaseMembersComponent,
     CaseStatusGlyphComponent,
     CaseUsageComponent,
@@ -285,8 +289,10 @@ function hasActiveSelection(): boolean {
     FileChipComponent,
     MessageImageComponent,
     IconButtonComponent,
+    IconButtonDirective,
     JsonPipe,
     KebabMenuComponent,
+    MatIcon,
     MessageActionsComponent,
     MessageEditorComponent,
     NgTemplateOutlet,
@@ -1445,8 +1451,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private readonly turnMetrics = computed(() => buildTurnMetrics(this.events()))
 
-  /** How full the model's context window is after the latest turn that reported it, for the usage strip. */
-  protected readonly contextUsage = computed(() => latestContextUsage(this.events()))
+  /** How full the model's context window is: the live figure of the running case, else the latest turn that reported it. */
+  protected readonly contextUsage = computed(() => this.runCost.liveContext() ?? latestContextUsage(this.events()))
 
   /**
    * What the agent is doing right now — shown in place of a spinner while the turn runs.

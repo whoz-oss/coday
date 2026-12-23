@@ -56,27 +56,40 @@
                 <div class="settings-table__actions">
                   @if (deletion.confirmingId() !== ns.id) {
                     <button
-                      type="button"
-                      [attr.aria-pressed]="ns.favorite"
-                      [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-                      [title]="ns.favorite ? 'Remove from the namespace selector' : 'Add to the namespace selector'"
+                      dsIconButton
+                      size="sm"
+                      [pressed]="ns.favorite"
+                      [label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
                       (click)="toggleStar(ns)"
                     >
                       <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true"
                         >star</span
                       >
                     </button>
-                    <button type="button" [attr.aria-label]="'Open ' + ns.name" (click)="open(ns)">Open</button>
-                    <button type="button" [attr.aria-label]="'Configure ' + ns.name" (click)="configure(ns)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Open ' + ns.name"
+                      (click)="open(ns)"
+                    >
+                      Open
+                    </button>
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Configure ' + ns.name"
+                      (click)="configure(ns)"
+                    >
                       Configure
                     </button>
                   }
-                  @if (ns.id) {
+                  @if (ns.id && isSuperAdmin()) {
                     <agentos-row-delete-action
                       [rowKey]="ns.id"
                       [rowLabel]="ns.name"
                       [state]="deletion"
-                      deleteClass="settings-table__delete"
                       confirmLabelClass="settings-table__confirm-label"
                       (deleteRequested)="deletion.request(ns.id)"
                       (deleteConfirmed)="confirmDelete(ns)"

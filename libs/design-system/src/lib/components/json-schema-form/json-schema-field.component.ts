@@ -1,5 +1,10 @@
 import { ChangeDetectionStrategy, Component, OnInit, forwardRef, input, signal } from '@angular/core'
 import { FormArray, FormControl, ReactiveFormsModule } from '@angular/forms'
+import { ButtonDirective } from '../button/button.directive'
+import { CheckDirective } from '../check/check.directive'
+import { ControlDirective } from '../control/control.directive'
+import { FormFieldComponent } from '../form-field/form-field.component'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 import { JsonSchemaFormComponent } from './json-schema-form.component'
 import { JsonSchemaObject } from './json-schema.model'
 
@@ -50,7 +55,7 @@ function makeItem(seed: Record<string, unknown> | null): ObjectItem {
  *
  * Array-of-scalars: each item is a typed <input> with an × remove button.
  *   When the schema sets `uniqueItems: true`, duplicate values are flagged
- *   visually (border highlight) rather than hard-blocked.
+ *   visually (invalid border, `aria-invalid`) rather than hard-blocked.
  * Multi-enum (array whose `items.enum` is non-empty): rendered as a checkbox
  *   group, one checkbox per enum value — a set is structurally unique and
  *   shows the full domain upfront, which is more honest than a repeated
@@ -64,13 +69,26 @@ function makeItem(seed: Record<string, unknown> | null): ObjectItem {
  *   an × remove button. Items are tracked by a stable uid so Angular destroys
  *   the correct DOM node on removal.
  *
+ * Every field is drawn by the design-system primitives: `ds-form-field` (label, description as hint, ARIA wiring)
+ * around a `dsControl` input / select / textarea, or a `label[dsCheck]` for booleans and multi-enum options. A
+ * field that holds several controls (array, map, multi-enum, nested object) is a `ds-form-field` without
+ * `controlId`, i.e. a labelled group. Local classes (`ds-json-field__*`) are layout only.
+ *
  * This is an internal component used only by ds-json-schema-form.
  * It is NOT exported from the design-system public API.
  */
 @Component({
   selector: 'ds-json-schema-field',
   standalone: true,
-  imports: [ReactiveFormsModule, forwardRef(() => JsonSchemaFormComponent)],
+  imports: [
+    ReactiveFormsModule,
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FormFieldComponent,
+    IconButtonDirective,
+    forwardRef(() => JsonSchemaFormComponent),
+  ],
   templateUrl: './json-schema-field.component.html',
   styleUrl: './json-schema-field.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

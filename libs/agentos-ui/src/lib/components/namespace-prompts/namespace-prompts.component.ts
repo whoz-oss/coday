@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { ConfigFileKindEnum, Prompt } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, of, switchMap } from 'rxjs'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
@@ -35,7 +36,11 @@ export class NamespacePromptsComponent {
   private readonly router = inject(Router)
   private readonly destroyRef = inject(DestroyRef)
   private readonly promptState = inject(PromptStateService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
   protected readonly namespaceId = this.route.snapshot.params['namespaceId'] as string
+  protected readonly canMaintain = toSignal(this.namespaceRole.canMaintainNamespace$(this.namespaceId), {
+    initialValue: false,
+  })
   private readonly refresh$ = new BehaviorSubject<void>(undefined)
   protected readonly configFiles = injectConfigFileStatuses(this.namespaceId, ConfigFileKindEnum.PROMPT, this.refresh$)
   protected readonly isLoading = signal(true)
@@ -76,6 +81,15 @@ export class NamespacePromptsComponent {
   protected openCreateForm(): void {
     void this.router.navigate(['/agentos', this.namespaceId, 'prompts', 'new'])
   }
+  protected inspect(row: PromptRow): void {
+    if (!row.prompt.id) return
+    void this.router.navigate(
+      row.scope === 'platform'
+        ? ['/agentos', 'admin', 'prompts', row.prompt.id, 'inspect']
+        : ['/agentos', this.namespaceId, 'prompts', row.prompt.id, 'inspect']
+    )
+  }
+
   protected edit(row: PromptRow): void {
     if (row.scope === 'platform' || !row.prompt.id) return
     void this.router.navigate(['/agentos', this.namespaceId, 'prompts', row.prompt.id, 'edit'])

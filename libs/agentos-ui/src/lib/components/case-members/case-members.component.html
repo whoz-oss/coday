@@ -28,7 +28,8 @@
                   <span class="case-members__member-role-badge">{{ member.role | lowercase }}</span>
                 } @else {
                   <select
-                    class="ds-control ds-control--auto case-members__member-role"
+                    dsControl
+                    class="ds-control--auto case-members__member-role"
                     [value]="member.role"
                     [attr.aria-label]="'Role of ' + member.label"
                     (change)="setMemberRole(member.userId, $event)"
@@ -39,12 +40,11 @@
                 }
                 @if (member.userId !== currentUserId()?.id) {
                   <button
-                    dsButton
-                    variant="icon-danger"
+                    dsIconButton
+                    variant="danger"
+                    size="sm"
                     class="case-members__member-remove"
-                    type="button"
-                    [title]="'Remove ' + member.label"
-                    [attr.aria-label]="'Remove ' + member.label"
+                    [label]="'Remove ' + member.label"
                     (click)="removeMember(member.userId)"
                   >
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -60,7 +60,7 @@
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Add a member"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"
@@ -85,12 +85,11 @@
                 </div>
                 <span class="case-members__member-role-badge">{{ guest.role | lowercase }}</span>
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="case-members__member-remove"
-                  type="button"
-                  [title]="'Remove ' + guest.label"
-                  [attr.aria-label]="'Remove ' + guest.label"
+                  [label]="'Remove ' + guest.label"
                   (click)="removeMember(guest.userId)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -107,7 +106,7 @@
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Invite someone outside the namespace"
           [dataSource]="guestDataSource"
           placeholder="Invite someone outside the namespace…"
           (itemSelected)="onGuestPicked($event)"
@@ -141,12 +140,11 @@
                   }
                 </div>
                 <button
-                  dsButton
-                  variant="icon-danger"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
                   class="case-members__member-remove"
-                  type="button"
-                  [title]="'Remove ' + agent.name"
-                  [attr.aria-label]="'Remove ' + agent.name"
+                  [label]="'Remove ' + agent.name"
                   (click)="removeAgent(agent.name)"
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -166,7 +164,7 @@
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Invite an agent"
           [dataSource]="agentDataSource"
           [disabled]="agentLimitReached()"
           placeholder="Invite an agent…"

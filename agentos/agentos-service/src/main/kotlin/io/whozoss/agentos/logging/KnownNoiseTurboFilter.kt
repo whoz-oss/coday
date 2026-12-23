@@ -13,6 +13,11 @@ import org.slf4j.Marker
  *
  * Each entry is a logger name and the start of the message, matched on the raw message (before argument
  * substitution). Installed by logback-spring.xml for every profile.
+ *
+ * Two lists, with different reasons to drop:
+ * - [KNOWN_NOISE]: harmless repetition. Never applied to an ERROR, so a real failure of the same logger stays visible.
+ * - [CONTENT_LEAKS]: lines that print content of an external server. Applied at every level, ERROR included, since
+ *   privacy is the reason and the level does not change it (see "Log volume" in `AGENTOS.md`).
  */
 class KnownNoiseTurboFilter : TurboFilter() {
     override fun decide(
@@ -23,13 +28,16 @@ class KnownNoiseTurboFilter : TurboFilter() {
         params: Array<out Any?>?,
         t: Throwable?,
     ): FilterReply {
-        if (logger == null || format == null || level == null || level.isGreaterOrEqual(Level.ERROR)) return FilterReply.NEUTRAL
-        return if (KNOWN_NOISE.any { (name, prefix) -> logger.name == name && format.startsWith(prefix) }) {
-            FilterReply.DENY
-        } else {
-            FilterReply.NEUTRAL
-        }
+        if (logger == null || format == null || level == null) return FilterReply.NEUTRAL
+        val noise = !level.isGreaterOrEqual(Level.ERROR) && matches(KNOWN_NOISE, logger.name, format)
+        return if (noise || matches(CONTENT_LEAKS, logger.name, format)) FilterReply.DENY else FilterReply.NEUTRAL
     }
+
+    private fun matches(
+        entries: List<Pair<String, String>>,
+        loggerName: String,
+        format: String,
+    ): Boolean = entries.any { (name, prefix) -> loggerName == name && format.startsWith(prefix) }
 
     companion object {
         /** Logger name to message start. Keep the reason next to each entry. */
@@ -43,6 +51,23 @@ class KnownNoiseTurboFilter : TurboFilter() {
                 // On every non-streaming call (case titles, summaries): streamUsage is set on the shared options
                 // for the streaming calls, which need it for the usage records (UsageConfigProperties).
                 "org.springframework.ai.openai.OpenAiChatModel" to "Removing streamOptions",
+            )
+
+        /**
+         * Logger name to message start, for lines that print the raw stdout of an MCP server at ERROR. Keep the reason
+         * next to each entry.
+         *
+         * DEBT: dropping the line also loses its stack trace, and with it the cause of a malformed server message. The
+         * failure itself still surfaces, as the timeout of the call that was waiting for that message. Replace this
+         * entry when the SDK lets us hide the payload (or when its logger can be wrapped), not by raising the level
+         * of the whole logger, which would hide its other errors.
+         */
+        val CONTENT_LEAKS: List<Pair<String, String>> =
+            listOf(
+                "io.modelcontextprotocol.client.transport.StdioClientTransport" to
+                    "Error processing inbound message for line:",
+                "io.modelcontextprotocol.client.transport.StdioClientTransport" to
+                    "Failed to enqueue inbound message:",
             )
     }
 }

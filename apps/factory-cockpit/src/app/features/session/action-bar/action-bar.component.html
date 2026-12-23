@@ -149,26 +149,33 @@
             <p class="action-prompt">{{ label }}</p>
           }
           @if (group.actions[0]; as first) {
-            <label class="context-label" [for]="'guidance-' + group.id"> Guidance for the next cycle (optional) </label>
-            <textarea
-              class="context-field"
-              [id]="'guidance-' + group.id"
-              [attr.maxlength]="guidanceMaxLength"
-              [attr.aria-describedby]="'guidance-help-' + group.id"
-              [disabled]="decidingCorrectionInteractionId() !== null"
-              [value]="draftFor(group.id)"
-              (input)="onGuidanceInput(group.id, $event)"
-            ></textarea>
-            <span class="context-help" [id]="'guidance-help-' + group.id">
-              {{ draftFor(group.id).length }} / {{ guidanceMaxLength }} characters
-            </span>
+            <ds-form-field
+              label="Guidance for the next cycle (optional)"
+              [controlId]="'guidance-' + group.id"
+              [hintId]="'guidance-help-' + group.id"
+              [hint]="draftFor(group.id).length + ' / ' + guidanceMaxLength + ' characters'"
+            >
+              <textarea
+                dsControl
+                [id]="'guidance-' + group.id"
+                rows="4"
+                [attr.maxlength]="guidanceMaxLength"
+                [disabled]="decidingCorrectionInteractionId() !== null"
+                [value]="draftFor(group.id)"
+                (input)="onGuidanceInput(group.id, $event)"
+              ></textarea>
+            </ds-form-field>
             <div class="action-row">
               @for (action of group.actions; track action.type) {
                 <button
-                  mat-stroked-button
-                  [class.sf-primary]="action.type === 'continue_correction'"
-                  [class.sf-secondary]="action.type === 'recheck_ci'"
-                  [class.sf-danger]="action.type === 'stop_correction'"
+                  dsButton
+                  [variant]="
+                    action.type === 'continue_correction'
+                      ? 'primary'
+                      : action.type === 'stop_correction'
+                        ? 'danger'
+                        : 'secondary'
+                  "
                   [disabled]="decidingCorrectionInteractionId() !== null"
                   (click)="requestCorrection(action)"
                 >
@@ -200,7 +207,7 @@
           <p class="action-feedback" role="alert">{{ error.message }}</p>
           @if (error.caseId) {
             <div class="action-row">
-              <a mat-stroked-button [href]="caseLink(error.caseId, error.namespaceId)">Open Case</a>
+              <a dsButton [href]="caseLink(error.caseId, error.namespaceId)">Open Case</a>
             </div>
           }
         </div>
@@ -216,7 +223,7 @@
             <p class="action-prompt">{{ question.question }}</p>
           }
           <div class="action-row">
-            <a mat-stroked-button [href]="caseLink(question.caseId, question.case?.namespaceId)">Open Case</a>
+            <a dsButton [href]="caseLink(question.caseId, question.case?.namespaceId)">Open Case</a>
           </div>
           @if (!supportedQuestion(question)) {
             <p class="action-feedback" role="alert">Unsupported question type.</p>
@@ -225,7 +232,7 @@
               <div class="action-row">
                 @for (option of question.options ?? []; track option) {
                   <button
-                    mat-stroked-button
+                    dsButton
                     [disabled]="answeringQuestionId() !== null"
                     (click)="submitAgentQuestion(question, option)"
                   >
@@ -235,8 +242,10 @@
               </div>
             } @else {
               <input
+                dsControl
                 class="reply-text"
                 type="text"
+                aria-label="Your answer"
                 [attr.list]="question.questionType === 'OPEN_CHOICE' ? 'options-' + question.questionEventId : null"
                 placeholder="Your answer"
                 [disabled]="answeringQuestionId() !== null"
@@ -252,8 +261,8 @@
               }
               <div class="action-row">
                 <button
-                  mat-flat-button
-                  class="sf-primary"
+                  dsButton
+                  variant="primary"
                   [disabled]="answeringQuestionId() !== null || !draftFor(question.questionEventId).trim()"
                   (click)="submitAgentQuestion(question)"
                 >
@@ -323,9 +332,8 @@
           <div class="action-row">
             @for (choice of interactionFor(action)?.actions ?? []; track choice.id) {
               <button
-                mat-stroked-button
-                [class.sf-primary]="choice.id === 'approve'"
-                [class.sf-danger]="choice.id !== 'approve'"
+                dsButton
+                [variant]="choice.id === 'approve' ? 'primary' : 'danger'"
                 [disabled]="replyDisabled(action, choice)"
                 (click)="submitReply(action, choice.id)"
               >
@@ -335,8 +343,10 @@
           </div>
           @if (showsCommentBox(interactionFor(action))) {
             <input
+              dsControl
               class="reply-text"
               type="text"
+              [attr.aria-label]="commentPlaceholder(interactionFor(action))"
               [placeholder]="commentPlaceholder(interactionFor(action))"
               [disabled]="replyingInteraction() !== null"
               [value]="draftFor(action.interactionId ?? '')"
@@ -365,15 +375,15 @@
           <p class="action-prompt sf-muted">{{ continueAgentExplanation(action) }}</p>
           <div class="action-row">
             <button
-              mat-flat-button
-              class="sf-primary"
+              dsButton
+              variant="primary"
               [disabled]="isContinuingAgent(action)"
               (click)="requestContinueAgent(action)"
             >
               {{ isContinuingAgent(action) ? 'Continuing…' : 'Continue' }}
             </button>
             @if (action.caseId) {
-              <a mat-stroked-button [href]="caseLink(action.caseId)">Open Case</a>
+              <a dsButton [href]="caseLink(action.caseId)">Open Case</a>
             }
           </div>
           @if (continueAgentFeedback(); as feedback) {
@@ -408,9 +418,9 @@
             </p>
             <div class="action-row">
               <button
+                dsButton
+                variant="primary"
                 type="button"
-                mat-flat-button
-                class="sf-primary"
                 [disabled]="retryingStepId() !== null"
                 (click)="requestRetry(action, '')"
               >
@@ -468,7 +478,7 @@
           />
           @if (action.caseId) {
             <div class="action-row">
-              <a mat-stroked-button [href]="caseLink(action.caseId)">Open Case</a>
+              <a dsButton [href]="caseLink(action.caseId)">Open Case</a>
             </div>
           }
         }
@@ -507,7 +517,7 @@
             <p class="action-feedback action-feedback--error" role="alert">{{ feedback.message }}</p>
           }
           <div class="action-row">
-            <button mat-stroked-button class="sf-danger" (click)="requestCancel(action)">
+            <button dsButton variant="danger" (click)="requestCancel(action)">
               {{ action.label === 'Retry stop' ? 'Retry stop' : 'Cancel attempt' }}
             </button>
           </div>
@@ -521,7 +531,7 @@
             <span>{{ action.label ?? 'Resume run' }}</span>
           </div>
           <div class="action-row">
-            <button mat-flat-button class="sf-primary" (click)="triggerContinueCost()">Resume</button>
+            <button dsButton variant="primary" (click)="triggerContinueCost()">Resume</button>
           </div>
         </div>
       }
@@ -533,7 +543,7 @@
             <span>{{ action.label ?? 'Stop run' }}</span>
           </div>
           <div class="action-row">
-            <button mat-stroked-button class="sf-danger" (click)="triggerStopCost()">Stop</button>
+            <button dsButton variant="danger" (click)="triggerStopCost()">Stop</button>
           </div>
         </div>
       }

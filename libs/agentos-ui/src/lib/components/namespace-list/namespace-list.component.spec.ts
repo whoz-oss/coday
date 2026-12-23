@@ -117,7 +117,7 @@ it('does not open the namespace when an action of its row is clicked', async () 
   configure?.click()
 
   expect(router.navigate).toHaveBeenCalledTimes(1)
-  expect(router.navigate).toHaveBeenCalledWith(['/agentos', 'ns-1', 'edit'])
+  expect(router.navigate).toHaveBeenCalledWith(['/agentos', 'ns-1'])
 })
 
 it('opens the cases of a namespace from the Open action', async () => {
@@ -128,12 +128,12 @@ it('opens the cases of a namespace from the Open action', async () => {
   expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-1' } })
 })
 
-it('navigates to the edit namespace page from the Configure action', async () => {
+it('navigates to the namespace settings root from the Configure action', async () => {
   const { component, router } = await render()
 
   component.configure(platform)
 
-  expect(router.navigate).toHaveBeenCalledWith(['/agentos', 'ns-1', 'edit'])
+  expect(router.navigate).toHaveBeenCalledWith(['/agentos', 'ns-1'])
 })
 
 it('navigates to the create page from the New namespace button', async () => {
@@ -287,5 +287,19 @@ describe('deletion', () => {
     component.confirmDelete(platform)
 
     expect(component.deletion.error()).toBe('Deleting "Platform" failed. Try again.')
+  })
+})
+
+describe('Delete visibility', () => {
+  it('offers Delete to a Super Admin', async () => {
+    const { fixture } = await render({ superAdmin: true })
+
+    expect(fixture.nativeElement.querySelector('agentos-row-delete-action')).not.toBeNull()
+  })
+
+  it('hides Delete from a non-Super Admin (the server answers SUPER_ADMIN only)', async () => {
+    const { fixture } = await render({ superAdmin: false })
+
+    expect(fixture.nativeElement.querySelector('agentos-row-delete-action')).toBeNull()
   })
 })

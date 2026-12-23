@@ -1,6 +1,8 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.chat.AiProviderErrorProperties
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
@@ -52,7 +54,9 @@ suspend fun FlowCollector<CaseEvent>.emitProviderErrorAndFinishEvents(
     logger: KLogger,
     requestSummary: ProviderRequestSummary = ProviderRequestSummary(agent.llmProvider, agent.llmModel),
 ) {
-    logger.error(e) { "LLM provider rejected request for case $caseId" }
+    // The provider's message echoes the request (and the response body when exposed): ERROR carries the status and
+    // the class only, the throwable and its message are at DEBUG. The ErrorEvent below carries the message to the case.
+    logger.errorSafe(e) { "LLM provider rejected request for case $caseId" }
     val classification = ProviderErrorClassifier.classify(e)
     emit(
         ErrorEvent(
@@ -159,7 +163,7 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
         is TransientAiException -> {
             // 5xx — provider-side failure, potentially transient.
             // Emit ErrorEvent (same lifecycle termination) but log at WARN since a retry may succeed.
-            logger.warn(e) { "LLM provider returned a transient error for case $caseId" }
+            logger.warnSafe(e) { "LLM provider returned a transient error for case $caseId" }
             val classification = ProviderErrorClassifier.classify(providerException)
             emit(
                 ErrorEvent(
@@ -187,8 +191,10 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
             )
         }
         else -> {
-            // Not a provider HTTP error — preserve the original generic behaviour.
-            logger.error(e) { "Error during agent execution" }
+            // Not a provider HTTP error — preserve the original generic behaviour. The exception can come from a tool, a
+            // template or a store and carry their content: class and origin above DEBUG, the throwable at DEBUG. The
+            // WarnEvent below keeps the message for the case.
+            logger.errorSafe(e) { "Error during agent execution for case $caseId" }
             emit(
                 WarnEvent(
                     namespaceId = namespaceId,

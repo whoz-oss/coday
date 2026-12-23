@@ -13,6 +13,8 @@ import io.whozoss.agentos.plugins.http.net.SpecSource
 import io.whozoss.agentos.plugins.http.openapi.CurationResult
 import io.whozoss.agentos.plugins.http.openapi.OpenApiReader
 import io.whozoss.agentos.plugins.http.openapi.OperationCurator
+import io.whozoss.agentos.sdk.logging.errorSafe
+import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
 import java.time.Clock
 import java.time.Duration
@@ -59,7 +61,8 @@ class OperationCatalogueCache(
     private sealed interface Loaded {
         class Success(val entry: Entry) : Loaded
         data object Unchanged : Loaded
-        class Failure(val reason: String) : Loaded
+        /** [kind] is what can be logged above DEBUG: a short fixed text, the class of an exception or an HTTP status, never the reason. */
+        class Failure(val reason: String, val kind: String) : Loaded
     }
 
     private val entries = object : LinkedHashMap<String, Entry>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
@@ -113,9 +116,11 @@ class OperationCatalogueCache(
                 CatalogueOutcome.Ready(entry.catalogue)
             }
             is Loaded.Failure -> {
-                if (existing == null) return CatalogueOutcome.Failed(loaded.reason)
-                logger.warn {
-                    "HTTP_API '$configName': document refresh failed (${loaded.reason}), serving the cached catalogue"
+                if (existing == null) return CatalogueOutcome.Failed(loaded.reason, kind = loaded.kind)
+                // The reason can carry the words of the document server (a fetch failure echoes its URL) or of the
+                // document itself. It is kept for the namespace description below.
+                logger.warnSafe(detail = { loaded.reason }) {
+                    "HTTP_API '$configName': document refresh failed (${loaded.kind}), serving the cached catalogue"
                 }
                 put(key, Entry(existing.catalogue, clock.instant(), etag = existing.etag))
                 CatalogueOutcome.Ready(existing.catalogue, staleReason = loaded.reason)
@@ -129,35 +134,36 @@ class OperationCatalogueCache(
             is FetchOutcome.Fetched ->
                 build(outcome.text, etag = outcome.etag, configName = configName, config = config)
             FetchOutcome.NotModified ->
-                if (existing != null) Loaded.Unchanged else Loaded.Failure(UNEXPECTED_NOT_MODIFIED)
-            is FetchOutcome.Failed -> Loaded.Failure(outcome.reason)
+                if (existing != null) Loaded.Unchanged else Loaded.Failure(UNEXPECTED_NOT_MODIFIED, kind = KIND_UNEXPECTED_NOT_MODIFIED)
+            is FetchOutcome.Failed -> Loaded.Failure(outcome.reason, kind = outcome.kind)
         }
     }
 
     private fun readAndBuild(file: String, configName: String, config: HttpApiConfig): Loaded {
         val loaded = when (val outcome = fileSource.read(file, maxBytes = config.spec.maxBytes)) {
             is FileReadOutcome.Read -> build(outcome.text, etag = null, configName = configName, config = config)
-            is FileReadOutcome.Failed -> Loaded.Failure(outcome.reason)
+            is FileReadOutcome.Failed -> Loaded.Failure(outcome.reason, kind = KIND_FILE_UNREADABLE)
         }
         if (loaded !is Loaded.Failure) return loaded
-        logger.error { "HTTP_API '$configName': document file cannot be loaded: ${loaded.reason}" }
-        return Loaded.Failure(FILE_LOAD_FAILED)
+        // The reason names the host path of the file (OS user name) and what the parser said of the document.
+        logger.errorSafe(detail = { loaded.reason }) { "HTTP_API '$configName': spec load failed (document file cannot be loaded)" }
+        return Loaded.Failure(FILE_LOAD_FAILED, kind = loaded.kind)
     }
 
     private fun build(text: String, etag: String?, configName: String, config: HttpApiConfig): Loaded {
         val document = try {
             OpenApiReader.read(text, maxBytes = config.spec.maxBytes)
         } catch (e: IllegalArgumentException) {
-            return Loaded.Failure(e.message ?: "unreadable OpenAPI document")
+            return Loaded.Failure(e.message ?: "unreadable OpenAPI document", kind = KIND_UNREADABLE_DOCUMENT)
         }
         val resolution =
             BaseUrlResolver.resolve(configured = config.baseUrl, serverUrl = document.serverUrl, urlPolicy = urlPolicy)
         val baseUrl = when (resolution) {
             is BaseUrlResolution.Resolved -> resolution.url
-            is BaseUrlResolution.Unusable -> return Loaded.Failure(resolution.reason)
+            is BaseUrlResolution.Unusable -> return Loaded.Failure(resolution.reason, kind = KIND_BASE_URL_UNUSABLE)
         }
         val auth = ApiKeyPlacementResolver.resolve(config.auth, document.apiKeyScheme, configName)
-        apiKeyHeaderCollision(config, auth)?.let { return Loaded.Failure(it) }
+        apiKeyHeaderCollision(config, auth)?.let { return Loaded.Failure(it, kind = KIND_API_KEY_HEADER_COLLISION) }
         return when (val curated = OperationCurator.curate(document, config, configName, auth = auth.auth)) {
             is CurationResult.Selected -> {
                 logWarnings(configName, curated)
@@ -174,7 +180,10 @@ class OperationCatalogueCache(
                 Loaded.Success(Entry(catalogue, clock.instant(), etag = etag))
             }
             is CurationResult.TooManyOperations ->
-                Loaded.Failure("${curated.count} operations selected, exceeds maxTools=${curated.max}")
+                Loaded.Failure(
+                    "${curated.count} operations selected, exceeds maxTools=${curated.max}",
+                    kind = KIND_MAX_TOOLS_EXCEEDED,
+                )
         }
     }
 
@@ -192,10 +201,12 @@ class OperationCatalogueCache(
 
     private fun logWarnings(configName: String, curated: CurationResult.Selected) {
         if (curated.warnings.isEmpty()) return
-        val shown = curated.warnings.take(WARNINGS_SHOWN).joinToString("; ") { "${it.operationKey}: ${it.reason}" }
-        logger.warn {
+        val shown = curated.warnings.take(WARNINGS_SHOWN).map { "${it.operationKey}: ${it.reason}" }
+        // The operation keys and the reasons come from the external OpenAPI document: counts above DEBUG, the first ones
+        // at DEBUG. The warnings stay in the catalogue, for the namespace description.
+        logger.warnSafe(detail = { "document warnings: ${shown.joinToString("; ")}" }) {
             "HTTP_API '$configName': ${curated.operations.size} operation(s) exposed, " +
-                "${curated.warnings.size} warning(s): $shown"
+                "${curated.warnings.size} warning(s) in the document (enable DEBUG for the operations)"
         }
     }
 
@@ -215,5 +226,13 @@ class OperationCatalogueCache(
         private const val LOAD_FACTOR = 0.75f
         private const val WARNINGS_SHOWN = 5
         private const val UNEXPECTED_NOT_MODIFIED = "server answered 304 to an unconditional request"
+
+        // What a non-fetch failure is called above DEBUG: fixed texts, they quote neither the document nor the config.
+        private const val KIND_UNEXPECTED_NOT_MODIFIED = "unexpected 304"
+        private const val KIND_FILE_UNREADABLE = "document file unreadable"
+        private const val KIND_UNREADABLE_DOCUMENT = "unreadable document"
+        private const val KIND_BASE_URL_UNUSABLE = "base URL unusable"
+        private const val KIND_API_KEY_HEADER_COLLISION = "API key header collision"
+        private const val KIND_MAX_TOOLS_EXCEEDED = "maxTools exceeded"
     }
 }

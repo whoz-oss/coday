@@ -40,7 +40,7 @@
         <sf-run-card [run]="run" (action)="onRunAction(run.id, $event)" />
       </div>
     } @empty {
-      <p class="empty sf-muted">No run in this workstream.</p>
+      <ds-empty-state compact heading="No run in this workstream." />
     }
   </div>
 </section>

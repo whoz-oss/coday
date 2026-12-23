@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEntityReference
 import io.whozoss.agentos.sdk.notification.NotificationEvent
 import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -78,7 +79,7 @@ class CaseMentionService(
                     }.forEach { member ->
                         notify(member.id, caseId, namespaceId, caseTitle, author, byName, snippet, operationId)
                     }
-            }.onFailure { logger.warn(it) { "Could not resolve the mentions of a message of case $caseId" } }
+            }.onFailure { logger.warnSafe(it) { "Could not resolve the mentions of a message of case $caseId" } }
         }
     }
 
@@ -116,8 +117,8 @@ class CaseMentionService(
                 ),
             )
         } catch (e: Exception) {
-            // Ids only: the snippet and the names stay out of the logs.
-            logger.warn(e) { "Could not notify user $recipientId of a mention in case $caseId" }
+            // Ids only: the snippet and the names stay out of the logs, the throwable included.
+            logger.warnSafe(e) { "Could not notify user $recipientId of a mention in case $caseId" }
         }
     }
 

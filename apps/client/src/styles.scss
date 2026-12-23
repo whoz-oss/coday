@@ -74,15 +74,6 @@ body {
   }
 }
 
-@keyframes cd-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @keyframes cd-pulse {
   0%,
   100% {
@@ -148,52 +139,6 @@ agentos-shell {
     }
   }
 
-  /* Base button reset — agentos-ui only */
-  .btn {
-    appearance: none;
-    margin: 0;
-    font: inherit;
-    cursor: pointer;
-    text-align: center;
-    user-select: none;
-    -webkit-tap-highlight-color: transparent;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-pill, 0);
-  }
-
-  /* Primary button — agentos-ui only */
-  .btn-primary {
-    background: var(--color-accent);
-    color: var(--color-text-inverse);
-    border: 1px solid var(--color-accent);
-    font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 15px;
-    letter-spacing: 0.04em;
-    padding: 0 14px;
-    height: 34px;
-    gap: 7px;
-
-    &:hover {
-      background: var(--color-accent-700);
-      border-color: var(--color-accent-700);
-    }
-
-    &:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-  }
-
-  /* Icon-only variant — square, no horizontal padding */
-  .btn-icon {
-    padding: 0;
-    width: 32px;
-  }
-
   /* Input — agentos-ui design system */
   .input {
     width: 100%;
@@ -245,13 +190,6 @@ agentos-shell {
 .cdk-overlay-pane {
   .mat-mdc-dialog-container {
     max-height: 80vh;
-  }
-}
-
-/* Compact dialog — used for confirmation dialogs and other small modals */
-.cdk-overlay-pane.confirm-dialog-panel {
-  .mat-mdc-dialog-container {
-    height: auto;
   }
 }
 

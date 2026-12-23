@@ -162,8 +162,7 @@
     color: var(--color-text, #1d1d1f);
   }
 
-  &__badge,
-  &__status {
+  &__badge {
     font-size: 0.75rem;
     padding: 0.1rem 0.5rem;
     border-radius: 999px;
@@ -171,23 +170,9 @@
     color: var(--color-text-secondary, #6e6e73);
   }
 
-  &__badge--secret {
-    background: color-mix(in srgb, var(--color-warning, #b25000) 15%, transparent);
-    color: var(--color-warning, #b25000);
-  }
-
   &__status {
     flex-shrink: 0;
     margin-left: auto;
-
-    &--done {
-      background: var(--color-success-bg, rgba(52, 199, 89, 0.15));
-      color: var(--color-success, #1b7f37);
-    }
-
-    &--problem {
-      color: var(--color-error, #d70015);
-    }
   }
 
   &__json {
@@ -279,21 +264,21 @@
     gap: 0.5rem;
     margin: 0;
     padding: 0.6rem 0.75rem 0.75rem;
-    border: 1px solid var(--color-warning, #b25000);
-    border-radius: 8px;
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius-md, 0);
 
     legend {
       padding: 0 0.25rem;
       font-size: 0.85rem;
       font-weight: 500;
-      color: var(--color-text, #1d1d1f);
+      color: var(--color-text);
     }
   }
 
   &__secret-for {
     font-size: 0.75rem;
     font-weight: 400;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__secret-label {
@@ -308,22 +293,12 @@
     align-items: center;
     gap: 0.5rem;
     font-size: 0.85rem;
+  }
 
-    input {
-      flex: 1 1 12rem;
-      min-height: 32px;
-      padding: 0.35rem 0.6rem;
-      border: 1px solid var(--color-border, rgba(0, 0, 0, 0.15));
-      border-radius: 8px;
-      background: var(--color-surface, #ffffff);
-      color: var(--color-text, #1d1d1f);
-      font: inherit;
-
-      &:focus-visible {
-        outline: 2px solid var(--color-primary, #0071e3);
-        outline-offset: 2px;
-      }
-    }
+  // A `dsControl`: only its place in the row is local.
+  &__secret-input {
+    flex: 1 1 12rem;
+    min-width: 0;
   }
 
   &__report {
@@ -344,14 +319,9 @@
     gap: 0.5rem;
   }
 
+  // A `dsControl` textarea: the class is a hook, the look is the primitive's.
   &__comment {
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.15));
-    border-radius: 8px;
-    background: var(--color-surface, #ffffff);
-    color: var(--color-text, #1d1d1f);
-    font: inherit;
-    resize: vertical;
+    min-width: 0;
   }
 
   &__actions {
@@ -369,39 +339,5 @@
     color: var(--color-warning, #b25000);
   }
 
-  &__btn {
-    min-height: 32px;
-    padding: 0.45rem 1rem;
-    border-radius: 8px;
-    border: none;
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-primary, #0071e3);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-
-    &--primary {
-      background: var(--color-primary, #0071e3);
-      color: var(--color-text-inverse, #ffffff);
-    }
-
-    &--secondary {
-      background: var(--color-surface-secondary, rgba(0, 0, 0, 0.06));
-      color: var(--color-text, #1d1d1f);
-    }
-
-    &--danger {
-      background: var(--color-error, #d70015);
-      color: var(--color-text-inverse, #ffffff);
-    }
-  }
+  // The look is `dsButton` (secondary / primary / danger-solid); the class names are hooks.
 }

@@ -40,13 +40,20 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== group.userGroupId) {
-                  <button type="button" [attr.aria-label]="'Edit ' + group.name" (click)="edit(group)">Edit</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Edit ' + group.name"
+                    (click)="edit(group)"
+                  >
+                    Edit
+                  </button>
                 }
                 <agentos-row-delete-action
                   [rowKey]="group.userGroupId"
                   [rowLabel]="group.name"
                   [state]="deletion"
-                  deleteClass="settings-table__delete"
                   confirmLabelClass="settings-table__confirm-label"
                   (deleteRequested)="deletion.request(group.userGroupId)"
                   (deleteConfirmed)="confirmDelete(group)"

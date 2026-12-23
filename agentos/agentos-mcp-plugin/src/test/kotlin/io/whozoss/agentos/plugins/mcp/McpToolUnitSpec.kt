@@ -138,10 +138,13 @@ class McpToolUnitSpec :
             result.errorType shouldBe "McpConnectionException"
         }
 
-        "transport failure gives the model a fixed text, never the exception message, and logs the detail" {
+        "transport failure gives the model a fixed text, never the exception message; the detail is at DEBUG only" {
             val connection = mockk<McpConnectionPort>()
             every { connection.callTool(any(), any()) } throws
-                McpConnectionException("Tool call 'search_repos' failed: 401 for https://mcp.example.com/?token=secret=XYZ")
+                McpConnectionException(
+                    "Tool call 'search_repos' failed: 401 for https://mcp.example.com/?token=secret=XYZ",
+                    IllegalStateException("cause also says secret=XYZ"),
+                )
 
             val tool = makeTool(connection = connection)
             var result: ToolExecutionResult? = null
@@ -152,7 +155,14 @@ class McpToolUnitSpec :
             result!!.output shouldNotContain "XYZ"
             (result!!.errorMessage ?: "") shouldNotContain "XYZ"
             result!!.errorType shouldBe "McpConnectionException"
-            logs.messagesAt(Level.ERROR).single() shouldContain "secret=XYZ"
+            // ERROR: tool name and exception class, nothing else
+            val error = logs.messagesAt(Level.ERROR).single()
+            error shouldContain "search_repos"
+            error shouldContain "McpConnectionException"
+            // the secret appears in no event at INFO or above, throwable and cause chain included
+            logs.renderedFrom(Level.INFO).forEach { it shouldNotContain "XYZ" }
+            // and the detail is still there for a diagnosis, at DEBUG
+            logs.renderedAt(Level.DEBUG).any { it.contains("secret=XYZ") } shouldBe true
         }
 
         "a call the server refuses as invalid tells the model to fix its arguments, without the server's message" {

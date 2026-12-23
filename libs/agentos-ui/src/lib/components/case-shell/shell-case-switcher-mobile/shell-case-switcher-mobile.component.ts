@@ -2,7 +2,7 @@ import { WorkspaceView } from '../../../services/case-workspace.service'
 import { ChangeDetectionStrategy, Component, computed, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import { AvatarComponent, IconButtonDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
@@ -35,6 +35,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     CaseDrawerComponent,
     ProjectTreeComponent,
     AvatarComponent,
+    IconButtonDirective,
     SegmentedComponent,
     NamespaceMenuComponent,
     NamespaceSectionsComponent,
@@ -71,8 +72,6 @@ export class ShellCaseSwitcherMobileComponent {
   readonly selectedNamespace = input<NamespaceListItem | null>(null)
   readonly namespaces = input<NamespaceListItem[]>([])
   readonly nsMenuOpen = input(false)
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT

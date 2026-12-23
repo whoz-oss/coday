@@ -10,7 +10,7 @@ import { NamespaceOption } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { FactoryRun, RunCardState } from '../../core/models'
 import { RunStatusKey } from '../workstreams/run-status-filter'
-import { HistoryPageComponent } from './history-page.component'
+import { HistoryPageComponent, STATUS_CHIP } from './history-page.component'
 
 type Row = FactoryRun & {
   cost: number | null
@@ -168,7 +168,7 @@ function idleRun(id: string, cardState: RunCardState = 'succeeded'): FactoryRun 
 }
 
 function chipLabels(host: HTMLElement): string[] {
-  return Array.from(host.querySelectorAll('tr[mat-row] sf-status-chip')).map((el) => {
+  return Array.from(host.querySelectorAll('tr[mat-row] ds-status')).map((el) => {
     const clone = el.cloneNode(true) as HTMLElement
     clone.querySelectorAll('mat-icon').forEach((icon) => icon.remove())
     return clone.textContent?.trim() ?? ''
@@ -344,6 +344,28 @@ describe('HistoryPageComponent', () => {
       expect(chipLabels(host)).toEqual([label])
     })
 
+    const tones: Array<[RunStatusKey, FactoryRun, string]> = [
+      ['running', workingRun('wf-x', 'running'), 'running'],
+      ['pending', workingRun('wf-x', 'pending'), 'neutral'],
+      ['waiting_human', workingRun('wf-x', 'waiting_human'), 'waiting'],
+      ['blocked', workingRun('wf-x', 'blocked'), 'blocked'],
+      ['failed', workingRun('wf-x', 'failed', 'failed'), 'failed'],
+      ['succeeded', idleRun('wf-x'), 'success'],
+      ['destroyed', destroyedWithRun, 'neutral'],
+    ]
+
+    it.each(tones)('shows %s with the %s tone of the status table', async (key, run, tone) => {
+      const { host } = await setup([run])
+
+      expect(STATUS_CHIP[key].tone).toBe(tone)
+      const pill = host.querySelector('tr[mat-row] ds-status')
+      expect(pill?.classList.contains(`ds-status--${tone}`)).toBe(true)
+    })
+
+    it('covers every run status key in the table', () => {
+      expect(Object.keys(STATUS_CHIP).sort()).toEqual(tones.map(([key]) => key).sort())
+    })
+
     it('highlights and spins only the running rows', async () => {
       const { host } = await setup([
         workingRun('wf-run', 'running'),
@@ -356,7 +378,7 @@ describe('HistoryPageComponent', () => {
         el.textContent?.trim()
       )
       expect(active).toEqual(['wf-run'])
-      const spinning = host.querySelectorAll('tr[mat-row] mat-icon.sf-spin').length
+      const spinning = host.querySelectorAll('tr[mat-row] mat-icon.ds-status__icon--spin').length
       expect(spinning).toBe(1)
     })
 

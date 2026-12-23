@@ -1,5 +1,6 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.scheduling.annotation.Scheduled
@@ -26,7 +27,7 @@ class NotificationCleanupJob(
             runBatches()
         } catch (e: Exception) {
             // A sweep must never die: the next tick runs again.
-            logger.error(e) { "[NotificationCleanup] sweep failed" }
+            logger.errorSafe(e) { "[NotificationCleanup] sweep failed" }
         }
     }
 

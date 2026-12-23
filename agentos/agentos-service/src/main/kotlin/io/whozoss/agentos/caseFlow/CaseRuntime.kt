@@ -1,9 +1,8 @@
 package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
-import io.whozoss.agentos.caseEvent.InMemoryCaseEventList
-import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.orchestration.CaseEventEmitter
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -16,8 +15,6 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
-import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
-import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import kotlinx.coroutines.CancellationException
@@ -27,15 +24,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mu.KLogging
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -50,7 +45,8 @@ private data class PendingCommand(
 /**
  * Runtime execution engine for a case.
  *
- * Owns only execution state: the event list, the SSE flow, and the stop requested for the turn, if any.
+ * Owns only execution state; the event log, the SSE flow and the live status live in [eventLog], published
+ * read-only as [liveView].
  * All business logic is delegated back to [CaseService] through four callbacks:
  *
  * ## Admission lock
@@ -89,7 +85,7 @@ class CaseRuntime(
      */
     val caseCreatedAt: Instant,
     private val updateStatusCallback: (UUID, CaseStatus) -> Unit,
-    private val storeEvent: (CaseEvent) -> CaseEvent,
+    storeEvent: (CaseEvent) -> CaseEvent,
     private val selectAgent: (content: List<MessageContent>, pastEvents: List<CaseEvent>) -> List<CaseEvent>,
     private val isAgentAuthorized: (agentName: String, userId: UUID?) -> Boolean,
     private val runAgent: suspend (
@@ -101,26 +97,45 @@ class CaseRuntime(
     ) -> Unit,
     inputEvents: List<CaseEvent> = emptyList(),
     initialStatus: CaseStatus = CaseStatus.CREATED,
-    private val emitter: DefaultCaseEventEmitter = DefaultCaseEventEmitter(),
+    emitter: DefaultCaseEventEmitter = DefaultCaseEventEmitter(),
     /**
      * Maximum number of internal steps per user message before the runtime transitions to
      * [CaseStatus.ERROR]. Configurable via [io.whozoss.agentos.config.LimitsConfigProperties].
      * Defaults to 100 to preserve the previous hardcoded value.
      */
     private val maxIterations: Int = 100,
-) : CaseEventEmitter by emitter {
-    /** The whole log of the case, re-runs included. Read it through [conversation] to reason on it. */
-    private val eventList = InMemoryCaseEventList(inputEvents)
+) : CaseEventEmitter {
+    /**
+     * Guards against concurrent [run] invocations.
+     * Claimed atomically at the top of [run] via [AtomicBoolean.compareAndSet];
+     * released in the finally block. Callers launch [run] unconditionally —
+     * the second invocation returns immediately without doing any work.
+     */
+    private val runInFlight = AtomicBoolean(false)
 
     /**
-     * The conversation as it effectively stands: the log without what a re-run of a user message cut off
-     * (see [effectiveConversation]). This is the single door through which the runtime, the agents and their
-     * tools read the history, so that none of them ever sees a message that was replaced.
+     * The live journal of the case: event log, SSE flow, live status, activity. The flag [runInFlight] stays here,
+     * guarded together with the admission lock; the log only reads it.
      */
-    private fun conversation(): List<CaseEvent> = eventList.getAll().effectiveConversation()
+    internal val eventLog =
+        CaseEventLog(id, namespaceId, caseCreatedAt, storeEvent, inputEvents, initialStatus, emitter) { runInFlight.get() }
 
-    /** The effective conversation, for the validation of a re-run (see [CaseServiceImpl.addMessage]). */
+    /** Read-only observation handle of this case, for observers that must not drive its execution. */
+    val liveView: CaseLiveView get() = eventLog
+
+    /**
+     * The conversation as it effectively stands (see [CaseEventLog.effectiveConversation]). This is the single door
+     * through which the runtime, the agents and their tools read the history, so that none of them ever sees a
+     * message that was replaced.
+     */
+    private fun conversation(): List<CaseEvent> = eventLog.effectiveConversation()
+
+    /** The effective conversation, for the validation of a re-run (see [CaseServiceImpl.addMessage]). Delegates to [eventLog]; kept until WZ-36703. */
     fun conversationSnapshot(): List<CaseEvent> = conversation()
+
+    override val events: SharedFlow<CaseEvent> get() = eventLog.events
+
+    override fun emit(event: CaseEvent) = eventLog.emit(event)
 
     /**
      * The stop requested for the current turn, [StopRequest.NOT_REQUESTED] while there is none. Raised by
@@ -158,25 +173,11 @@ class CaseRuntime(
     }
 
     /**
-     * Guards against concurrent [run] invocations.
-     * Claimed atomically at the top of [run] via [AtomicBoolean.compareAndSet];
-     * released in the finally block. Callers launch [run] unconditionally —
-     * the second invocation returns immediately without doing any work.
-     */
-    private val runInFlight = AtomicBoolean(false)
-
-    /**
      * Monotonic start time of the latest user turn. It is recorded before persistence so the
      * resulting duration includes the full locally observable path: message storage, scheduling,
      * orchestration, LLM calls, tools, and final status publication.
      */
     private val userTurnStartedAtNanos = AtomicLong(0)
-
-    /** Backs [activityCount]. */
-    private val activity = AtomicLong(0)
-
-    /** Backs [isToolRunning]: ids of the tool requests emitted by the current agent run and not answered yet. */
-    private val toolsInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
      * Job of the turn executing inside [run]: from the user's message until the agents hand back to
@@ -214,8 +215,6 @@ class CaseRuntime(
      */
     private val pendingQuestionResumptions = ArrayDeque<QuestionEvent>()
 
-    private val _statusFlow = MutableStateFlow(initialStatus)
-
     // -------------------------------------------------------------------------
     // Public state
     // -------------------------------------------------------------------------
@@ -227,8 +226,9 @@ class CaseRuntime(
      * correct persisted status rather than always [CaseStatus.CREATED].
      * Consumers can combine this with [subscriptionCount] to react to the
      * conjunction of "case is idle" and "no SSE subscribers".
+     * Delegates to [eventLog]; kept until WZ-36703.
      */
-    val statusFlow: StateFlow<CaseStatus> = _statusFlow.asStateFlow()
+    val statusFlow: StateFlow<CaseStatus> get() = eventLog.status
 
     /**
      * Mark the current turn stopped and clear the command queue: the turn ends as [CaseStatus.IDLE].
@@ -338,13 +338,13 @@ class CaseRuntime(
     }
 
     fun ownsAdmission(owner: Admission): Boolean = synchronized(this) {
-        admission === owner && !owner.cancelled && !_statusFlow.value.isTerminal()
+        admission === owner && !owner.cancelled && !eventLog.status.value.isTerminal()
     }
 
     fun releaseAdmission(owner: Admission) = synchronized(this) {
         if (admission === owner) {
             admissionWriting = false
-            if (owner.cancelled || _statusFlow.value != CaseStatus.PENDING && !isRunning()) admission = null
+            if (owner.cancelled || eventLog.status.value != CaseStatus.PENDING && !isRunning()) admission = null
         }
     }
 
@@ -363,7 +363,7 @@ class CaseRuntime(
      * caller's job ([CaseServiceImpl.rewindCase]).
      */
     fun rewindFrom(eventId: UUID): Int {
-        val removed = eventList.removeFrom(eventId)
+        val removed = eventLog.truncateFrom(eventId)
         if (removed > 0) {
             commandQueue.clear()
             pendingQuestionResumptions.clear()
@@ -378,7 +378,7 @@ class CaseRuntime(
      * Plain removal: holds no admission lock and does no I/O. Checking that the case is idle is the caller's job
      * ([CaseServiceImpl.deleteMessage]).
      */
-    fun removeEvents(eventIds: Collection<UUID>): Int = eventList.removeAll(eventIds)
+    fun removeEvents(eventIds: Collection<UUID>): Int = eventLog.removeEvents(eventIds)
 
     /**
      * Claim the [CaseStatus.PENDING] transition atomically, in memory only: a turn is queued and has not
@@ -392,8 +392,8 @@ class CaseRuntime(
      * calling [publishStatus] **outside** the monitor so no blocking I/O runs under the lock.
      */
     fun claimPending(): CaseStatus? = synchronized(this) {
-        if (!isRunning() && !_statusFlow.value.isTerminal() && _statusFlow.value != CaseStatus.PENDING) {
-            _statusFlow.value = CaseStatus.PENDING
+        if (!isRunning() && !eventLog.status.value.isTerminal() && eventLog.status.value != CaseStatus.PENDING) {
+            eventLog.setStatus(CaseStatus.PENDING)
             CaseStatus.PENDING
         } else null
     }
@@ -408,8 +408,8 @@ class CaseRuntime(
      * [publishStatus] **outside** the monitor.
      */
     fun claimCancelPending(): CaseStatus? = synchronized(this) {
-        if (!isRunning() && _statusFlow.value == CaseStatus.PENDING) {
-            _statusFlow.value = CaseStatus.IDLE
+        if (!isRunning() && eventLog.status.value == CaseStatus.PENDING) {
+            eventLog.setStatus(CaseStatus.IDLE)
             CaseStatus.IDLE
         } else null
     }
@@ -423,72 +423,33 @@ class CaseRuntime(
      */
     fun publishStatus(status: CaseStatus) = updateStatusCallback(id, status)
 
-    /** Number of active SSE subscribers. Useful as a synchronisation barrier in tests. */
-    val subscriptionCount get() = emitter.subscriptionCount
+    /** Number of active SSE subscribers. Delegates to [eventLog]; kept until WZ-36703. */
+    val subscriptionCount get() = eventLog.subscriptionCount
 
-    /** Monotonic count of non-blocking live emissions rejected by the runtime buffer. */
-    val deliveryFailureCount get() = emitter.deliveryFailureCount
+    /** Monotonic count of non-blocking live emissions rejected by the runtime buffer. Delegates to [eventLog]; kept until WZ-36703. */
+    val deliveryFailureCount get() = eventLog.deliveryFailureCount
 
-    /**
-     * Monotonic count of this case's activity: every event it emits and every [recordActivity].
-     * Only its changes matter: a delegation waiting on this case compares two readings to tell a
-     * sub-case that is working from a silent one.
-     */
-    val activityCount: Long get() = activity.get()
+    /** Monotonic count of this case's activity (see [CaseLiveView.activityCount]). Delegates to [eventLog]; kept until WZ-36703. */
+    val activityCount: Long get() = eventLog.activityCount
 
-    /**
-     * Record activity without an event. A delegation relays the activity of the sub-case it waits on
-     * to its own case this way, so that a delegation waiting on that case sees it working too.
-     */
-    fun recordActivity() {
-        activity.incrementAndGet()
-    }
+    /** Record activity without an event (see [CaseEventLog.recordActivity]). Delegates to [eventLog]; kept until WZ-36703. */
+    fun recordActivity() = eventLog.recordActivity()
 
-    /**
-     * True while a tool call of the current agent run has started and not answered yet. A delegation waiting on
-     * this case does not count that time against its inactivity budget: the tool's own timeout bounds it
-     * (a bash command, an MCP or an HTTP call), and a build or a test run legitimately stays silent for minutes.
-     * Agent runs are serial, so whatever is left when a run ends (a cancelled tool, a tool whose cancellation
-     * escaped, never answers) is dropped then, see [runAgentOnConversation].
-     */
-    val isToolRunning: Boolean get() = toolsInFlight.isNotEmpty()
+    /** True while a tool call of the current agent run has not answered yet (see [CaseLiveView.isToolRunning]). Delegates to [eventLog]; kept until WZ-36703. */
+    val isToolRunning: Boolean get() = eventLog.isToolRunning
 
-    fun pushEvents(events: Collection<CaseEvent>) {
-        events.forEach { eventList.add(it) }
-    }
+    /** Add events to the in-memory log only. Delegates to [eventLog]; kept until WZ-36703. */
+    fun pushEvents(events: Collection<CaseEvent>) = eventLog.appendInMemory(events)
 
     // -------------------------------------------------------------------------
     // Event emission
     // -------------------------------------------------------------------------
 
     /**
-     * Persist an event via the service callback, then add it to the local list and
-     * emit it on the SSE flow. The runtime never passes itself to the service.
+     * Emit an event on this runtime's SSE flow without persisting it or adding it to the local event list.
+     * Delegates to [eventLog]; kept until WZ-36703.
      */
-    private fun storeAndEmitEvent(event: CaseEvent) {
-        val saved = storeEvent(event)
-        eventList.add(saved)
-        emit(saved)
-    }
-
-    /**
-     * Emit an event on this runtime's SSE flow
-     * without persisting or adding it to the local event list.
-     */
-    fun emitEvent(event: CaseEvent) {
-        emit(event)
-    }
-
-    /** Every live emission, stored or not, is activity of the case (see [activityCount]). */
-    override fun emit(event: CaseEvent) {
-        recordActivity()
-        when (event) {
-            is ToolRequestEvent -> toolsInFlight.add(event.toolRequestId)
-            is ToolResponseEvent -> toolsInFlight.remove(event.toolRequestId)
-            else -> Unit
-        }
-        emitter.emit(event)
-    }
+    fun emitEvent(event: CaseEvent) = eventLog.emitTransient(event)
 
     // -------------------------------------------------------------------------
     // User message entry point
@@ -522,7 +483,7 @@ class CaseRuntime(
         }
 
         if (answerToEventId != null) {
-            val questionEvent = eventList.getById(answerToEventId)
+            val questionEvent = eventLog.findById(answerToEventId)
             when {
                 questionEvent == null -> {
                     logger.warn { "[CaseRuntime $id] Question event $answerToEventId not found, treating as regular message" }
@@ -541,7 +502,7 @@ class CaseRuntime(
                     if (answerText.isBlank()) {
                         logger.warn { "[CaseRuntime $id] Answer text is blank for question $answerToEventId" }
                     } else {
-                        storeAndEmitEvent(questionEvent.createAnswer(actor, answerText))
+                        eventLog.storeAndEmit(questionEvent.createAnswer(actor, answerText))
                         logger.debug { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
                         return // answer is passive — waits for agent to process it
                     }
@@ -549,7 +510,7 @@ class CaseRuntime(
             }
         }
 
-        storeAndEmitEvent(
+        eventLog.storeAndEmit(
             MessageEvent(
                 caseId = id,
                 namespaceId = namespaceId,
@@ -563,7 +524,7 @@ class CaseRuntime(
         )
         // The new message is already in the log: for a re-run, the conversation is cut before the replaced message,
         // so the agent is chosen from what stood before it.
-        selectAgent(content, conversation()).forEach { storeAndEmitEvent(it) }
+        selectAgent(content, conversation()).forEach { eventLog.storeAndEmit(it) }
     }
 
     // -------------------------------------------------------------------------
@@ -576,20 +537,17 @@ class CaseRuntime(
      */
     fun addAddressedMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>?, selection: AgentSelectedEvent,
         owner: Admission? = null, choice: MessageChoice = MessageChoice.NONE): Boolean {
-        storeAndEmitEvent(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
+        eventLog.storeAndEmit(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
             content = content, sessionContext = sessionContext,
             chosenModelName = choice.modelName, chosenReasoningEffort = choice.reasoningEffort))
         if (owner != null && !ownsAdmission(owner)) return false
-        storeAndEmitEvent(selection.copy(timestamp = Instant.now()))
+        eventLog.storeAndEmit(selection.copy(timestamp = Instant.now()))
         return owner == null || ownsAdmission(owner)
     }
 
-    /** Persist and broadcast team discussion without changing execution state. */
+    /** Persist and broadcast team discussion without changing execution state. Delegates to [eventLog]; kept until WZ-36703. */
     fun addHumanMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>? = null) {
-        storeAndEmitEvent(
-            MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor, content = content,
-                sessionContext = sessionContext, startsAgentTurn = false),
-        )
+        eventLog.publishHumanMessage(actor, content, sessionContext)
     }
 
     /**
@@ -636,7 +594,7 @@ class CaseRuntime(
      * turn must not be followed by an automatic one; the answered question then waits for the next user message.
      */
     private fun answeredQuestionAwaiting(): Boolean =
-        !isStopRequested() && !_statusFlow.value.isTerminal() && findQuestionsToResume(conversation()).isNotEmpty()
+        !isStopRequested() && !eventLog.status.value.isTerminal() && findQuestionsToResume(conversation()).isNotEmpty()
 
     /**
      * One turn of [run]: claims the runtime, runs the turn and releases the runtime.
@@ -680,7 +638,7 @@ class CaseRuntime(
             }
         } finally {
             turnJob.set(null)
-            toolsInFlight.clear()
+            eventLog.clearToolsInFlight()
             runInFlight.set(false)
             synchronized(this) {
                 if (owner != null && admission === owner && !admissionWriting) admission = null
@@ -736,14 +694,16 @@ class CaseRuntime(
                 // restart it from its AgentRunningEvent). Each step is best-effort: a store failure
                 // must not replace the cancellation.
                 runCatching { closeAgentLeftOpenByCurrentTurn() }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not close the cancelled turn" } }
+                    .onFailure { err -> logger.errorSafe(err) { "[CaseRuntime $id] Could not close the cancelled turn" } }
                 runCatching { updateStatus(status) }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not publish status $status" } }
+                    .onFailure { err -> logger.errorSafe(err) { "[CaseRuntime $id] Could not publish status $status" } }
                 logResponseFinished(status)
             }
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[CaseRuntime $id] Unexpected error during execution" }
+            // Whatever escaped the agent run: it can come from a provider, a tool or a template and carry their
+            // content. Status and class above DEBUG; the status of the case (ERROR) is what the user sees.
+            logger.errorSafe(e) { "[CaseRuntime $id] Unexpected error during execution" }
             commandQueue.clear()
             updateStatus(CaseStatus.ERROR)
             logResponseFinished(CaseStatus.ERROR)
@@ -791,7 +751,7 @@ class CaseRuntime(
         agentId: UUID,
         agentName: String,
     ) {
-        storeAndEmitEvent(AgentFinishedEvent(namespaceId = namespaceId, caseId = id, agentId = agentId, agentName = agentName))
+        eventLog.storeAndEmit(AgentFinishedEvent(namespaceId = namespaceId, caseId = id, agentId = agentId, agentName = agentName))
     }
 
     /**
@@ -842,9 +802,9 @@ class CaseRuntime(
     }
 
     private fun updateStatus(caseStatus: CaseStatus) {
-        // _statusFlow is updated first so reactive watchers (e.g. eviction watcher)
+        // The live status is updated first so reactive watchers (e.g. eviction watcher)
         // see the new status immediately, before the persistence round-trip completes.
-        _statusFlow.value = caseStatus
+        eventLog.setStatus(caseStatus)
         updateStatusCallback(id, caseStatus)
     }
 
@@ -859,7 +819,7 @@ class CaseRuntime(
         try {
             runAgent(agentName, conversation(), { conversation() }, userId) { agentMayContinue() }
         } finally {
-            toolsInFlight.clear()
+            eventLog.clearToolsInFlight()
         }
     }
 
@@ -923,7 +883,7 @@ class CaseRuntime(
                             "[CaseRuntime $id] Redirect loop detected for agent '${event.agentName}': " +
                                 "$sameAgentSelectionCount selection(s) this turn (threshold=$MAX_SAME_AGENT_SELECTIONS_PER_TURN)"
                         }
-                        storeAndEmitEvent(
+                        eventLog.storeAndEmit(
                             WarnEvent(
                                 namespaceId = namespaceId,
                                 caseId = id,
@@ -932,7 +892,7 @@ class CaseRuntime(
                                         "try rephrasing, precising or addressing another agent.",
                             ),
                         )
-                        storeAndEmitEvent(
+                        eventLog.storeAndEmit(
                             AgentFinishedEvent(
                                 namespaceId = namespaceId,
                                 caseId = id,
@@ -950,7 +910,7 @@ class CaseRuntime(
                             "[CaseRuntime $id] Agent '${event.agentName}' is not accessible " +
                                 "to user $userId — redirect blocked"
                         }
-                        storeAndEmitEvent(
+                        eventLog.storeAndEmit(
                             WarnEvent(
                                 namespaceId = namespaceId,
                                 caseId = id,
@@ -978,7 +938,7 @@ class CaseRuntime(
         logger.info { "[CaseRuntime $id] Resuming agent '${question.agentName}' after user answer" }
         // Persist the per-question correlation with the selection itself. On replay,
         // this prevents exactly this question (not merely this agent) from re-running.
-        storeAndEmitEvent(
+        eventLog.storeAndEmit(
             AgentSelectedEvent(
                 namespaceId = namespaceId,
                 caseId = id,

@@ -474,6 +474,35 @@ class LoopConfigGenerationServiceUnitSpec :
             verify(exactly = 0) { provider.getChatClient(any(), any(), any(), any()) }
         }
 
+        "single-tool: the name written in the request is in no line above DEBUG, only its length" {
+            val marker = "SearchSecretTalents-MARKER"
+            val provider = mockk<ChatClientProvider>()
+            val svc = LoopConfigGenerationService(StructuredLlmClient(provider, objectMapper, Dispatchers.Unconfined), objectMapper)
+            val logger = org.slf4j.LoggerFactory.getLogger(LoopConfigGenerationService::class.java) as ch.qos.logback.classic.Logger
+            val previousLevel = logger.level
+            logger.level = ch.qos.logback.classic.Level.DEBUG
+            val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                svc.generate(definition(listOf(mockTool("SearchTasks"))), marker, "x") // not found
+                svc.generate(definition(listOf(mockTool("A__$marker"), mockTool("B__$marker"))), marker, "x") // ambiguous
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
+
+            val logged = appender.list.toList()
+            val warns = logged.filter { it.level == ch.qos.logback.classic.Level.WARN }
+            warns.size shouldBe 2
+            warns.forEach {
+                it.formattedMessage shouldContain "name ${marker.length} chars"
+                it.formattedMessage shouldNotContain marker
+            }
+            logged.filter { it.level.isGreaterOrEqual(ch.qos.logback.classic.Level.INFO) }.forEach { it.formattedMessage shouldNotContain marker }
+            logged.count { it.level == ch.qos.logback.classic.Level.DEBUG && it.formattedMessage.contains(marker) } shouldBe 2
+        }
+
         // -------------------------------------------------------------------------
         // Base parameters: kept as given, only enriched
         // -------------------------------------------------------------------------

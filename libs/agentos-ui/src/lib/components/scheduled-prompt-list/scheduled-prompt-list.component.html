@@ -69,6 +69,8 @@
                 @if (row.scope === 'namespace') {
                   @if (deletion.confirmingId() !== row.key) {
                     <button
+                      dsButton
+                      variant="ghost"
                       type="button"
                       [attr.aria-label]="'Run ' + row.prompt.name + ' now'"
                       [disabled]="runningKey() === row.key"
@@ -76,8 +78,16 @@
                     >
                       Run now
                     </button>
-                    <button type="button" (click)="toggle(row)">{{ row.prompt.enabled ? 'Disable' : 'Enable' }}</button>
-                    <button type="button" [attr.aria-label]="'Edit ' + row.prompt.name" (click)="edit(row)">
+                    <button dsButton variant="ghost" type="button" (click)="toggle(row)">
+                      {{ row.prompt.enabled ? 'Disable' : 'Enable' }}
+                    </button>
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.prompt.name"
+                      (click)="edit(row)"
+                    >
                       Edit
                     </button>
                   }
@@ -85,14 +95,13 @@
                     [rowKey]="row.key"
                     [rowLabel]="row.prompt.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"
                     (deleteCancelled)="deletion.cancel()"
                   />
                 } @else {
-                  <button type="button" disabled>Inherited</button>
+                  <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                 }
               </div>
             </td>

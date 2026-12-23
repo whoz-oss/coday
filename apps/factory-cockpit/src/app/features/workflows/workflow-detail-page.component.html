@@ -1,8 +1,6 @@
 <div class="page">
   <header class="page-head">
-    <a mat-stroked-button class="sf-secondary back-btn" [routerLink]="backLink" data-workflow-back>
-      <mat-icon>arrow_back</mat-icon> Back
-    </a>
+    <a dsButton class="back-btn" [routerLink]="backLink" data-workflow-back> <mat-icon>arrow_back</mat-icon> Back </a>
     <div class="titles">
       <h1 class="sf-mono" data-workflow-detail-type>
         @if (state.creating()) {
@@ -20,27 +18,25 @@
     </div>
   </header>
   @if (state.loading()) {
-    <div class="state" data-workflow-detail-loading>
-      <mat-progress-spinner diameter="32" mode="indeterminate" /> Loading definition…
-    </div>
+    <ds-spinner size="lg" showLabel label="Loading definition…" data-workflow-detail-loading />
   }
   @if (state.error(); as message) {
-    <div class="banner banner--warn" role="alert" data-workflow-detail-error>{{ message }}</div>
+    <ds-notice data-workflow-detail-error>{{ message }}</ds-notice>
   }
   @if (state.saved(); as message) {
-    <p role="status" data-save-success>{{ message }}</p>
+    <ds-notice tone="success" data-save-success>{{ message }}</ds-notice>
   }
   @if (state.definition(); as def) {
     @if (!state.editing() && !state.creating() && !state.loading()) {
       <div>
         <div class="save-actions">
-          <button mat-flat-button class="sf-primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
+          <button dsButton variant="primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
             Edit workflow
           </button>
           @if (!archived() && inRegistry()) {
             <button
-              mat-stroked-button
-              class="sf-danger"
+              dsButton
+              variant="danger"
               type="button"
               (click)="deleteWorkflow()"
               [disabled]="deleting()"
@@ -60,7 +56,7 @@
           }
         </div>
         @if (deleteError(); as message) {
-          <p class="banner banner--warn" role="alert" data-delete-error>{{ message }}</p>
+          <ds-notice data-delete-error>{{ message }}</ds-notice>
         }
         <p class="sf-muted">
           Read-only definition. Editing saves a new immutable version; existing runs keep their version and hash.
@@ -73,7 +69,7 @@
         }
         @if (archived()) {
           <p class="sf-muted" data-workflow-archived>
-            <span class="wf-archived-badge">Archived</span>
+            <ds-tag class="wf-archived" variant="neutral">Archived</ds-tag>
             Archived: hidden from the list by default and unavailable for new runs. Existing runs are unchanged. Edit it
             to save a new version.
           </p>
@@ -84,25 +80,27 @@
       <fieldset class="step-contract" [disabled]="state.saving()" aria-label="Workflow identity">
         <legend>Workflow identity</legend>
         <div class="save-fields">
-          <label
-            >Workflow type
+          <ds-form-field label="Workflow type" controlId="wf-workflow-type">
             <input
+              dsControl
+              id="wf-workflow-type"
               [ngModel]="def.workflowType"
               (ngModelChange)="state.metadata('workflowType', $event)"
               [readonly]="!state.creating()"
               maxlength="128"
               data-workflow-type
             />
-          </label>
-          <label
-            >Workflow name
+          </ds-form-field>
+          <ds-form-field label="Workflow name" controlId="wf-workflow-name">
             <input
+              dsControl
+              id="wf-workflow-name"
               [ngModel]="def.title"
               (ngModelChange)="state.metadata('title', $event)"
               maxlength="256"
               data-workflow-name
             />
-          </label>
+          </ds-form-field>
         </div>
         <p class="sf-muted">
           Schema 1 · stable workflow type; immutable semantic versions. Agent discovery namespace is not stored in the
@@ -112,8 +110,8 @@
       <section class="step-contract" aria-label="Agent discovery">
         <h2>Available agents</h2>
         <button
-          mat-stroked-button
-          class="sf-secondary composer-action"
+          dsButton
+          class="composer-action"
           type="button"
           (click)="state.loadDiscovery()"
           [disabled]="state.saving()"
@@ -122,9 +120,10 @@
           <mat-icon>refresh</mat-icon> Load / refresh namespaces
         </button>
         <p class="sf-muted">Optional for human-only workflows. Load agents only when assigning an agent step.</p>
-        <label
-          >Agent discovery namespace
+        <ds-form-field label="Agent discovery namespace" controlId="wf-agent-namespace">
           <select
+            dsControl
+            id="wf-agent-namespace"
             [ngModel]="state.namespaceId()"
             (ngModelChange)="state.discoverAgents($event)"
             [disabled]="state.saving()"
@@ -135,17 +134,17 @@
               <option [value]="namespace.id">{{ namespace.name }}</option>
             }
           </select>
-        </label>
+        </ds-form-field>
         @if (state.agentsLoading()) {
-          <p role="status">Loading agents…</p>
+          <ds-spinner size="sm" showLabel label="Loading agents…" />
         }
         @if (state.discoveryError(); as message) {
-          <p role="alert">{{ message }}</p>
+          <ds-notice>{{ message }}</ds-notice>
         }
         @if (state.namespaceId() && !state.agentsLoading() && !state.agents().length) {
-          <p role="status">
+          <ds-notice tone="neutral">
             No enabled agents discovered. Existing assignments are preserved; choose another namespace or retry.
-          </p>
+          </ds-notice>
         }
       </section>
     }
@@ -158,8 +157,8 @@
         </p>
         <div class="composer-actions">
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock()"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -168,8 +167,8 @@
             <mat-icon>smart_toy</mat-icon> Add agent step
           </button>
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock('code')"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -178,8 +177,8 @@
             <mat-icon>code</mat-icon> Add code step
           </button>
           <button
-            mat-stroked-button
-            class="sf-secondary composer-action"
+            dsButton
+            class="composer-action"
             type="button"
             (click)="state.addBlock('human')"
             [disabled]="state.saving() || (def.steps?.length ?? 0) >= 500"
@@ -256,28 +255,31 @@
         @if (state.editing()) {
           <fieldset [disabled]="state.saving()" aria-label="Block properties">
             <legend>Block properties</legend>
-            <label
-              >Block ID (applied on leaving the field)
+            <ds-form-field label="Block ID (applied on leaving the field)" controlId="wf-block-id">
               <input
+                dsControl
+                id="wf-block-id"
                 [value]="step.id"
                 (change)="state.updateBlock({ id: $any($event.target).value })"
                 maxlength="128"
                 data-block-id
               />
-            </label>
-            <label
-              >Block name
+            </ds-form-field>
+            <ds-form-field label="Block name" controlId="wf-block-name">
               <input
+                dsControl
+                id="wf-block-name"
                 [ngModel]="step.name"
                 (ngModelChange)="state.updateBlock({ name: $event })"
                 maxlength="256"
                 data-block-name
               />
-            </label>
+            </ds-form-field>
             @if (step.responsibility?.kind === 'agent') {
-              <label
-                >Agent
+              <ds-form-field label="Agent" controlId="wf-block-agent">
                 <select
+                  dsControl
+                  id="wf-block-agent"
                   [ngModel]="step.responsibility?.name ?? ''"
                   (ngModelChange)="state.setAgent($event)"
                   data-block-agent
@@ -292,25 +294,26 @@
                     <option [value]="agent">{{ agent }}</option>
                   }
                 </select>
-              </label>
-              <p class="sf-muted">
+              </ds-form-field>
+              <p class="ds-hint">
                 One agent per block; use separate blocks for multiple agents. Load a namespace above to choose an agent.
               </p>
-              <label
-                >Model (optional)
+              <ds-form-field
+                label="Model (optional)"
+                controlId="wf-block-model"
+                hintId="model-help"
+                hint="Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace, otherwise the step fails when it starts."
+              >
                 <input
+                  dsControl
+                  id="wf-block-model"
                   [ngModel]="step.responsibility?.model ?? ''"
                   (ngModelChange)="state.setModel($event)"
                   placeholder="agent default"
                   maxlength="128"
-                  aria-describedby="model-help"
                   data-block-model
                 />
-              </label>
-              <p class="sf-muted" id="model-help">
-                Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace,
-                otherwise the step fails when it starts.
-              </p>
+              </ds-form-field>
               <mat-checkbox
                 [checked]="step.responsibility?.delegation === true"
                 (change)="state.setDelegation($event.checked)"
@@ -318,39 +321,48 @@
                 data-block-delegation
                 >Allow delegation (beta)</mat-checkbox
               >
-              <p class="sf-muted" id="delegation-help">
+              <p class="ds-hint" id="delegation-help">
                 Off by default: the agent works without its sub-agents. When on, it may hand work to them in sub-cases.
                 Beta: Factory follows only the step case, not the sub-cases. A delegation that runs longer than the
                 inactivity budget of the step without any event in the step case can make Factory stop the step.
               </p>
             } @else if (step.responsibility?.kind === 'human') {
-              <label
-                >Human role
+              <ds-form-field label="Human role" controlId="wf-human-role">
                 <input
+                  dsControl
+                  id="wf-human-role"
                   [ngModel]="step.responsibility?.name ?? ''"
                   (ngModelChange)="state.updateBlock({ responsibility: { kind: 'human', name: $event } })"
                   placeholder="e.g. Product owner"
                   maxlength="256"
                   data-human-role
                 />
-              </label>
-              <p class="sf-muted">
+              </ds-form-field>
+              <p class="ds-hint">
                 Waits for human approval. The role is not an AgentOS agent; no discovery is required.
               </p>
               @for (button of checkpointButtons; track button) {
-                <label
-                  >{{ button === 'approve' ? 'Approve' : 'Reject' }} button label
+                <ds-form-field
+                  [label]="(button === 'approve' ? 'Approve' : 'Reject') + ' button label'"
+                  [controlId]="'wf-checkpoint-label-' + button"
+                >
                   <input
+                    dsControl
+                    [id]="'wf-checkpoint-label-' + button"
                     [ngModel]="state.checkpointLabel(step, button)"
                     (ngModelChange)="state.updateCheckpoint(button, 'label', $event)"
                     [placeholder]="button === 'approve' ? 'Approve' : 'Reject'"
                     maxlength="64"
                     [attr.data-checkpoint-label]="button"
                   />
-                </label>
-                <label
-                  >{{ button === 'approve' ? 'Approve' : 'Reject' }} comment
+                </ds-form-field>
+                <ds-form-field
+                  [label]="(button === 'approve' ? 'Approve' : 'Reject') + ' comment'"
+                  [controlId]="'wf-checkpoint-comment-' + button"
+                >
                   <select
+                    dsControl
+                    [id]="'wf-checkpoint-comment-' + button"
                     [ngModel]="state.checkpointComment(step, button)"
                     (ngModelChange)="state.updateCheckpoint(button, 'comment', $event)"
                     [attr.data-checkpoint-comment]="button"
@@ -359,17 +371,22 @@
                     <option value="optional">Optional</option>
                     <option value="required">Required</option>
                   </select>
-                </label>
+                </ds-form-field>
               }
-              <p class="sf-muted">
+              <p class="ds-hint">
                 Buttons keep their default labels and an optional comment unless set here. The reviewer comment is given
                 to the step the work is sent back to when this step returns on FAIL.
               </p>
             } @else if (step.responsibility?.kind === 'code') {
               @if (state.isNewCodeStep(step.id) || codeVerificationPreset(step.responsibility?.name)) {
-                <label
-                  >Code verifier
+                <ds-form-field
+                  label="Code verifier"
+                  controlId="wf-code-verifier"
+                  [hint]="codeVerificationPreset(step.responsibility?.name)?.hint ?? null"
+                >
                   <select
+                    dsControl
+                    id="wf-code-verifier"
                     [ngModel]="step.responsibility?.name ?? ''"
                     (ngModelChange)="state.setCodeVerification($event)"
                     data-code-verifier
@@ -379,18 +396,18 @@
                       <option [value]="preset.id">{{ preset.label }}</option>
                     }
                   </select>
-                </label>
-                <p class="sf-muted">{{ codeVerificationPreset(step.responsibility?.name)?.hint }}</p>
+                </ds-form-field>
               } @else {
-                <p class="sf-muted">This existing code responsibility is read-only.</p>
+                <p class="ds-hint">This existing code responsibility is read-only.</p>
               }
             }
             <fieldset aria-label="Conditional routing">
               <legend>Conditional routing</legend>
               @if (step.responsibility?.kind === 'agent') {
-                <label
-                  >Route choice mode
+                <ds-form-field label="Route choice mode" controlId="wf-route-mode">
                   <select
+                    dsControl
+                    id="wf-route-mode"
                     [ngModel]="step.decision?.mode ?? ''"
                     (ngModelChange)="state.setRoutingMode($event)"
                     data-route-mode
@@ -399,7 +416,7 @@
                     <option value="single">Exactly one route</option>
                     <option value="multiple">One or more routes</option>
                   </select>
-                </label>
+                </ds-form-field>
               }
               @if (step.decision; as decision) {
                 <p>
@@ -407,18 +424,20 @@
                   chosen routes, not an additional route.
                 </p>
                 @for (route of decision.routes; track $index; let i = $index) {
-                  <label
-                    >Route {{ i + 1 }} name
+                  <ds-form-field [label]="'Route ' + (i + 1) + ' name'" [controlId]="'wf-route-name-' + i">
                     <input
+                      dsControl
+                      [id]="'wf-route-name-' + i"
                       [ngModel]="route.name"
                       (ngModelChange)="state.updateRoute(i, 'name', $event)"
                       maxlength="128"
                       [attr.data-route-name]="i"
                     />
-                  </label>
-                  <label
-                    >Route {{ i + 1 }} target
+                  </ds-form-field>
+                  <ds-form-field [label]="'Route ' + (i + 1) + ' target'" [controlId]="'wf-route-target-' + i">
                     <select
+                      dsControl
+                      [id]="'wf-route-target-' + i"
                       [ngModel]="route.target"
                       (ngModelChange)="state.updateRoute(i, 'target', $event)"
                       [attr.data-route-target]="i"
@@ -430,18 +449,24 @@
                         }
                       }
                     </select>
-                  </label>
-                  <button type="button" (click)="state.removeRoute(i)" [attr.aria-label]="'Remove route ' + (i + 1)">
+                  </ds-form-field>
+                  <button
+                    dsButton
+                    type="button"
+                    (click)="state.removeRoute(i)"
+                    [attr.aria-label]="'Remove route ' + (i + 1)"
+                  >
                     Remove route
                   </button>
                 }
-                <button type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
+                <button dsButton type="button" (click)="state.addRoute()" [disabled]="decision.routes.length >= 16">
                   Add route
                 </button>
               }
-              <label
-                >Join decision (convergence)
+              <ds-form-field label="Join decision (convergence)" controlId="wf-join-decision">
                 <select
+                  dsControl
+                  id="wf-join-decision"
                   [ngModel]="step.join ?? ''"
                   (ngModelChange)="state.updateBlock({ join: $event || undefined })"
                   data-join-decision
@@ -453,8 +478,8 @@
                     }
                   }
                 </select>
-              </label>
-              <p class="sf-muted">
+              </ds-form-field>
+              <p class="ds-hint">
                 Initial scope: one decision, 2–16 single-step branches, one join. Each branch depends only on the
                 decision and feeds only the join. The join depends on every branch; extra ordinary dependencies still
                 require success. Nested/multi-step routes are rejected.
@@ -471,9 +496,10 @@
                 PASS activation is limited to an existing direct successor: it never bypasses dependencies or disables
                 other branches. A FAIL return is enforced by Factory and replays the configured target scope.
               </p>
-              <label
-                >On PASS
+              <ds-form-field label="On PASS" controlId="wf-outcome-pass">
                 <select
+                  dsControl
+                  id="wf-outcome-pass"
                   [ngModel]="step.outcomeTransitions?.pass?.action ?? 'continue'"
                   (ngModelChange)="state.updateOutcome('pass', $event)"
                   data-outcome-pass
@@ -483,12 +509,13 @@
                     <option value="activate">Activate a direct successor</option>
                   }
                 </select>
-              </label>
+              </ds-form-field>
               @if (step.outcomeTransitions?.pass?.action === 'activate') {
                 @if (state.canConfigurePassActivate(step)) {
-                  <label
-                    >PASS destination
+                  <ds-form-field label="PASS destination" controlId="wf-outcome-pass-target">
                     <select
+                      dsControl
+                      id="wf-outcome-pass-target"
                       [ngModel]="step.outcomeTransitions?.pass?.target ?? ''"
                       (ngModelChange)="state.updateOutcomeTarget('pass', $event)"
                       data-outcome-pass-target
@@ -498,17 +525,18 @@
                         <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
                       }
                     </select>
-                  </label>
+                  </ds-form-field>
                 } @else {
-                  <p class="sf-muted">
+                  <p class="ds-hint">
                     This preserved PASS activation cannot be edited here because Factory only permits a non-decision
                     step to activate a non-conditional direct successor.
                   </p>
                 }
               }
-              <label
-                >On FAIL
+              <ds-form-field label="On FAIL" controlId="wf-outcome-fail">
                 <select
+                  dsControl
+                  id="wf-outcome-fail"
                   [ngModel]="step.outcomeTransitions?.fail?.action ?? 'block'"
                   (ngModelChange)="state.updateOutcome('fail', $event)"
                   data-outcome-fail
@@ -526,18 +554,19 @@
                     <option value="return" disabled>Return for correction (preserved; unsupported trigger)</option>
                   }
                 </select>
-              </label>
+              </ds-form-field>
               @if (!state.canConfigureFailReturn(step)) {
-                <p class="sf-muted">
+                <p class="ds-hint">
                   FAIL return is available only on agent steps with an accepted structured FAIL, on human steps for a
                   reviewer Reject, and on the GitHub PR checks code step for a real red CI verdict. Other code failures
                   block, although those steps can be replayed inside a triggered correction scope.
                 </p>
               }
               @if (step.outcomeTransitions?.fail?.action === 'return' && state.canConfigureFailReturn(step)) {
-                <label
-                  >Return destination
+                <ds-form-field label="Return destination" controlId="wf-outcome-fail-target">
                   <select
+                    dsControl
+                    id="wf-outcome-fail-target"
                     [ngModel]="step.outcomeTransitions?.fail?.target ?? ''"
                     (ngModelChange)="state.updateOutcomeTarget('fail', $event)"
                     data-outcome-fail-target
@@ -547,10 +576,11 @@
                       <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
                     }
                   </select>
-                </label>
-                <label
-                  >Correction cycle budget
+                </ds-form-field>
+                <ds-form-field label="Correction cycle budget" controlId="wf-outcome-fail-budget">
                   <input
+                    dsControl
+                    id="wf-outcome-fail-budget"
                     type="number"
                     min="1"
                     max="10"
@@ -558,11 +588,12 @@
                     (ngModelChange)="state.updateFailBudget($event)"
                     data-outcome-fail-budget
                   />
-                </label>
+                </ds-form-field>
               }
-              <label
-                >On NEEDS_RESEARCH
+              <ds-form-field label="On NEEDS_RESEARCH" controlId="wf-outcome-needs-research">
                 <select
+                  dsControl
+                  id="wf-outcome-needs-research"
                   [ngModel]="step.outcomeTransitions?.needsResearch?.action ?? 'block'"
                   (ngModelChange)="state.updateOutcome('needsResearch', $event)"
                   data-outcome-needs-research
@@ -574,9 +605,9 @@
                     <option value="return" disabled>Return to upstream step (preserved; unsupported trigger)</option>
                   }
                 </select>
-              </label>
+              </ds-form-field>
               @if (!state.canConfigureNeedsResearchReturn(step)) {
-                <p class="sf-muted">
+                <p class="ds-hint">
                   NEEDS_RESEARCH return is available only on agent steps: only an agent can report it. Without a return,
                   Factory keeps the proof and waits for a human to resume the research.
                 </p>
@@ -585,9 +616,10 @@
                 step.outcomeTransitions?.needsResearch?.action === 'return' &&
                 state.canConfigureNeedsResearchReturn(step)
               ) {
-                <label
-                  >Return destination
+                <ds-form-field label="Return destination" controlId="wf-outcome-needs-research-target">
                   <select
+                    dsControl
+                    id="wf-outcome-needs-research-target"
                     [ngModel]="step.outcomeTransitions?.needsResearch?.target ?? ''"
                     (ngModelChange)="state.updateOutcomeTarget('needsResearch', $event)"
                     data-outcome-needs-research-target
@@ -597,10 +629,11 @@
                       <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
                     }
                   </select>
-                </label>
-                <label
-                  >Correction cycle budget
+                </ds-form-field>
+                <ds-form-field label="Correction cycle budget" controlId="wf-outcome-needs-research-budget">
                   <input
+                    dsControl
+                    id="wf-outcome-needs-research-budget"
                     type="number"
                     min="1"
                     max="10"
@@ -608,32 +641,35 @@
                     (ngModelChange)="state.updateNeedsResearchBudget($event)"
                     data-outcome-needs-research-budget
                   />
-                </label>
+                </ds-form-field>
               }
             </fieldset>
             <div class="dependencies">
-              <label for="step-dependency">Dependencies (optional)</label>
-              <p class="sf-muted" id="dependency-help">
-                This step waits for all added steps. Leave empty for an entry step.
-              </p>
-              <select
-                id="step-dependency"
-                aria-describedby="dependency-help"
-                data-dependency-select
-                (change)="state.connect($any($event.target).value, true); $any($event.target).value = ''"
+              <ds-form-field
+                label="Dependencies (optional)"
+                controlId="step-dependency"
+                hintId="dependency-help"
+                hint="This step waits for all added steps. Leave empty for an entry step."
               >
-                <option value="">Add a dependency…</option>
-                @for (candidate of def.steps; track candidate.id) {
-                  @if (candidate.id !== step.id && !step.dependsOn?.includes(candidate.id)) {
-                    <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
+                <select
+                  dsControl
+                  id="step-dependency"
+                  data-dependency-select
+                  (change)="state.connect($any($event.target).value, true); $any($event.target).value = ''"
+                >
+                  <option value="">Add a dependency…</option>
+                  @for (candidate of def.steps; track candidate.id) {
+                    @if (candidate.id !== step.id && !step.dependsOn?.includes(candidate.id)) {
+                      <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
+                    }
                   }
-                }
-              </select>
+                </select>
+              </ds-form-field>
               <div class="dependency-chips" aria-label="Selected dependencies">
                 @for (id of step.dependsOn; track id) {
                   <button
-                    mat-stroked-button
-                    class="sf-secondary dependency-chip"
+                    dsButton
+                    class="dependency-chip"
                     type="button"
                     (click)="state.connect(id, false)"
                     [attr.data-remove-dependency]="id"
@@ -645,13 +681,7 @@
               </div>
             </div>
             @if (state.canRemoveSelected()) {
-              <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
-                type="button"
-                (click)="state.removeBlock()"
-                data-remove-block
-              >
+              <button dsButton class="composer-action" type="button" (click)="state.removeBlock()" data-remove-block>
                 <mat-icon>delete</mat-icon> Remove step and its connections
               </button>
             }
@@ -705,19 +735,20 @@
               <p class="sf-muted">Preparation / input obligations, in order (not executable commands).</p>
               @for (action of draft.entry; track $index; let i = $index) {
                 <div class="action-row">
-                  <label
-                    >Pre-action {{ i + 1 }}
+                  <ds-form-field [label]="'Pre-action ' + (i + 1)" [controlId]="'wf-entry-' + i" grow>
                     <textarea
+                      dsControl
+                      [id]="'wf-entry-' + i"
                       rows="2"
                       maxlength="4000"
                       [ngModel]="action"
                       (ngModelChange)="updateAction('entry', i, $event)"
                       [attr.data-entry]="i"
                     ></textarea>
-                  </label>
+                  </ds-form-field>
                   <button
-                    mat-stroked-button
-                    class="sf-secondary composer-action"
+                    dsButton
+                    class="composer-action"
                     type="button"
                     (click)="removeAction('entry', i)"
                     [attr.aria-label]="'Remove pre-action ' + (i + 1)"
@@ -727,8 +758,8 @@
                 </div>
               }
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="addAction('entry')"
                 [disabled]="draft.entry.length >= 50"
@@ -744,6 +775,7 @@
                 }}
               </p>
               <textarea
+                dsControl
                 id="step-prompt"
                 rows="8"
                 maxlength="16000"
@@ -755,19 +787,20 @@
               <p class="sf-muted">Output / deliverable obligations, in order.</p>
               @for (action of draft.exit; track $index; let i = $index) {
                 <div class="action-row">
-                  <label
-                    >Post-action {{ i + 1 }}
+                  <ds-form-field [label]="'Post-action ' + (i + 1)" [controlId]="'wf-exit-' + i" grow>
                     <textarea
+                      dsControl
+                      [id]="'wf-exit-' + i"
                       rows="2"
                       maxlength="4000"
                       [ngModel]="action"
                       (ngModelChange)="updateAction('exit', i, $event)"
                       [attr.data-exit]="i"
                     ></textarea>
-                  </label>
+                  </ds-form-field>
                   <button
-                    mat-stroked-button
-                    class="sf-secondary composer-action"
+                    dsButton
+                    class="composer-action"
                     type="button"
                     (click)="removeAction('exit', i)"
                     [attr.aria-label]="'Remove post-action ' + (i + 1)"
@@ -777,8 +810,8 @@
                 </div>
               }
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="addAction('exit')"
                 [disabled]="draft.exit.length >= 50"
@@ -804,8 +837,8 @@
             }
             @if (state.editing() && !state.isNewCodeStep(step.id)) {
               <button
-                mat-stroked-button
-                class="sf-secondary composer-action"
+                dsButton
+                class="composer-action"
                 type="button"
                 (click)="state.addExistingCodeInstructions()"
                 [disabled]="state.saving()"
@@ -821,8 +854,8 @@
           </p>
           @if (state.editing()) {
             <button
-              mat-stroked-button
-              class="sf-secondary composer-action"
+              dsButton
+              class="composer-action"
               type="button"
               (click)="state.addHumanContract()"
               [disabled]="state.saving()"
@@ -832,7 +865,7 @@
             </button>
           }
         } @else {
-          <div class="banner banner--warn" data-legacy-contract>
+          <ds-notice tone="warning" [announce]="false" data-legacy-contract>
             <div>
               <h3>Legacy instructions — not an empty prompt</h3>
               <p>
@@ -852,7 +885,7 @@
                   protocol remain.
                 </p>
                 @if (state.editing()) {
-                  <button mat-stroked-button (click)="state.adopt()" [disabled]="state.saving()" data-adopt-contract>
+                  <button dsButton (click)="state.adopt()" [disabled]="state.saving()" data-adopt-contract>
                     Adopt explicit instructions
                   </button>
                 }
@@ -864,7 +897,7 @@
                 </p>
               }
             </div>
-          </div>
+          </ds-notice>
         }
       </section>
     }
@@ -877,15 +910,19 @@
         </p>
         <p class="sf-muted">Save this workflow first. You can launch a saved version from Launch a run.</p>
         <div class="save-fields">
-          <label>Workflow type <input [value]="def.workflowType ?? ''" readonly data-target-type /></label>
-          <label
-            >Version
+          <ds-form-field label="Workflow type" controlId="wf-target-type" grow>
+            <input dsControl id="wf-target-type" [value]="def.workflowType ?? ''" readonly data-target-type />
+          </ds-form-field>
+          <ds-form-field label="Version" controlId="wf-target-version" grow>
             <input
+              dsControl
+              id="wf-target-version"
               [ngModel]="state.targetVersion()"
               (ngModelChange)="state.targetVersion.set($event)"
               [disabled]="state.saving()"
               data-target-version
-          /></label>
+            />
+          </ds-form-field>
         </div>
         @if (state.validation(); as validation) {
           <p role="alert">{{ validation }}</p>
@@ -899,17 +936,15 @@
         </p>
         <div class="save-actions">
           <button
-            mat-flat-button
-            class="sf-primary"
+            dsButton
+            variant="primary"
             (click)="state.save()"
             [disabled]="!state.dirty() || !!state.validation() || state.saving()"
             data-save-contract
           >
             {{ state.saving() ? 'Saving…' : 'Save new version' }}
           </button>
-          <button mat-stroked-button (click)="cancel()" [disabled]="state.saving()" data-discard-contract>
-            Cancel
-          </button>
+          <button dsButton (click)="cancel()" [disabled]="state.saving()" data-discard-contract>Cancel</button>
         </div>
         <p class="sf-muted">
           Prose is not automatically verified. Result submission, authorization, approvals and configured validators

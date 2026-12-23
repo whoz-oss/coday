@@ -1,6 +1,7 @@
 import { signal, WritableSignal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { MatDialog } from '@angular/material/dialog'
+import { dsDialogSize } from '@whoz-oss/design-system'
 import { Router, provideRouter } from '@angular/router'
 import { RouterTestingHarness } from '@angular/router/testing'
 import { of } from 'rxjs'
@@ -290,7 +291,7 @@ describe('WorkstreamsPageComponent', () => {
     await openFirstMenu(host, fixture)
     document.querySelector<HTMLElement>('[data-run-relaunch]')?.click()
     expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, {
-      width: '560px',
+      ...dsDialogSize('md'),
       data: { workflowId: run.id, namespaceId: run.namespaceId },
     })
   })

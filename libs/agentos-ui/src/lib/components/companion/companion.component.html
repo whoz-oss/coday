@@ -17,11 +17,11 @@
           {{ group.caseTitle }}
         </span>
         <button
-          type="button"
+          dsIconButton
+          size="sm"
           class="companion__close-btn"
-          title="Dismiss all"
+          [label]="'Dismiss all notifications for ' + group.caseTitle"
           (click)="dismissGroup(group.caseId)"
-          aria-label="Dismiss all notifications for {{ group.caseTitle }}"
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
             <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -47,11 +47,11 @@
               {{ p.title }}
             </div>
             <button
-              type="button"
+              dsIconButton
+              size="sm"
               class="companion__close-btn"
-              title="Dismiss"
+              label="Dismiss"
               (click)="dismissOne(group.caseId, n.id, $event)"
-              aria-label="Dismiss"
             >
               <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -65,17 +65,31 @@
           @switch (n.kind) {
             @case ('confirmation') {
               <div class="companion__actions">
-                <button type="button" class="companion__btn companion__btn--approve" (click)="approve(n)">
+                <button
+                  dsButton
+                  variant="primary"
+                  type="button"
+                  class="companion__btn companion__btn--approve"
+                  (click)="approve(n)"
+                >
                   Approve
                 </button>
-                <button type="button" class="companion__btn companion__btn--deny" (click)="deny(n)">Deny</button>
+                <button
+                  dsButton
+                  variant="danger"
+                  type="button"
+                  class="companion__btn companion__btn--deny"
+                  (click)="deny(n)"
+                >
+                  Deny
+                </button>
               </div>
             }
             @case ('question') {
               @if (n.options.length) {
                 <div class="companion__actions">
                   @for (opt of n.options; track opt) {
-                    <button type="button" class="companion__btn" (click)="answerQuestion(n, opt)">
+                    <button dsButton type="button" class="companion__btn" (click)="answerQuestion(n, opt)">
                       {{ opt }}
                     </button>
                   }
@@ -87,18 +101,20 @@
       }
 
       <!-- Jump to case footer -->
-      <button type="button" class="companion__jump-btn" (click)="jumpToCase(group)">
-        Open case
-        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path
-            d="M2 10L10 2M10 2H5M10 2v5"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
+      <div class="companion__footer">
+        <button dsButton variant="ghost" type="button" class="companion__jump-btn" (click)="jumpToCase(group)">
+          Open case
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M2 10L10 2M10 2H5M10 2v5"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
     </div>
   }
 </div>

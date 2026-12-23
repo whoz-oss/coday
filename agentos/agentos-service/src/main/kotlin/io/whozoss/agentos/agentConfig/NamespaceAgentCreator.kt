@@ -1,6 +1,7 @@
 package io.whozoss.agentos.agentConfig
 
 import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.logging.infoSafe
 import mu.KLogging
 import org.springframework.dao.DataIntegrityViolationException
 import java.util.UUID
@@ -87,7 +88,7 @@ class NamespaceAgentCreator(
         e: Exception,
     ) {
         // Another instance created it first.
-        logger.info(e) { "[AgentSeeder] Agent '$agentName' created concurrently in namespace $namespaceId, skipping." }
+        logger.infoSafe(e) { "[AgentSeeder] Agent '$agentName' created concurrently in namespace $namespaceId, skipping." }
     }
 
     companion object : KLogging()

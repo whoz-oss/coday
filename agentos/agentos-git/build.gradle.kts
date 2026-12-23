@@ -66,6 +66,9 @@ publishing {
 
 dependencies {
     implementation(libs.klogger)
+    // Safe logging helpers (io.whozoss.agentos.sdk.logging). Provided at runtime by the service classloader (the plugin
+    // classloader delegates to it), never bundled.
+    compileOnly("whoz-oss.agentos:agentos-sdk:${libs.versions.agentosSdk.get()}")
     // GitHubApi takes an ObjectMapper and answers JsonNode: its users compile against Jackson.
     api(libs.jackson.databind)
 
@@ -73,6 +76,7 @@ dependencies {
     // builds its own instance. Never bundled, like the annotation-only dependencies of the SDK.
     compileOnly(libs.spring.boot)
 
+    testImplementation("whoz-oss.agentos:agentos-sdk:${libs.versions.agentosSdk.get()}")
     testImplementation(libs.bundles.testing.common)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

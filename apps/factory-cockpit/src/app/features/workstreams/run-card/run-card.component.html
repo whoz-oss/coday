@@ -53,7 +53,7 @@
     @if (v.statusKey !== 'destroyed') {
       @if (v.conversationUrl; as url) {
         <a
-          mat-stroked-button
+          dsButton
           class="conversation"
           [href]="url"
           target="_blank"
@@ -70,7 +70,7 @@
           title="Main AgentOS case not created yet (the first agent step of this run has not started)"
         >
           <button
-            mat-stroked-button
+            dsButton
             class="conversation"
             disabled
             title="Main AgentOS case not created yet (the first agent step of this run has not started)"
@@ -85,7 +85,8 @@
     @if (v.contextualAction; as contextual) {
       @if (contextual.kind === 'attention') {
         <a
-          mat-flat-button
+          dsButton
+          variant="primary"
           class="cta"
           [routerLink]="['/sessions', r.id]"
           [queryParams]="{ namespaceId: r.namespaceId }"
@@ -94,8 +95,7 @@
         >
       } @else if (contextual.action === 'relaunch') {
         <button
-          mat-stroked-button
-          class="sf-secondary"
+          dsButton
           (click)="action.emit('relaunch')"
           data-run-relaunch
           title="Start a new independent run with the same workflow, ticket and instructions"
@@ -103,7 +103,7 @@
           {{ contextual.label }}
         </button>
       } @else {
-        <button mat-stroked-button class="sf-secondary" (click)="action.emit(contextual.action)">
+        <button dsButton (click)="action.emit(contextual.action)">
           {{ contextual.label }}
         </button>
       }
@@ -112,7 +112,7 @@
     <span class="sf-spacer"></span>
 
     @if (v.menuItems.length > 0) {
-      <button mat-icon-button [matMenuTriggerFor]="menu" aria-label="More actions" data-run-menu>
+      <button dsIconButton label="More actions" [matMenuTriggerFor]="menu" data-run-menu>
         <mat-icon aria-hidden="true">more_vert</mat-icon>
       </button>
       <mat-menu #menu="matMenu">

@@ -8,6 +8,7 @@ import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.EnrichmentResult
 import io.whozoss.agentos.sdk.tool.IntermediatePhaseDescriptor
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
@@ -271,7 +272,7 @@ class EditFilesTool(
             try {
                 Files.deleteIfExists(tmpPath)
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to clean up temp file: ${projectRoot.relativize(tmpPath)}" }
+                logger.warnSafe(e, detail = { projectRoot.relativize(tmpPath) }) { "Failed to clean up a temp file" }
             }
         }
     }
@@ -324,7 +325,7 @@ class EditFilesTool(
             try {
                 Files.deleteIfExists(tmpPath)
             } catch (e: Exception) {
-                logger.warn(e) { "Failed to clean up temp file: ${projectRoot.relativize(tmpPath)}" }
+                logger.warnSafe(e, detail = { projectRoot.relativize(tmpPath) }) { "Failed to clean up a temp file" }
             }
         }
 

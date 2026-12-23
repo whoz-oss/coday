@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import java.nio.file.Files
@@ -76,7 +77,7 @@ class AgentDocumentResolver {
     private suspend fun resolveDirectoryListing(dir: Path): List<Pair<String, String>> =
         withContext(Dispatchers.IO) {
             if (!dir.isDirectory()) {
-                logger.warn { "[AgentDocumentResolver] Directory not found: $dir" }
+                logger.warnSafe(detail = { "directory: $dir" }) { "[AgentDocumentResolver] Directory not found" }
                 return@withContext emptyList()
             }
             val entries =
@@ -96,7 +97,7 @@ class AgentDocumentResolver {
     private suspend fun resolveDirectoryFiles(dir: Path): List<Pair<String, String>> =
         coroutineScope {
             if (!dir.isDirectory()) {
-                logger.warn { "[AgentDocumentResolver] Directory not found: $dir" }
+                logger.warnSafe(detail = { "directory: $dir" }) { "[AgentDocumentResolver] Directory not found" }
                 return@coroutineScope emptyList()
             }
             val files =
@@ -121,15 +122,15 @@ class AgentDocumentResolver {
     private suspend fun readFileSafe(file: Path): Pair<String, String>? =
         withContext(Dispatchers.IO) {
             if (!file.isRegularFile()) {
-                logger.warn { "[AgentDocumentResolver] Not a regular file: $file" }
+                logger.warnSafe(detail = { "file: $file" }) { "[AgentDocumentResolver] Not a regular file" }
                 return@withContext null
             }
             if (SensitiveFileDetector.isSensitive(file.name)) {
-                logger.warn { "[AgentDocumentResolver] Skipping sensitive file: $file" }
+                logger.warnSafe(detail = { "file: $file" }) { "[AgentDocumentResolver] Skipping a sensitive file" }
                 return@withContext null
             }
             runCatching { file.name to file.readText() }
-                .onFailure { logger.warn(it) { "[AgentDocumentResolver] Could not read $file" } }
+                .onFailure { logger.warnSafe(it, detail = { "file: $file" }) { "[AgentDocumentResolver] Could not read an agent document" } }
                 .getOrNull()
         }
 

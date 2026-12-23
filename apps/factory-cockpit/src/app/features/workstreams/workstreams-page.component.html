@@ -26,7 +26,7 @@
         <mat-hint>Namespaces unavailable.</mat-hint>
       }
     </mat-form-field>
-    <a mat-flat-button class="sf-primary" routerLink="/launch" data-workstreams-launch="true">
+    <a dsButton variant="primary" routerLink="/launch" data-workstreams-launch="true">
       <mat-icon>play_arrow</mat-icon>
       Launch a run
     </a>
@@ -51,13 +51,15 @@
   </div>
 
   @if (store.namespaceSelectionRequired()) {
-    <p class="empty sf-panel sf-muted" data-workstreams-namespace-required>
-      Select a namespace to load its Factory workstream. A namespace without a first run has no mapping yet.
-    </p>
+    <ds-empty-state
+      compact
+      heading="Select a namespace to load its Factory workstream. A namespace without a first run has no mapping yet."
+      data-workstreams-namespace-required
+    />
   }
 
   @if (store.overviewError() && store.runs().length > 0) {
-    <p role="alert" class="sf-muted">Some namespaces could not be loaded. Results are incomplete.</p>
+    <ds-notice tone="warning">Some namespaces could not be loaded. Results are incomplete.</ds-notice>
   }
 
   <!-- KPIs -->
@@ -87,15 +89,17 @@
       <sf-workstream-card [workstream]="ws" [showHeader]="!store.selectedNamespaceId()" (action)="onAction($event)" />
     } @empty {
       @if (activeStatuses().length > 0 && store.workstreams().length > 0) {
-        <p class="empty sf-panel sf-muted" data-workstreams-status-empty>No run matches the selected status filter.</p>
+        <ds-empty-state compact heading="No run matches the selected status filter." data-workstreams-status-empty />
       } @else if (store.workstreamMappingMissing()) {
-        <p class="empty sf-panel sf-muted" data-workstreams-no-mapping>
-          No Factory workstream is mapped to this namespace yet. Launch its first run to create it.
-        </p>
+        <ds-empty-state
+          compact
+          heading="No Factory workstream is mapped to this namespace yet. Launch its first run to create it."
+          data-workstreams-no-mapping
+        />
       } @else if (store.overviewError()) {
-        <p class="empty sf-panel sf-muted" role="alert">Unable to load workflows for this namespace.</p>
+        <ds-empty-state compact tone="error" heading="Unable to load workflows for this namespace." />
       } @else {
-        <p class="empty sf-panel sf-muted">No workflows in the selected namespaces.</p>
+        <ds-empty-state compact heading="No workflows in the selected namespaces." />
       }
     }
   </section>

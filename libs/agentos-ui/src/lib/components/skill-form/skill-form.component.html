@@ -66,15 +66,8 @@
                   autocomplete="off"
                   [formControl]="row.path"
                 />
-                <button
-                  dsButton
-                  variant="icon-danger"
-                  type="button"
-                  title="Remove"
-                  aria-label="Remove resource"
-                  (click)="removeResource(row)"
-                >
-                  &times;
+                <button dsIconButton variant="danger" size="sm" label="Remove resource" (click)="removeResource(row)">
+                  <mat-icon aria-hidden="true">close</mat-icon>
                 </button>
               </div>
               <textarea dsControl mono rows="4" aria-label="Resource content" [formControl]="row.content"></textarea>

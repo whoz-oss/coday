@@ -22,6 +22,7 @@ import {
 } from '../../services/auth-setting-config-state.service'
 import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { SCREAMING_CASE_NAME_HINT, screamingCaseNameValidator } from '../_shared/naming.validators'
+import { offeredScopes } from '../_shared/offered-scopes'
 
 const VALID_SCOPES: ReadonlySet<AuthSettingScope> = new Set(['namespace', 'userOnNs', 'userGlobal'])
 
@@ -257,6 +258,13 @@ export class AuthSettingFormComponent implements OnInit {
   )
 
   protected readonly isEditMode = signal(false)
+  protected readonly offeredScopeOptions = computed(() =>
+    offeredScopes(this.scopeOptions, {
+      isPlatformMode: this.isPlatformMode,
+      isEditMode: this.isEditMode(),
+      isAdmin: this.isAdmin(),
+    })
+  )
   protected readonly isSubmitting = signal(false)
   protected readonly isLoading = signal(false)
 
@@ -273,9 +281,9 @@ export class AuthSettingFormComponent implements OnInit {
   constructor() {
     if (!this.isPlatformMode) {
       effect(() => {
-        const admin = this.isAdmin()
-        if (admin || this.isEditMode()) return
-        if (this.scopeControl.value === 'namespace') {
+        const offered = this.offeredScopeOptions()
+        if (this.isEditMode()) return
+        if (!offered.some((option) => option.value === this.scopeControl.value)) {
           this.scopeControl.setValue('userOnNs')
         }
       })
@@ -495,6 +503,12 @@ export class AuthSettingFormComponent implements OnInit {
 
   protected submit(): void {
     if (this.form.invalid || this.isSubmitting()) return
+    if (
+      !this.isPlatformMode &&
+      !this.isEditMode() &&
+      !this.offeredScopeOptions().some((o) => o.value === this.scopeControl.value)
+    )
+      return
     if (this.isEditMode() && !this.existingConfig?.id) {
       this.navigateBack()
       return

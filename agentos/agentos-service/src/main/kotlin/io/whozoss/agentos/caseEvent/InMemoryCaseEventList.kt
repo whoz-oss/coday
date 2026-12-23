@@ -16,9 +16,8 @@ import kotlin.concurrent.write
  *
  * Thread safety: a [ReentrantReadWriteLock] allows concurrent reads while
  * serializing writes. This is important because [add] may be called from
- * the HTTP thread (via [io.whozoss.agentos.caseFlow.CaseRuntime.addUserMessage])
- * concurrently with [getAll] being called from the coroutine running
- * [io.whozoss.agentos.caseFlow.CaseRuntime.run].
+ * the HTTP thread concurrently with [getAll] being called from the coroutine
+ * running the turn (both go through the case's event log).
  */
 class InMemoryCaseEventList(
     inputEvents: List<CaseEvent> = emptyList(),
@@ -37,6 +36,22 @@ class InMemoryCaseEventList(
             events.insertChronologically(event)
             eventsById[event.id] = event
             logger.debug { "[Case ${event.caseId}] Event added: ${event::class.simpleName}" }
+        }
+
+    /** Adds [event] unless an event with its id is already there, atomically. Returns true when it was added. */
+    fun addIfAbsent(event: CaseEvent): Boolean =
+        lock.write {
+            when {
+                eventsById.containsKey(event.id) -> {
+                    false
+                }
+
+                else -> {
+                    events.insertChronologically(event)
+                    eventsById[event.id] = event
+                    true
+                }
+            }
         }
 
     override fun getAll(): List<CaseEvent> = lock.read { events.toList() }

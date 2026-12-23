@@ -57,7 +57,7 @@ describe('DeleteProjectDialogComponent', () => {
     it('draws nothing while closed, and asks the server nothing', () => {
       render(false)
 
-      expect(host().querySelector('.delete-project-dialog')).toBeNull()
+      expect(host().querySelector('.ds-dialog__panel')).toBeNull()
       expect(state.deletionPreview).not.toHaveBeenCalled()
     })
 
@@ -65,7 +65,16 @@ describe('DeleteProjectDialogComponent', () => {
       render()
 
       expect(state.deletionPreview).toHaveBeenCalledWith('p-1')
-      expect(host().querySelector('.delete-project-dialog__title')?.textContent).toContain('Alpha')
+      expect(host().querySelector('.ds-dialog__title')?.textContent).toContain('Alpha')
+    })
+
+    it('puts the focus on the name field once the preview is loaded', async () => {
+      render()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      fixture.detectChanges()
+
+      expect(document.activeElement).toBe(nameField())
     })
 
     it('warns that it cannot be undone and lists what goes: cases, members, guests, files', () => {
@@ -187,10 +196,9 @@ describe('DeleteProjectDialogComponent', () => {
       fixture.detectChanges()
 
       expect(host().textContent).toContain('cannot be deleted while cases are running')
-      expect(Array.from(host().querySelectorAll('.delete-project-dialog__list li')).map((li) => li.textContent)).toEqual([
-        'Running 0',
-        'Running 1',
-      ])
+      expect(
+        Array.from(host().querySelectorAll('.delete-project-dialog__list li')).map((li) => li.textContent)
+      ).toEqual(['Running 0', 'Running 1'])
       expect(deleteButton()).toBeNull()
       expect(host().querySelector('input')).toBeNull()
     })
@@ -223,7 +231,6 @@ describe('DeleteProjectDialogComponent', () => {
       state.deletionPreview.mockReturnValue(of(preview({ runningCaseCount: 1, runningCases: running(1) })))
       ;(fixture.componentInstance as unknown as { load(): void }).load()
       type('Alpha')
-
       ;(fixture.componentInstance as unknown as { onDelete(): void }).onDelete()
 
       expect(state.delete).not.toHaveBeenCalled()
@@ -288,10 +295,9 @@ describe('DeleteProjectDialogComponent', () => {
   describe('cancelling', () => {
     it('reports a click on Cancel, on the backdrop and on Escape', () => {
       render()
-
       ;(host().querySelector('.delete-project-dialog__button--cancel') as HTMLButtonElement).click()
-      ;(host().querySelector('.delete-project-dialog__backdrop') as HTMLElement).click()
-      ;(host().querySelector('.delete-project-dialog__backdrop') as HTMLElement).dispatchEvent(
+      ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
+      ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape' })
       )
 
@@ -301,8 +307,7 @@ describe('DeleteProjectDialogComponent', () => {
 
     it('does not cancel on a click inside the dialog', () => {
       render()
-
-      ;(host().querySelector('.delete-project-dialog') as HTMLElement).click()
+      ;(host().querySelector('.ds-dialog__panel') as HTMLElement).click()
 
       expect(cancelled).toBe(0)
     })

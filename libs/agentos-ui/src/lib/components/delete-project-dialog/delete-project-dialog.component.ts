@@ -15,6 +15,7 @@ import {
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { ProjectDeletionPreview } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective, ControlDirective, DialogComponent, NoticeComponent } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
 import {
   confirmsProjectName,
@@ -37,9 +38,11 @@ import {
  * is typed exactly. A 409 at the moment of confirming (a case started meanwhile) reloads the preview rather than failing.
  *
  * Visibility is controlled by the host through [open]; it closes the dialog on [deleted] and on [cancelled].
+ * The dialog is drawn by `ds-dialog` (`alertdialog`), described by the warning block.
  */
 @Component({
   selector: 'agentos-delete-project-dialog',
+  imports: [ButtonDirective, ControlDirective, DialogComponent, NoticeComponent],
   templateUrl: './delete-project-dialog.component.html',
   styleUrl: './delete-project-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -164,9 +167,5 @@ export class DeleteProjectDialogComponent {
   protected onCancel(): void {
     if (this.deleting()) return
     this.cancelled.emit()
-  }
-
-  protected onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) this.onCancel()
   }
 }

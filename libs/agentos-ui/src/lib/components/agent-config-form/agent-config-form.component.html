@@ -42,8 +42,6 @@
             id="agent-config-name"
             type="text"
             placeholder="e.g. Support-agent"
-            aria-describedby="agent-config-name-hint agent-config-name-error"
-            [attr.aria-invalid]="nameControl.invalid"
             [formControl]="nameControl"
             autocomplete="off"
           />
@@ -54,7 +52,16 @@
             <input type="checkbox" [formControl]="enabledControl" />
             Enabled
           </label>
-          <p class="ds-hint ds-indent">Disabled agents are excluded from namespace resolution.</p>
+          <p class="ds-hint ds-indent">
+            Disabled agents are excluded from namespace resolution meaning they cannot be used in the namespace
+            regardless of user group configuration.
+          </p>
+          @if (!isPlatformMode) {
+            <label dsCheck>
+              <input type="checkbox" [formControl]="deployedOnNamespaceControl" />
+              Deployed at namespace-level (bypass all user groups)
+            </label>
+          }
         </div>
 
         <ds-form-field label="Description" controlId="agent-config-description">
@@ -136,8 +143,6 @@
               id="agent-config-instructions"
               rows="20"
               placeholder="Optional — system instructions for this agent"
-              aria-describedby="agent-config-instructions-hint agent-config-instructions-error"
-              [attr.aria-invalid]="instructionsControl.invalid"
               [formControl]="instructionsControl"
               (keydown.escape)="closeInstructionsFullscreen()"
             ></textarea>
@@ -386,14 +391,13 @@
                    of the checkbox's accessible name. -->
               @if (row.unresolved) {
                 <button
-                  dsButton
-                  variant="icon-danger"
-                  type="button"
-                  title="Remove"
-                  [attr.aria-label]="'Remove ' + row.selector"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  [label]="'Remove ' + row.selector"
                   (click)="removeSubAgent(row)"
                 >
-                  &times;
+                  <mat-icon aria-hidden="true">close</mat-icon>
                 </button>
               }
             </div>
@@ -415,15 +419,13 @@
             (keydown.enter)="addSubAgent()"
           />
           <button
-            dsButton
-            variant="icon"
-            type="button"
-            title="Add pattern"
-            aria-label="Add pattern"
+            dsIconButton
+            size="sm"
+            label="Add pattern"
             [disabled]="!newSubAgentControl.value.trim()"
             (click)="addSubAgent()"
           >
-            +
+            <mat-icon aria-hidden="true">add</mat-icon>
           </button>
         </div>
 
@@ -447,8 +449,6 @@
             max="2147483647"
             step="1"
             placeholder="Server default"
-            aria-describedby="delegation-timeout-hint delegation-timeout-error"
-            [attr.aria-invalid]="delegationTimeoutControl.invalid"
             [formControl]="delegationTimeoutControl"
           />
           @if (delegationTimeoutControl.value !== null) {

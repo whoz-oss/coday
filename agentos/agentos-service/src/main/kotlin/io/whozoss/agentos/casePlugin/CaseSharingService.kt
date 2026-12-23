@@ -21,6 +21,7 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -391,7 +392,7 @@ class CaseSharingService(
                 }
             }
         } catch (e: Exception) {
-            logger.warn(e) { "[CaseSharing] could not notify the users added to case ${request.caseId}" }
+            logger.warnSafe(e) { "[CaseSharing] could not notify the users added to case ${request.caseId}" }
         }
     }
 

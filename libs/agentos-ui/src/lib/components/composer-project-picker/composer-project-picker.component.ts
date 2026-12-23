@@ -14,7 +14,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core'
-import { OptionListComponent, OptionListItem } from '@whoz-oss/design-system'
+import { IconButtonDirective, OptionListComponent, OptionListItem } from '@whoz-oss/design-system'
 
 /** Source of the id prefix of each instance: a page may hold several composers. */
 let nextInstanceId = 0
@@ -40,7 +40,7 @@ export interface ComposerProjectOption {
  */
 @Component({
   selector: 'agentos-composer-project-picker',
-  imports: [OptionListComponent],
+  imports: [IconButtonDirective, OptionListComponent],
   templateUrl: './composer-project-picker.component.html',
   styleUrl: './composer-project-picker.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

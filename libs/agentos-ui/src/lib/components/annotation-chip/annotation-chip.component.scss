@@ -14,11 +14,9 @@
   min-width: 0;
   padding: 0.125rem 0.125rem 0.125rem 0.5rem;
 
-  // A smaller cross than the default icon button, so that a chip is one line of text high.
+  // The cross is a 32px icon button (`size="sm"`): it stays in the line.
   ds-icon-button {
     flex: none;
-    --mat-icon-button-state-layer-size: 28px;
-    --mat-icon-button-icon-size: 18px;
   }
 
   // The clickable part: a reset button laid out like the content it wraps.

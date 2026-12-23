@@ -19,7 +19,7 @@ describe('RelaunchRunDialogComponent', () => {
     const fixture = TestBed.createComponent(RelaunchRunDialogComponent)
     fixture.detectChanges()
     const host = fixture.nativeElement as HTMLElement
-    expect(host.querySelector('mat-spinner')).not.toBeNull()
+    expect(host.querySelector('ds-spinner')).not.toBeNull()
     expect(host.querySelector<HTMLButtonElement>('[data-relaunch-submit]')?.disabled).toBe(true)
     loading.error({ message: 'Cannot load source' })
     fixture.detectChanges()

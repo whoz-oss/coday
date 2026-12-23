@@ -13,7 +13,7 @@
         @if (activeFile(); as ref) {
           <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
         } @else {
-          <ds-empty-state icon="description" title="Select a file to preview it" />
+          <ds-empty-state icon="description" heading="Select a file to preview it" />
         }
       </div>
     </div>
@@ -115,7 +115,7 @@
                 }
                 @case ('preparing') {
                   <div class="exchange-drawer__preparing" role="status" aria-live="polite">
-                    <ds-spinner size="sm" label="Preparing workspace" />
+                    <ds-spinner size="sm" decorative />
                     <p>Preparing workspace…</p>
                     <p class="exchange-drawer__preparing-hint">
                       Files will appear automatically when the workspace is ready.
@@ -123,10 +123,18 @@
                   </div>
                 }
                 @case ('error') {
-                  <div class="exchange-drawer__error" role="alert">
-                    <span>Couldn't load case files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
-                  </div>
+                  <ds-notice>
+                    Couldn't load case files.
+                    <button
+                      dsButton
+                      dsNoticeActions
+                      type="button"
+                      class="exchange-drawer__retry"
+                      (click)="retryRequested.emit()"
+                    >
+                      Retry
+                    </button>
+                  </ds-notice>
                 }
                 @default {
                   @if (nameForm()?.scope === CASE) {
@@ -215,7 +223,7 @@
                     @if (caseRows().length === 0 && caseFolders().length === 0) {
                       <ds-empty-state
                         icon="folder_open"
-                        title="No case files"
+                        heading="No case files"
                         [hint]="canWriteCase() ? 'Upload a file or create a folder.' : undefined"
                       />
                     } @else {
@@ -237,6 +245,7 @@
                       />
                       @if (caseHasMore()) {
                         <button
+                          dsButton
                           type="button"
                           class="exchange-drawer__retry"
                           [disabled]="caseLoadingMore()"
@@ -301,10 +310,18 @@
                   <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading project files" /></div>
                 }
                 @case ('error') {
-                  <div class="exchange-drawer__error" role="alert">
-                    <span>Couldn't load project files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
-                  </div>
+                  <ds-notice>
+                    Couldn't load project files.
+                    <button
+                      dsButton
+                      dsNoticeActions
+                      type="button"
+                      class="exchange-drawer__retry"
+                      (click)="retryRequested.emit()"
+                    >
+                      Retry
+                    </button>
+                  </ds-notice>
                 }
                 @default {
                   @if (nameForm()?.scope === PROJECT) {
@@ -365,7 +382,7 @@
                   @if (projectFiles().length === 0 && projectFolders().length === 0) {
                     <ds-empty-state
                       icon="folder"
-                      title="No project files"
+                      heading="No project files"
                       [hint]="
                         canWriteProject()
                           ? 'Upload a file or create a folder to share with the members of this project. MEMORY.md here is the project memory.'
@@ -392,6 +409,7 @@
                     />
                     @if (projectHasMore()) {
                       <button
+                        dsButton
                         type="button"
                         class="exchange-drawer__retry"
                         [disabled]="projectLoadingMore()"
@@ -454,10 +472,18 @@
                   <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading namespace files" /></div>
                 }
                 @case ('error') {
-                  <div class="exchange-drawer__error" role="alert">
-                    <span>Couldn't load namespace files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
-                  </div>
+                  <ds-notice>
+                    Couldn't load namespace files.
+                    <button
+                      dsButton
+                      dsNoticeActions
+                      type="button"
+                      class="exchange-drawer__retry"
+                      (click)="retryRequested.emit()"
+                    >
+                      Retry
+                    </button>
+                  </ds-notice>
                 }
                 @default {
                   @if (nameForm()?.scope === NAMESPACE) {
@@ -539,7 +565,7 @@
                     @if (namespaceFiles().length === 0 && namespaceFolders().length === 0) {
                       <ds-empty-state
                         icon="folder_shared"
-                        title="No namespace files"
+                        heading="No namespace files"
                         [hint]="
                           canWriteNamespace()
                             ? 'Upload a file or create a folder to share across this namespace.'
@@ -566,6 +592,7 @@
                       />
                       @if (namespaceHasMore()) {
                         <button
+                          dsButton
                           type="button"
                           class="exchange-drawer__retry"
                           [disabled]="namespaceLoadingMore()"
@@ -589,7 +616,7 @@
       @if (selectable() && referencedCount() > 0) {
         <div panelFooter class="exchange-drawer__selection-bar" role="region" aria-label="Files in the message">
           <span class="exchange-drawer__selection-count" aria-live="polite">{{ referencedCount() }} in message</span>
-          <button type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
+          <button dsButton type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
         </div>
       }
     </ds-side-panel>
@@ -629,10 +656,17 @@
           (input)="onNameInput($event)"
           (keydown)="onNameKeydown($event)"
         />
-        <button type="submit" class="exchange-drawer__retry" data-track="ExchangeDrawer-nameSave">
+        <button
+          dsButton
+          variant="primary"
+          type="submit"
+          class="exchange-drawer__retry"
+          data-track="ExchangeDrawer-nameSave"
+        >
           {{ form.mode === 'create' ? 'Create' : form.mode === 'move' ? 'Move' : 'Rename' }}
         </button>
         <button
+          dsButton
           type="button"
           class="exchange-drawer__retry"
           data-track="ExchangeDrawer-nameCancel"
@@ -666,10 +700,10 @@
       />
       @if (value) {
         <button
-          type="button"
+          dsIconButton
+          size="sm"
           class="exchange-drawer__filter-clear"
-          title="Clear filter"
-          aria-label="Clear filter"
+          label="Clear filter"
           [attr.data-track]="scope === CASE ? 'ExchangeDrawer-caseClearFilter' : 'ExchangeDrawer-namespaceClearFilter'"
           (click)="clearFilterAndFocus(scope, filterInput)"
         >
@@ -683,14 +717,22 @@
   <ng-template #filterResults let-scope="scope" let-query="query" let-status="status" let-tree="tree">
     @switch (status) {
       @case ('error') {
-        <div class="exchange-drawer__error" role="alert">
-          <span>Couldn't search {{ scope === CASE ? 'case' : 'namespace' }} files.</span>
-          <button type="button" class="exchange-drawer__retry" (click)="filterRetry.emit(scope)">Retry</button>
-        </div>
+        <ds-notice>
+          Couldn't search {{ scope === CASE ? 'case' : 'namespace' }} files.
+          <button
+            dsButton
+            dsNoticeActions
+            type="button"
+            class="exchange-drawer__retry"
+            (click)="filterRetry.emit(scope)"
+          >
+            Retry
+          </button>
+        </ds-notice>
       }
       @case ('ready') {
         @if (tree.rows.length === 0) {
-          <ds-empty-state icon="search_off" [title]="'No files match &quot;' + query + '&quot;'" />
+          <ds-empty-state icon="search_off" [heading]="'No files match &quot;' + query + '&quot;'" />
         } @else {
           <ul class="exchange-drawer__tree" role="list">
             @for (node of tree.rows; track node.kind + ':' + node.path) {

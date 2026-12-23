@@ -38,12 +38,11 @@
         }
       </button>
       <button
+        dsIconButton
+        size="sm"
         class="namespace-menu__star"
-        type="button"
-        [class.namespace-menu__star--on]="ns.favorite"
-        [attr.aria-pressed]="ns.favorite"
-        [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-        [title]="ns.favorite ? 'Remove from favorites' : 'Add to favorites'"
+        [pressed]="ns.favorite"
+        [label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
         (click)="onStarClick($event, ns)"
       >
         <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true">star</span>
@@ -86,7 +85,7 @@
   }
 }
 
-@if (showConfigureEntry() && canConfigure() && selectedId()) {
+@if (showConfigureEntry() && selectedId()) {
   <div class="namespace-menu__separator" role="separator"></div>
   <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
     <span class="material-symbols-outlined namespace-menu__config-icon" aria-hidden="true">settings</span>

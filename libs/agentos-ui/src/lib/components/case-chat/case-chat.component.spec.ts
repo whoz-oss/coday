@@ -140,6 +140,7 @@ class StubConfirmDialogComponent {
   readonly message = input('')
   readonly confirmLabel = input('')
   readonly cancelLabel = input('')
+  readonly destructive = input(false)
   readonly confirmed = output<void>()
   readonly cancelled = output<void>()
 
@@ -4296,7 +4297,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           ref.instance['events'].set(conversation as never)
           ref.changeDetectorRef.detectChanges()
           const items = (bar: HTMLElement): string[] => {
-            bar.querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+            bar.querySelector<HTMLButtonElement>('ds-kebab-menu button.ds-icon-button')!.click()
             ref.changeDetectorRef.detectChanges()
             const labels = Array.from(document.querySelectorAll<HTMLButtonElement>('button[mat-menu-item]')).map(
               (item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? ''

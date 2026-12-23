@@ -24,32 +24,13 @@
   }
 }
 
-// Opaque, with the composer tokens, like the popover of the document viewer.
+// The look is `dsButton` (secondary); the button floats over the text, so it keeps an opaque surface and a shadow.
 .message-annotator__button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
-  border-radius: 999px;
-  background: var(--color-bg, #ffffff);
+  background: var(--color-bg);
   box-shadow: var(--shadow-sm);
-  color: var(--color-text);
-  font: 500 0.8125rem var(--font-body);
-  white-space: nowrap;
-  cursor: pointer;
 
-  .material-symbols-outlined {
-    font-size: 1.125rem;
-  }
-
-  &:hover {
-    border-color: var(--color-accent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent, #0071e3);
-    outline-offset: 2px;
+  &:hover:not(:disabled) {
+    background: var(--color-bg);
   }
 }
 

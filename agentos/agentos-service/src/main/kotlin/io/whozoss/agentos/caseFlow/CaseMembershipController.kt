@@ -96,6 +96,7 @@ class CaseMembershipController(
      * Entries targeting the current caller are silently filtered to prevent
      * self-modification (promotion, demotion, or revocation).
      * Non-existent userIds are silently skipped.
+     * The MAINTAINER role exists on namespaces only: any entry carrying it is rejected with 422 before any write.
      * Returns the resulting membership list after the update.
      */
     @PatchMapping("/{entityId}/members", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -106,6 +107,9 @@ class CaseMembershipController(
         @RequestBody members: List<UserMembershipRole>,
     ): List<MemberItem> {
         requireNoDuplicateUserIds(members)
+        if (members.any { it.role == PermissionRelation.MAINTAINER.name }) {
+            throw UnprocessableEntityException("The MAINTAINER role exists on namespaces only, not on cases")
+        }
         val case = caseService.getById(entityId)
         val caller = userService.getCurrentUser()
         val currentUserId = caller.id

@@ -308,7 +308,8 @@ agentos:
     # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
     # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
     # reference agentos://case/<uuid>), and ListCases and SearchCases
-    # (list the past cases of the user in the namespace and search their messages).
+    # (list the past cases of the user in the namespace and search their messages), and ContinueInNewCase
+    # (continues the current case in a new case, in this namespace or another one the user can read).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the
@@ -578,8 +579,10 @@ logging:
     org.springframework.data.neo4j.cypher: ERROR
     # A few repeated library messages (Neo4j id strategy, projection metadata, OpenAI streamOptions) are dropped one
     # by one, not by logger: see io.whozoss.agentos.logging.KnownNoiseTurboFilter, installed by logback-spring.xml.
-    # The MCP SDK (io.modelcontextprotocol.client) keeps its default level on purpose: its StdioClientTransport
-    # relays the stderr of the MCP server, often the only explanation of a server that fails to start.
+    # The MCP SDK (io.modelcontextprotocol.client) keeps its default level on purpose, with two exceptions. Its
+    # StdioClientTransport would relay every stderr line of the MCP server at INFO, and print the raw stdout of the
+    # server in two ERROR lines: StdioMcpConnection replaces the stderr handler (lines at DEBUG, last 20 kept for the
+    # exception of a failed handshake, see StderrTail), and KnownNoiseTurboFilter drops the two stdout lines.
   pattern:
     # MDC keys (see io.whozoss.agentos.logging.LogContext) are empty outside a case run: %replace then
     # removes the whole bracket block, so Spring startup, pf4j or Neo4j lines carry no empty "[case= ...]".

@@ -1,4 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core'
+import { MatIcon } from '@angular/material/icon'
+import {
+  ButtonDirective,
+  CheckDirective,
+  ControlDirective,
+  IconButtonDirective,
+  NoticeComponent,
+} from '@whoz-oss/design-system'
 import { errorMessage, SetupStateService } from '../setup-state.service'
 import { BrowseResult } from '../setup.models'
 
@@ -9,6 +17,7 @@ import { BrowseResult } from '../setup.models'
  */
 @Component({
   selector: 'app-folder-step',
+  imports: [ButtonDirective, CheckDirective, ControlDirective, IconButtonDirective, MatIcon, NoticeComponent],
   templateUrl: './folder-step.component.html',
   styleUrls: ['./step.scss', './folder-step.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

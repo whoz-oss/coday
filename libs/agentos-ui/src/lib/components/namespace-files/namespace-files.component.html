@@ -1,7 +1,7 @@
 <ds-page full>
   <ds-section-header
     title="Files"
-    description="Documents shared by every case of this namespace. Agents can read them; namespace admins can add, organise and edit them."
+    description="Documents shared by every case of this namespace. Agents can read them; namespace admins and maintainers can add, organise and edit them."
   />
   @if (namespaceId(); as id) {
     <agentos-exchange-shell [namespaceId]="id" mode="page" [active]="true" />

@@ -53,7 +53,9 @@
         [error]="
           aliasControl.hasError('screamingCaseName') && (aliasControl.dirty || aliasControl.touched)
             ? 'The alias must be SCREAMING_UPPER_CASE (e.g. SMALL, OPENAI_BIG).'
-            : null
+            : aliasControl.hasError('aliasTaken')
+              ? aliasTakenMessage()
+              : null
         "
       >
         <input
@@ -71,7 +73,7 @@
           dsControl
           id="model-priority"
           type="number"
-          placeholder="0 — higher wins when multiple configs share the same alias"
+          placeholder="0 — higher wins when several providers expose the same alias"
           min="0"
           step="1"
           [formControl]="priorityControl"
@@ -139,16 +141,12 @@
         }
       </ds-form-field>
 
-      <div class="ai-model-form__field">
-        <label class="ai-model-form__toggle-label">
-          <input
-            class="ai-model-form__toggle-checkbox"
-            type="checkbox"
-            [formControl]="supportsAdvancedExecutionControl"
-          />
-          <span class="ai-model-form__toggle-text">Supports advanced execution</span>
+      <div class="ds-stack ds-stack--sm">
+        <label dsCheck>
+          <input type="checkbox" [formControl]="supportsAdvancedExecutionControl" />
+          Supports advanced execution
         </label>
-        <p class="ai-model-form__toggle-hint">
+        <p class="ds-hint ds-indent">
           Agents configured in ADVANCED execution mode fail to run on a model that does not support it. SIMPLE agents
           are not concerned.
         </p>

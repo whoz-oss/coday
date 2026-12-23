@@ -1,4 +1,4 @@
-import { AgentFinishedEvent, CaseEvent, LlmUsage } from '@whoz-oss/agentos-api-client'
+import { AgentFinishedEvent, CaseEvent, LlmUsage, RunCostDto } from '@whoz-oss/agentos-api-client'
 
 /**
  * What one agent turn cost, shown under the answer it produced.
@@ -162,6 +162,24 @@ export function latestContextUsage(events: CaseEvent[]): ContextUsage | null {
     }
   }
   return null
+}
+
+/**
+ * The live context of the run, or null while it is unknown: an active run with both figures finite and positive.
+ *
+ * The service reports the context of the latest LLM call of the case itself (never its sub-cases) while it works. A
+ * missing figure is never turned into an empty gauge: the caller falls back to the latest finished turn.
+ */
+export function liveContextUsage(run: RunCostDto | null | undefined): ContextUsage | null {
+  if (!run?.active) return null
+  const { liveContextTokens, liveContextWindow } = run
+  if (liveContextTokens === undefined || !Number.isFinite(liveContextTokens) || liveContextTokens <= 0) return null
+  if (liveContextWindow === undefined || !Number.isFinite(liveContextWindow) || liveContextWindow <= 0) return null
+  return {
+    usedTokens: liveContextTokens,
+    windowTokens: liveContextWindow,
+    ratio: Math.min(liveContextTokens / liveContextWindow, 1),
+  }
 }
 
 /** The pair's elapsed time, or undefined when it cannot be read as this turn's latency. */

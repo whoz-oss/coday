@@ -52,6 +52,7 @@ api/usage-configuration-controller.service.ts
 api/usage-record-controller.service.ts
 api/user-controller.service.ts
 api/user-group-controller.service.ts
+api/version-controller.service.ts
 api/voice-message-controller.service.ts
 configuration.ts
 encoder.ts
@@ -68,6 +69,7 @@ model/agent-definition.ts
 model/agent-finished-event.ts
 model/agent-running-event.ts
 model/agent-selected-event.ts
+model/agentos-version.ts
 model/ai-model.ts
 model/ai-provider.ts
 model/annotation.ts

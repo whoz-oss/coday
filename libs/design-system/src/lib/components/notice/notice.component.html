@@ -1,0 +1,10 @@
+@if (icon(); as name) {
+  <mat-icon class="ds-notice__icon" aria-hidden="true">{{ name }}</mat-icon>
+}
+<div class="ds-notice__body">
+  @if (heading(); as text) {
+    <p class="ds-notice__title">{{ text }}</p>
+  }
+  <div class="ds-notice__content"><ng-content /></div>
+  <div class="ds-notice__actions"><ng-content select="[dsNoticeActions]" /></div>
+</div>

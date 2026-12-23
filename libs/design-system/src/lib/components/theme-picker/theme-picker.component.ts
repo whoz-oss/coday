@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
+import { ControlDirective } from '../control/control.directive'
+import { IconButtonDirective } from '../icon-button/icon-button.directive'
 import {
   DsThemeService,
   isThemeVariant,
@@ -16,15 +18,14 @@ const MODE_ICONS: Record<ThemeMode, string> = { light: 'light_mode', dark: 'dark
  *
  * It drives DsThemeService, which shares its choice with Coday and the AgentOS UI through localStorage.
  *
- * CSS contract: --color-divider, --color-surface, --color-text, --color-accent, --color-bg-hover, --font-body,
- * --radius-md, --radius-pill
+ * CSS contract: the skin select is a `dsControl` (global look); --radius-pill for the mode button
  *
  * @example
  * <ds-theme-picker />
  */
 @Component({
   selector: 'ds-theme-picker',
-  imports: [MatIcon],
+  imports: [ControlDirective, IconButtonDirective, MatIcon],
   templateUrl: './theme-picker.component.html',
   styleUrl: './theme-picker.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

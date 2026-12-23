@@ -1,5 +1,6 @@
 import { DecimalPipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CostPipe } from '../../pipes/cost.pipe'
 
@@ -12,7 +13,7 @@ import { CostPipe } from '../../pipes/cost.pipe'
  */
 @Component({
   selector: 'agentos-cost-pause-card',
-  imports: [DecimalPipe, CostPipe],
+  imports: [ButtonDirective, DecimalPipe, CostPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cost-pause-card.component.html',
   styleUrl: './cost-pause-card.component.scss',

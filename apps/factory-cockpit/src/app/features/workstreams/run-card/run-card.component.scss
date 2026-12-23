@@ -109,10 +109,8 @@
   gap: 8px;
   padding-top: 2px;
 }
+// The conversation link is a `dsButton` (secondary): only its trailing "external" glyph is local.
 .conversation {
-  color: var(--color-text);
-  border-color: var(--color-neutral-500);
-  font-weight: 600;
   .external {
     width: 14px;
     height: 14px;
@@ -123,9 +121,12 @@
 .conversation-wrap {
   display: inline-flex;
 }
-.cta {
-  --mat-button-filled-container-color: var(--tone);
-  --mat-button-filled-label-text-color: var(--color-text-on-accent);
+// The call to action is a `dsButton` (primary) in the tone of the run status.
+.actions .cta,
+.actions .cta:hover:not(:disabled) {
+  border-color: var(--tone);
+  background: var(--tone);
+  color: var(--color-text-on-accent);
 }
 
 @media (max-width: 760px) {

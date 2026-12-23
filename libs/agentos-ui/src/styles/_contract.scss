@@ -99,6 +99,8 @@
  *   Case and run statuses, one family per status, three tokens each:
  *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
  *     -color  glyph / border     -text  readable text     -bg  tinted background
+ *   `ds-status` reads the -color and -text of running, waiting, blocked, failed, success and paused (neutral:
+ *   --color-neutral-500 / --color-text-secondary).
  *
  *   Text on a coloured fill (declared per skin, the value depends on the mode):
  *   --color-text-on-accent, --color-text-on-success, --color-text-on-warning, --color-text-on-error

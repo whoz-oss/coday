@@ -198,16 +198,16 @@ describe('GitHubKeysPanelComponent', () => {
     expect(query(first, '[data-key-masked]').textContent).toContain('ghp_…6789')
     expect(query(first, '[data-key-login]').textContent).toContain('@octocat')
     expect(query(first, '[data-key-pill]').textContent).toContain('Connected')
-    expect(query(first, '[data-key-pill]').classList.contains('pill--connected')).toBe(true)
+    expect(query(first, '[data-key-pill]').classList.contains('ds-status--success')).toBe(true)
     expect(query(first, '[data-key-workstreams]').textContent).toContain('One, Two')
     expect(query(row(host, 'k2'), '[data-key-workstreams]').textContent).toContain('Three')
     expect(query(row(host, 'k2'), '[data-key-masked]').textContent).toContain('****')
   })
 
   it.each([
-    ['invalid', 'Invalid token', 'GitHub rejected this token (HTTP 401).'],
-    ['unreachable', 'Not verified', 'Migrated, not verified yet'],
-  ] as const)('shows the %s status and its message', async (status, label, message) => {
+    ['invalid', 'Invalid token', 'GitHub rejected this token (HTTP 401).', 'failed'],
+    ['unreachable', 'Not verified', 'Migrated, not verified yet', 'waiting'],
+  ] as const)('shows the %s status and its message', async (status, label, message, tone) => {
     const api = createApi({
       getGitHubKeys: jest
         .fn()
@@ -216,7 +216,7 @@ describe('GitHubKeysPanelComponent', () => {
     const host = await setup(api)
 
     expect(query(host, '[data-key-pill]').textContent).toContain(label)
-    expect(query(host, '[data-key-pill]').classList.contains(`pill--${status}`)).toBe(true)
+    expect(query(host, '[data-key-pill]').classList.contains(`ds-status--${tone}`)).toBe(true)
     expect(query(host, '[data-key-message]').textContent).toContain(message)
   })
 
@@ -413,7 +413,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(host, '[data-key-save]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--warn')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--warning')).toBe(true)
       expect(feedback.textContent).toContain('could not be reached')
     })
 
@@ -875,7 +875,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(row(host, 'k1'), '[data-key-delete]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--error')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--error')).toBe(true)
       expect(feedback.textContent).toContain('GITHUB_KEY_NOT_FOUND')
     })
   })
@@ -889,7 +889,7 @@ describe('GitHubKeysPanelComponent', () => {
 
       expect(api.testGitHubKey).toHaveBeenCalledWith('k1')
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--success')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--success')).toBe(true)
       expect(feedback.textContent).toContain('“Team A” is connected as @octocat')
     })
 
@@ -904,7 +904,7 @@ describe('GitHubKeysPanelComponent', () => {
       await click(row(host, 'k1'), '[data-key-test]')
 
       const feedback = query(host, '[data-keys-feedback]')
-      expect(feedback.classList.contains('banner--error')).toBe(true)
+      expect(feedback.classList.contains('ds-notice--error')).toBe(true)
       expect(feedback.textContent).toContain('HTTP 401')
     })
   })

@@ -1,7 +1,13 @@
 package io.whozoss.agentos.agentConfig
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.whozoss.agentos.aiModel.AiModelService
+import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.sdk.aiProvider.AiApiType
+import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
@@ -11,6 +17,8 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.ResultActions
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -46,7 +54,20 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired
     lateinit var agentConfigRepository: AgentConfigRepository
 
+    @Autowired
+    lateinit var aiProviderService: AiProviderService
+
+    @Autowired
+    lateinit var aiModelService: AiModelService
+
     private val namespaceId = UUID.randomUUID()
+
+    /** `getDefinition` is a suspend handler: its response is produced by the async dispatch. */
+    private fun getDefinition(id: UUID): ResultActions {
+        val actions = mockMvc.perform(get("/api/agent-configs/$id/definition"))
+        val result = actions.andReturn()
+        return if (result.request.isAsyncStarted) mockMvc.perform(asyncDispatch(result)) else actions
+    }
 
     init {
         "timeout override survives persistence and PUT null or omission restores inheritance" {
@@ -546,6 +567,41 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""{ "namespaceId": "242c4c1b-a41f-4a90-9613-e13b2a51c377", "userExternalId": "" }"""),
                 ).andExpect(status().isBadRequest)
+        }
+
+        "GET /api/agent-configs/{id}/definition returns 422 with the descriptive message when no model resolves" {
+            val nsId = UUID.randomUUID()
+            val agent =
+                agentConfigService.create(
+                    AgentConfig(metadata = EntityMetadata(), namespaceId = nsId, name = "modelless", modelName = "NOPE"),
+                )
+
+            val result = getDefinition(agent.id).andExpect(status().isUnprocessableEntity).andReturn()
+
+            result.resolvedException?.message.orEmpty().let {
+                it shouldContain "AgentConfig 'modelless' could not resolve an AiModel"
+                it shouldContain "modelName=NOPE"
+                it shouldContain "namespace=$nsId"
+            }
+        }
+
+        "GET /api/agent-configs/{id}/definition returns 200 when the model resolves" {
+            val nsId = UUID.randomUUID()
+            val provider =
+                aiProviderService.create(
+                    AiProvider(metadata = EntityMetadata(), namespaceId = nsId, name = "prov-${UUID.randomUUID()}", apiType = AiApiType.Anthropic, apiKey = "k"),
+                )
+            aiModelService.create(
+                AiModel(aiProviderId = provider.id, namespaceId = nsId, apiModelName = "m-${UUID.randomUUID()}", alias = "BIG"),
+            )
+            val agent =
+                agentConfigService.create(
+                    AgentConfig(metadata = EntityMetadata(), namespaceId = nsId, name = "modelled", modelName = "BIG"),
+                )
+
+            getDefinition(agent.id)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.name").value("modelled"))
         }
 
         "POST /api/agent-configs/search with unknown user returns 404" {

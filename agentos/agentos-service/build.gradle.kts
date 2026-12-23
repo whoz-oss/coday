@@ -224,6 +224,8 @@ tasks.withType<Test> {
     // Disable JVM fast-throw optimisation so MockK can read the ClassCastException
     // message and auto-hint the correct type for mocked calls.
     jvmArgs("-XX:-OmitStackTraceInFastThrow")
+    // A system property outranks the AGENTOS_SECURITY_MODE environment variable: the suite must not depend on the developer shell.
+    systemProperty("agentos.security.mode", "local")
 }
 
 // ========================================
@@ -279,6 +281,15 @@ tasks.named("bootJar") { dependsOn(checkJacksonAlignment) }
 // classpath is assembled.
 configurations.all {
     exclude(group = "org.neo4j", module = "neo4j-slf4j-provider")
+}
+
+// Writes META-INF/build-info.properties (build.version = project.version, stamped by the release pipeline) so the
+// service can tell clients which release it runs (GET /api/version). No time: it would change every build and
+// defeat the Gradle and Nx caches.
+springBoot {
+    buildInfo {
+        excludes.set(setOf("time"))
+    }
 }
 
 // Configure the bootJar task

@@ -21,7 +21,7 @@
         (dragend)="onDragEnd()"
       >
         <div class="card__head">
-          <label class="card__toggle">
+          <label dsCheck class="card__toggle">
             <input
               type="checkbox"
               [checked]="card.draft.enabled"
@@ -37,22 +37,22 @@
             @if (enabledCount() > 1) {
               <span class="card__move">
                 <button
-                  type="button"
-                  class="card__arrow"
-                  aria-label="Prefer this provider more"
+                  dsIconButton
+                  size="sm"
+                  label="Prefer this provider more"
                   [disabled]="card.rank === 1"
                   (click)="state.moveProvider(card.draft.id, -1)"
                 >
-                  ↑
+                  <mat-icon aria-hidden="true">arrow_upward</mat-icon>
                 </button>
                 <button
-                  type="button"
-                  class="card__arrow"
-                  aria-label="Prefer this provider less"
+                  dsIconButton
+                  size="sm"
+                  label="Prefer this provider less"
                   [disabled]="card.rank === enabledCount()"
                   (click)="state.moveProvider(card.draft.id, 1)"
                 >
-                  ↓
+                  <mat-icon aria-hidden="true">arrow_downward</mat-icon>
                 </button>
               </span>
             }
@@ -62,40 +62,42 @@
         <p class="card__desc">{{ card.info.description }}</p>
 
         @if (card.draft.enabled) {
-          <label class="field">
-            <span class="field__label">API key</span>
+          <ds-form-field label="API key" [controlId]="'welcome-provider-key-' + card.draft.id">
             <input
-              class="field__input"
+              dsControl
               type="password"
               autocomplete="off"
               spellcheck="false"
               placeholder="Paste your key"
+              [id]="'welcome-provider-key-' + card.draft.id"
               [attr.data-testid]="'provider-key-' + card.draft.id"
               [value]="card.draft.apiKey"
-              [attr.aria-invalid]="keyTooShort(card.draft.id) ? 'true' : null"
+              [invalid]="keyTooShort(card.draft.id)"
+              [describedBy]="'welcome-provider-key-' + card.draft.id + '-hint'"
               (input)="onKey(card.draft.id, $event)"
               (keydown)="onCardKeydown(card.draft.id, $event)"
             />
-            <span class="field__hint">
+            <p class="ds-hint" [id]="'welcome-provider-key-' + card.draft.id + '-hint'">
               Stored on this machine only.
               <a [href]="card.info.keyUrl" target="_blank" rel="noopener noreferrer">Get a key</a>
-            </span>
-          </label>
+            </p>
+          </ds-form-field>
         }
       </li>
     }
   </ul>
 
   @if (state.error()) {
-    <p class="step__error" role="alert">{{ state.error() }}</p>
+    <ds-notice>{{ state.error() }}</ds-notice>
   }
 
   <div class="step__actions">
     @if (!state.emailLocked()) {
-      <button class="btn btn--ghost" type="button" (click)="state.back()">Back</button>
+      <button dsButton variant="ghost" type="button" (click)="state.back()">Back</button>
     }
     <button
-      class="btn btn--primary"
+      dsButton
+      variant="primary"
       type="button"
       data-testid="providers-next"
       [disabled]="!state.providersValid()"

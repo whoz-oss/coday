@@ -84,22 +84,6 @@
     color: var(--red-deep, #bc3030);
   }
 
-  &__status {
-    @include ds.status-tag;
-    font-size: 9px;
-    letter-spacing: 0.04em;
-    color: var(--color-text-secondary, #6e6e73);
-    border-color: var(--color-divider, #ddd);
-
-    &--pending {
-      color: var(--status-pending-text, #b06f1e);
-    }
-
-    &--error {
-      color: var(--red-deep, #bc3030);
-    }
-  }
-
   &__details {
     min-width: 0;
 

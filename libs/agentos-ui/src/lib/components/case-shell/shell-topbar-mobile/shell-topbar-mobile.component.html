@@ -7,9 +7,9 @@
     <!-- Hamburger — opens the drawer with the sections of every namespace -->
     <span class="shell-topbar-mobile__hamburger-wrap">
       <button
+        dsIconButton
         class="shell-topbar-mobile__hamburger"
-        type="button"
-        [title]="navUnread() ? 'Cases, unread notifications' : 'Cases'"
+        [label]="navUnread() ? 'Cases, unread notifications' : 'Cases'"
         (click)="drawerToggled.emit()"
       >
         <svg
@@ -46,7 +46,7 @@
     </button>
   } @else {
     <!-- Hamburger — opens the case drawer -->
-    <button class="shell-topbar-mobile__hamburger" type="button" title="Cases" (click)="drawerToggled.emit()">
+    <button dsIconButton class="shell-topbar-mobile__hamburger" label="Cases" (click)="drawerToggled.emit()">
       <svg
         width="18"
         height="18"
@@ -78,7 +78,7 @@
           (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase()
         }}</span>
         <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
-        @if (canConfigureNamespace() && selectedNamespace()) {
+        @if (selectedNamespace() && !projectOnly()) {
           <span class="shell-topbar-mobile__ns-gear-slot" aria-hidden="true"></span>
         }
         <svg
@@ -97,12 +97,12 @@
         </svg>
       </button>
 
-      @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+      @if (!projectOnly() && selectedNamespace(); as ns) {
         <button
+          dsIconButton
+          size="sm"
           class="shell-topbar-mobile__ns-gear"
-          type="button"
-          [attr.aria-label]="'Configure ' + ns.name"
-          [title]="'Configure ' + ns.name"
+          [label]="'Configure ' + ns.name"
           (click)="configureNamespaceRequested.emit()"
         >
           <span class="material-symbols-outlined" aria-hidden="true">settings</span>
@@ -141,9 +141,11 @@
   <!-- New case button (not for a caller who cannot create a case: a guest of projects only) -->
   @if (canCreateCase()) {
     <button
-      class="btn btn-primary btn-icon shell-topbar-mobile__new-btn"
-      type="button"
-      [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+      dsIconButton
+      variant="filled"
+      size="sm"
+      class="shell-topbar-mobile__new-btn"
+      [label]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
       [disabled]="newCaseDisabled()"
       (click)="createRequested.emit()"
     >

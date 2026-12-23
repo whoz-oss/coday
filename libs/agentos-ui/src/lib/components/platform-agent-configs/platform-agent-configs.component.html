@@ -40,17 +40,30 @@
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== config.id) {
-                  <button type="button" [attr.aria-label]="'Inspect ' + config.name" (click)="inspect(config)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Inspect ' + config.name"
+                    (click)="inspect(config)"
+                  >
                     Inspect
                   </button>
-                  <button type="button" [attr.aria-label]="'Edit ' + config.name" (click)="edit(config)">Edit</button>
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Edit ' + config.name"
+                    (click)="edit(config)"
+                  >
+                    Edit
+                  </button>
                 }
                 @if (config.id) {
                   <agentos-row-delete-action
                     [rowKey]="config.id"
                     [rowLabel]="config.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(config.id)"
                     (deleteConfirmed)="confirmDelete(config)"

@@ -18,6 +18,7 @@ import io.whozoss.agentos.sdk.api.project.ExchangeFileMoveRequest
 import io.whozoss.agentos.sdk.api.project.ExchangeLocation
 import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.api.project.ReferencingCase
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
@@ -110,7 +111,9 @@ class ExchangeFileMoveService(
         } catch (e: Exception) {
             // Never in both places: take the copy back, then report the failure.
             runCatching { exchangeStorageService.delete(target.root, targetPath) }
-                .onFailure { logger.error(it) { "File move: could not remove the copy '$targetPath' after a failed move" } }
+                .onFailure {
+                    logger.errorSafe(it, detail = { "copy: '$targetPath'" }) { "File move: could not remove the copy after a failed move" }
+                }
             throw e
         }
         logger.info {

@@ -35,14 +35,15 @@ data class ContinueCaseRequest(
 
 /**
  * REST entry point of "Continue in...": the conversation of a case is handed over to a new case, in the same or
- * another namespace. The work is done by [CaseContinuationService]; this class declares the route and checks the
- * access to the source.
+ * another namespace. The work is done by [CaseContinuationService]; this class declares the route.
  *
  * A standalone controller, and deliberately not part of `CaseApi`: adding an abstract method to an interface that
  * external consumers implement would break them at startup (same reasoning as [CaseSideQuestionController]).
  *
- * WRITE on the source is required (a case ADMIN), which excludes the guests of the case; the rules about the target
- * namespace are the service's. The caller is refused with 403, which does not hide the case: they can read it.
+ * WRITE on the source is required (a case ADMIN), which excludes the guests of the case. The service enforces it
+ * itself, so that the `ContinueInNewCase` tool follows the same rule; the `@PreAuthorize` stays as a second barrier.
+ * The rules about the target namespace are the service's. The caller is refused with 403, which does not hide the
+ * case: they can read it.
  */
 @RestController
 class CaseContinuationController(

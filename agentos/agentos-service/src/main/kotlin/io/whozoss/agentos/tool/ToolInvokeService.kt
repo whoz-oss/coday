@@ -1,5 +1,6 @@
 package io.whozoss.agentos.tool
 
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.sdk.tool.StandardTool
@@ -8,6 +9,11 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.core.JacksonException
+import tools.jackson.core.exc.StreamReadException
+import tools.jackson.databind.exc.MismatchedInputException
+import tools.jackson.databind.exc.UnrecognizedPropertyException
+import tools.jackson.module.kotlin.KotlinInvalidNullException
 import java.util.UUID
 
 /**
@@ -113,6 +119,7 @@ class ToolInvokeService(
      * @return The [ToolExecutionResult] produced by the tool.
      * @throws ResourceNotFoundException when no tool matching [toolName] is found,
      *   with the list of available tool names included in the message.
+     * @throws BadRequestException when [payloadJson] is not valid JSON or does not fit the tool's input type.
      */
     suspend fun invoke(
         namespaceId: UUID,
@@ -153,10 +160,36 @@ class ToolInvokeService(
                 agentName = null,
             )
 
-        val result = tool.executeWithJson(payloadJson, context)
+        val result =
+            try {
+                tool.executeWithJson(payloadJson, context)
+            } catch (e: JacksonException) {
+                logger.warn { "[ToolInvoke] Tool '${tool.name}' rejected its payload: ${e.javaClass.simpleName}" }
+                throw BadRequestException(invalidPayloadMessage(tool.name, e))
+            }
         logger.info { "[ToolInvoke] Tool '${tool.name}' finished (success=${result.success})" }
 
         return result
+    }
+
+    // Jackson's own messages quote the offending value (and malformed-JSON snippets), and the payload may hold
+    // secrets: the message is rebuilt from the property path and the failure kind only.
+    private fun invalidPayloadMessage(
+        toolName: String,
+        e: JacksonException,
+    ): String {
+        val property =
+            (e as? KotlinInvalidNullException)?.kotlinPropertyName
+                ?: e.path.joinToString(".") { it.propertyName ?: "[${it.index}]" }.ifEmpty { null }
+        val problem =
+            when {
+                e is KotlinInvalidNullException -> "required property '$property' is missing or null"
+                e is UnrecognizedPropertyException -> "unknown property '$property'"
+                e is MismatchedInputException && property != null -> "property '$property' is missing or has an invalid value or type"
+                e is StreamReadException -> "the payload is not valid JSON"
+                else -> "the payload does not match the tool input"
+            }
+        return "Invalid payload for tool '$toolName': $problem."
     }
 
     companion object : KLogging()

@@ -206,7 +206,7 @@ describe('MoveFileDialogComponent', () => {
   it('names the file and where it is, and lists the places', () => {
     render()
 
-    expect(host().querySelector('.move-file-dialog__title')?.textContent).toContain('a.md')
+    expect(host().querySelector('.ds-dialog__title')?.textContent).toContain('a.md')
     expect(host().textContent).toContain('From Namespace files · Acme')
     expect(radios()).toHaveLength(2)
   })
@@ -339,7 +339,7 @@ describe('MoveFileDialogComponent', () => {
 
     moveButton().click()
     moveButton().click()
-    ;(host().querySelector('.move-file-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(api.moveFile).toHaveBeenCalledTimes(1)
     expect(cancelled).toBe(0)
@@ -348,9 +348,40 @@ describe('MoveFileDialogComponent', () => {
   it('cancels from the button and from the backdrop', () => {
     render()
     ;(host().querySelector('.move-file-dialog__button--cancel') as HTMLButtonElement).click()
-    ;(host().querySelector('.move-file-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
 
     expect(cancelled).toBe(2)
+  })
+
+  describe('focus', () => {
+    const settle = async () => {
+      fixture.detectChanges()
+      await fixture.whenStable()
+      fixture.detectChanges()
+    }
+    const pressShiftTab = (target: HTMLElement) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      )
+
+    it('starts on the first radio', async () => {
+      render()
+      await settle()
+
+      expect(document.activeElement).toBe(radios()[0])
+    })
+
+    it('stays in the dialog on Shift+Tab from the chosen radio, on the last enabled action', async () => {
+      render()
+      await settle()
+      choose(1)
+      radios()[1].focus()
+
+      pressShiftTab(radios()[1])
+
+      expect(host().querySelector('.ds-dialog__panel')?.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).toBe(moveButton())
+    })
   })
 
   it('starts clean at each opening', () => {

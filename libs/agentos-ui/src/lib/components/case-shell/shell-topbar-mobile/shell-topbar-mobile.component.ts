@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { IconButtonDirective } from '@whoz-oss/design-system'
 import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
@@ -14,7 +15,7 @@ import { namespaceInitials } from '../namespace-sections/namespace-order'
  */
 @Component({
   selector: 'agentos-shell-topbar-mobile',
-  imports: [NamespaceMenuComponent, NotificationBellComponent],
+  imports: [IconButtonDirective, NamespaceMenuComponent, NotificationBellComponent],
   templateUrl: './shell-topbar-mobile.component.html',
   styleUrl: './shell-topbar-mobile.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -24,8 +25,6 @@ export class ShellTopbarMobileComponent {
   readonly selectedNamespace = input.required<NamespaceListItem | null>()
   readonly namespaces = input.required<NamespaceListItem[]>()
   readonly nsMenuOpen = input.required<boolean>()
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
   /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
   readonly sharedProjects = input<MyProjectItem[]>([])
   readonly sharedProjectSelected = output<MyProjectItem>()
@@ -41,6 +40,8 @@ export class ShellTopbarMobileComponent {
   readonly newCaseDisabled = input(false)
   /** Whether the New case button is offered: not to a caller who reads projects but not the namespace (a guest). */
   readonly canCreateCase = input(true)
+  /** The caller reads projects but not the namespace (a guest): the namespace has no settings to offer them. */
+  readonly projectOnly = input(false)
 
   // ── Outputs ──────────────────────────────────────────────
   /** Ouvre/ferme le drawer mobile (liste des cases) */

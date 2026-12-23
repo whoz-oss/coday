@@ -97,6 +97,10 @@ describe('ContinueCaseDialogComponent', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('puts the initial focus on the namespace select', () => {
+    expect(document.activeElement).toBe(select())
+  })
+
   it('lists the targets in the order given, with the case namespace selected and flagged, and the personal one flagged', () => {
     const options = Array.from(select().options).map((o) => (o.textContent ?? '').trim())
 
@@ -146,6 +150,14 @@ describe('ContinueCaseDialogComponent', () => {
 
     expect(continueIn).toHaveBeenCalledTimes(1)
     expect(continueIn).toHaveBeenCalledWith('source-1', 'a', expect.stringMatching(UUID), true)
+  })
+
+  it('labels the namespace select and draws the files checkbox as a check row', () => {
+    const label = root().querySelector<HTMLLabelElement>('label.ds-field__label')!
+    expect(label.textContent).toContain('Namespace')
+    expect(label.htmlFor).toBe(select().id)
+    expect(select().classList).toContain('ds-control')
+    expect(checkbox().closest('label')?.classList).toContain('ds-check')
   })
 
   it('offers to copy the case files, checked, and sends false once it is unchecked', async () => {
@@ -229,9 +241,9 @@ describe('ContinueCaseDialogComponent', () => {
     button('Continue').click()
     await settle()
 
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
 
@@ -341,9 +353,9 @@ describe('ContinueCaseDialogComponent', () => {
   it('emits cancelled from the Cancel button, Escape and the backdrop', async () => {
     button('Cancel').click()
     root()
-      .querySelector<HTMLElement>('.continue-case-dialog__backdrop')!
+      .querySelector<HTMLElement>('.ds-dialog__backdrop')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    root().querySelector<HTMLElement>('.continue-case-dialog__backdrop')!.click()
+    root().querySelector<HTMLElement>('.ds-dialog__backdrop')!.click()
 
     expect(host.cancelled).toBe(3)
   })
