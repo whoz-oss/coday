@@ -98,6 +98,7 @@ class ConfigChangeServiceDeploymentGuardUnitSpec :
                 every { configWriter.update(any(), any(), any()) } just Runs
                 every { configWriter.create(any(), any()) } returns UUID.randomUUID()
                 every { configWriter.setDeployed(any(), any(), any()) } just Runs
+                every { configWriter.setEnabled(any(), any()) } just Runs
                 service =
                     ConfigChangeService(
                         configPlanReader = planReader,
@@ -122,6 +123,29 @@ class ConfigChangeServiceDeploymentGuardUnitSpec :
             report.results.single().status shouldBe ConfigResultStatus.DENIED
             report.results.single().message shouldBe ConfigAgentDeploymentPolicy.AGENT_DEPLOYMENT_RESERVED
             verify(exactly = 0) { fixture.configWriter.setDeployed(any(), any(), any()) }
+        }
+
+        "an UNDEPLOY or a DISABLE of an older plan is denied and nothing is written" {
+            listOf(ConfigAction.UNDEPLOY, ConfigAction.DISABLE).forEach { action ->
+                val fixture = Fixture(planOf(deploy.copy(ref = "change", action = action)))
+
+                val report = fixture.apply()
+
+                report.decision shouldBe ConfigChangeDecision.FAILED
+                report.results.single().status shouldBe ConfigResultStatus.DENIED
+                report.results.single().message shouldBe ConfigAgentDeploymentPolicy.AGENT_DEPLOYMENT_RESERVED
+                verify(exactly = 0) { fixture.configWriter.setDeployed(any(), any(), any()) }
+                verify(exactly = 0) { fixture.configWriter.setEnabled(any(), any()) }
+            }
+        }
+
+        "an ENABLE of an older plan is still applied" {
+            val fixture = Fixture(planOf(deploy.copy(ref = "on", action = ConfigAction.ENABLE)))
+
+            val report = fixture.apply()
+
+            report.decision shouldBe ConfigChangeDecision.APPLIED
+            verify(exactly = 1) { fixture.configWriter.setEnabled(agentTarget.id, true) }
         }
 
         "an agent created with deployTo NAMESPACE is denied before it is created, and the operations before it stay applied" {

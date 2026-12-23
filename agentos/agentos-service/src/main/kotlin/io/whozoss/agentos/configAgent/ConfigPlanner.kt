@@ -27,7 +27,7 @@ import java.util.UUID
  *
  * Rights are checked at apply time by the REST layer, with the identity of the user who clicks.
  *
- * Validation also refuses what the platform does not let an agent do: deploying an agent, unless
+ * Validation also refuses what the platform does not let an agent do: deploying, undeploying or disabling an agent, unless
  * `agentos.config-agent.allow-agent-deployment` is on (see [ConfigAgentDeploymentPolicy]).
  */
 @Service

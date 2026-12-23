@@ -93,11 +93,13 @@ created without an explicit `enabled`.
   uses `copyFrom` (below) rather than reading its parameters.
 - **Agent deployment** is off by default (`agentos.config-agent.allow-agent-deployment`, env
   `AGENTOS_CONFIG_AGENT_ALLOW_AGENT_DEPLOYMENT`, platform-wide, read at startup). With `false`, `propose`
-  refuses `DEPLOY`, `deployTo: NAMESPACE` and `deployedOnNamespace: true` (create or update) with `errorType`
-  `AGENT_DEPLOYMENT_NOT_ALLOWED`, and apply reports `DENIED` for such an operation of an older plan; each refusal
-  is logged (`WARN`, agent, case, user, op, target, scope). `UNDEPLOY`, `deployTo: NONE` and the manual
-  deployment by admins are not affected. It is a platform property, not an integration parameter, so that no
-  agent can propose to lift it.
+  refuses every operation that changes where an agent is deployed or takes it away from its users: `DEPLOY`,
+  `UNDEPLOY`, `DISABLE` (it undeploys), `deployTo: NAMESPACE`, `deployedOnNamespace` set to any value (create or
+  update), and an update setting `enabled` to `false`. It answers with `errorType` `AGENT_DEPLOYMENT_NOT_ALLOWED`,
+  and apply reports `DENIED` for such an operation of an older plan; each refusal is logged (`WARN`, agent, case,
+  user, op, target, scope). `ENABLE` (which never deploys, but makes the agent available again to the user groups
+  it is still deployed to), `deployTo: NONE` and the manual changes by admins are not affected. It is a platform
+  property, not an integration parameter, so that no agent can propose to lift it.
 
 ## Plans
 
@@ -146,8 +148,8 @@ created without an explicit `enabled`.
   names a scope is refused with a message saying the scope comes from the provider. A model is named by
   its `alias`, else its `apiModelName`; the read list shows each with its `aiProviderId` and provider name,
   and reading one by id requires reading its provider. Models are unique per alias within a provider.
-- `ENABLE`, `DISABLE`, `DEPLOY`, `UNDEPLOY` (agents only) target an `id`. `DEPLOY` (when the platform allows
-  agent deployment) and `UNDEPLOY`
+- `ENABLE`, `DISABLE`, `DEPLOY`, `UNDEPLOY` (agents only) target an `id`; `DISABLE`, `DEPLOY` and `UNDEPLOY` need
+  the platform to allow agent deployment. `DEPLOY` and `UNDEPLOY`
   act on the current namespace, or on the namespace their `scope` names (one the user administers or
   one the plan creates).
 

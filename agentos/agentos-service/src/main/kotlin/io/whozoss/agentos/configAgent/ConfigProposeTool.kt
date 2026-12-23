@@ -73,7 +73,7 @@ class ConfigProposeTool(
         """.trimIndent().let { text ->
             when {
                 allowAgentDeployment -> text
-                else -> text.replace(NEW_AGENT_DEPLOYMENT, NEW_AGENT_NOT_DEPLOYED).replace(DEPLOY_SCOPE, UNDEPLOY_SCOPE)
+                else -> text.replace(NEW_AGENT_DEPLOYMENT, NEW_AGENT_NOT_DEPLOYED).replace(DEPLOY_SCOPE, "")
             }
         }
 
@@ -184,7 +184,7 @@ class ConfigProposeTool(
 
             is PlanningResult.Refused -> {
                 ToolExecutionResult.error(
-                    "Agent deployment is not allowed for agents on this platform, nothing was submitted to the user:\n" +
+                    "Changing the deployment of an agent is not allowed for agents on this platform, nothing was submitted to the user:\n" +
                         result.reasons.joinToString("\n") { "- $it" } +
                         result.errors.takeIf { it.isNotEmpty() }?.let { "\nAlso fix:\n" + it.joinToString("\n") { e -> "- $e" } }.orEmpty(),
                     errorType = AGENT_DEPLOYMENT_NOT_ALLOWED,
@@ -212,16 +212,18 @@ class ConfigProposeTool(
         }
 
     companion object {
-        /** Non-retryable `errorType` of a proposal that deploys an agent while the platform does not allow it. */
+        /** Non-retryable `errorType` of a proposal that deploys, undeploys or disables an agent while the platform does not allow it. */
         const val AGENT_DEPLOYMENT_NOT_ALLOWED = "AGENT_DEPLOYMENT_NOT_ALLOWED"
 
-        /** The sentences of [description] that assume an agent can deploy (as trimmed), and what replaces them when it cannot. */
+        /** The sentences of [description] that assume an agent can change deployments (as trimmed), and their replacement. */
         private const val NEW_AGENT_DEPLOYMENT = "'deployTo': NAMESPACE so members can\nuse it, or NONE."
         private const val NEW_AGENT_NOT_DEPLOYED =
-            "'deployTo': NONE. Deploying an agent (DEPLOY, deployTo NAMESPACE, deployedOnNamespace true) is reserved to the " +
-                "namespace admin on this platform: never propose it, tell the user to deploy the agent manually."
-        private const val DEPLOY_SCOPE = "DEPLOY and UNDEPLOY take the same scope"
-        private const val UNDEPLOY_SCOPE = "UNDEPLOY takes the same scope"
+            "'deployTo': NONE. Deploying, undeploying or disabling an agent (DEPLOY, UNDEPLOY, DISABLE, deployTo NAMESPACE, " +
+                "a change of deployedOnNamespace, enabled false) is reserved to the namespace admin on this platform: never " +
+                "propose it, tell the user to make the change manually."
+
+        /** Removed when agents cannot change deployments: no deployment operation is left to take a scope. */
+        private const val DEPLOY_SCOPE = "DEPLOY and UNDEPLOY take the same scope for\nthe namespace to deploy on (default: this one). "
         fun describe(op: PlannedOperation): String {
             val subject = op.target?.name ?: ConfigJson.nameOf(op.kind, op.value)
             return "${op.ref}: ${op.action} ${op.kind} $subject".trimEnd()

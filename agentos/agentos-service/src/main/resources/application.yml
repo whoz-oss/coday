@@ -300,12 +300,13 @@ agentos:
     # Override with env var: AGENTOS_USER_GROUP_ENABLED_BY_DEFAULT
     enabled-by-default: ${AGENTOS_USER_GROUP_ENABLED_BY_DEFAULT:true}
   config-agent:
-    # Whether an agent with the built-in AGENTOS_CONFIG integration may make an agent available to people.
-    # When false (shipped default), the plans of the config agent are refused when they DEPLOY an agent,
-    # create one with deployTo NAMESPACE or deployedOnNamespace true, or update one to deployedOnNamespace
-    # true: deploying is then a manual action of the namespace admin. UNDEPLOY and the manual deployment
-    # by admins (UI and REST API) are not affected. Applies to every namespace; a platform property on
-    # purpose, so that no agent can propose to change it. Read at startup: a change needs a restart.
+    # Whether an agent with the built-in AGENTOS_CONFIG integration may deploy, undeploy or disable an agent.
+    # When false (shipped default), the plans of the config agent are refused when they DEPLOY, UNDEPLOY or
+    # DISABLE an agent, create one with deployTo NAMESPACE or deployedOnNamespace true, or update one's
+    # deployedOnNamespace (to any value) or set its enabled to false (which undeploys it): these are then
+    # manual actions of the namespace admin. ENABLE and the manual changes by admins (UI and REST API) are
+    # not affected. Applies to every namespace; a platform property on purpose, so that no agent can
+    # propose to change it. Read at startup: a change needs a restart.
     # Override with env var: AGENTOS_CONFIG_AGENT_ALLOW_AGENT_DEPLOYMENT
     allow-agent-deployment: ${AGENTOS_CONFIG_AGENT_ALLOW_AGENT_DEPLOYMENT:false}
   case-plugin:

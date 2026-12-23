@@ -21,8 +21,8 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * What counts as an agent deployment in a plan of the config agent, and what the platform setting does with it:
- * refused at propose time and at apply time, logged, and off by default.
+ * What counts as a change of agent deployment in a plan of the config agent (deploying, undeploying, disabling), and
+ * what the platform setting does with it: refused at propose time and at apply time, logged, and off by default.
  */
 class ConfigAgentDeploymentPolicyUnitSpec :
     StringSpec({
@@ -61,6 +61,14 @@ class ConfigAgentDeploymentPolicyUnitSpec :
             changes = listOf(PlannedChange(path = "/deployedOnNamespace", after = raw?.let(::json), remove = remove)),
         )
 
+        fun enabled(
+            raw: String?,
+            remove: Boolean = false,
+        ) = op(
+            ConfigAction.UPDATE,
+            changes = listOf(PlannedChange(path = "/enabled", after = raw?.let(::json), remove = remove)),
+        )
+
         val context =
             ProposalContext(
                 callerId = callerId,
@@ -89,65 +97,80 @@ class ConfigAgentDeploymentPolicyUnitSpec :
             ConfigAgentProperties().allowAgentDeployment shouldBe false
         }
 
-        "a DEPLOY, an agent created with deployTo NAMESPACE or deployedOnNamespace true, and an update to deployedOnNamespace true request a deployment" {
-            op(ConfigAction.DEPLOY).requestsAgentDeployment() shouldBe true
-            op(ConfigAction.CREATE, deployTo = ConfigDeployTarget.NAMESPACE, value = json("""{"name":"a"}""")).requestsAgentDeployment() shouldBe true
+        "a DEPLOY, an agent created with deployTo NAMESPACE or deployedOnNamespace true, and an update to deployedOnNamespace true change a deployment" {
+            op(ConfigAction.DEPLOY).changesAgentDeployment() shouldBe true
+            op(ConfigAction.CREATE, deployTo = ConfigDeployTarget.NAMESPACE, value = json("""{"name":"a"}""")).changesAgentDeployment() shouldBe true
             op(
                 ConfigAction.CREATE,
                 deployTo = ConfigDeployTarget.NONE,
                 value = json("""{"name":"a","deployedOnNamespace":true}"""),
-            ).requestsAgentDeployment() shouldBe true
-            deployedOnNamespace("true").requestsAgentDeployment() shouldBe true
+            ).changesAgentDeployment() shouldBe true
+            deployedOnNamespace("true").changesAgentDeployment() shouldBe true
         }
 
-        "a deployedOnNamespace written as the string or the number the REST layer reads as true is a deployment too" {
-            deployedOnNamespace("\"true\"").requestsAgentDeployment() shouldBe true
-            deployedOnNamespace("1").requestsAgentDeployment() shouldBe true
+        "a deployedOnNamespace written as the string or the number the REST layer reads as true changes a deployment too" {
+            deployedOnNamespace("\"true\"").changesAgentDeployment() shouldBe true
+            deployedOnNamespace("1").changesAgentDeployment() shouldBe true
             op(
                 ConfigAction.CREATE,
                 deployTo = ConfigDeployTarget.NONE,
                 value = json("""{"name":"a","deployedOnNamespace":"true"}"""),
-            ).requestsAgentDeployment() shouldBe true
+            ).changesAgentDeployment() shouldBe true
         }
 
-        "what only narrows or leaves access alone is not a deployment" {
-            op(ConfigAction.UNDEPLOY).requestsAgentDeployment() shouldBe false
-            op(ConfigAction.ENABLE).requestsAgentDeployment() shouldBe false
-            op(ConfigAction.DISABLE).requestsAgentDeployment() shouldBe false
-            op(ConfigAction.CREATE, deployTo = ConfigDeployTarget.NONE, value = json("""{"name":"a"}""")).requestsAgentDeployment() shouldBe false
+        "undeploying is a change of deployment: UNDEPLOY, DISABLE, deployedOnNamespace false and an update to enabled false" {
+            op(ConfigAction.UNDEPLOY).changesAgentDeployment() shouldBe true
+            op(ConfigAction.DISABLE).changesAgentDeployment() shouldBe true
+            deployedOnNamespace("false").changesAgentDeployment() shouldBe true
+            deployedOnNamespace("0").changesAgentDeployment() shouldBe true
+            enabled("false").changesAgentDeployment() shouldBe true
+            enabled("\"false\"").changesAgentDeployment() shouldBe true
+            enabled("0").changesAgentDeployment() shouldBe true
+        }
+
+        "ENABLE and what leaves the deployment alone are not covered" {
+            op(ConfigAction.ENABLE).changesAgentDeployment() shouldBe false
+            enabled("true").changesAgentDeployment() shouldBe false
+            enabled("null").changesAgentDeployment() shouldBe false
+            enabled(null, remove = true).changesAgentDeployment() shouldBe false
+            op(ConfigAction.CREATE, deployTo = ConfigDeployTarget.NONE, value = json("""{"name":"a"}""")).changesAgentDeployment() shouldBe false
             op(
                 ConfigAction.CREATE,
                 deployTo = ConfigDeployTarget.NONE,
                 value = json("""{"name":"a","deployedOnNamespace":false}"""),
-            ).requestsAgentDeployment() shouldBe false
-            deployedOnNamespace("false").requestsAgentDeployment() shouldBe false
-            deployedOnNamespace(null, remove = true).requestsAgentDeployment() shouldBe false
-            op(
-                ConfigAction.UPDATE,
-                changes = listOf(PlannedChange(path = "/instructions", after = json(""""true""""))),
-            ).requestsAgentDeployment() shouldBe false
+            ).changesAgentDeployment() shouldBe false
+            deployedOnNamespace(null, remove = true).changesAgentDeployment() shouldBe false
+            deployedOnNamespace("null").changesAgentDeployment() shouldBe false
+            listOf("\"true\"", "\"false\"").forEach { raw ->
+                op(
+                    ConfigAction.UPDATE,
+                    changes = listOf(PlannedChange(path = "/instructions", after = json(raw))),
+                ).changesAgentDeployment() shouldBe false
+            }
         }
 
-        "only an agent can be deployed" {
+        "only an agent can be deployed, undeployed or disabled through the rule" {
             ConfigKind.entries.filter { it != ConfigKind.AGENT }.forEach { kind ->
                 op(ConfigAction.CREATE, kind = kind, deployTo = ConfigDeployTarget.NAMESPACE, value = json("""{"name":"a"}"""))
-                    .requestsAgentDeployment() shouldBe false
+                    .changesAgentDeployment() shouldBe false
                 op(ConfigAction.CREATE, kind = kind, value = json("""{"name":"a","deployedOnNamespace":true}"""))
-                    .requestsAgentDeployment() shouldBe false
-                op(ConfigAction.DEPLOY, kind = kind).requestsAgentDeployment() shouldBe false
+                    .changesAgentDeployment() shouldBe false
+                listOf(ConfigAction.DEPLOY, ConfigAction.UNDEPLOY, ConfigAction.DISABLE).forEach { action ->
+                    op(action, kind = kind).changesAgentDeployment() shouldBe false
+                }
             }
         }
 
         "the rule is a function: a serialized operation carries no new key, so frozen plans keep their hash" {
             val tree = mapper.valueToTree<JsonNode>(op(ConfigAction.DEPLOY))
 
-            tree.has("requestsAgentDeployment") shouldBe false
+            tree.has("changesAgentDeployment") shouldBe false
             tree.has("agentDeployment") shouldBe false
             tree.propertyNames().asSequence().toSet() shouldBe
                 setOf("ref", "kind", "action", "target", "scope", "value", "changes", "secrets", "deployTo", "copyFrom", "dependsOn", "affects")
         }
 
-        "when agents may not deploy, a proposal gets one reason per deploying operation, prefixed by its ref" {
+        "when agents may not deploy, a proposal gets one reason per operation that changes a deployment, prefixed by its ref" {
             val policy = ConfigAgentDeploymentPolicy(ConfigAgentProperties(allowAgentDeployment = false))
 
             val reasons =
@@ -155,16 +178,20 @@ class ConfigAgentDeploymentPolicyUnitSpec :
                     listOf(
                         op(ConfigAction.DEPLOY, ref = "deploy"),
                         op(ConfigAction.UNDEPLOY, ref = "undeploy"),
+                        op(ConfigAction.ENABLE, ref = "enable"),
+                        op(ConfigAction.DISABLE, ref = "disable"),
                         deployedOnNamespace("true").copy(ref = "flag"),
                     ),
                     context,
                 )
 
-            reasons shouldHaveSize 2
+            reasons shouldHaveSize 4
             reasons[0] shouldStartWith "deploy: "
-            reasons[1] shouldStartWith "flag: "
+            reasons[1] shouldStartWith "undeploy: "
+            reasons[2] shouldStartWith "disable: "
+            reasons[3] shouldStartWith "flag: "
             reasons.forEach {
-                it shouldContain "reserved to the namespace admin"
+                it shouldContain "deploying, undeploying or disabling an agent is reserved to the namespace admin"
                 it shouldContain "Do not propose it again"
             }
         }
@@ -178,13 +205,16 @@ class ConfigAgentDeploymentPolicyUnitSpec :
             policy.refusal(deploy, plan(deploy)) shouldBe null
         }
 
-        "at apply time a deploying operation is refused with the fixed message and an operation that does not deploy is not" {
+        "at apply time an operation that changes a deployment is refused with the fixed message, and ENABLE is not" {
             val policy = ConfigAgentDeploymentPolicy(ConfigAgentProperties(allowAgentDeployment = false))
             val deploy = op(ConfigAction.DEPLOY)
             val undeploy = op(ConfigAction.UNDEPLOY, ref = "op2")
+            val enable = op(ConfigAction.ENABLE, ref = "op3")
+            val frozen = plan(deploy, undeploy, enable)
 
-            policy.refusal(deploy, plan(deploy, undeploy)) shouldBe ConfigAgentDeploymentPolicy.AGENT_DEPLOYMENT_RESERVED
-            policy.refusal(undeploy, plan(deploy, undeploy)) shouldBe null
+            policy.refusal(deploy, frozen) shouldBe ConfigAgentDeploymentPolicy.AGENT_DEPLOYMENT_RESERVED
+            policy.refusal(undeploy, frozen) shouldBe ConfigAgentDeploymentPolicy.AGENT_DEPLOYMENT_RESERVED
+            policy.refusal(enable, frozen) shouldBe null
         }
 
         "each refusal is logged as a warning with the agent, the target and the scope" {

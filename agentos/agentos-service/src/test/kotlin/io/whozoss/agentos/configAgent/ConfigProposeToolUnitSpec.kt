@@ -53,13 +53,15 @@ class ConfigProposeToolUnitSpec :
             description shouldNotContain "reserved to the namespace admin"
         }
 
-        "when agents may not deploy, the description reserves deployment to the namespace admin" {
+        "when agents may not change deployments, the description reserves them to the namespace admin" {
             val description = tool(allowAgentDeployment = false).description
 
+            description shouldContain "Deploying, undeploying or disabling an agent"
             description shouldContain "reserved to the namespace admin"
             description shouldNotContain "'deployTo': NAMESPACE so members can"
             description shouldNotContain "DEPLOY and UNDEPLOY take the same scope"
-            description shouldContain "UNDEPLOY takes the same scope"
+            description shouldNotContain "UNDEPLOY takes the same scope"
+            description shouldContain "UPDATE NAMESPACE changes a namespace's settings"
         }
 
         "a refused deployment is a non-retryable error that says nothing was submitted" {
@@ -73,6 +75,7 @@ class ConfigProposeToolUnitSpec :
 
             result.success shouldBe false
             result.errorType shouldBe ConfigProposeTool.AGENT_DEPLOYMENT_NOT_ALLOWED
+            result.output shouldContain "Changing the deployment of an agent is not allowed"
             result.output shouldContain "reserved to the namespace admin"
             result.output shouldContain "nothing was submitted"
         }

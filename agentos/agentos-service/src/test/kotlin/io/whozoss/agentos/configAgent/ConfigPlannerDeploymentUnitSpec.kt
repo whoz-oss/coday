@@ -15,8 +15,9 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * What the planner does with a proposal that deploys an agent, with the platform setting off (the default) and on:
- * every path of the tool that ends in a deployment is refused, and the operations that only narrow access are not.
+ * What the planner does with a proposal that changes where an agent is deployed, with the platform setting off (the
+ * default) and on: every path of the tool that deploys, undeploys or disables an agent is refused, ENABLE and the
+ * operations that leave the deployment alone are not.
  */
 class ConfigPlannerDeploymentUnitSpec :
     StringSpec({
@@ -46,6 +47,8 @@ class ConfigPlannerDeploymentUnitSpec :
             mockk<ConfigReadService> {
                 every { find(any(), any(), any(), any()) } returns null
                 every { find(ConfigKind.AGENT, agentId, callerId, namespaceId) } returns agent
+                // Read by the warning on an ENABLE of an agent that is not deployed.
+                every { deployedAgentIds(any()) } returns emptySet()
                 every { masked(any()) } answers { ConfigSecretMasker.mask(firstArg<ConfigEntity>().kind, firstArg<ConfigEntity>().dto) }
             }
 
@@ -61,6 +64,14 @@ class ConfigPlannerDeploymentUnitSpec :
 
         val deploy = """{ "operations": [ { "ref": "d", "kind": "AGENT", "action": "DEPLOY", "id": "$agentId" } ] }"""
         val undeploy = """{ "operations": [ { "ref": "u", "kind": "AGENT", "action": "UNDEPLOY", "id": "$agentId" } ] }"""
+        val disable = """{ "operations": [ { "ref": "off", "kind": "AGENT", "action": "DISABLE", "id": "$agentId" } ] }"""
+        val enable = """{ "operations": [ { "ref": "on", "kind": "AGENT", "action": "ENABLE", "id": "$agentId" } ] }"""
+
+        fun update(
+            path: String,
+            value: String,
+        ) = """{ "operations": [ { "ref": "up", "kind": "AGENT", "action": "UPDATE", "id": "$agentId",
+                 "changes": [ { "path": "$path", "value": $value } ] } ] }"""
 
         fun create(extra: String) =
             """
@@ -74,18 +85,26 @@ class ConfigPlannerDeploymentUnitSpec :
             create(""""value": { "name": "a", "modelName": "BIG", "enabled": true, "deployedOnNamespace": true }, "deployTo": "NONE"""")
         val createNotDeployed =
             create(""""value": { "name": "a", "modelName": "BIG", "enabled": true }, "deployTo": "NONE"""")
-        val updateDeployedOnNamespace =
-            """{ "operations": [ { "ref": "up", "kind": "AGENT", "action": "UPDATE", "id": "$agentId",
-                 "changes": [ { "path": "/deployedOnNamespace", "value": true } ] } ] }"""
-        val updateInstructions =
-            """{ "operations": [ { "ref": "up", "kind": "AGENT", "action": "UPDATE", "id": "$agentId",
-                 "changes": [ { "path": "/instructions", "value": "Help" } ] } ] }"""
-        val updateUndeployedOnNamespace =
-            """{ "operations": [ { "ref": "up", "kind": "AGENT", "action": "UPDATE", "id": "$agentId",
-                 "changes": [ { "path": "/deployedOnNamespace", "value": false } ] } ] }"""
+        val updateDeployedOnNamespace = update("/deployedOnNamespace", "true")
+        val updateInstructions = update("/instructions", "\"Help\"")
+        val updateUndeployedOnNamespace = update("/deployedOnNamespace", "false")
+        val updateDisabled = update("/enabled", "false")
+        val updateEnabled = update("/enabled", "true")
 
-        "with deployment off, every path that deploys an agent is refused as a whole" {
-            listOf(deploy, createDeployToNamespace, createDeployedOnNamespace, updateDeployedOnNamespace).forEach { proposal ->
+        val changesOfDeployment =
+            listOf(
+                deploy,
+                undeploy,
+                disable,
+                createDeployToNamespace,
+                createDeployedOnNamespace,
+                updateDeployedOnNamespace,
+                updateUndeployedOnNamespace,
+                updateDisabled,
+            )
+
+        "with deployment off, every path that deploys, undeploys or disables an agent is refused as a whole" {
+            changesOfDeployment.forEach { proposal ->
                 val refused = plan(allowAgentDeployment = false, json = proposal).shouldBeInstanceOf<PlanningResult.Refused>()
 
                 refused.reasons shouldHaveSize 1
@@ -107,8 +126,8 @@ class ConfigPlannerDeploymentUnitSpec :
             refused.errors shouldHaveSize 1
         }
 
-        "with deployment off, what only narrows access or leaves it alone is planned" {
-            listOf(undeploy, createNotDeployed, updateInstructions, updateUndeployedOnNamespace).forEach { proposal ->
+        "with deployment off, ENABLE and what does not change a deployment are planned" {
+            listOf(enable, createNotDeployed, updateInstructions, updateEnabled).forEach { proposal ->
                 plan(allowAgentDeployment = false, json = proposal).shouldBeInstanceOf<PlanningResult.Planned>()
             }
         }
@@ -129,8 +148,8 @@ class ConfigPlannerDeploymentUnitSpec :
             invalid.errors.single() shouldContain "kind must be one of"
         }
 
-        "with deployment on, the four ways to deploy are planned, and the warnings are the usual ones" {
-            listOf(deploy, createDeployToNamespace, createDeployedOnNamespace, updateDeployedOnNamespace).forEach { proposal ->
+        "with deployment on, every change of deployment is planned, and the warnings are the usual ones" {
+            changesOfDeployment.forEach { proposal ->
                 plan(allowAgentDeployment = true, json = proposal).shouldBeInstanceOf<PlanningResult.Planned>()
             }
             val planned = plan(allowAgentDeployment = true, json = createNotDeployed).shouldBeInstanceOf<PlanningResult.Planned>()

@@ -34,24 +34,33 @@ data class PlannedOperation(
     val affects: ConfigAffects,
 ) {
     /**
-     * Whether applying this operation would make an agent available to more people: a DEPLOY, an agent created with
-     * deployTo NAMESPACE or with deployedOnNamespace true, or an agent update that sets /deployedOnNamespace to true.
-     * UNDEPLOY and deployedOnNamespace false only narrow access and are not deployments here.
+     * Whether applying this operation changes where an agent is deployed or takes it away from its users: DEPLOY,
+     * UNDEPLOY, DISABLE (it undeploys), an agent created deployed, an update of /deployedOnNamespace to any value
+     * (true deploys, false undeploys), or an update that disables the agent (a save that leaves it disabled undeploys
+     * it). ENABLE never deploys (WZ-36848) and is not covered, by decision of the product owner.
      *
      * A function and not a property on purpose: this class is serialized into the frozen plan and hashed, so a new
      * serialized field would change the hash of every plan already stored.
      */
-    fun requestsAgentDeployment(): Boolean =
+    fun changesAgentDeployment(): Boolean =
         kind == ConfigKind.AGENT &&
             when (action) {
-                ConfigAction.DEPLOY -> true
+                ConfigAction.DEPLOY, ConfigAction.UNDEPLOY, ConfigAction.DISABLE -> true
+                ConfigAction.ENABLE -> false
                 ConfigAction.CREATE -> deployTo == ConfigDeployTarget.NAMESPACE || isTrueNode(value?.get(DEPLOYED_ON_NAMESPACE))
-                ConfigAction.UPDATE -> changes.any { it.path == "/$DEPLOYED_ON_NAMESPACE" && !it.remove && isTrueNode(it.after) }
-                else -> false
+                ConfigAction.UPDATE -> changes.any { it.setsDeployment() || it.disablesAgent() }
             }
 
     private companion object {
         const val DEPLOYED_ON_NAMESPACE = "deployedOnNamespace"
+        const val ENABLED = "enabled"
+
+        /** Any value at /deployedOnNamespace: true deploys, false undeploys. A JSON null or a removal keeps the state. */
+        fun PlannedChange.setsDeployment(): Boolean =
+            path == "/$DEPLOYED_ON_NAMESPACE" && !remove && after != null && !after.isNull
+
+        /** /enabled read as false: the save leaves the agent disabled, which undeploys it. A null keeps `enabled`. */
+        fun PlannedChange.disablesAgent(): Boolean = path == "/$ENABLED" && !remove && isFalseNode(after)
 
         /**
          * Whether the REST layer would read [node] as true. Jackson coerces the strings "true" and the non-zero
@@ -63,6 +72,16 @@ data class PlannedOperation(
                 node.isBoolean -> node.booleanValue()
                 node.isString -> node.stringValue().trim().equals("true", ignoreCase = true)
                 node.isNumber -> node.asDouble() != 0.0
+                else -> false
+            }
+
+        /** Whether the REST layer would read [node] as false: the mirror of [isTrueNode]. Null or absent is not false. */
+        fun isFalseNode(node: JsonNode?): Boolean =
+            when {
+                node == null -> false
+                node.isBoolean -> !node.booleanValue()
+                node.isString -> node.stringValue().trim().equals("false", ignoreCase = true)
+                node.isNumber -> node.asDouble() == 0.0
                 else -> false
             }
     }
