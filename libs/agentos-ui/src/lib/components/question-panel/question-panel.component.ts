@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core'
 import { QuestionEvent, QuestionEventQuestionTypeEnum } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective } from '@whoz-oss/design-system'
 import { OAuthAgentosService } from '../../services/oauth-agentos.service'
 
 /** DOM id of the element displaying a question's text. */
@@ -33,7 +33,7 @@ export function questionElementId(event: QuestionEvent): string {
  */
 @Component({
   selector: 'agentos-question-panel',
-  imports: [ButtonDirective],
+  imports: [ButtonDirective, ControlDirective],
   templateUrl: './question-panel.component.html',
   styleUrl: './question-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

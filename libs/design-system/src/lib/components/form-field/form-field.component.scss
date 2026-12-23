@@ -12,17 +12,17 @@
 }
 
 .ds-field__label {
-  color: var(--color-text, #1d1f20);
+  color: var(--color-text);
   font-size: t.$text-body;
   font-weight: 500;
 }
 
 .ds-field__required {
-  color: var(--color-error, #ec3013);
+  color: var(--color-error-strong);
 }
 
 .ds-field__label-hint {
   margin-left: 0.375rem;
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-weight: 400;
 }

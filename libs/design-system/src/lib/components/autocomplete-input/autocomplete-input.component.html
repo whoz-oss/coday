@@ -1,11 +1,9 @@
-<div class="autocomplete-container" [class.autocomplete-container--compact]="appearance === 'compact'">
+<div class="autocomplete-container">
   <input
+    dsControl
     type="text"
     autocomplete="off"
-    data-1p-ignore
-    data-lpignore="true"
-    data-bwignore="true"
-    data-form-type="other"
+    [attr.aria-label]="label || placeholder || null"
     [placeholder]="placeholder"
     [disabled]="disabled"
     [value]="query"

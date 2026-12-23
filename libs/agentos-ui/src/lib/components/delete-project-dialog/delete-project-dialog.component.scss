@@ -1,4 +1,4 @@
-// The backdrop, surface, title and actions are drawn by `ds-dialog`.
+// The backdrop, surface, title and actions are drawn by `ds-dialog`; the name field is a `dsControl`.
 
 // Outside the notice: the status line keeps its own look.
 .delete-project-dialog__status {
@@ -27,37 +27,17 @@
 .delete-project-dialog__confirm {
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .delete-project-dialog__name {
   overflow-wrap: anywhere;
 }
 
-.delete-project-dialog__input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.2));
-  border-radius: 8px;
-  background: var(--color-bg, #ffffff);
-  color: var(--color-text, #1d1d1f);
-  font-size: 0.875rem;
-
-  &:focus-visible {
-    outline: 2px solid var(--color-error, #d70015);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    opacity: 0.6;
-  }
-}
-
 .delete-project-dialog__error {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--color-error, #d70015);
+  color: var(--color-error-strong);
 }
 // The buttons are `dsButton` (secondary / danger-solid); the __button classes are hooks for the specs.

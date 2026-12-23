@@ -131,20 +131,9 @@
   font-style: italic;
 }
 
+// A `dsControl` (`ds-control--auto` for its width): only its shrink behaviour is local.
 .case-members__member-role {
   flex-shrink: 0;
-  padding: 0.2rem 2.25rem 0.2rem 0.4rem; // right padding clears the arrow of select.ds-control
-  border: 1px solid var(--color-divider);
-  background-color: transparent; // not the shorthand: it would reset the arrow image
-  color: var(--color-text);
-  font-size: 0.75rem;
-  font-family: inherit;
-  cursor: pointer;
-
-  &:focus {
-    outline: none;
-    border-color: var(--color-accent);
-  }
 }
 
 .case-members__member-role-badge {

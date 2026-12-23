@@ -1,6 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
-import { ButtonDirective, IconButtonDirective, NoticeComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  ControlDirective,
+  FormFieldComponent,
+  IconButtonDirective,
+  NoticeComponent,
+} from '@whoz-oss/design-system'
 import { ProviderId, SetupProviderInfo } from '../setup.models'
 import { SetupStateService } from '../setup-state.service'
 
@@ -32,7 +39,15 @@ const FALLBACK_PROVIDERS: SetupProviderInfo[] = [
  */
 @Component({
   selector: 'app-providers-step',
-  imports: [ButtonDirective, IconButtonDirective, MatIcon, NoticeComponent],
+  imports: [
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FormFieldComponent,
+    IconButtonDirective,
+    MatIcon,
+    NoticeComponent,
+  ],
   templateUrl: './providers-step.component.html',
   styleUrls: ['./step.scss', './providers-step.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

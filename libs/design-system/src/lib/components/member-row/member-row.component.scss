@@ -10,9 +10,9 @@
   align-items: center;
   gap: 0.75rem;
   padding: 0.4rem 0.5rem;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md, 0);
-  background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
+  background: var(--color-bg-hover);
 }
 
 .ds-member__info {
@@ -31,19 +31,16 @@
 }
 
 .ds-member__name {
-  color: var(--color-text, #1d1f20);
+  color: var(--color-text);
   font-size: t.$text-body;
 }
 
 .ds-member__detail {
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-size: t.$text-small;
 }
 
-// Declared here (not on .ds-control) so it wins on specificity: a role picker is compact, not full width.
+// A `dsControl` (`ds-control--auto` for its width): only its shrink behaviour is local.
 .ds-member__role {
   flex-shrink: 0;
-  width: auto;
-  padding: 0.3rem 2.25rem 0.3rem 0.5rem; // right padding clears the arrow of select.ds-control
-  cursor: pointer;
 }

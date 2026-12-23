@@ -12,11 +12,14 @@ import { ControlDirective } from './control.directive'
     </select>
     <textarea dsControl id="textarea"></textarea>
     <input dsControl id="toggled" type="text" [mono]="mono()" />
+    <input dsControl id="flagged" type="text" [invalid]="invalid()" [describedBy]="describedBy()" />
     <input id="not-a-control" type="text" />
   `,
 })
 class HostComponent {
   readonly mono = signal(false)
+  readonly invalid = signal<boolean | undefined>(undefined)
+  readonly describedBy = signal<string | null>(null)
 }
 
 describe('ControlDirective', () => {
@@ -67,6 +70,30 @@ describe('ControlDirective', () => {
     fixture.detectChanges()
 
     expect(byId('toggled').classList).toContain('ds-control--mono')
+  })
+
+  it('has no aria-invalid and no aria-describedby by default, outside a field', () => {
+    const { byId } = render()
+
+    expect(byId('flagged').hasAttribute('aria-invalid')).toBe(false)
+    expect(byId('flagged').hasAttribute('aria-describedby')).toBe(false)
+    expect(byId('flagged').hasAttribute('aria-required')).toBe(false)
+  })
+
+  it('flags itself invalid and lists its describedBy ids outside a field', () => {
+    const { fixture, host, byId } = render()
+
+    host.invalid.set(true)
+    host.describedBy.set('note error')
+    fixture.detectChanges()
+
+    expect(byId('flagged').getAttribute('aria-invalid')).toBe('true')
+    expect(byId('flagged').getAttribute('aria-describedby')).toBe('note error')
+
+    host.invalid.set(false)
+    fixture.detectChanges()
+
+    expect(byId('flagged').hasAttribute('aria-invalid')).toBe(false)
   })
 
   it('leaves a native control without the directive untouched', () => {

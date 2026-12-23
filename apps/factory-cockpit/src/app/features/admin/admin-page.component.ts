@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import { ButtonDirective, NoticeComponent, SpinnerComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  FormFieldComponent,
+  NoticeComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { FactoryApiError } from '../../core/factory-api.service'
 import { RunConcurrencyStateService } from '../../core/run-concurrency-state.service'
 import { ShellState } from '../../core/shell-state'
@@ -15,7 +21,15 @@ import { GitHubKeysPanelComponent } from './github-keys-panel/github-keys-panel.
  */
 @Component({
   selector: 'sf-admin-page',
-  imports: [FormsModule, ButtonDirective, NoticeComponent, SpinnerComponent, GitHubKeysPanelComponent],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    ControlDirective,
+    FormFieldComponent,
+    NoticeComponent,
+    SpinnerComponent,
+    GitHubKeysPanelComponent,
+  ],
   templateUrl: './admin-page.component.html',
   styleUrl: './admin-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,6 +59,13 @@ export class AdminPageComponent {
       ? this.state.error()?.message?.trim() || 'Unable to load the run concurrency setting.'
       : null
   )
+
+  /** Help text of the field: the default, the allowed range, and what happens to the extra runs. */
+  protected readonly hintText = computed(() => {
+    const current = this.settings()
+    if (!current) return null
+    return `Default: ${current.defaultMaxParallelRuns} · allowed ${current.min}–${current.max}. Extra runs wait in the queue.`
+  })
 
   /** Inline validation message of the edited value, or null when there is nothing to reject. */
   protected readonly validation = computed(() => {

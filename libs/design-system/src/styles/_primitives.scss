@@ -4,7 +4,7 @@
 /// Plain CSS for the primitives that wrap a NATIVE element and so cannot carry component styles:
 ///   dsButton          button[dsButton], a[dsButton]            -> .ds-button  (+ --primary --danger --danger-solid --ghost --ghost-danger, --md --lg)
 ///   dsIconButton      button[dsIconButton], a[dsIconButton]    -> .ds-icon-button  (+ --primary --danger --neutral --filled --outlined, --sm --md, --round, --pressed)
-///   dsControl         input / select / textarea [dsControl]    -> .ds-control
+///   dsControl         input / select / textarea [dsControl]    -> .ds-control  (inside a ds-form-field it computes aria-describedby / aria-invalid / aria-required; outside, the `invalid` and `describedBy` inputs)
 ///   dsCheck           label[dsCheck]                           -> .ds-check
 ///   dsDefinitionList  dl[dsDefinitionList]                     -> .ds-dl
 ///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
@@ -337,45 +337,58 @@
 
 // ── Control (input, select, textarea) ───────────────────────────────────────────────────────────────────
 
+// At least 14px text and 32px high on desktop, 44px on a coarse pointer or below 760px (strategy/ux.md): no compact
+// size.
 .ds-control {
   box-sizing: border-box;
   width: 100%;
+  min-height: 32px;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md, 0);
-  background: var(--color-surface, #fff);
-  color: var(--color-text, #1d1f20);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-family: var(--font-body, sans-serif);
   font-size: t.$text-body;
   line-height: 1.4;
   transition: border-color 0.15s ease;
 
   &:focus {
-    border-color: var(--color-accent, #5980a6);
+    border-color: var(--color-focus-ring);
     outline: none;
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-accent, #5980a6);
+    outline: 2px solid var(--color-focus-ring);
     outline-offset: 1px;
   }
 
   &::placeholder {
-    color: var(--color-neutral-500, #98989b);
+    color: var(--color-neutral-500);
   }
 
   // background-color, not the shorthand: it would reset the arrow image of a disabled select.
   &:disabled,
   &[readonly] {
-    background-color: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
-    color: var(--color-text-secondary, #5c5c5f);
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-secondary);
     cursor: default;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
   }
 
   // One validation look for every form: a touched control that is invalid, or one flagged by the page.
   &.ng-invalid.ng-touched,
   &[aria-invalid='true'] {
-    border-color: var(--color-error, #ec3013);
+    border-color: var(--color-error);
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .ds-control {
+    min-height: 44px;
   }
 }
 
@@ -393,8 +406,8 @@ select.ds-control {
   padding-right: 2.25rem;
   appearance: none;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--color-text-secondary, #5c5c5f) 50%),
-    linear-gradient(135deg, var(--color-text-secondary, #5c5c5f) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, var(--color-text-secondary) 50%),
+    linear-gradient(135deg, var(--color-text-secondary) 50%, transparent 50%);
   background-position:
     calc(100% - 1.25rem) 50%,
     calc(100% - 0.9375rem) 50%;
@@ -415,7 +428,7 @@ input[type='password'].ds-control {
 }
 
 .ds-control--mono {
-  font-size: t.$text-small;
+  font-size: t.$text-body;
 }
 
 // ── Check / radio row ──────────────────────────────────────────────────────────────────────
@@ -424,7 +437,8 @@ input[type='password'].ds-control {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--color-text, #1d1f20);
+  min-height: 32px;
+  color: var(--color-text);
   cursor: pointer;
   font-size: t.$text-body;
   user-select: none;
@@ -432,8 +446,28 @@ input[type='password'].ds-control {
   input {
     flex-shrink: 0;
     margin: 0;
-    accent-color: var(--color-accent, #5980a6);
+    accent-color: var(--color-accent);
     cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-focus-ring);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+
+  &:has(input:disabled) {
+    color: var(--color-text-secondary);
+    cursor: default;
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .ds-check {
+    min-height: 44px;
   }
 }
 
@@ -441,22 +475,23 @@ input[type='password'].ds-control {
 
 .ds-hint {
   margin: 0;
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-size: t.$text-small;
   line-height: 1.4;
 
   a {
-    color: var(--color-accent-700, var(--color-accent, #416180));
+    color: var(--color-accent-700);
   }
 }
 
+// Orange text is under 3:1 on light modes: the waiting text token is the readable one.
 .ds-hint--warning {
-  color: var(--color-warning, #ff9500);
+  color: var(--status-waiting-text);
 }
 
 .ds-error {
   margin: 0;
-  color: var(--color-error, #ec3013);
+  color: var(--color-error-strong);
   font-size: t.$text-small;
   line-height: 1.3;
 }

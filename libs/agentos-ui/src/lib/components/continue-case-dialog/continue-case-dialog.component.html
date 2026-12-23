@@ -6,10 +6,10 @@
     (dismissed)="onCancel()"
   >
     @if (selected(); as target) {
-      <label class="continue-case-dialog__field">
-        <span class="continue-case-dialog__label">Namespace</span>
+      <ds-form-field label="Namespace" controlId="continue-case-namespace">
         <select
-          class="continue-case-dialog__select"
+          dsControl
+          id="continue-case-namespace"
           [disabled]="submitting()"
           [value]="target.id"
           (change)="onTargetChanged($event)"
@@ -20,21 +20,21 @@
             </option>
           }
         </select>
-      </label>
+      </ds-form-field>
 
-      <label class="continue-case-dialog__checkbox">
+      <label dsCheck>
         <input
           type="checkbox"
           [checked]="includeFiles()"
           [disabled]="submitting()"
           (change)="onIncludeFilesChanged($event)"
         />
-        <span>Copy the case files</span>
+        Copy the case files
       </label>
 
-      <p class="continue-case-dialog__hint">Only the messages are carried over, not the tool calls.</p>
+      <p class="ds-hint">Only the messages are carried over, not the tool calls.</p>
       @if (isOtherNamespace()) {
-        <p class="continue-case-dialog__hint">Admins of {{ target.name }} will be able to see it.</p>
+        <p class="ds-hint">Admins of {{ target.name }} will be able to see it.</p>
       }
     } @else {
       <p class="continue-case-dialog__notice">No namespace is available.</p>

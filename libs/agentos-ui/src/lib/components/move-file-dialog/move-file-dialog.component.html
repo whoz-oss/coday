@@ -10,10 +10,9 @@
     @if (places().length === 0) {
       <p class="move-file-dialog__hint">There is no other place you can move this file to.</p>
     } @else {
-      <fieldset class="move-file-dialog__options">
-        <legend class="move-file-dialog__label">Move to</legend>
+      <ds-fieldset variant="plain" legend="Move to">
         @for (place of places(); track place.scope + ':' + place.ownerId) {
-          <label class="move-file-dialog__option">
+          <label dsCheck class="move-file-dialog__option">
             <input
               type="radio"
               name="move-file-destination"
@@ -24,7 +23,7 @@
             <span>{{ place.label }}</span>
           </label>
         }
-      </fieldset>
+      </ds-fieldset>
     }
 
     @if (previewing()) {

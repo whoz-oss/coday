@@ -1,4 +1,10 @@
-<select class="ds-theme-picker__skin" aria-label="Skin" title="Skin" (change)="onVariantChange($event)">
+<select
+  dsControl
+  class="ds-control--auto ds-theme-picker__skin"
+  aria-label="Skin"
+  title="Skin"
+  (change)="onVariantChange($event)"
+>
   @for (v of variants; track v.id) {
     <option [value]="v.id" [selected]="v.id === theme().variant">{{ v.label }}</option>
   }

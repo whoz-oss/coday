@@ -92,24 +92,6 @@
   font-weight: 700;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.field label,
-.field legend {
-  padding: 0;
-  font-weight: 600;
-}
-.field p {
-  margin: 0;
-  font-size: 13px;
-}
 .field__row {
   display: flex;
   flex-wrap: wrap;
@@ -120,14 +102,4 @@
   flex: 1 1 260px;
   min-width: 0;
   max-width: 100%;
-}
-
-.workstream {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400;
-}
-.workstream span:nth-of-type(2) {
-  font-size: 12.5px;
 }

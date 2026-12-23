@@ -1,179 +1,193 @@
-<div class="ds-field">
-  <label class="ds-field__label" [for]="inputId">
-    {{ label }}
-    @if (required()) {
-      <span class="ds-field__required" aria-hidden="true">*</span>
-    }
-  </label>
-
-  @if (description) {
-    <p class="ds-field__description">{{ description }}</p>
-  }
-
+<div class="ds-json-field">
   @switch (fieldType) {
     @case ('text') {
-      <input
-        class="ds-field__input"
-        [type]="htmlInputType"
-        [id]="inputId"
-        [formControl]="control()"
-        [attr.required]="required() || null"
-      />
+      <ds-form-field [label]="label" [controlId]="inputId" [required]="required()" [hint]="description ?? null">
+        <input
+          dsControl
+          [type]="htmlInputType"
+          [id]="inputId"
+          [formControl]="control()"
+          [attr.required]="required() || null"
+        />
+      </ds-form-field>
     }
     @case ('number') {
-      <input
-        class="ds-field__input"
-        type="number"
-        [id]="inputId"
-        [formControl]="control()"
-        [attr.required]="required() || null"
-      />
+      <ds-form-field [label]="label" [controlId]="inputId" [required]="required()" [hint]="description ?? null">
+        <input dsControl type="number" [id]="inputId" [formControl]="control()" [attr.required]="required() || null" />
+      </ds-form-field>
     }
     @case ('boolean') {
-      <div class="ds-field__checkbox-row">
-        <input class="ds-field__checkbox" type="checkbox" [id]="inputId" [formControl]="control()" />
-        <span class="ds-field__checkbox-label">{{ label }}</span>
-      </div>
+      <label dsCheck>
+        <input
+          type="checkbox"
+          [id]="inputId"
+          [formControl]="control()"
+          [attr.aria-describedby]="description ? inputId + '-hint' : null"
+        />
+        {{ label }}
+      </label>
+      @if (description) {
+        <p class="ds-hint" [id]="inputId + '-hint'">{{ description }}</p>
+      }
     }
     @case ('enum') {
-      <select class="ds-field__select" [id]="inputId" [formControl]="control()" [attr.required]="required() || null">
-        @if (!required()) {
-          <option value="">— none —</option>
-        }
-        @for (option of enumOptions; track option) {
-          <option [value]="option">{{ option }}</option>
-        }
-      </select>
+      <ds-form-field [label]="label" [controlId]="inputId" [required]="required()" [hint]="description ?? null">
+        <select dsControl [id]="inputId" [formControl]="control()" [attr.required]="required() || null">
+          @if (!required()) {
+            <option value="">— none —</option>
+          }
+          @for (option of enumOptions; track option) {
+            <option [value]="option">{{ option }}</option>
+          }
+        </select>
+      </ds-form-field>
     }
     @case ('array-scalar') {
-      <div class="ds-field__array">
-        @for (item of itemArray.controls; track $index) {
-          <div class="ds-field__array-row">
-            <input
-              class="ds-field__input ds-field__input--array-item"
-              [class.ds-field__input--duplicate]="isDuplicateScalarItem($index)"
-              [type]="itemInputType"
-              [formControl]="getScalarItemControl($index)"
-              [attr.aria-label]="label + ' item ' + ($index + 1)"
-              [attr.title]="isDuplicateScalarItem($index) ? 'Duplicate value — items must be unique' : null"
-            />
-            <button
-              dsIconButton
-              variant="danger"
-              size="sm"
-              class="ds-field__array-remove"
-              [label]="'Remove ' + label + ' item ' + ($index + 1)"
-              (click)="removeScalarItem($index)"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">close</span>
-            </button>
-          </div>
-        }
-        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addScalarItem()">
-          + Add {{ label }}
-        </button>
-      </div>
-    }
-    @case ('multi-enum') {
-      <div class="ds-field__checkbox-group" role="group" [attr.aria-label]="label">
-        @for (option of multiEnumOptions; track option; let i = $index) {
-          <div class="ds-field__checkbox-row">
-            <input
-              class="ds-field__checkbox"
-              type="checkbox"
-              [id]="multiEnumOptionId(i)"
-              [checked]="isMultiEnumChecked(option)"
-              (change)="toggleMultiEnumOption(option, $any($event.target).checked)"
-            />
-            <label class="ds-field__checkbox-label" [for]="multiEnumOptionId(i)">{{ option }}</label>
-          </div>
-        }
-      </div>
-    }
-    @case ('array-object') {
-      <div class="ds-field__array">
-        @for (item of objectItems(); track item.uid) {
-          <div class="ds-field__array-object-card">
-            <div class="ds-field__array-object-header">
-              <span class="ds-field__array-object-title">{{ itemObjectSchema?.title ?? label }} {{ $index + 1 }}</span>
+      <ds-form-field [label]="label" [required]="required()" [hint]="description ?? null">
+        <div class="ds-json-field__array">
+          @for (item of itemArray.controls; track $index) {
+            <div class="ds-json-field__array-row">
+              <input
+                dsControl
+                class="ds-json-field__array-item"
+                [invalid]="isDuplicateScalarItem($index)"
+                [type]="itemInputType"
+                [formControl]="getScalarItemControl($index)"
+                [attr.aria-label]="label + ' item ' + ($index + 1)"
+                [attr.title]="isDuplicateScalarItem($index) ? 'Duplicate value — items must be unique' : null"
+              />
               <button
                 dsIconButton
                 variant="danger"
                 size="sm"
-                class="ds-field__array-remove"
+                class="ds-json-field__array-remove"
                 [label]="'Remove ' + label + ' item ' + ($index + 1)"
-                (click)="removeObjectItem(item.uid)"
+                (click)="removeScalarItem($index)"
               >
                 <span class="material-symbols-outlined" aria-hidden="true">close</span>
               </button>
             </div>
-            <ds-json-schema-form
-              [schema]="itemObjectSchema"
-              [value]="item.seed"
-              (valueChange)="onObjectItemChange(item.uid, $event)"
-            />
-          </div>
-        }
-        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addObjectItem()">
-          + Add {{ label }}
-        </button>
-      </div>
+          }
+          <button dsButton variant="ghost" type="button" class="ds-json-field__array-add" (click)="addScalarItem()">
+            + Add {{ label }}
+          </button>
+        </div>
+      </ds-form-field>
+    }
+    @case ('multi-enum') {
+      <ds-form-field [label]="label" [required]="required()" [hint]="description ?? null">
+        <div class="ds-json-field__options">
+          @for (option of multiEnumOptions; track option; let i = $index) {
+            <label dsCheck>
+              <input
+                type="checkbox"
+                [id]="multiEnumOptionId(i)"
+                [checked]="isMultiEnumChecked(option)"
+                (change)="toggleMultiEnumOption(option, $any($event.target).checked)"
+              />
+              {{ option }}
+            </label>
+          }
+        </div>
+      </ds-form-field>
+    }
+    @case ('array-object') {
+      <ds-form-field [label]="label" [required]="required()" [hint]="description ?? null">
+        <div class="ds-json-field__array">
+          @for (item of objectItems(); track item.uid) {
+            <div class="ds-json-field__array-object-card">
+              <div class="ds-json-field__array-object-header">
+                <span class="ds-json-field__array-object-title">
+                  {{ itemObjectSchema?.title ?? label }} {{ $index + 1 }}
+                </span>
+                <button
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  class="ds-json-field__array-remove"
+                  [label]="'Remove ' + label + ' item ' + ($index + 1)"
+                  (click)="removeObjectItem(item.uid)"
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+              </div>
+              <ds-json-schema-form
+                [schema]="itemObjectSchema"
+                [value]="item.seed"
+                (valueChange)="onObjectItemChange(item.uid, $event)"
+              />
+            </div>
+          }
+          <button dsButton variant="ghost" type="button" class="ds-json-field__array-add" (click)="addObjectItem()">
+            + Add {{ label }}
+          </button>
+        </div>
+      </ds-form-field>
     }
     @case ('map') {
-      <div class="ds-field__map">
-        @for (entry of mapEntries(); track entry.uid) {
-          <div class="ds-field__map-row">
-            <input
-              class="ds-field__input ds-field__map-key"
-              type="text"
-              [value]="entry.key"
-              (input)="onMapKeyChange(entry.uid, $event)"
-              placeholder="key"
-              [attr.aria-label]="label + ' key ' + ($index + 1)"
-            />
-            <input
-              class="ds-field__input ds-field__map-value"
-              type="text"
-              [value]="entry.value"
-              (input)="onMapValueChange(entry.uid, $event)"
-              placeholder="value"
-              [attr.aria-label]="label + ' value ' + ($index + 1)"
-            />
-            <button
-              dsIconButton
-              variant="danger"
-              size="sm"
-              class="ds-field__array-remove"
-              [label]="'Remove ' + label + ' entry ' + ($index + 1)"
-              (click)="removeMapEntry(entry.uid)"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">close</span>
-            </button>
-          </div>
-        }
-        <button dsButton variant="ghost" type="button" class="ds-field__array-add" (click)="addMapEntry()">
-          + Add entry
-        </button>
-      </div>
+      <ds-form-field [label]="label" [required]="required()" [hint]="description ?? null">
+        <div class="ds-json-field__map">
+          @for (entry of mapEntries(); track entry.uid) {
+            <div class="ds-json-field__map-row">
+              <input
+                dsControl
+                class="ds-json-field__map-key"
+                type="text"
+                [value]="entry.key"
+                (input)="onMapKeyChange(entry.uid, $event)"
+                placeholder="key"
+                [attr.aria-label]="label + ' key ' + ($index + 1)"
+              />
+              <input
+                dsControl
+                class="ds-json-field__map-value"
+                type="text"
+                [value]="entry.value"
+                (input)="onMapValueChange(entry.uid, $event)"
+                placeholder="value"
+                [attr.aria-label]="label + ' value ' + ($index + 1)"
+              />
+              <button
+                dsIconButton
+                variant="danger"
+                size="sm"
+                class="ds-json-field__array-remove"
+                [label]="'Remove ' + label + ' entry ' + ($index + 1)"
+                (click)="removeMapEntry(entry.uid)"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">close</span>
+              </button>
+            </div>
+          }
+          <button dsButton variant="ghost" type="button" class="ds-json-field__array-add" (click)="addMapEntry()">
+            + Add entry
+          </button>
+        </div>
+      </ds-form-field>
     }
     @case ('nested-object') {
-      <div class="ds-field__nested">
-        <ds-json-schema-form
-          [schema]="fieldSchema()"
-          [value]="nestedInitialValue()"
-          (valueChange)="onNestedValueChange($event)"
-        />
-      </div>
+      <ds-form-field [label]="label" [required]="required()" [hint]="description ?? null">
+        <div class="ds-json-field__nested">
+          <ds-json-schema-form
+            [schema]="fieldSchema()"
+            [value]="nestedInitialValue()"
+            (valueChange)="onNestedValueChange($event)"
+          />
+        </div>
+      </ds-form-field>
     }
     @case ('textarea') {
-      <textarea
-        class="ds-field__textarea"
-        [id]="inputId"
-        rows="4"
-        [formControl]="control()"
-        [attr.required]="required() || null"
-        [attr.placeholder]="fieldSchema()['x-ui-widget'] === 'textarea' ? null : 'JSON'"
-      ></textarea>
+      <ds-form-field [label]="label" [controlId]="inputId" [required]="required()" [hint]="description ?? null">
+        <textarea
+          dsControl
+          mono
+          [id]="inputId"
+          rows="4"
+          [formControl]="control()"
+          [attr.required]="required() || null"
+          [attr.placeholder]="fieldSchema()['x-ui-widget'] === 'textarea' ? null : 'JSON'"
+        ></textarea>
+      </ds-form-field>
     }
   }
 </div>

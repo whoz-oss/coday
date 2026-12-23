@@ -16,7 +16,7 @@ import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { NoticeComponent, StatusComponent, TagComponent } from '@whoz-oss/design-system'
 import { MatDialog } from '@angular/material/dialog'
-import { ButtonDirective, dsDialogSize, IconButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective, dsDialogSize, IconButtonDirective } from '@whoz-oss/design-system'
 import {
   RelaunchRunDialogComponent,
   RelaunchRunDialogResult,
@@ -49,6 +49,7 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     DatePipe,
     RouterLink,
     ButtonDirective,
+    ControlDirective,
     IconButtonDirective,
     MatExpansionModule,
     MatIconModule,

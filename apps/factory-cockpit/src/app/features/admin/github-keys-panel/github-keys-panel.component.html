@@ -136,9 +136,9 @@
       <form class="key-form" (ngSubmit)="submit()" data-key-form>
         <h3>{{ current.kind === 'create' ? 'Add a GitHub key' : 'Edit “' + (editedKey()?.name ?? '') + '”' }}</h3>
 
-        <div class="field">
-          <label for="github-key-name">Name</label>
+        <ds-form-field label="Name" controlId="github-key-name">
           <input
+            dsControl
             id="github-key-name"
             name="githubKeyName"
             type="text"
@@ -149,14 +149,16 @@
             [disabled]="busy()"
             data-key-name-input
           />
-        </div>
+        </ds-form-field>
 
-        <div class="field">
-          <label for="github-key-token">
-            {{ current.kind === 'create' ? 'Token' : 'Replace the token (leave empty to keep the current one)' }}
-          </label>
+        <ds-form-field
+          [label]="current.kind === 'create' ? 'Token' : 'Replace the token (leave empty to keep the current one)'"
+          controlId="github-key-token"
+          hint="The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it applies to the next operation of every namespace of this key."
+        >
           <div class="field__row">
             <input
+              dsControl
               id="github-key-token"
               name="githubKeyToken"
               class="token-input"
@@ -178,16 +180,11 @@
               <mat-icon aria-hidden="true">{{ tokenVisible() ? 'visibility_off' : 'visibility' }}</mat-icon>
             </button>
           </div>
-          <p class="sf-muted">
-            The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it
-            applies to the next operation of every namespace of this key.
-          </p>
-        </div>
+        </ds-form-field>
 
-        <fieldset class="field workstreams" data-key-workstreams-field>
-          <legend>Namespaces</legend>
+        <ds-fieldset variant="plain" legend="Namespaces" data-key-workstreams-field>
           @for (target of selectableTargets(); track target.key) {
-            <label class="workstream" data-key-workstream-option>
+            <label dsCheck data-key-workstream-option>
               <input
                 type="checkbox"
                 [name]="'target-' + target.key"
@@ -199,16 +196,16 @@
                 [attr.data-namespace-id]="target.namespaceId"
               />
               <span>{{ target.label }}</span>
-              <span class="sf-muted" data-key-workstream-hint>{{ targetHint(target) }}</span>
+              <span class="ds-hint" data-key-workstream-hint>{{ targetHint(target) }}</span>
             </label>
           } @empty {
-            <p class="sf-muted">No namespace available.</p>
+            <p class="ds-hint">No namespace available.</p>
           }
-          <p class="sf-muted">
+          <p class="ds-hint">
             A namespace has at most one key. Picking one that uses another key transfers it. A namespace that never ran
             is prepared when you save; no run is started.
           </p>
-        </fieldset>
+        </ds-fieldset>
 
         @if (formError(); as message) {
           <ds-notice data-key-form-error>{{ message }}</ds-notice>

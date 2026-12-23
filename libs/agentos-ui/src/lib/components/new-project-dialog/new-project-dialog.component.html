@@ -11,36 +11,35 @@
       novalidate
       (submit)="$event.preventDefault(); onSubmit()"
     >
-      <label class="new-project-dialog__field">
-        <span class="new-project-dialog__label">Name</span>
+      <ds-form-field label="Name" controlId="new-project-name" required>
         <input
-          class="new-project-dialog__input"
+          dsControl
+          id="new-project-name"
           type="text"
           autocomplete="off"
           required
           [attr.maxlength]="maxName"
-          [attr.aria-invalid]="error() ? 'true' : null"
-          [attr.aria-describedby]="error() ? 'new-project-error' : null"
+          [invalid]="!!error()"
+          [describedBy]="error() ? 'new-project-error' : null"
           [disabled]="submitting()"
           [value]="name()"
           (input)="onNameInput($event)"
         />
-      </label>
+      </ds-form-field>
 
-      <label class="new-project-dialog__field">
-        <span class="new-project-dialog__label">Description (optional)</span>
+      <ds-form-field label="Description" labelHint="optional" controlId="new-project-description">
         <textarea
-          class="new-project-dialog__input new-project-dialog__input--area"
+          dsControl
+          id="new-project-description"
           rows="3"
           [attr.maxlength]="maxDescription"
           [disabled]="submitting()"
           [value]="description()"
           (input)="onDescriptionInput($event)"
         ></textarea>
-      </label>
+      </ds-form-field>
 
-      <fieldset class="new-project-dialog__options">
-        <legend class="new-project-dialog__label">Visibility</legend>
+      <ds-fieldset variant="plain" legend="Visibility">
         <agentos-project-visibility-toggle
           controlId="new-project-visibility"
           [visibility]="visibility()"
@@ -49,7 +48,7 @@
           [disabled]="submitting()"
           (visibilityChange)="onVisibilityChange($event)"
         />
-      </fieldset>
+      </ds-fieldset>
 
       @if (error(); as message) {
         <p id="new-project-error" class="new-project-dialog__error" role="alert">{{ message }}</p>

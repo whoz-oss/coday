@@ -152,6 +152,14 @@ describe('ContinueCaseDialogComponent', () => {
     expect(continueIn).toHaveBeenCalledWith('source-1', 'a', expect.stringMatching(UUID), true)
   })
 
+  it('labels the namespace select and draws the files checkbox as a check row', () => {
+    const label = root().querySelector<HTMLLabelElement>('label.ds-field__label')!
+    expect(label.textContent).toContain('Namespace')
+    expect(label.htmlFor).toBe(select().id)
+    expect(select().classList).toContain('ds-control')
+    expect(checkbox().closest('label')?.classList).toContain('ds-check')
+  })
+
   it('offers to copy the case files, checked, and sends false once it is unchecked', async () => {
     expect(text()).toContain('Copy the case files')
     expect(checkbox().checked).toBe(true)

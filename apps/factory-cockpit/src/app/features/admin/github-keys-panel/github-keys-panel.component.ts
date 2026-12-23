@@ -4,9 +4,13 @@ import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import {
   ButtonDirective,
+  CheckDirective,
+  ControlDirective,
   DsStatusTone,
   dsDialogSize,
   EmptyStateComponent,
+  FieldsetComponent,
+  FormFieldComponent,
   IconButtonDirective,
   NoticeComponent,
   NoticeTone,
@@ -103,6 +107,10 @@ function plural(count: number, noun: string): string {
   imports: [
     FormsModule,
     ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FieldsetComponent,
+    FormFieldComponent,
     IconButtonDirective,
     MatIconModule,
     NoticeComponent,

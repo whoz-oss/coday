@@ -66,17 +66,6 @@
     display: flex;
     flex: 1;
     gap: 8px;
-
-    .field__input {
-      padding: 8px 12px;
-    }
-  }
-  &__hidden {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--color-text-secondary);
   }
 }
 

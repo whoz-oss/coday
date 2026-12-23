@@ -42,8 +42,6 @@
             id="agent-config-name"
             type="text"
             placeholder="e.g. Support-agent"
-            aria-describedby="agent-config-name-hint agent-config-name-error"
-            [attr.aria-invalid]="nameControl.invalid"
             [formControl]="nameControl"
             autocomplete="off"
           />
@@ -145,8 +143,6 @@
               id="agent-config-instructions"
               rows="20"
               placeholder="Optional — system instructions for this agent"
-              aria-describedby="agent-config-instructions-hint agent-config-instructions-error"
-              [attr.aria-invalid]="instructionsControl.invalid"
               [formControl]="instructionsControl"
               (keydown.escape)="closeInstructionsFullscreen()"
             ></textarea>
@@ -453,8 +449,6 @@
             max="2147483647"
             step="1"
             placeholder="Server default"
-            aria-describedby="delegation-timeout-hint delegation-timeout-error"
-            [attr.aria-invalid]="delegationTimeoutControl.invalid"
             [formControl]="delegationTimeoutControl"
           />
           @if (delegationTimeoutControl.value !== null) {

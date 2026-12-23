@@ -29,9 +29,8 @@ import { JsonSchemaObject } from './json-schema.model'
  * Supports arrays: if a property has type=array, it renders a list of typed
  * item inputs with add / remove controls.
  *
- * CSS contract: --color-text-secondary, --color-border, --color-text,
- *               --color-bg-secondary, --color-border-light, --color-code-bg,
- *               --color-primary
+ * CSS contract: the fields use the design-system primitives (ds-form-field, dsControl, dsCheck); the only local
+ *               look is layout plus --color-divider, --color-surface-muted, --color-text-secondary, --radius-md.
  *
  * @example
  * <ds-json-schema-form

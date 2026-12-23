@@ -100,12 +100,12 @@ describe('ActionBarComponent', () => {
 
     it('reads the guidance through the typed handler and shows its character counter', () => {
       const host = render(actions)
-      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('0 / 4000 characters')
+      expect(host.querySelector('.correction-decision .ds-hint')?.textContent).toContain('0 / 4000 characters')
       typeGuidance(host, 'abcde')
-      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('5 / 4000 characters')
+      expect(host.querySelector('.correction-decision .ds-hint')?.textContent).toContain('5 / 4000 characters')
       const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
       expect(textarea.maxLength).toBe(4000)
-      expect(host.querySelector('.correction-decision .context-label')?.textContent).toContain(
+      expect(host.querySelector('.correction-decision .ds-field__label')?.textContent).toContain(
         'Guidance for the next cycle'
       )
     })

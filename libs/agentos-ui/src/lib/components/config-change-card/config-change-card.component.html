@@ -131,6 +131,8 @@
               <span class="config-change__secret-for">for step {{ secret.op.order }} · {{ secret.op.name }}</span>
             </span>
             <input
+              dsControl
+              class="config-change__secret-input"
               type="password"
               autocomplete="off"
               [attr.aria-label]="secret.input.label"
@@ -161,6 +163,7 @@
     @if (rejecting()) {
       <div class="config-change__reject">
         <textarea
+          dsControl
           class="config-change__comment"
           rows="2"
           aria-label="Why do you reject this plan? (optional)"

@@ -60,6 +60,7 @@ const COCKPIT_TEXT_TONES = [
   '--status-success-text',
   '--status-waiting-text',
   '--color-error-strong',
+  '--color-text-secondary',
   '--color-accent-700',
   '--color-info-text',
 ]

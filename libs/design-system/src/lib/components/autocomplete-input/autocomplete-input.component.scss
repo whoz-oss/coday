@@ -1,65 +1,23 @@
 /*
  * AutocompleteInputComponent styles
  *
- * Uses only CSS custom properties from the host theme contract.
- * No Angular Material dependencies — plain HTML input element.
+ * The input is a `dsControl` (its look is the global .ds-control); this file only draws the container and the
+ * dropdown, with tokens only.
  *
  * Token contract:
- *   --color-border          border color for the input
- *   --color-primary         focus ring and active highlight color
- *   --color-input-bg        input background
+ *   --color-divider         dropdown border
+ *   --color-accent          keyboard-selected outline
  *   --color-surface         dropdown background
  *   --color-bg-hover        option hover / keyboard-selected background
  *   --color-text            primary text color
  *   --color-text-secondary  secondary / description text color
+ *   --shadow-lg, --radius-md
  */
 
 .autocomplete-container {
   position: relative;
   display: block;
   width: 100%;
-
-  input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 8px 12px;
-    border: 1px solid var(--color-border, #e0e0e0);
-    border-radius: 6px;
-    font-size: 14px;
-    line-height: 1.5;
-    color: var(--color-text, #1d1d1f);
-    background: var(--color-input-bg);
-    outline: none;
-    transition:
-      border-color 0.15s ease,
-      box-shadow 0.15s ease;
-
-    &::placeholder {
-      color: var(--color-text-secondary, #6e6e73);
-    }
-
-    &:focus {
-      border-color: var(--color-primary, #007aff);
-      box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.15);
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-  }
-
-  // Compact look of the side panels, close to their "Filter files…" field.
-  &--compact input {
-    padding: 6px 8px;
-    font-size: 12px;
-    border-radius: var(--radius-md, 0);
-    background: var(--color-bg, #f2f2f3);
-
-    &:focus {
-      box-shadow: none;
-    }
-  }
 }
 
 .autocomplete-dropdown {
@@ -69,11 +27,9 @@
   right: 0;
   z-index: 1000;
   background: var(--color-surface);
-  border: 1px solid var(--color-border, #e0e0e0);
-  border-radius: 8px;
-  box-shadow:
-    0 4px 6px -1px rgba(0, 0, 0, 0.1),
-    0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  box-shadow: var(--shadow-lg);
   max-height: 240px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -87,32 +43,20 @@
   cursor: pointer;
   transition: background 0.1s ease;
 
-  &:first-child {
-    border-radius: 8px 8px 0 0;
-  }
-
-  &:last-child {
-    border-radius: 0 0 8px 8px;
-  }
-
-  &:only-child {
-    border-radius: 8px;
-  }
-
   &:hover {
-    background: var(--color-bg-hover, #f5f5f5);
+    background: var(--color-bg-hover);
   }
 
   &.selected {
-    background: var(--color-bg-hover, #f5f5f5);
-    outline: 2px solid var(--color-primary, #007aff);
+    background: var(--color-bg-hover);
+    outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
 
   .option-name {
     font-size: 14px;
     font-weight: 400;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -120,7 +64,7 @@
 
   .option-description {
     font-size: 12px;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -5,20 +5,19 @@
   </p>
 
   @if (state.needsEmail()) {
-    <label class="field">
-      <span class="field__label">Email</span>
+    <ds-form-field label="Email" controlId="welcome-profile-email" hint="Saved in your personal settings.">
       <input
-        class="field__input"
+        dsControl
+        id="welcome-profile-email"
         type="email"
         autocomplete="email"
         placeholder="you@company.com"
         data-testid="profile-email"
         [value]="state.profileEmail()"
-        [attr.aria-invalid]="state.profileEmail() && !state.profileEmailValid() ? 'true' : null"
+        [invalid]="!!state.profileEmail() && !state.profileEmailValid()"
         (input)="onEmail($event)"
       />
-      <span class="field__hint">Saved in your personal settings.</span>
-    </label>
+    </ds-form-field>
   }
 
   @if (state.needsUserKeys()) {
@@ -27,21 +26,24 @@
     <ul class="keys" role="list" data-testid="user-keys">
       @for (key of state.userKeys(); track key.name) {
         <li>
-          <label class="field">
-            <span class="field__label">{{ key.name }}</span>
+          <ds-form-field
+            [label]="key.name"
+            [controlId]="'welcome-user-key-' + key.name"
+            hint="Saved in your personal settings, used for you only."
+          >
             <input
-              class="field__input"
+              dsControl
               type="password"
               autocomplete="off"
               spellcheck="false"
               placeholder="Paste your key"
+              [id]="'welcome-user-key-' + key.name"
               [attr.data-testid]="'user-key-' + key.name"
               [value]="key.apiKey"
-              [attr.aria-invalid]="keyTooShort(key.apiKey) ? 'true' : null"
+              [invalid]="keyTooShort(key.apiKey)"
               (input)="onKey(key.name, $event)"
             />
-            <span class="field__hint">Saved in your personal settings, used for you only.</span>
-          </label>
+          </ds-form-field>
         </li>
       }
     </ul>

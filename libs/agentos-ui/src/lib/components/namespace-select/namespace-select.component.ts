@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { Namespace } from '@whoz-oss/agentos-api-client'
+import { ControlDirective } from '@whoz-oss/design-system'
 
 /**
  * NamespaceSelectComponent — a small labelled namespace `<select>`.
@@ -9,7 +10,7 @@ import { Namespace } from '@whoz-oss/agentos-api-client'
  */
 @Component({
   selector: 'agentos-namespace-select',
-  imports: [],
+  imports: [ControlDirective],
   templateUrl: './namespace-select.component.html',
   styleUrl: './namespace-select.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

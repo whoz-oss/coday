@@ -49,7 +49,7 @@
       @if (creating()) {
         <form class="browser__new" (submit)="create($event)">
           <input
-            class="field__input"
+            dsControl
             type="text"
             placeholder="New folder name"
             aria-label="New folder name"
@@ -64,7 +64,7 @@
         <button dsButton variant="ghost" type="button" data-testid="new-folder" (click)="startCreate()">
           + New folder
         </button>
-        <label class="browser__hidden">
+        <label dsCheck class="browser__hidden">
           <input type="checkbox" [checked]="showHidden()" (change)="toggleHidden()" />
           Show hidden
           @if (listing()?.hiddenCount) {

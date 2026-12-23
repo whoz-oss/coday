@@ -25,7 +25,8 @@
                 <span class="project-members__role">{{ member.role | lowercase }}</span>
               } @else {
                 <select
-                  class="ds-control ds-control--auto project-members__role-select"
+                  dsControl
+                  class="ds-control--auto project-members__role-select"
                   [value]="member.role"
                   [attr.aria-label]="'Role of ' + member.label"
                   (change)="setMemberRole(member.userId, $event)"
@@ -55,7 +56,7 @@
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Add a member"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"
@@ -103,7 +104,7 @@
 
       @if (canManage()) {
         <ds-autocomplete-input
-          appearance="compact"
+          label="Invite someone outside the namespace"
           [dataSource]="guestDataSource"
           placeholder="Invite someone outside the namespace…"
           (itemSelected)="onGuestPicked($event)"

@@ -75,8 +75,8 @@ describe('AdminPageComponent', () => {
     expect(query<HTMLInputElement>(host, '[data-max-parallel-runs]').value).toBe('5')
     expect(query<HTMLInputElement>(host, '[data-max-parallel-runs]').min).toBe('1')
     expect(query<HTMLInputElement>(host, '[data-max-parallel-runs]').max).toBe('20')
-    expect(query(host, '[data-admin-hint]').textContent).toContain('Default: 5')
-    expect(query(host, '[data-admin-hint]').textContent).toContain('1–20')
+    expect(query(host, '#max-parallel-runs-hint').textContent).toContain('Default: 5')
+    expect(query(host, '#max-parallel-runs-hint').textContent).toContain('1–20')
     expect(host.textContent).toContain('Maximum parallel workflow runs')
   })
 
@@ -103,8 +103,11 @@ describe('AdminPageComponent', () => {
     await type(fixture, value)
 
     expect(save(host).disabled).toBe(true)
-    expect(query(host, '[data-admin-validation]').textContent?.trim()).not.toBe('')
+    expect(query(host, '#max-parallel-runs-error').textContent?.trim()).not.toBe('')
     expect(query(host, '[data-max-parallel-runs]').getAttribute('aria-invalid')).toBe('true')
+    expect(query(host, '[data-max-parallel-runs]').getAttribute('aria-describedby')).toContain(
+      'max-parallel-runs-error'
+    )
   })
 
   it('saves a valid change and confirms it', async () => {

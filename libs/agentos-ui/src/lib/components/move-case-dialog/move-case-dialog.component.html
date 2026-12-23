@@ -5,10 +5,9 @@
     size="md"
     (dismissed)="onCancel()"
   >
-    <fieldset class="move-case-dialog__options">
-      <legend class="move-case-dialog__label">Move to</legend>
+    <ds-fieldset variant="plain" legend="Move to">
       @for (option of options(); track option.id ?? 'namespace') {
-        <label class="move-case-dialog__option" [class.move-case-dialog__option--current]="option.current">
+        <label dsCheck class="move-case-dialog__option" [class.move-case-dialog__option--current]="option.current">
           <input
             type="radio"
             name="move-case-destination"
@@ -22,7 +21,7 @@
           }
         </label>
       }
-    </fieldset>
+    </ds-fieldset>
 
     @if (previewing()) {
       <p class="move-case-dialog__status" role="status">Checking what the move changes…</p>

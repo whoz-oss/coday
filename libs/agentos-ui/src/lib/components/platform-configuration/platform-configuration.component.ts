@@ -5,7 +5,13 @@ import {
   ConfigurationEntrySourceEnum,
   EffectiveConfigurationControllerService,
 } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  SectionHeaderComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, EMPTY, switchMap } from 'rxjs'
 import { ConfigurationDisplay, describeConfigurationEntry } from '../../utils/configuration-entry'
 import { createRowFilter } from '../../utils/filter-rows'
@@ -31,7 +37,14 @@ type StatusFilter = 'ALL' | 'SET' | 'UNSET'
  */
 @Component({
   selector: 'agentos-platform-configuration',
-  imports: [ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent, TableFilterComponent],
+  imports: [
+    ButtonDirective,
+    ControlDirective,
+    SectionHeaderComponent,
+    TableDirective,
+    TagComponent,
+    TableFilterComponent,
+  ],
   templateUrl: './platform-configuration.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
