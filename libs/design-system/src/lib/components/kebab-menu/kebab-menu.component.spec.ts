@@ -25,9 +25,7 @@ describe('KebabMenuComponent', () => {
     fixture.componentInstance.closed.subscribe(() => closes.push('closed'))
     fixture.detectChanges()
     const trigger = () =>
-      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-        inputs.appearance === 'inline' ? 'button.ds-kebab__inline' : 'ds-icon-button button'
-      )!
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.ds-icon-button')!
     return { fixture, trigger, selected, closes }
   }
 
@@ -95,11 +93,20 @@ describe('KebabMenuComponent', () => {
     expect(closes).toEqual(['closed'])
   })
 
+  it('renders a medium native icon button by default', () => {
+    const { fixture, trigger } = setup()
+    const host = fixture.nativeElement as HTMLElement
+    expect(trigger().classList).toContain('ds-icon-button--md')
+    expect(host.querySelector('ds-icon-button')).toBeNull()
+    expect(host.querySelector('[mat-icon-button]')).toBeNull()
+  })
+
   describe('inline appearance', () => {
-    it('renders a native button and no Material icon button', () => {
+    it('renders a small native icon button and no Material icon button', () => {
       const { fixture, trigger } = setup({ appearance: 'inline' })
       const host = fixture.nativeElement as HTMLElement
       expect(trigger()).not.toBeNull()
+      expect(trigger().classList).toContain('ds-icon-button--sm')
       expect(host.querySelector('ds-icon-button')).toBeNull()
       expect(host.querySelector('[mat-icon-button]')).toBeNull()
       expect(host.querySelector('.mat-mdc-icon-button')).toBeNull()

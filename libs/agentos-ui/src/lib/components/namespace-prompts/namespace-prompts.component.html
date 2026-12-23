@@ -53,7 +53,13 @@
               <div class="settings-table__actions">
                 @if (row.scope === 'namespace') {
                   @if (deletion.confirmingId() !== row.key) {
-                    <button type="button" [attr.aria-label]="'Edit ' + row.prompt.name" (click)="edit(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.prompt.name"
+                      (click)="edit(row)"
+                    >
                       Edit
                     </button>
                   }
@@ -61,14 +67,13 @@
                     [rowKey]="row.key"
                     [rowLabel]="row.prompt.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"
                     (deleteCancelled)="deletion.cancel()"
                   />
                 } @else {
-                  <button type="button" disabled>Inherited</button>
+                  <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                 }
               </div>
             </td>

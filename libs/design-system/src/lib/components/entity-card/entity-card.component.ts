@@ -31,8 +31,8 @@ export interface EntityCardBadge {
  * @example With actions (prompt-list style)
  * <ds-entity-card id="p1" name="My Prompt" description="Does X" (selected)="onOpen($event)">
  *   <ng-container dsCardActions>
- *     <button mat-icon-button (click)="edit(p1)"><mat-icon>edit</mat-icon></button>
- *     <button mat-icon-button (click)="delete(p1)"><mat-icon>delete</mat-icon></button>
+ *     <button dsIconButton label="Edit" (click)="edit(p1)"><mat-icon aria-hidden="true">edit</mat-icon></button>
+ *     <button dsIconButton label="Delete" (click)="delete(p1)"><mat-icon aria-hidden="true">delete</mat-icon></button>
  *   </ng-container>
  * </ds-entity-card>
  */

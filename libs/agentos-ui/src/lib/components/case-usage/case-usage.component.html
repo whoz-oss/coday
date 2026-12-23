@@ -2,7 +2,7 @@
   <p role="status">Loading usage settings…</p>
 } @else if (configuration.state() === 'error') {
   <p role="alert">Could not load usage settings. Please try again.</p>
-  <button type="button" (click)="configuration.retry()">Retry usage settings</button>
+  <button dsButton type="button" (click)="configuration.retry()">Retry usage settings</button>
 } @else if (configuration.enabled()) {
   @if (run(); as state) {
     <div class="usage" [class.usage--paused]="state.paused || state.pausedCases.length > 0">

@@ -102,10 +102,11 @@
         </div>
         @if (!allNamespaces()) {
           <button
-            type="button"
+            dsIconButton
+            variant="outlined"
+            size="sm"
             class="shell-sidebar__search-toggle"
-            title="Filter cases"
-            aria-label="Filter cases"
+            label="Filter cases"
             [class.shell-sidebar__search-toggle--active]="searchVisible()"
             [attr.aria-expanded]="searchVisible()"
             [attr.aria-controls]="searchVisible() ? searchInputId : null"
@@ -121,10 +122,11 @@
         @if (allNamespaces()) {
           <!-- No bottom bar in this mode (the user menu is at the top right of the screen): collapse is here. -->
           <button
-            type="button"
+            dsIconButton
+            variant="outlined"
+            size="sm"
             class="shell-sidebar__collapse-btn"
-            title="Collapse"
-            aria-label="Collapse the sidebar"
+            label="Collapse the sidebar"
             (click)="toggleCompact()"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -146,8 +148,10 @@
         <div class="shell-sidebar__bottom-row">
           @if (canCreateCase()) {
             <button
+              dsButton
+              variant="primary"
               type="button"
-              class="btn btn-primary shell-sidebar__new-case-btn"
+              class="shell-sidebar__new-case-btn"
               [title]="newCaseTitle()"
               [disabled]="newCaseDisabled()"
               dsBlueprint
@@ -175,10 +179,10 @@
               />
               @if (caseFilter()) {
                 <button
-                  type="button"
+                  dsIconButton
+                  size="sm"
                   class="shell-sidebar__search-clear"
-                  title="Clear filter"
-                  aria-label="Clear filter"
+                  label="Clear filter"
                   (click)="closeSearch()"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -325,7 +329,14 @@
         </div>
 
         <!-- Collapse button -->
-        <button type="button" class="shell-sidebar__collapse-btn" title="Collapse" (click)="toggleCompact()">
+        <button
+          dsIconButton
+          variant="outlined"
+          size="sm"
+          class="shell-sidebar__collapse-btn"
+          label="Collapse"
+          (click)="toggleCompact()"
+        >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
               d="M15 18l-6-6 6-6"
@@ -402,9 +413,11 @@
     <!-- New case button (not for a caller who cannot create a case: a guest of projects only) -->
     @if (canCreateCase()) {
       <button
-        type="button"
-        class="btn btn-primary btn-icon"
-        [title]="newCaseTitle()"
+        dsIconButton
+        variant="filled"
+        size="sm"
+        class="shell-sidebar__new-case-icon"
+        [label]="newCaseTitle()"
         [disabled]="newCaseDisabled()"
         dsBlueprint
         (click)="createRequested.emit()"
@@ -417,10 +430,12 @@
 
     <!-- Search button (compact) — actif si panel ouvert OU filtre non vide -->
     <button
-      type="button"
+      dsIconButton
+      variant="outlined"
+      size="sm"
       class="shell-sidebar__compact-search-btn"
-      title="Filter cases"
-      [class.shell-sidebar__compact-search-btn--active]="compactSearchOpen() || caseFilter()"
+      label="Filter cases"
+      [pressed]="!!(compactSearchOpen() || caseFilter())"
       (click)="onCompactSearchBtnClick($event)"
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -454,9 +469,10 @@
         />
         @if (caseFilter()) {
           <button
-            type="button"
+            dsIconButton
+            size="sm"
             class="shell-sidebar__compact-search-clear"
-            title="Clear filter"
+            label="Clear filter"
             (click)="clearCompactSearch()"
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -520,7 +536,14 @@
     }
 
     <!-- Expand button -->
-    <button type="button" class="shell-sidebar__collapse-btn" title="Expand" (click)="toggleCompact()">
+    <button
+      dsIconButton
+      variant="outlined"
+      size="sm"
+      class="shell-sidebar__collapse-btn"
+      label="Expand"
+      (click)="toggleCompact()"
+    >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
           d="M9 18l6-6-6-6"

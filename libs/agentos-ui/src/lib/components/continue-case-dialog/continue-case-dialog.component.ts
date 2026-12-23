@@ -15,6 +15,7 @@ import {
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { CaseStateService } from '../../services/case-state.service'
 
 /**
@@ -50,6 +51,7 @@ function randomUuid(): string {
  */
 @Component({
   selector: 'agentos-continue-case-dialog',
+  imports: [ButtonDirective],
   templateUrl: './continue-case-dialog.component.html',
   styleUrl: './continue-case-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

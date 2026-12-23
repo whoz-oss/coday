@@ -49,11 +49,18 @@
             (keydown)="onEditKeydown($event)"
             aria-label="Run cost threshold"
           />
-          <button type="button" class="case-chat__header-edit-save" title="Save" (click)="commitEdit()">
-            <span class="material-symbols-outlined" aria-hidden="true">check</span>
+          <button
+            dsIconButton
+            variant="primary"
+            size="sm"
+            class="case-chat__header-edit-save"
+            label="Save"
+            (click)="commitEdit()"
+          >
+            <mat-icon aria-hidden="true">check</mat-icon>
           </button>
-          <button type="button" class="case-chat__header-edit-cancel" title="Cancel" (click)="cancelEdit()">
-            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          <button dsIconButton size="sm" class="case-chat__header-edit-cancel" label="Cancel" (click)="cancelEdit()">
+            <mat-icon aria-hidden="true">close</mat-icon>
           </button>
         </div>
       } @else {
@@ -172,7 +179,8 @@
             variant="default"
             [title]="activeCase()?.favorite ? 'Remove from favorites' : 'Add to favorites'"
             class="case-chat__header-star"
-            [class.case-chat__header-star--active]="activeCase()?.favorite"
+            size="sm"
+            [pressed]="!!activeCase()?.favorite"
             (action)="starToggled.emit({ id: caseId, starred: !activeCase()?.favorite })"
           />
         }
@@ -838,6 +846,7 @@
               <ds-icon-button
                 icon="attach_file"
                 variant="neutral"
+                shape="round"
                 title="Attach files"
                 [disabled]="!canStageFiles()"
                 (action)="attachmentsUi.openPicker()"
@@ -861,14 +870,18 @@
             <span class="case-chat__notice-label"
               >This case has ended. You can reopen it to continue the conversation.</span
             >
-            <button type="button" class="case-chat__notice-btn" (click)="reopen()">Reopen</button>
+            <button dsButton variant="primary" type="button" class="case-chat__notice-btn" (click)="reopen()">
+              Reopen
+            </button>
           </div>
         } @else if (streamUnavailable()) {
           <div class="case-chat__notice-bar">
             <span class="case-chat__notice-label"
               >Live updates stopped: the case may no longer exist, or the connection was refused.</span
             >
-            <button type="button" class="case-chat__notice-btn" (click)="retryStream()">Retry</button>
+            <button dsButton variant="primary" type="button" class="case-chat__notice-btn" (click)="retryStream()">
+              Retry
+            </button>
           </div>
         }
       </div>

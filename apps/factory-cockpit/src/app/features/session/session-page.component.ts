@@ -11,11 +11,11 @@ import {
 } from '@angular/core'
 import { DatePipe } from '@angular/common'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
-import { MatButtonModule } from '@angular/material/button'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { MatDialog } from '@angular/material/dialog'
+import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
 import {
   RelaunchRunDialogComponent,
   RelaunchRunDialogResult,
@@ -47,7 +47,8 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
   imports: [
     DatePipe,
     RouterLink,
-    MatButtonModule,
+    ButtonDirective,
+    IconButtonDirective,
     MatExpansionModule,
     MatIconModule,
     StatusChipComponent,

@@ -327,8 +327,8 @@
   }
 
   .project-tree__menu {
-    --ds-kebab-size: 44px;
-    --ds-kebab-icon-size: 22px;
+    --ds-icon-button-size: 44px;
+    --ds-icon-button-icon-size: 22px;
     // No hover on a phone: the menu is always there.
     opacity: 1;
     pointer-events: auto;

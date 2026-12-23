@@ -369,39 +369,5 @@
     color: var(--color-warning, #b25000);
   }
 
-  &__btn {
-    min-height: 32px;
-    padding: 0.45rem 1rem;
-    border-radius: 8px;
-    border: none;
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-primary, #0071e3);
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-
-    &--primary {
-      background: var(--color-primary, #0071e3);
-      color: var(--color-text-inverse, #ffffff);
-    }
-
-    &--secondary {
-      background: var(--color-surface-secondary, rgba(0, 0, 0, 0.06));
-      color: var(--color-text, #1d1d1f);
-    }
-
-    &--danger {
-      background: var(--color-error, #d70015);
-      color: var(--color-text-inverse, #ffffff);
-    }
-  }
+  // The look is `dsButton` (secondary / primary / danger-solid); the class names are hooks.
 }

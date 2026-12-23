@@ -74,6 +74,8 @@
                   @if (connectingKey() === row.key) {
                     <span class="settings-table__confirm-label" role="status">Waiting for authorization…</span>
                     <button
+                      dsButton
+                      variant="ghost"
                       type="button"
                       [attr.aria-label]="'Stop waiting for the authorization of ' + row.config.name"
                       (click)="cancelConnect()"
@@ -83,6 +85,8 @@
                   } @else if (resetConfirmingKey() === row.key) {
                     <span class="settings-table__confirm-label">Disconnect?</span>
                     <button
+                      dsButton
+                      variant="ghost-danger"
                       type="button"
                       [attr.aria-label]="'Confirm disconnecting ' + row.config.name"
                       [disabled]="resettingKey() === row.key"
@@ -91,6 +95,8 @@
                       {{ resettingKey() === row.key ? 'Disconnecting…' : 'Confirm' }}
                     </button>
                     <button
+                      dsButton
+                      variant="ghost"
                       type="button"
                       [attr.aria-label]="'Cancel disconnecting ' + row.config.name"
                       [disabled]="resettingKey() === row.key"
@@ -100,6 +106,8 @@
                     </button>
                   } @else if (deletion.confirmingId() !== row.key) {
                     <button
+                      dsButton
+                      variant="ghost"
                       type="button"
                       [attr.aria-label]="
                         (connectionOf(row) === 'connected' ? 'Reconnect ' : 'Connect ') + row.config.name
@@ -111,6 +119,8 @@
                     </button>
                     @if (connectionOf(row) === 'connected') {
                       <button
+                        dsButton
+                        variant="ghost"
                         type="button"
                         [attr.aria-label]="'Disconnect ' + row.config.name"
                         [disabled]="connectingKey() !== null"
@@ -124,13 +134,25 @@
                 @if (
                   deletion.confirmingId() !== row.key && resetConfirmingKey() !== row.key && connectingKey() !== row.key
                 ) {
-                  <button type="button" [attr.aria-label]="'Duplicate ' + row.config.name" (click)="duplicate(row)">
+                  <button
+                    dsButton
+                    variant="ghost"
+                    type="button"
+                    [attr.aria-label]="'Duplicate ' + row.config.name"
+                    (click)="duplicate(row)"
+                  >
                     Duplicate
                   </button>
                 }
                 @if (row.canMutate) {
                   @if (deletion.confirmingId() !== row.key) {
-                    <button type="button" [attr.aria-label]="'Edit ' + row.config.name" (click)="edit(row)">
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + row.config.name"
+                      (click)="edit(row)"
+                    >
                       Edit
                     </button>
                   }
@@ -138,14 +160,13 @@
                     [rowKey]="row.key"
                     [rowLabel]="row.config.name"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"
                     (deleteCancelled)="deletion.cancel()"
                   />
                 } @else {
-                  <button type="button" disabled>Inherited</button>
+                  <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                 }
               </div>
             </td>

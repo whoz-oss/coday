@@ -6,8 +6,8 @@
     </div>
     @if (!form()) {
       <button
-        mat-flat-button
-        class="sf-primary"
+        dsButton
+        variant="primary"
         type="button"
         [disabled]="busy() || loading()"
         (click)="openCreate()"
@@ -28,7 +28,7 @@
     <div class="banner banner--warn" role="alert" data-keys-load-error>
       <mat-icon aria-hidden="true">cloud_off</mat-icon>
       <span>{{ message }}</span>
-      <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-keys-retry>Retry</button>
+      <button dsButton type="button" (click)="reload()" data-keys-retry>Retry</button>
     </div>
   } @else if (loading() && rows().length === 0 && !feedback()) {
     <div class="state" data-keys-loading>
@@ -43,9 +43,7 @@
           The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until
           the list loads; the keys and the existing assignments stay manageable.
         </span>
-        <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-namespaces-retry>
-          Retry
-        </button>
+        <button dsButton type="button" (click)="reload()" data-namespaces-retry>Retry</button>
       </div>
     }
     @if (rows().length === 0) {
@@ -90,8 +88,8 @@
                 </td>
                 <td class="actions">
                   <button
-                    mat-stroked-button
-                    class="sf-secondary"
+                    dsButton
+                    variant="ghost"
                     type="button"
                     [disabled]="busy()"
                     (click)="openEdit(row.key)"
@@ -100,8 +98,8 @@
                     Edit
                   </button>
                   <button
-                    mat-stroked-button
-                    class="sf-secondary"
+                    dsButton
+                    variant="ghost"
                     type="button"
                     [disabled]="busy()"
                     (click)="test(row.key)"
@@ -110,8 +108,8 @@
                     Test
                   </button>
                   <button
-                    mat-stroked-button
-                    class="sf-danger"
+                    dsButton
+                    variant="ghost-danger"
                     type="button"
                     [disabled]="busy()"
                     (click)="remove(row.key)"
@@ -180,10 +178,8 @@
               data-key-token-input
             />
             <button
-              mat-icon-button
-              type="button"
-              class="sf-ghost"
-              [attr.aria-label]="tokenVisible() ? 'Hide the token' : 'Show the token'"
+              dsIconButton
+              [label]="tokenVisible() ? 'Hide the token' : 'Show the token'"
               (click)="toggleTokenVisibility()"
               data-key-token-toggle
             >
@@ -227,19 +223,10 @@
         }
 
         <div class="field__row">
-          <button mat-flat-button class="sf-primary" type="submit" [disabled]="!canSubmit()" data-key-save>
+          <button dsButton variant="primary" type="submit" [disabled]="!canSubmit()" data-key-save>
             {{ busy() ? 'Working…' : current.kind === 'create' ? 'Verify & add key' : 'Save changes' }}
           </button>
-          <button
-            mat-stroked-button
-            class="sf-secondary"
-            type="button"
-            [disabled]="busy()"
-            (click)="closeForm()"
-            data-key-cancel
-          >
-            Cancel
-          </button>
+          <button dsButton type="button" [disabled]="busy()" (click)="closeForm()" data-key-cancel>Cancel</button>
         </div>
       </form>
     }

@@ -34,40 +34,4 @@
     flex: none;
     gap: 8px;
   }
-
-  &__btn {
-    height: 30px;
-    padding: 0 14px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md, 0);
-    font-family: var(--font-heading);
-    font-size: 12px;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 2px;
-    }
-
-    &--primary {
-      background: var(--color-accent);
-      color: var(--color-text-inverse);
-
-      &:hover {
-        opacity: 0.9;
-      }
-    }
-
-    &--secondary {
-      background: transparent;
-      border-color: var(--color-divider);
-      color: var(--color-text);
-
-      &:hover {
-        background: var(--color-bg-hover);
-      }
-    }
-  }
 }

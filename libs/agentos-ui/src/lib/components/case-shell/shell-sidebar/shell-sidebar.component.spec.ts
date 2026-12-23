@@ -66,9 +66,11 @@ function host(ref: ComponentRef<ShellSidebarComponent>): HTMLElement {
   return ref.location.nativeElement as HTMLElement
 }
 
-/** The expanded sidebar button, then (once compact) the rail button: both are the first `.btn-primary` of the host. */
+/** The expanded sidebar button, then (once compact) the rail button. */
 function newCaseButton(ref: ComponentRef<ShellSidebarComponent>): HTMLButtonElement {
-  return host(ref).querySelector<HTMLButtonElement>('button.btn-primary')!
+  return host(ref).querySelector<HTMLButtonElement>(
+    'button.shell-sidebar__new-case-btn, button.shell-sidebar__new-case-icon'
+  )!
 }
 
 /** Counts the createRequested emissions of the sidebar. */
@@ -520,7 +522,7 @@ describe('ShellSidebarComponent', () => {
 
       ref.instance['toggleCompact']()
       ref.changeDetectorRef.detectChanges()
-      expect(query(ref, 'button.btn-primary')).toBeNull()
+      expect(query(ref, 'button.shell-sidebar__new-case-icon')).toBeNull()
     })
 
     it('hides the New case button in menu mode too, and keeps the filter row', () => {
@@ -691,7 +693,8 @@ describe('ShellSidebarComponent', () => {
       const emissions = countCreateRequests(ref)
 
       const button = newCaseButton(ref)
-      expect(button.classList).toContain('btn-icon')
+      expect(button.classList).toContain('shell-sidebar__new-case-icon')
+      expect(button.classList).toContain('ds-icon-button--filled')
       expect(button.disabled).toBe(disabled)
       expect(button.title).toBe(title)
 

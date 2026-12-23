@@ -42,6 +42,7 @@ import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import {
   AvatarComponent,
+  IconButtonDirective,
   isThemeVariant,
   prefersDarkScheme,
   resolveEffectiveMode,
@@ -90,6 +91,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseChatComponent,
     CaseHomeComponent,
     ContinueCaseDialogComponent,
+    IconButtonDirective,
     NewProjectDialogComponent,
     DeleteProjectDialogComponent,
     MoveCaseDialogComponent,

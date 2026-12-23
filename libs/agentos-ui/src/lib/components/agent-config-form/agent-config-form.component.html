@@ -386,14 +386,13 @@
                    of the checkbox's accessible name. -->
               @if (row.unresolved) {
                 <button
-                  dsButton
-                  variant="icon-danger"
-                  type="button"
-                  title="Remove"
-                  [attr.aria-label]="'Remove ' + row.selector"
+                  dsIconButton
+                  variant="danger"
+                  size="sm"
+                  [label]="'Remove ' + row.selector"
                   (click)="removeSubAgent(row)"
                 >
-                  &times;
+                  <mat-icon aria-hidden="true">close</mat-icon>
                 </button>
               }
             </div>
@@ -415,15 +414,13 @@
             (keydown.enter)="addSubAgent()"
           />
           <button
-            dsButton
-            variant="icon"
-            type="button"
-            title="Add pattern"
-            aria-label="Add pattern"
+            dsIconButton
+            size="sm"
+            label="Add pattern"
             [disabled]="!newSubAgentControl.value.trim()"
             (click)="addSubAgent()"
           >
-            +
+            <mat-icon aria-hidden="true">add</mat-icon>
           </button>
         </div>
 

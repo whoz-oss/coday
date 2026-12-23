@@ -31,6 +31,7 @@ describe('ProjectToolbarComponent', () => {
   const star = () => host().querySelector('.project-toolbar__star')
   /** What the star shows, from the DOM: its glyph is the same in both states, the FILL axis tells them apart. */
   const starIcon = () => star()?.querySelector('mat-icon')?.textContent?.trim()
+  const starPressed = () => star()?.querySelector('button')?.getAttribute('aria-pressed')
   const starFilled = () => star()?.querySelector('mat-icon')?.classList.contains('ds-icon--filled')
   const press = (el: Element | null) => (el?.querySelector('button') as HTMLButtonElement).click()
   /** The entries of the 3-dot menu, as the bar gives them to it. */
@@ -147,16 +148,16 @@ describe('ProjectToolbarComponent', () => {
       expect(star()).not.toBeNull()
       expect(starIcon()).toBe('star')
       expect(starFilled()).toBe(false)
-      expect(host().querySelector('.project-toolbar__star--active')).toBeNull()
+      expect(starPressed()).toBe('false')
     })
 
-    it('is filled and marked active for a favorite', () => {
+    it('is filled and pressed for a favorite', () => {
       render({ target: target({ favorite: true }) })
 
       expect(star()).not.toBeNull()
       expect(starIcon()).toBe('star')
       expect(starFilled()).toBe(true)
-      expect(host().querySelector('.project-toolbar__star--active')).not.toBeNull()
+      expect(starPressed()).toBe('true')
     })
 
     it('asks to flip the favorite on a click', () => {

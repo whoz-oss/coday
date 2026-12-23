@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
+import { ButtonDirective } from '@whoz-oss/design-system'
 import { RunEvent } from '../../../core/models'
 
 export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
 
 @Component({
   selector: 'sf-code-diagnostic-dialog',
-  imports: [MatButtonModule, MatDialogModule],
+  imports: [ButtonDirective, MatDialogModule],
   template: `
     <h2 mat-dialog-title id="code-diagnostic-title">{{ data.verification || 'Code verification' }}</h2>
     <mat-dialog-content aria-labelledby="code-diagnostic-title">
@@ -76,7 +76,7 @@ export type CodeDiagnosticDialogData = NonNullable<RunEvent['codeDiagnostic']>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button mat-dialog-close>Close</button>
+      <button dsButton variant="ghost" mat-dialog-close>Close</button>
     </mat-dialog-actions>
   `,
   styles: `

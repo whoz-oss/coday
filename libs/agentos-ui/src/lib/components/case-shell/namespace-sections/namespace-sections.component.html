@@ -55,12 +55,11 @@
           <span class="namespace-section__actions">
             @if (!section.namespace.personal) {
               <button
-                type="button"
+                dsIconButton
+                size="sm"
                 class="namespace-section__action"
-                [class.namespace-section__action--on]="section.namespace.favorite"
-                [attr.aria-pressed]="section.namespace.favorite"
-                [title]="section.namespace.favorite ? 'Remove from favorites' : 'Add to favorites'"
-                [attr.aria-label]="(section.namespace.favorite ? 'Unstar ' : 'Star ') + section.namespace.name"
+                [pressed]="section.namespace.favorite"
+                [label]="(section.namespace.favorite ? 'Unstar ' : 'Star ') + section.namespace.name"
                 (click)="
                   emit({
                     kind: 'star-namespace',
@@ -79,10 +78,10 @@
             }
             @if (section.canConfigure) {
               <button
-                type="button"
+                dsIconButton
+                size="sm"
                 class="namespace-section__action"
-                [title]="'Configure ' + section.namespace.name"
-                [attr.aria-label]="'Configure ' + section.namespace.name"
+                [label]="'Configure ' + section.namespace.name"
                 (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
               >
                 <span class="material-symbols-outlined" aria-hidden="true">settings</span>
@@ -92,10 +91,11 @@
 
           <!-- New case: on hover and keyboard focus (transparent, not removed, so Tab still reaches it). -->
           <button
-            type="button"
+            dsIconButton
+            variant="filled"
+            size="sm"
             class="namespace-section__new"
-            [title]="'New case in ' + section.namespace.name"
-            [attr.aria-label]="'New case in ' + section.namespace.name"
+            [label]="'New case in ' + section.namespace.name"
             (click)="emit({ kind: 'create', namespaceId: section.namespace.id })"
           >
             <span class="material-symbols-outlined" aria-hidden="true">add</span>
@@ -134,21 +134,20 @@
           </button>
 
           <button
-            type="button"
+            dsIconButton
+            variant="filled"
             class="namespace-section__new namespace-section__new--mobile"
-            [title]="'New case in ' + section.namespace.name"
-            [attr.aria-label]="'New case in ' + section.namespace.name"
+            [label]="'New case in ' + section.namespace.name"
             (click)="emit({ kind: 'create', namespaceId: section.namespace.id })"
           >
             <span class="material-symbols-outlined" aria-hidden="true">add</span>
           </button>
 
           <button
-            type="button"
+            dsIconButton
             class="namespace-section__more-btn"
             aria-haspopup="dialog"
-            [title]="'More actions for ' + section.namespace.name"
-            [attr.aria-label]="'More actions for ' + section.namespace.name"
+            [label]="'More actions for ' + section.namespace.name"
             (click)="openSheet(section)"
           >
             <span class="material-symbols-outlined" aria-hidden="true">more_horiz</span>

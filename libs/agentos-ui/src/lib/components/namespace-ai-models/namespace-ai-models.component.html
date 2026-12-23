@@ -53,20 +53,27 @@
               <div class="settings-table__actions">
                 @if (row.scope === 'namespace') {
                   @if (deletion.confirmingId() !== row.key) {
-                    <button type="button" [attr.aria-label]="'Edit ' + title(row)" (click)="edit(row)">Edit</button>
+                    <button
+                      dsButton
+                      variant="ghost"
+                      type="button"
+                      [attr.aria-label]="'Edit ' + title(row)"
+                      (click)="edit(row)"
+                    >
+                      Edit
+                    </button>
                   }
                   <agentos-row-delete-action
                     [rowKey]="row.key"
                     [rowLabel]="title(row)"
                     [state]="deletion"
-                    deleteClass="settings-table__delete"
                     confirmLabelClass="settings-table__confirm-label"
                     (deleteRequested)="deletion.request(row.key)"
                     (deleteConfirmed)="confirmDelete(row)"
                     (deleteCancelled)="deletion.cancel()"
                   />
                 } @else {
-                  <button type="button" disabled>Inherited</button>
+                  <button dsButton variant="ghost" type="button" disabled>Inherited</button>
                 }
               </div>
             </td>

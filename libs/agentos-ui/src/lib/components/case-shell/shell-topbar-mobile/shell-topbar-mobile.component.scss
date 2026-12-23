@@ -17,22 +17,9 @@
 }
 
 // ── Hamburger button ──────────────────────────────────────────────────────────
-
+// A `dsIconButton` (40px, 44px on touch): the class is a hook for the layout.
 .shell-topbar-mobile__hamburger {
-  @include ds.button-reset;
-
-  width: 34px;
-  height: 34px;
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text);
-  transition: color 140ms;
-
-  &:hover {
-    color: var(--color-accent);
-  }
 }
 
 // ── Logo image ─────────────────────────────────────────────────────────────────
@@ -242,10 +229,8 @@
 }
 
 // ── New case button ───────────────────────────────────────────────────────────
-
+// A `dsIconButton` (filled, 32px, 44px on touch): the class is a hook for the layout.
 .shell-topbar-mobile__new-btn {
-  width: 32px;
-  height: 32px;
   flex: none;
 }
 

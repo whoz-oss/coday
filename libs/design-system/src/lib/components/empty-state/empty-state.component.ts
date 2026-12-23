@@ -11,7 +11,7 @@ import { MatIcon } from '@angular/material/icon'
  *
  * @example
  * <ds-empty-state icon="inbox" title="No configurations yet" hint="Create one to get started.">
- *   <button mat-flat-button (click)="create()">New configuration</button>
+ *   <button dsButton variant="primary" (click)="create()">New configuration</button>
  * </ds-empty-state>
  */
 @Component({

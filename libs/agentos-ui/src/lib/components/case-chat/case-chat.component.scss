@@ -71,11 +71,6 @@
   border: 0;
 }
 
-// Star active state — see the shared header bar.
-.case-chat__header-star--active {
-  @include bar.header-star-active;
-}
-
 // Title + badge wrapper — flex:1 pushes actions to the right
 .case-chat__header-title-group {
   @include bar.header-title-group;
@@ -405,41 +400,7 @@
   }
 }
 
-%header-edit-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  background: transparent;
-  border: 1px solid var(--color-divider);
-  cursor: pointer;
-  color: var(--color-text-secondary);
-
-  .material-symbols-outlined {
-    font-size: 16px;
-  }
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-}
-
-.case-chat__header-edit-save {
-  @extend %header-edit-btn;
-
-  color: var(--color-success, #34c759);
-  border-color: var(--color-success, #34c759);
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-success, #34c759) 10%, transparent);
-  }
-}
-
-.case-chat__header-edit-cancel {
-  @extend %header-edit-btn;
-}
+// The save / cancel buttons are `dsIconButton` (32px): the classes are hooks.
 
 // Exchange toggle and Participants — inline in header, each carrying its badge
 .case-chat__header-exchange,
@@ -1745,26 +1706,7 @@
     font-family: var(--font-body);
   }
 
-  &__notice-btn {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 30px;
-    padding: 0 14px;
-    background: var(--color-accent);
-    color: var(--color-text-inverse);
-    border: none;
-    font-size: 12px;
-    font-family: var(--font-heading);
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-
-    &:hover {
-      background: color-mix(in srgb, var(--color-accent) 85%, black);
-    }
-  }
+  // The notice buttons are `dsButton` (primary); the class is a hook.
 
   // ── Floating scroll-to-bottom button ───────────────────────────────────────────
 

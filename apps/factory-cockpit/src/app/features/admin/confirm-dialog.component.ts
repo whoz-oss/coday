@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { MatButtonModule } from '@angular/material/button'
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog'
+import { ButtonDirective } from '@whoz-oss/design-system'
 
 /** Data passed to {@link ConfirmDialogComponent}. */
 export interface ConfirmDialogData {
@@ -20,7 +20,7 @@ export interface ConfirmDialogData {
  */
 @Component({
   selector: 'sf-confirm-dialog',
-  imports: [MatButtonModule, MatDialogModule],
+  imports: [ButtonDirective, MatDialogModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2 mat-dialog-title>{{ data.title }}</h2>
@@ -31,8 +31,8 @@ export interface ConfirmDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button [mat-dialog-close]="false">Cancel</button>
-      <button mat-stroked-button [class.sf-danger]="data.destructive" [mat-dialog-close]="true">
+      <button dsButton variant="ghost" [mat-dialog-close]="false">Cancel</button>
+      <button dsButton [variant]="data.destructive ? 'danger-solid' : 'primary'" [mat-dialog-close]="true">
         {{ data.confirmLabel ?? 'Confirm' }}
       </button>
     </mat-dialog-actions>
