@@ -85,12 +85,13 @@ class DevDatasetIntegrationSpec : StringSpec() {
         requestyApiKey: String = DUMMY_KEY,
         namespaces: NamespaceService = namespaceService,
         providers: AiProviderService = aiProviderService,
+        users: UserService = userService,
         bootstrapService: BootstrapService? = bootstrap,
     ) = DevDataset(
         properties = DevDatasetProperties(enabled = true, repoPath = repoPath, requestyApiKey = requestyApiKey),
         namespaceService = namespaces,
         permissionService = permissionService,
-        userService = userService,
+        userService = users,
         memoryFileProvisioner = memoryFileProvisioner,
         aiProviderService = providers,
         aiModelService = aiModelService,
@@ -117,6 +118,14 @@ class DevDatasetIntegrationSpec : StringSpec() {
             namespaceId.toString(),
             listOf(admin.id.toString()),
         )[admin.id.toString()]
+
+    /** The stored email of the admin user, read back (the node trims and lowercases it). */
+    private fun adminEmail() = userService.findByExternalId(admin.externalId).shouldNotBeNull().email
+
+    /** Puts the admin user back in a known state: the spec shares one user, and the email tests change it. */
+    private fun setAdminEmail(email: String) {
+        userService.update(userService.findByExternalId(admin.externalId).shouldNotBeNull().copy(email = email))
+    }
 
     init {
         afterSpec {
@@ -303,6 +312,73 @@ class DevDatasetIntegrationSpec : StringSpec() {
             requesty().shouldNotBeNull().apiKey shouldBe "my-own-key"
             requestyModels().single { it.alias == "BIG" }.apiModelName shouldBe "policy/my-sonnet"
             requestyModels().single { it.alias == "BIG" }.priority shouldBe 99
+        }
+
+        // -- the email of the admin user ------------------------------------------------------------------------
+
+        "a blank email of the admin user is set to the placeholder, the other fields are kept" {
+            reset()
+            setAdminEmail("")
+            val before = userService.findByExternalId(admin.externalId).shouldNotBeNull()
+
+            dataset().apply()
+
+            val after = userService.findByExternalId(admin.externalId).shouldNotBeNull()
+            after.email shouldBe DevDataset.ADMIN_EMAIL
+            after.copy(email = "") shouldBe before.copy(email = "")
+        }
+
+        "the placeholder is a reserved example.com address, nobody's" {
+            DevDataset.ADMIN_EMAIL.endsWith("@example.com") shouldBe true
+        }
+
+        "an email the user already has is left untouched" {
+            reset()
+            setAdminEmail("Real.Dev@Whoz.com")
+
+            dataset().apply()
+
+            // The node stores it trimmed and lowercased: that, and not the placeholder.
+            adminEmail() shouldBe "real.dev@whoz.com"
+        }
+
+        "a second apply changes nothing, and does not give back an email the user changed" {
+            reset()
+            setAdminEmail("")
+            dataset().apply()
+            adminEmail() shouldBe DevDataset.ADMIN_EMAIL
+
+            dataset().apply()
+            adminEmail() shouldBe DevDataset.ADMIN_EMAIL
+
+            setAdminEmail("mine@whoz.com")
+            dataset().apply()
+            adminEmail() shouldBe "mine@whoz.com"
+        }
+
+        "without a bootstrap no email is set, and the other pieces still run" {
+            reset()
+            setAdminEmail("")
+
+            dataset(bootstrapService = null).apply()
+
+            adminEmail() shouldBe ""
+            codayNamespace().shouldNotBeNull()
+            requesty().shouldNotBeNull()
+        }
+
+        "a failing user service does not hide the namespace nor the provider: the failure names the piece" {
+            reset()
+            val broken =
+                mockk<UserService> {
+                    every { findByExternalId(any()) } throws IllegalStateException("store down")
+                }
+
+            val failure = runCatching { dataset(users = broken).apply() }.exceptionOrNull()
+
+            // The namespace piece reads the user too (its admin grant), so both of those pieces fail; the provider does not.
+            failure.shouldBeInstanceOf<DevDatasetException>().pieces shouldBe listOf("namespace", "admin email")
+            requesty().shouldNotBeNull()
         }
 
         "a model that was deleted is created again, the others are kept" {

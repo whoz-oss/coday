@@ -31,9 +31,9 @@ import java.util.UUID
  * `... already exists, left untouched`, and a piece whose setting is blank or invalid is skipped with a WARN naming the
  * property.
  *
- * The two pieces, the Coday namespace (with its admin grant) and the Requesty provider (with its models), are
- * **independent**: each runs in its own guard, so a failure of one never hides the other. [apply] throws
- * [DevDatasetException], naming the failed pieces, once both have run.
+ * The pieces, the Coday namespace (with its admin grant), the email of the admin user and the Requesty provider (with its
+ * models), are **independent**: each runs in its own guard, so a failure of one never hides the others. [apply] throws
+ * [DevDatasetException], naming the failed pieces, once all have run.
  *
  * It writes through the domain services, like [io.whozoss.agentos.user.PersonalNamespaceProvisioner]: they carry no
  * method security (the `@PreAuthorize` checks sit on the controllers), so a dataset applied at startup, without any
@@ -137,6 +137,39 @@ class DevDataset(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    // -- the email of the admin user ------------------------------------------------------------------------------
+
+    /**
+     * Gives the admin user the placeholder [ADMIN_EMAIL] when their email is blank, and leaves a non-blank one alone
+     * (create-only, like every piece). Its own piece: it needs neither the namespace nor the provider, and each of them
+     * must still run when it fails.
+     *
+     * Goes through [UserService.update], which carries no method security and saves the whole user: only the email changes
+     * (`UserNode` trims and lowercases it). The existing email is never logged, it is personal data.
+     */
+    private fun ensureAdminEmail() {
+        val adminExternalId = bootstrapService?.adminExternalId()
+        val user = adminExternalId?.let { userService.findByExternalId(it) }
+        when {
+            bootstrapService == null -> {
+                log.warn("[DevDataset] no email set on the admin user: the bootstrap is disabled (agentos.bootstrap.enabled)")
+            }
+
+            user == null -> {
+                log.warn("[DevDataset] no email set: user '{}' does not exist", adminExternalId)
+            }
+
+            user.email.isNotBlank() -> {
+                log.info("[DevDataset] user '{}' already has an email, left untouched", adminExternalId)
+            }
+
+            else -> {
+                userService.update(user.copy(email = ADMIN_EMAIL))
+                log.info("[DevDataset] set email of user '{}' to the placeholder {}", adminExternalId, ADMIN_EMAIL)
             }
         }
     }
@@ -280,10 +313,23 @@ class DevDataset(
         /** The variable a caller of `pnpm dev:stack` sets: named in the WARN, so that whoever reads the log knows what to do. */
         const val REQUESTY_KEY_VARIABLE = "CODAY_DEV_REQUESTY_API_KEY"
 
-        /** The two independent pieces, in order. The name is what a [DevDatasetException] lists. */
+        /**
+         * The email given to the admin user of a dev stack when they have none: a placeholder for a disposable stack, and
+         * nobody's address (`example.com` is reserved by RFC 2606, nothing can be delivered to it). It is only there to satisfy
+         * the profile check of the welcome page, which asks for an email as soon as the platform offers a provider.
+         *
+         * It can also become the author identity of the commits the agents of the stack make: the Git tools author as the
+         * user, with the no-reply address of the token's account on GitHub and the email of the profile elsewhere (see
+         * `agentos/docs/git-workspaces.md`). So on a host other than GitHub a commit made from a dev stack may carry this
+         * address, not the developer's own: set your own email in the profile of the stack if that matters.
+         */
+        const val ADMIN_EMAIL = "john.doe@example.com"
+
+        /** The independent pieces, in order. The name is what a [DevDatasetException] lists. */
         private val PIECES: List<Pair<String, (DevDataset) -> Unit>> =
             listOf(
                 "namespace" to { it.ensureCodayNamespace() },
+                "admin email" to { it.ensureAdminEmail() },
                 "requesty provider and models" to { it.ensureRequesty() },
             )
 
