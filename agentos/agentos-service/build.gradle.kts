@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.spring.boot)
     alias(libs.plugins.springdoc.openapi)
     `maven-publish`
+    `java-test-fixtures`
 }
 
 group = "whoz-oss.agentos"
@@ -179,6 +180,11 @@ dependencies {
         exclude(group = "org.apache.logging.log4j", module = "log4j-slf4j-impl")
         exclude(group = "org.apache.logging.log4j", module = "log4j-slf4j2-impl")
     }
+
+    // Test fixtures (#2292): loaded next to the boot JAR by the dev stack, never part of it. compileOnly only: the
+    // fixtures run on the boot JAR's classpath, anything else would be missing at runtime.
+    "testFixturesCompileOnly"(platform(libs.spring.boot.platform))
+    "testFixturesCompileOnly"(libs.spring.boot.starter.webmvc)
 
     // Test dependencies
     testImplementation(libs.spring.boot.starter.test)
