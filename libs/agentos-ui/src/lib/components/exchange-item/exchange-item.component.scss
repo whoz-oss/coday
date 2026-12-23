@@ -86,31 +86,6 @@
   line-height: 1.3;
 }
 
-.exchange-item__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.0625rem 0.3rem;
-  border-radius: var(--radius-pill, 0);
-  font-size: 0.5625rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #ffffff;
-
-  &--warning {
-    background: var(--color-warning, #ff9500);
-  }
-  &--info {
-    background: var(--color-info, #5ac8fa);
-  }
-  &--success {
-    background: var(--color-success, #34c759);
-  }
-  &--error {
-    background: var(--color-error, #ff3b30);
-  }
-}
-
 .exchange-item__copy-feedback {
   font-weight: 600;
 }

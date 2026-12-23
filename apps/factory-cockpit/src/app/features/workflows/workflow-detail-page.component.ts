@@ -16,6 +16,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { TagComponent } from '@whoz-oss/design-system'
 import { finalize, skip, take } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { FactoryApiError } from '../../core/factory-api.service'
@@ -45,6 +46,7 @@ export function formatJson(value: unknown): string {
     MatIconModule,
     MatProgressSpinnerModule,
     RouterLink,
+    TagComponent,
     WorkflowDefinitionDiagramComponent,
   ],
   templateUrl: './workflow-detail-page.component.html',
