@@ -259,8 +259,9 @@
     --case-row-start: 13px; // left padding at depth 0: 8 margin + 1 border + 13 = 22, the group label line
     --case-row-indent: 14px; // per depth level
     --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
+    // --case-tree-offset (inherited, default 0): set by a host that nests the list under its own label column (project tree, #2165)
     padding: 8px 9px;
-    padding-left: calc(var(--case-row-start) + var(--depth, 0) * var(--case-row-indent));
+    padding-left: calc(var(--case-row-start) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     gap: 6px;
     color: var(--color-text);
     border: 1px solid transparent;
@@ -297,7 +298,7 @@
     @include ds.button-reset;
 
     position: absolute; // also the anchor of the enlarged hit area
-    left: calc(var(--case-toggle-left) + var(--depth, 0) * var(--case-row-indent));
+    left: calc(var(--case-toggle-left) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     top: 50%;
     transform: translateY(-50%);
     display: grid;
@@ -440,6 +441,7 @@
     // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
     // mobile mode (32px buttons) can change it without a specificity fight.
+    /* eslint-disable-next-line design-tokens/no-undefined-token -- optional hook set by the host, the fallback is the default */
     margin-block: var(--case-actions-bleed, -12px);
   }
 

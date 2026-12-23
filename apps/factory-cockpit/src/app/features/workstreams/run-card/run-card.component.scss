@@ -13,15 +13,15 @@
 }
 .card--amber {
   --tone: var(--color-warning);
-  --tone-text: var(--sf-warning-text);
+  --tone-text: var(--status-waiting-text);
 }
 .card--red {
   --tone: var(--color-error);
-  --tone-text: var(--sf-error-text);
+  --tone-text: var(--color-error-strong);
 }
 .card--green {
   --tone: var(--color-success);
-  --tone-text: var(--sf-success-text);
+  --tone-text: var(--status-success-text);
 }
 .card--neutral {
   --tone: var(--color-neutral-500);
@@ -111,7 +111,7 @@
 }
 .conversation {
   color: var(--color-text);
-  border-color: var(--sf-outline-strong);
+  border-color: var(--color-neutral-500);
   font-weight: 600;
   .external {
     width: 14px;

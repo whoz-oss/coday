@@ -81,7 +81,7 @@ class ShareCaseTool(
             "The current user must be able to manage the case. The tool never removes anyone, and ignores the " +
             "current user if given. A user who is a guest of the case (no role on the namespace) can only be MEMBER. " +
             "If any user cannot be shared with, nothing is shared. It returns the members " +
-            "of the case after the change."
+            "of the case after the change. In a project case, only members of the project can be added."
 
     override val inputSchema: String = INPUT_SCHEMA
 

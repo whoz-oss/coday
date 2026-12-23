@@ -168,6 +168,11 @@ agentos:
     # that lists the key decides for itself; an empty list opts out.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT
       namespace-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT:true}
+    # Same platform default for PROJECT_FILE_EXCHANGE, on by default. A project grant also requires the run to
+    # belong to a project case and the invoking user to read that project; write access follows the right to
+    # contribute to it (a guest never writes). An agent that lists the key decides for itself.
+    # Override with env var: AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT
+      project-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT:true}
     # Comma-separated extra patterns blocked for the agent file tools, on top of the plugin's
     # built-in sensitive-file list (.env, *.key, *.pem). Additive only, built-ins always apply.
     # A pattern matches the file or directory NAME only, never the path: *suffix, prefix*,
@@ -204,6 +209,16 @@ agentos:
     # A single table cell longer than this is truncated by readDocument.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_DOCUMENT_MAX_CELL_CHARS
     # document-max-cell-chars: 5000
+  memory:
+    # The memories of a namespace and of a project: MEMORY.md at the root of their files, created empty with them and
+    # put in the context of every agent run in them (the project memory only in a case of the project). An empty or
+    # missing memory adds nothing. A user needs Namespace READ for the namespace memory, Project READ for the project one.
+    # Most characters of one memory given to a run; a longer one is cut and the agent is told to read the file.
+    # Override with env var: AGENTOS_MEMORY_MAX_CHARS
+    max-chars: ${AGENTOS_MEMORY_MAX_CHARS:20000}
+    # Create an empty MEMORY.md with every new namespace and project, and for the existing ones at startup. Off writes
+    # nothing; a memory that exists is still read. Override with env var: AGENTOS_MEMORY_PROVISION_FILES
+    provision-files: ${AGENTOS_MEMORY_PROVISION_FILES:true}
   integrations:
   # Comma-separated integration types that cannot be created or updated in a user scope
   # (user-global or user x namespace), because a user overlay of a network-reaching type could

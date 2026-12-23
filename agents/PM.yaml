@@ -6,9 +6,7 @@ integrations:
   GITHUB:
     - gh
   FILES:
-  ATLASSIAN_JIRA:
-  ATLASSIAN_CONFLUENCE:
-  ATLASSIAN_CONFLUENCE_SEARCH:
+  ATLASSIAN:
   DELEGATE:
     - Sway
     - Archay

@@ -4,7 +4,7 @@
 
 `apps/client` is a thin Angular host for the **AgentOS frontend**, served at `/`. The UI itself lives in `libs/agentos-ui`, lazy-loaded through `AGENTOS_ROUTES`, and talks exclusively to the AgentOS Kotlin backend via the generated `agentos-api-client`.
 
-The host app only provides the shell: bootstrap, router, global styles / token layer (Angular Material + design system), and `provideApi`.
+The host app only provides the shell: bootstrap, router, global styles / token layer (Angular Material through the shared adapter of `libs/design-system`, design system), and `provideApi`.
 
 > The former Coday (thread-centric) frontend that used to be served at `/` has been removed. A temporary route in `app.routes.ts` redirects old `/agentos/...` URLs to `/...`; it can be dropped once `libs/agentos-ui` no longer navigates to absolute `/agentos/...` paths.
 
@@ -34,7 +34,7 @@ Functional guards synchronise URL parameters into state services before componen
 
 ## Theme
 
-Theming is owned by `AgentosThemeService` (`libs/agentos-ui`), exposed through `THEME_PORT`.
+Theming is owned by `DsThemeService` (`libs/design-system`), applied at bootstrap by an app initializer (`app.config.ts`); agentos-ui reads it through `THEME_PORT`. The skins are declared on `:root` / `:root[data-theme]` (scope contract in `app/styles/colors.scss`).
 
 ## Proxy
 

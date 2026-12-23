@@ -52,7 +52,7 @@
     text-align: left;
     cursor: pointer;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 18px;
     }
 
@@ -261,7 +261,7 @@
     color: var(--color-neutral-600);
     cursor: pointer;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 16px;
     }
 
@@ -300,7 +300,7 @@
       filter 120ms,
       opacity 120ms;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 18px;
     }
 
@@ -326,6 +326,23 @@
   &__list-mode {
     flex: none;
     padding: 4px 12px 0;
+  }
+
+  // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
+  // sit at the same level.
+  &__recent-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 2px 12px;
+  }
+
+  &__recent-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary, #6e6e73);
   }
 
   &__loading {
@@ -394,7 +411,7 @@
     opacity: 1;
     border-radius: 0;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 20px;
     }
   }
@@ -411,7 +428,7 @@
     color: var(--color-neutral-600);
     cursor: pointer;
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 22px;
     }
 
@@ -484,7 +501,7 @@
   text-align: left;
   cursor: pointer;
 
-  .material-icons {
+  .material-symbols-outlined {
     flex: none;
     font-size: 20px;
     color: var(--color-neutral-600);

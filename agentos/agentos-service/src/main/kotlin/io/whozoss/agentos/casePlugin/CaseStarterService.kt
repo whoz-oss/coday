@@ -9,6 +9,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -73,6 +74,10 @@ import java.util.UUID
  *
  * The calling case's own context is never inherited. Without either source, there is no session context.
  *
+ * **Projects.** A case started from a project case belongs to the same project ([Case.projectId]), and one started for
+ * another user is refused (`TARGET_NO_ACCESS`) when that user cannot contribute to the project (a guest included).
+ * Started from a namespace-level case, it is a namespace-level case.
+ *
  * The session context is resolved in every flow that starts a case through this service, so a caller such
  * as the loop hands over the entity only and does not resolve the user's context itself.
  *
@@ -92,6 +97,7 @@ class CaseStarterService(
     private val agentConfigService: AgentConfigService,
     private val permissionService: PermissionService,
     private val userSessionContextResolver: UserSessionContextResolver,
+    private val projectAccessPolicy: ProjectAccessPolicy,
 ) {
     /**
      * Starts the case and returns it.
@@ -107,7 +113,7 @@ class CaseStarterService(
                 "The current case was itself started by another case, so it cannot start a new one.",
             )
         }
-        val targetUser = resolveTargetUser(request)
+        val targetUser = resolveTargetUser(request, callerCase.projectId)
         val agentName =
             findDeployedAgent(
                 agentName = request.agentName,
@@ -145,14 +151,16 @@ class CaseStarterService(
      * ancestors are read even when deleted, since a deleted case's sub-cases may still run and its origin does
      * not go away. Delegation is capped, so this reads a few cases at most.
      */
-    private fun isInStartedCase(callerCase: Case): Boolean =
-        generateSequence(callerCase, ::findParent).any { ancestor -> ancestor.originCaseId != null }
+    private fun isInStartedCase(callerCase: Case): Boolean = generateSequence(callerCase, ::findParent).any { ancestor -> ancestor.originCaseId != null }
 
     /** The case [case] was delegated from, deleted or not, or null for a top-level case. */
     private fun findParent(case: Case): Case? =
         case.parentCaseId?.let { parentId -> caseService.findById(parentId, withRemoved = true) }
 
-    private fun resolveTargetUser(request: CaseStarterRequest): User {
+    private fun resolveTargetUser(
+        request: CaseStarterRequest,
+        projectId: UUID?,
+    ): User {
         // Null when the case runs for the caller: no userId, or the caller's own.
         val otherUserId = request.targetUserId?.takeIf { it != request.callerUserId }
         return when {
@@ -162,7 +170,7 @@ class CaseStarterService(
                     CaseStarterRefusal.FORBIDDEN,
                     "Only an administrator of the namespace can start a case for another user.",
                 )
-            else -> resolveOtherUser(userId = otherUserId, namespaceId = request.callerNamespaceId)
+            else -> resolveOtherUser(userId = otherUserId, namespaceId = request.callerNamespaceId, projectId = projectId)
         }
     }
 
@@ -173,10 +181,14 @@ class CaseStarterService(
     private fun resolveOtherUser(
         userId: UUID,
         namespaceId: UUID,
+        projectId: UUID?,
     ): User {
         val user = userService.findById(userId) ?: refuse(CaseStarterRefusal.TARGET_USER_NOT_FOUND, "No such user.")
         if (!hasNamespacePermission(user.id, namespaceId, Action.READ)) {
             refuse(CaseStarterRefusal.TARGET_NO_ACCESS, "The target user has no access to this namespace.")
+        }
+        if (projectId != null && !projectAccessPolicy.canContribute(user.id, projectId)) {
+            refuse(CaseStarterRefusal.TARGET_NO_ACCESS, "The target user has no access to the project of the current case.")
         }
         return user
     }
@@ -262,7 +274,7 @@ class CaseStarterService(
     }
 
     /**
-     * Creates the case, tracing the calling one as its origin and inheriting its scheduled prompt.
+     * Creates the case, tracing the calling one as its origin, inheriting its scheduled prompt and keeping its project.
      *
      * The [Case.scheduledPromptId] is copied unconditionally from the calling case. There is no risk of
      * unintended propagation across multiple levels: the start depth rule ([isInStartedCase]) already
@@ -281,6 +293,7 @@ class CaseStarterService(
                 title = (request.title?.takeIf { it.isNotBlank() } ?: request.prompt).take(MAX_TITLE_LENGTH),
                 originCaseId = request.callerCaseId,
                 scheduledPromptId = callerCase.scheduledPromptId,
+                projectId = callerCase.projectId,
             ),
         )
 

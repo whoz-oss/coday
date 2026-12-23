@@ -61,6 +61,9 @@ import io.whozoss.agentos.permissions.Neo4jPermissionRepository
 import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
 import io.whozoss.agentos.permissions.PermissionRepository
 import io.whozoss.agentos.persistence.Neo4jChildLinkService
+import io.whozoss.agentos.project.Neo4jProjectRepository
+import io.whozoss.agentos.project.ProjectNodeNeo4jRepository
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.prompt.FilesystemPromptRepository
 import io.whozoss.agentos.prompt.Neo4jPromptRepository
 import io.whozoss.agentos.prompt.PromptNodeNeo4jRepository
@@ -147,6 +150,7 @@ import java.time.ZoneOffset
         "io.whozoss.agentos.scheduledPrompt",
         "io.whozoss.agentos.usage",
         "io.whozoss.agentos.notification",
+        "io.whozoss.agentos.project",
     ],
 )
 class Neo4jPersistenceConfiguration {
@@ -205,6 +209,16 @@ class Neo4jPersistenceConfiguration {
     }
 
     @Bean
+    fun neo4jProjectRepository(
+        projectNodeNeo4jRepository: ProjectNodeNeo4jRepository,
+        childLinkService: Neo4jChildLinkService,
+        clock: Clock,
+    ): ProjectRepository {
+        logger.info { "[Persistence] Neo4jProjectRepository active" }
+        return Neo4jProjectRepository(projectNodeNeo4jRepository, childLinkService, clock)
+    }
+
+    @Bean
     fun neo4jCaseEventRepository(
         caseEventNodeNeo4jRepository: CaseEventNodeNeo4jRepository,
         objectMapper: ObjectMapper,
@@ -234,9 +248,10 @@ class Neo4jPersistenceConfiguration {
     fun neo4jFavoriteRepository(
         caseNodeNeo4jRepository: CaseNodeNeo4jRepository,
         namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
+        projectNodeNeo4jRepository: ProjectNodeNeo4jRepository,
     ): FavoriteRepository {
         logger.debug { "[Persistence] Neo4jFavoriteRepository active" }
-        return Neo4jFavoriteRepository(caseNodeNeo4jRepository, namespaceNodeNeo4jRepository)
+        return Neo4jFavoriteRepository(caseNodeNeo4jRepository, namespaceNodeNeo4jRepository, projectNodeNeo4jRepository)
     }
 
     /**

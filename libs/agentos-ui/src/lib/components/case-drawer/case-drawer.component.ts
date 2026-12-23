@@ -34,7 +34,8 @@ import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 export interface CaseTreeItem extends CaseListItem {
   children: CaseTreeItem[]
   canCreateSubCase: boolean
-  /** Raw case status — used for the compact-mode status glyph. */
+  /** The case is a root: only a root case is moved to a project (its sub-cases go with it). */
+  isRoot?: boolean
   status: string
   /**
    * True when a case below this one, at any depth, is RUNNING. The node's own status is not
@@ -89,12 +90,23 @@ export class CaseDrawerComponent {
   readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
   /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
   readonly mobile = input<boolean>(false)
+  /**
+   * The caller is an admin of the namespace: a root case then offers "Move to…" (project or namespace level, #2121).
+   * The server refuses anyone else, so the entry is not offered to them.
+   */
+  readonly canMoveCases = input<boolean>(false)
   /** Start of the recency window. Null (default): no limit, every root is listed (menu mode, mobile switcher). */
   readonly recencyWindowStart = input<Date | null>(null)
   /** The section is the namespace of the URL: it always lists a floor of recent cases. */
   readonly isActiveNamespace = input<boolean>(false)
   /** "Show N more" clicks so far, owned by the parent. */
   readonly revealedBatches = input<number>(0)
+  /**
+   * Whether the roots are grouped: Favorites on top, then Today / Yesterday / Previous 7 days / Older. Off, the list is
+   * the plain tree, newest first with no group label: the cases of a project node of the sidebar, which is a group
+   * already (#2121). Starring still shows on the row.
+   */
+  readonly grouped = input<boolean>(true)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -103,6 +115,8 @@ export class CaseDrawerComponent {
   readonly killRequested = output<string>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly renameRequested = output<{ id: string; title: string }>()
+  /** "Move to…" chosen on a root case: the host opens the dialog. */
+  readonly moveRequested = output<string>()
   readonly showMoreRequested = output<void>()
   readonly showLessRequested = output<void>()
 
@@ -121,9 +135,10 @@ export class CaseDrawerComponent {
    * Favorited cases are promoted to a "Pinned" group at the top;
    * remaining cases are grouped by recency (Today / Yesterday / Previous 7 days / Older).
    */
-  protected readonly rootItems = computed(() =>
-    promoteFavoritesAndGroup(buildTree(this.cases(), this.unreadCaseIds()), this.modifiedAt())
-  )
+  protected readonly rootItems = computed(() => {
+    const tree = buildTree(this.cases(), this.unreadCaseIds())
+    return this.grouped() ? promoteFavoritesAndGroup(tree, this.modifiedAt()) : tree
+  })
 
   /** Id → `modified ?? created`, the timestamp of the grouping, the ordering and the recency window. */
   private readonly modifiedAt = computed(
@@ -474,7 +489,7 @@ export class CaseDrawerComponent {
 
   /** What a row offers, from the caller's rights, the case status and the display mode. */
   protected rowActions(node: CaseTreeItem): CaseRowActions {
-    return caseRowActions(node, this.mobile())
+    return caseRowActions(node, this.mobile(), this.canMoveCases())
   }
 
   /** Entries of the kebab menu of a row, in display order. */
@@ -487,7 +502,8 @@ export class CaseDrawerComponent {
         return {
           key: 'star',
           label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
-          icon: node.favorite ? 'star' : 'star_border',
+          icon: 'star',
+          iconFilled: node.favorite,
           track: 'CaseDrawer-star',
         }
       }
@@ -517,6 +533,9 @@ export class CaseDrawerComponent {
         break
       case 'copyId':
         this.copyCaseId(node.id)
+        break
+      case 'move':
+        if (this.canMoveCases() && node.isRoot) this.moveRequested.emit(node.id)
         break
       case 'stop':
         if (node.canDelete) {
@@ -606,7 +625,7 @@ export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDes
   return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
 }
 
-export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'copyId' | 'stop' | 'delete'
+export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'move' | 'copyId' | 'stop' | 'delete'
 
 export interface CaseRowActions {
   /** Buttons of the inline bar, in display order (the kebab, when the menu is not empty, comes after them). */
@@ -624,14 +643,16 @@ export interface CaseRowActions {
  * the rights of the caller: reading a case is enough to hand its reference to an agent.
  */
 export function caseRowActions(
-  node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
-  mobile: boolean
+  node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase' | 'isRoot'>,
+  mobile: boolean,
+  canMove = false
 ): CaseRowActions {
   const running = node.status === CaseStatusEventStatusEnum.RUNNING
   const canStop =
     node.canDelete &&
     node.status !== CaseStatusEventStatusEnum.KILLED &&
     node.status !== CaseStatusEventStatusEnum.ERROR
+  const canMoveThis = canMove && node.isRoot === true
 
   const bar: CaseRowAction[] = []
   const menu: CaseRowAction[] = []
@@ -639,6 +660,7 @@ export function caseRowActions(
     if (node.canCreateSubCase) menu.push('subCase')
     if (node.canStar) menu.push('star')
     if (node.canRename) menu.push('rename')
+    if (canMoveThis) menu.push('move')
     menu.push('copyId')
     if (canStop) menu.push('stop')
     if (node.canDelete) menu.push('delete')
@@ -648,6 +670,7 @@ export function caseRowActions(
     if (node.canDelete) bar.push('delete')
     if (node.canCreateSubCase) menu.push('subCase')
     if (node.canRename) menu.push('rename')
+    if (canMoveThis) menu.push('move')
     menu.push('copyId')
     if (canStop && !running) menu.push('stop')
   }
@@ -658,6 +681,7 @@ export function caseRowActions(
 const MENU_ITEMS: Partial<Record<CaseRowAction, KebabMenuItem>> = {
   subCase: { key: 'subCase', label: 'Create sub-case', icon: 'subdirectory_arrow_right', track: 'CaseDrawer-subCase' },
   rename: { key: 'rename', label: 'Rename', icon: 'edit', track: 'CaseDrawer-rename' },
+  move: { key: 'move', label: 'Move to…', icon: 'drive_file_move', track: 'CaseDrawer-move' },
   copyId: { key: 'copyId', label: 'Copy case ID', icon: 'content_copy', track: 'CaseDrawer-copyId' },
   stop: { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', track: 'CaseDrawer-stop' },
   delete: { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger', track: 'CaseDrawer-delete' },
@@ -749,6 +773,7 @@ function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): C
     description: c.id ?? '',
     status: c.status ?? 'IDLE',
     canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
+    isRoot: !c.parentCaseId,
     children: [],
     hasRunningDescendant: false,
     unread: unreadIds.has(c.id ?? ''),

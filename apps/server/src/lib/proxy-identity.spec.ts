@@ -60,6 +60,29 @@ describe('applyProxyIdentity', () => {
     expect(req.setHeader).toHaveBeenCalledWith('x-external-user-id', 'alice@example.com')
   })
 
+  it('also removes authorization when asked to drop it (an ID token of the OIDC issuer)', () => {
+    const req = makeReq()
+    applyProxyIdentity(req, { action: 'set', value: 'alice@example.com' }, 'gateway-secret', true)
+    expect(req.removeHeader).toHaveBeenCalledWith('authorization')
+    expect(req.setHeader).toHaveBeenCalledWith('x-external-user-id', 'alice@example.com')
+  })
+
+  it('removes authorization when dropping it even when nothing is set', () => {
+    const req = makeReq()
+    applyProxyIdentity(req, { action: 'remove' }, 'gateway-secret', true)
+    expect(req.removeHeader).toHaveBeenCalledWith('authorization')
+    expect(req.setHeader).not.toHaveBeenCalled()
+  })
+
+  it('leaves authorization alone otherwise, a Factory bearer must reach Factory', () => {
+    const withDefault = makeReq()
+    applyProxyIdentity(withDefault, { action: 'set', value: 'alice@example.com' }, 'gateway-secret')
+    expect(withDefault.removeHeader).not.toHaveBeenCalledWith('authorization')
+    const explicit = makeReq()
+    applyProxyIdentity(explicit, { action: 'set', value: 'alice@example.com' }, 'gateway-secret', false)
+    expect(explicit.removeHeader).not.toHaveBeenCalledWith('authorization')
+  })
+
   it('removes every client identity header and sets nothing, not even the gateway token', () => {
     const req = makeReq()
     applyProxyIdentity(req, { action: 'remove' }, 'gateway-secret')

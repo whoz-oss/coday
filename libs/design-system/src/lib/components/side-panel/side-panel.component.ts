@@ -29,7 +29,7 @@ import { IconButtonComponent } from '../icon-button/icon-button.component'
       <header class="ds-side-panel__header">
         <h2 class="ds-side-panel__title">
           @if (icon()) {
-            <span class="material-icons" aria-hidden="true">{{ icon() }}</span>
+            <span class="material-symbols-outlined" aria-hidden="true">{{ icon() }}</span>
           }
           {{ heading() }}
         </h2>

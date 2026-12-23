@@ -5,13 +5,16 @@
  * consume from the host application. It does NOT define them — that is the
  * host's responsibility (apps/client/src/app/styles/colors.scss).
  *
- * All variables include a fallback value so the lib works even without a host
- * theme, but a proper host stylesheet will produce the best result.
+ * Colours are consumed as `var(--token)` with no fallback (rule
+ * `design-tokens/no-color-fallback`); a non-colour fallback (radius, font stack)
+ * is allowed.
  *
  * ── Typography ─────────────────────────────────────────────────────────────
- *   --font-body       Body font stack (Inter, system fallbacks)
- *   --font-heading    Heading / mono font stack (Geist Mono, SF Mono fallbacks)
+ *   --font-body       Body font stack
+ *   --font-heading    Heading font stack
  *   --font-code       Monospace for code, paths and identifiers (never a bare `monospace`)
+ *   Per skin (body / heading / code): Industry Barlow / IBM Plex Mono / IBM Plex Mono; Terminal JetBrains Mono for
+ *   the three; Whoz OSS Roboto / Roboto / ui-monospace stack. `--font-mono` does not exist: use `--font-code`.
  *
  * ── Shape / Radius ───────────────────────────────────────────────────────
  *   --radius-sm               Small corners: icon buttons, menu items, marks, focus ring
@@ -42,10 +45,17 @@
  *   --color-surface-muted     Muted surface tint
  *
  * ── Interactive ─────────────────────────────────────────────────────────
- *   --color-primary           Primary brand / action color
- *   --color-primary-hover     Primary hover state
- *   --color-accent            Accent color (blue #2563eb in light)
+ *   --color-accent            Canonical action / accent color (per skin)
+ *   --color-accent-hover      Accent hover state
  *   --color-link              Link color
+ *   --color-primary           Deprecated alias of --color-accent
+ *   --color-primary-hover     Deprecated alias of --color-accent-hover
+ *   --color-focus-ring        Focus ring color
+ *   --color-state-hover       Hover overlay
+ *   --color-state-pressed     Pressed overlay
+ *   --color-state-selected    Selected overlay
+ *   --color-text-disabled     Disabled text
+ *   --opacity-disabled        Opacity of a disabled control
  *
  * ── Accent palette ───────────────────────────────────────────────────────
  *   --color-accent-100        Lightest tint (message bubbles, active backgrounds)
@@ -65,23 +75,62 @@
  *
  * ── Borders / Dividers ─────────────────────────────────────────────────
  *   --color-divider           Standard divider / border (canonical name)
- *   --color-border            Alias for --color-divider (migration: prefer --color-divider)
+ *   --color-border            Deprecated alias of --color-divider
  *   --color-border-light      Subtle border
  *
  * ── Shadows ──────────────────────────────────────────────────────────────
  *   --shadow-sm               Subtle shadow (cards, inputs)
- *   --shadow-lg               Strong shadow (dropdowns, modals)
+ *   --shadow-lg               Strong shadow (dropdowns, floating bars, modals)
+ *   Only --shadow-sm and --shadow-lg exist (no --shadow-md).
  *   --color-shadow            Legacy shadow color (use --shadow-sm/lg instead)
  *
  * ── Status ────────────────────────────────────────────────────────────────
  *   --color-success
  *   --color-success-bg        Success badge / panel background
- *   --color-error
+ *   --color-error             Danger / delete actions
+ *   --color-error-strong      Darker error (hover states, readable error text)
+ *   --color-error-bg          Error background tint (confirmation states)
  *   --color-warning
+ *   --color-warning-bg        Warning background tint
  *   --color-info
- *   --red                     Danger / delete actions
- *   --red-deep                Darker red (hover states)
- *   --red-bg                  Red background tint (confirmation states)
+ *   --color-info-text         Readable text in the info hue (info is a fill)
+ *   --red, --red-deep, --red-bg   Deprecated aliases (see Deprecated aliases)
+ *
+ *   Case and run statuses, one family per status, three tokens each:
+ *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
+ *     -color  glyph / border     -text  readable text     -bg  tinted background
+ *
+ *   Text on a coloured fill (declared per skin, the value depends on the mode):
+ *   --color-text-on-accent, --color-text-on-success, --color-text-on-warning, --color-text-on-error
+ *
+ * ── Contrast (WCAG 2, ratios proven by tools/design-tokens/src/skin-tokens.spec.ts) ────────────────────────
+ *   Text on its fill (success: --color-text-on-success on --color-success, etc.):
+ *     skin · mode       on success   on warning   on error
+ *     Industry light     8.0          8.1          4.2  (below AA)
+ *     Industry dark      8.6          8.1          5.2
+ *     Terminal light     7.8          4.75         3.7  (below AA)
+ *     Terminal dark      10.2         10.6         6.2
+ *     Whoz OSS light     5.1          7.6          4.8
+ *     Whoz OSS dark      9.6          10.0         6.6
+ *   (hand computation, +-0.3; the spec asserts >= 4.5, and >= 3 for the two documented exceptions.)
+ *   The two combinations below 4.5:1 (--color-text-on-error on --color-error in Industry light and Terminal light) are
+ *   allowed only for large text (24px, or 18.66px bold) and icons. Normal-size text on an error fill uses
+ *   --color-error-strong as the fill (7.2:1 / 6.4:1).
+ *
+ *   Status text on the page background, light modes (dark modes are all above 5:1):
+ *     skin       running-text   waiting/blocked/paused-text   failed-text   success-text
+ *     Industry   5.8            5.2                           6.4           5.2
+ *     Terminal   7.0            > 7                           6.4           5.3
+ *     Whoz OSS   7.9            > 5                           7.0           6.9
+ *   waiting/blocked/paused-text = 75% --status-pending-text + 25% --color-text; success-text = 50% --color-success +
+ *   50% --color-text.
+ *   info-text (50% --color-info + 50% --color-text) on the page, light modes: Industry 4.6, Terminal 4.8, Whoz OSS 6.6
+ *   (dark modes above 5:1); proven by the spec.
+ *
+ *   Known debt, existing skin values left unchanged (designer decision): the glyph fills --color-success and
+ *   --color-warning on the light page are under 3:1 for non-text (Industry light success 2.0 and warning 2.0, Terminal
+ *   light success 2.0, Whoz OSS light warning 2.2), and --status-pending-text of Industry light is 3.65:1. The status
+ *   tokens never rely on colour alone.
  *
  * ── Code ───────────────────────────────────────────────────────────────────
  *   --color-code-bg           Inline code background
@@ -90,39 +139,49 @@
  * ── Utility ───────────────────────────────────────────────────────────────
  *   --color-overlay           Modal / overlay background
  *
- * ── Glass morphism (legacy — apps/client only) ───────────────────────────
- *   @deprecated Not consumed by agentos-ui. Kept for apps/client legacy components.
- *   --glass-bg
- *   --glass-border
- *   --glass-shadow
- *   --glass-backdrop-blur
- *
  * ── Theme variants ───────────────────────────────────────────────────────
  *   The variants are listed in ONE table, THEME_VARIANT_DEFINITIONS in
- *   libs/agentos-ui/src/lib/services/theme.service.ts (id, label, description, supported modes). The default
+ *   libs/design-system/src/lib/theme/theme.service.ts (id, label, description, supported modes), owned by
+ *   DsThemeService, the only writer of <html data-theme> for the client, the AgentOS UI and the cockpit. The default
  *   variant is DEFAULT_THEME_VARIANT (whoz-oss) in the same file, independent of the order of the table:
  *     whoz-oss   light + dark   (default)
  *     industry   light + dark   (the attribute-less light theme: no data-theme attribute in light mode)
  *     terminal   light + dark
- *   Each variant defines the full token list above, scoped under agentos-shell:
- *     - Industry: the base `agentos-shell` block and its dark block
- *     - Terminal: one block per mode
- *     - Whoz OSS: the `whoz-oss-light` and `whoz-oss-dark` mixins (sharing `whoz-oss-base`: font and radii), each
- *                 applied to agentos-shell AND to `.ds-kebab-panel`
- *   A `<variant>-dark` mode must also be listed in the legacy dark alias block of colors.scss, so that dialogs,
- *   snackbars and legacy components take the dark palette.
- *   CDK overlay panels are outside agentos-shell and do not inherit its tokens (see GUIDELINES.md).
+ *
+ *   Scope contract of the skins (the same wording is in apps/client/src/app/styles/colors.scss):
+ *     1. The theme is a property of the document: DsThemeService writes `<html data-theme>`, nobody else.
+ *     2. Every skin token is declared on the root element only: `:root` (Industry light, no attribute) and
+ *        `:root[data-theme='<variant>-<mode>']`. Never on a component, on `agentos-shell` or on an overlay class.
+ *     3. Every element inherits them: the AgentOS shell, the pages outside the shell (/welcome), the CDK overlay
+ *        container under <body> and the cockpit. No copy of a palette for any of them.
+ *     4. Rules that depend on the skin without being tokens (Terminal tags, blueprint corners, CRT scanlines) key on
+ *        `:is([data-theme^='…'])` from any descendant.
+ *   Each variant defines the full token list above: Industry in the base `:root` block and its dark block, Terminal
+ *   one block per mode, Whoz OSS the `whoz-oss-light` and `whoz-oss-dark` mixins (sharing `whoz-oss-base`: font and
+ *   radii). Overlay panels need no copy: they inherit from the root.
+ *
+ * ── Deprecated aliases ───────────────────────────────────────────────────
+ *   old                      canonical
+ *   --red                    --color-error
+ *   --red-deep               --color-error-strong
+ *   --red-bg                 --color-error-bg
+ *   --color-primary          --color-accent
+ *   --color-primary-hover    --color-accent-hover
+ *   --color-border           --color-divider
+ *
+ *   Policy: an alias is defined only in the `deprecated-aliases` mixin of colors.scss; new code uses the canonical
+ *   name; an alias is removed one version after this release, and only when `no-undefined-token` proves nothing
+ *   reads it any more (remove the alias, run the report: 0 undefined).
  *
  * ── Example host setup (minimal) ─────────────────────────────────────────
  *
- *   :root {
- *     --font-body:    'Inter', sans-serif;
- *     --font-heading: 'Geist Mono', monospace;
- *     --color-text:   #1d1d1f;
- *     --color-primary: #016b71;
- *     --color-accent:  #2563eb;
- *     --color-divider: rgba(0, 0, 0, 0.08);
- *     --color-border:  var(--color-divider);
+ *   agentos-shell {
+ *     --font-body:     'Barlow', system-ui, sans-serif;
+ *     --font-heading:  'IBM Plex Mono', monospace;
+ *     --font-code:     'IBM Plex Mono', ui-monospace, monospace;
+ *     --color-text:    #1d1f20;
+ *     --color-accent:  #5980a6;
+ *     --color-divider: rgba(29, 31, 32, 0.16);
  *     // ... etc.
  *   }
  *

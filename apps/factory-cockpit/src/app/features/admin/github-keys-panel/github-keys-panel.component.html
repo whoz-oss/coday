@@ -40,8 +40,8 @@
       <div class="banner banner--warn" role="alert" data-namespaces-error>
         <mat-icon aria-hidden="true">cloud_off</mat-icon>
         <span>
-          The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until the
-          list loads; the keys and the existing assignments stay manageable.
+          The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until
+          the list loads; the keys and the existing assignments stay manageable.
         </span>
         <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-namespaces-retry>
           Retry
@@ -77,7 +77,9 @@
                     <p class="sf-muted cell-note" data-key-message>{{ row.key.message }}</p>
                   }
                 </td>
-                <td><code class="sf-mono" data-key-masked>{{ row.key.maskedToken }}</code></td>
+                <td>
+                  <code class="sf-mono" data-key-masked>{{ row.key.maskedToken }}</code>
+                </td>
                 <td data-key-login>{{ row.login ?? '—' }}</td>
                 <td data-key-workstreams>
                   @if (row.workstreamNames.length === 0) {
@@ -189,8 +191,8 @@
             </button>
           </div>
           <p class="sf-muted">
-            The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it applies
-            to the next operation of every namespace of this key.
+            The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it
+            applies to the next operation of every namespace of this key.
           </p>
         </div>
 
@@ -215,8 +217,8 @@
             <p class="sf-muted">No namespace available.</p>
           }
           <p class="sf-muted">
-            A namespace has at most one key. Picking one that uses another key transfers it. A namespace that never ran is
-            prepared when you save; no run is started.
+            A namespace has at most one key. Picking one that uses another key transfers it. A namespace that never ran
+            is prepared when you save; no run is started.
           </p>
         </fieldset>
 

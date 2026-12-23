@@ -1,0 +1,104 @@
+@use '../../../styles/header-bar' as bar;
+
+// Same frame as the header of a case (case-chat), through the shared mixins, so that the two pages read as one.
+:host {
+  display: block;
+  flex: none;
+}
+
+.project-toolbar {
+  @include bar.header-bar;
+}
+
+.project-toolbar__title-group {
+  @include bar.header-title-group;
+}
+
+.project-toolbar__icon {
+  flex: none;
+  font-size: 18px;
+  color: var(--color-text-secondary);
+}
+
+.project-toolbar__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 17px;
+  color: var(--color-text);
+}
+
+// The project is archived: a small chip after its name, like the project marker of a case header.
+.project-toolbar__archived {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+
+  .material-symbols-outlined {
+    font-size: 14px;
+  }
+
+  @media (max-width: 600px) {
+    display: none;
+  }
+}
+
+// The people of the project: a row of overlapping avatars, like the presence of a case, each with a colour of its own.
+.project-toolbar__members {
+  @include bar.header-avatars;
+
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+.project-toolbar__person {
+  @include bar.header-avatar;
+
+  @media (max-width: 600px) {
+    // Room is short: the first person stays, the others are in the tooltip and the Members panel.
+    &:not(:first-child) {
+      display: none;
+    }
+  }
+}
+
+.project-toolbar__more {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+
+  @media (max-width: 600px) {
+    display: none;
+  }
+}
+
+// Members and Files, each able to carry a badge.
+.project-toolbar__tool {
+  @include bar.header-tool;
+}
+
+.project-toolbar__badge {
+  @include bar.header-badge;
+}
+
+.project-toolbar__sep {
+  @include bar.header-separator;
+}
+
+.project-toolbar__star--active {
+  @include bar.header-star-active;
+}

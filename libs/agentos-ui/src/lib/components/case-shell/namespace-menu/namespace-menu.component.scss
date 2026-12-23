@@ -52,6 +52,27 @@
     }
   }
 
+  &__group-title {
+    margin: 0;
+    padding: 4px 8px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+  }
+
+  &__item-hint {
+    margin-left: auto;
+    padding-left: 8px;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+
   &__more {
     @include ds.button-reset;
 
@@ -66,7 +87,7 @@
     border-radius: var(--radius-sm, 0);
     transition: background 100ms;
 
-    .material-icons {
+    .material-symbols-outlined {
       width: 18px;
       flex: none;
       font-size: 18px;
@@ -118,7 +139,7 @@
     color: var(--color-neutral-600);
     border-radius: var(--radius-sm, 0);
 
-    .material-icons {
+    .material-symbols-outlined {
       font-size: 18px;
     }
 

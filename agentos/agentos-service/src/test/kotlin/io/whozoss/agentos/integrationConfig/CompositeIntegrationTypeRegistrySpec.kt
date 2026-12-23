@@ -29,15 +29,16 @@ class CompositeIntegrationTypeRegistrySpec :
             registry.listTypes().map { it.type } shouldContainExactlyInAnyOrder listOf("CASE_FILE_EXCHANGE")
         }
 
-        "the built-in exchange descriptors are the two file-exchange types, flagged builtIn with no config" {
+        "the built-in exchange descriptors are the three file-exchange types, flagged builtIn with no config" {
             val descriptors =
                 ExchangeIntegrationTypes.builtInDescriptors(
                     caseEnabledByDefault = false,
                     namespaceEnabledByDefault = false,
+                    projectEnabledByDefault = false,
                 )
 
             descriptors.map { it.type } shouldContainExactlyInAnyOrder
-                listOf(ExchangeIntegrationTypes.CASE, ExchangeIntegrationTypes.NAMESPACE)
+                listOf(ExchangeIntegrationTypes.CASE, ExchangeIntegrationTypes.NAMESPACE, ExchangeIntegrationTypes.PROJECT)
             descriptors.all { it.builtIn } shouldBe true
             descriptors.all { it.configSchema == null } shouldBe true
             descriptors.all { !it.enabledByDefault } shouldBe true

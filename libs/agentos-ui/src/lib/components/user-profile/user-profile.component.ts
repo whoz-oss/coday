@@ -1,21 +1,23 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms'
-import { DisclosureComponent, DS_PAGE_KIT, SegmentedComponent } from '@whoz-oss/design-system'
+import {
+  DisclosureComponent,
+  DS_PAGE_KIT,
+  getThemeVariantDefinition,
+  isModeSupported,
+  isThemeVariant,
+  resolveEffectiveMode,
+  SegmentedComponent,
+  THEME_VARIANT_DEFINITIONS,
+  ThemeMode,
+} from '@whoz-oss/design-system'
 import { PromptCacheTtl } from '@whoz-oss/agentos-api-client'
 import { combineLatest, map } from 'rxjs'
 import { AiProviderConfigStateService } from '../../services/ai-provider-config-state.service'
 import { AuthSettingConfigStateService } from '../../services/auth-setting-config-state.service'
 import { IntegrationConfigStateService } from '../../services/integration-config-state.service'
-import {
-  getThemeVariantDefinition,
-  isModeSupported,
-  isThemeVariant,
-  resolveEffectiveMode,
-  THEME_PORT,
-  THEME_VARIANT_DEFINITIONS,
-  ThemeMode,
-} from '../../services/theme.service'
+import { THEME_PORT } from '../../services/theme.service'
 import { EnterKeyBehavior, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { NotificationPreferencesComponent } from '../notification-preferences/notification-preferences.component'

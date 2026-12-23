@@ -51,7 +51,12 @@ export class MessageImageComponent {
     effect((onCleanup) => {
       const scope = this.scope()
       const path = this.path()
-      const id = scope === ExchangeFileEntryScopeEnum.CASE ? this.caseId() : this.namespaceId()
+      const id =
+        scope === ExchangeFileEntryScopeEnum.CASE
+          ? this.caseId()
+          : scope === ExchangeFileEntryScopeEnum.NAMESPACE
+            ? this.namespaceId()
+            : this.state.projectId()
       this.url.set(null)
       this.failed.set(false)
       this.opened.set(false)

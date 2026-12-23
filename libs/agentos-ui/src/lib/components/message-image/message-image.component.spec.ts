@@ -1,6 +1,6 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
 import { ExchangeScope, ExchangeStateService } from '../../services/exchange-state.service'
 import { MessageImageComponent } from './message-image.component'
@@ -15,7 +15,9 @@ describe('MessageImageComponent', () => {
     // jsdom has no object URLs.
     URL.createObjectURL = jest.fn(() => 'blob:thumb')
     URL.revokeObjectURL = revokeObjectURL
-    TestBed.configureTestingModule({ providers: [{ provide: ExchangeStateService, useValue: { getBlobIn } }] })
+    TestBed.configureTestingModule({
+      providers: [{ provide: ExchangeStateService, useValue: { getBlobIn, projectId: () => 'p-1' } }],
+    })
   })
 
   afterEach(() => TestBed.resetTestingModule())
@@ -47,6 +49,13 @@ describe('MessageImageComponent', () => {
     make(ExchangeFileEntryScopeEnum.NAMESPACE)
 
     expect(getBlobIn).toHaveBeenCalledWith(ExchangeFileEntryScopeEnum.NAMESPACE, 'ns-1', 'pasted.png')
+  })
+
+  it('reads an image of the project from the project in view, never from the namespace (#2121)', () => {
+    make(PROJECT_SCOPE)
+
+    expect(getBlobIn).toHaveBeenCalledWith(PROJECT_SCOPE, 'p-1', 'pasted.png')
+    expect(getBlobIn).not.toHaveBeenCalledWith(PROJECT_SCOPE, 'ns-1', 'pasted.png')
   })
 
   it('opens full size on click, and closes with Escape or the backdrop', () => {

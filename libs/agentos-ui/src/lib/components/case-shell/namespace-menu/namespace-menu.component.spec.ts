@@ -272,6 +272,17 @@ describe('NamespaceMenuComponent', () => {
       expect(el.querySelector('.namespace-menu__star')!.getAttribute('aria-pressed')).toBe('true')
     })
 
+    it('fills the star of a starred namespace, and only that one', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
+      const starOf = (label: string) =>
+        el.querySelector(`button[aria-label="${label}"] .material-symbols-outlined`) as HTMLElement
+
+      expect(starOf('Unstar Alpha').textContent?.trim()).toBe('star')
+      expect(starOf('Unstar Alpha').classList).toContain('ds-icon--filled')
+      expect(starOf('Star Bravo').textContent?.trim()).toBe('star')
+      expect(starOf('Star Bravo').classList).not.toContain('ds-icon--filled')
+    })
+
     it('stays open: nothing asks to close the menu', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })])
       let closed = 0
@@ -338,6 +349,66 @@ describe('NamespaceMenuComponent', () => {
       })
 
       expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
+    })
+  })
+
+  describe('Shared projects (#2121)', () => {
+    const shared = (id: string, name: string, namespaceName: string) => ({
+      id,
+      namespaceId: `ns-${id}`,
+      namespaceName,
+      name,
+      role: 'MEMBER' as const,
+      guest: true,
+    })
+    const renderWith = (projects: ReturnType<typeof shared>[]): HTMLElement => {
+      fixture = TestBed.createComponent(NamespaceMenuComponent)
+      fixture.componentRef.setInput('namespaces', [ns('a', 'Alpha')])
+      fixture.componentRef.setInput('sharedProjects', projects)
+      fixture.detectChanges()
+      return fixture.nativeElement as HTMLElement
+    }
+    const entries = (el: HTMLElement): HTMLButtonElement[] =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>('[data-track="NamespaceMenu-sharedProject"]'))
+
+    it('lists the projects shared with the caller, with the namespace they belong to', () => {
+      const el = renderWith([shared('p1', 'Roadmap', 'Acme'), shared('p2', 'Audit', 'Globex')])
+
+      expect(el.querySelector('.namespace-menu__group-title')?.textContent).toContain('Shared projects')
+      expect(
+        entries(el).map((entry) =>
+          Array.from(entry.querySelectorAll('.namespace-menu__item-name, .namespace-menu__item-hint')).map((part) =>
+            part.textContent?.trim()
+          )
+        )
+      ).toEqual([
+        ['Roadmap', 'Acme'],
+        ['Audit', 'Globex'],
+      ])
+    })
+
+    it('emits the project picked', () => {
+      const el = renderWith([shared('p1', 'Roadmap', 'Acme')])
+      const picked: unknown[] = []
+      fixture.componentInstance.projectSelected.subscribe((project) => picked.push(project))
+
+      entries(el)[0].click()
+
+      expect(picked).toEqual([expect.objectContaining({ id: 'p1', namespaceId: 'ns-p1' })])
+    })
+
+    it('shows no group when the caller has none', () => {
+      const el = renderWith([])
+
+      expect(el.querySelector('.namespace-menu__group-title')).toBeNull()
+    })
+
+    it('hides the group while a filter is typed: the filter searches namespaces', () => {
+      const el = renderWith([shared('p1', 'Roadmap', 'Acme')])
+
+      type(el, 'alp')
+
+      expect(entries(el)).toEqual([])
     })
   })
 })

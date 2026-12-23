@@ -15,11 +15,9 @@
 }
 
 .card {
-  background: var(--glass-bg, rgba(255, 255, 255, 0.72));
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.18));
-  box-shadow: var(--glass-shadow, 0 8px 32px 0 rgba(31, 38, 135, 0.15));
-  backdrop-filter: var(--glass-backdrop-blur, blur(20px));
-  -webkit-backdrop-filter: var(--glass-backdrop-blur, blur(20px));
+  background: var(--color-modal-bg);
+  border: 1px solid var(--color-modal-border);
+  box-shadow: var(--color-modal-shadow);
   border-radius: 20px;
   padding: 3rem;
   max-width: 480px;

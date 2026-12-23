@@ -22,9 +22,9 @@ input {
   box-sizing: border-box;
   width: 100%;
   padding: 10px;
-  background: var(--sf-surface-2);
+  background: var(--color-surface-muted);
   color: inherit;
-  border: 1px solid var(--sf-outline);
+  border: 1px solid var(--color-divider);
   border-radius: 6px;
   font: inherit;
 }
@@ -50,7 +50,7 @@ label {
   min-height: 40px;
 }
 button:focus-visible {
-  outline: 2px solid var(--sf-primary, #9fa8ff);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 3px;
 }
 .dependencies {
@@ -62,7 +62,7 @@ button:focus-visible {
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--sf-primary, #9fa8ff);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 .action-row {
@@ -114,7 +114,7 @@ p {
 .step-contract {
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--sf-outline);
+  border: 1px solid var(--color-divider);
   border-radius: 8px;
 }
 
@@ -124,7 +124,7 @@ p {
   margin-right: 6px;
   padding: 2px 10px;
   font-size: 12px;
-  color: var(--sf-text-muted);
+  color: var(--color-text-secondary);
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-pill, 0);
   background: var(--color-surface-muted);
@@ -186,7 +186,7 @@ h1 {
   border-radius: var(--radius-md, 0);
   border: 1px solid var(--color-divider);
   background: var(--color-surface-muted);
-  font-family: var(--sf-mono);
+  font-family: var(--font-heading);
   font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;

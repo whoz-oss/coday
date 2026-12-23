@@ -165,6 +165,13 @@ interface PermissionService {
     fun clearUserCache(userId: String)
 
     /**
+     * Clears the whole permission cache. To be called when a change can affect the rights of any user at once without
+     * going through a grant or a revocation, such as moving a case from a project to another place: the rights
+     * of a case depend on its project.
+     */
+    fun invalidateAll()
+
+    /**
      * Returns the current [PermissionRelation] for each of the given [userIds] on [entityId].
      *
      * Only direct relations are considered (no transitive namespace lookup). Users in [userIds]
