@@ -36,25 +36,6 @@ h1 {
   font-size: 14px;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.state.sf-panel {
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 40px;
-  text-align: center;
-}
-.state.sf-panel mat-icon {
-  width: 36px;
-  height: 36px;
-  font-size: 36px;
-  color: var(--color-text-secondary);
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
@@ -146,17 +127,12 @@ h1 {
   color: var(--color-text-secondary);
 }
 
-.diagnostics__title {
-  margin: 0 0 6px;
-}
 .diagnostics__note {
   margin: 0 0 6px;
-  font-weight: 400;
 }
 .diagnostics__list {
   margin: 0;
   padding-left: 18px;
-  font-weight: 400;
 }
 .diagnostics__list li {
   margin-bottom: 4px;

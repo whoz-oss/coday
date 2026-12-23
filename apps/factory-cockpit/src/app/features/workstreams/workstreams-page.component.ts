@@ -7,7 +7,7 @@ import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
-import { ButtonDirective, dsDialogSize } from '@whoz-oss/design-system'
+import { ButtonDirective, dsDialogSize, EmptyStateComponent, NoticeComponent } from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
@@ -30,10 +30,12 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
   imports: [
     RouterLink,
     ButtonDirective,
+    EmptyStateComponent,
     MatChipsModule,
     MatIconModule,
     MatFormFieldModule,
     MatSelectModule,
+    NoticeComponent,
     WorkstreamCardComponent,
     UsdPipe,
     TokensPipe,

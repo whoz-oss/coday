@@ -15,7 +15,6 @@ import { THEME_PORT } from '../../services/theme.service'
   imports: [RouterOutlet],
   templateUrl: './agentos-shell.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './agentos-shell.component.scss',
 })
 export class AgentosShellComponent {
   constructor() {

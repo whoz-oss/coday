@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent } from '@whoz-oss/design-system'
 import { SetupStateService } from '../setup-state.service'
 
 /** Step 1: the email becomes the user's external ID (and the AgentOS bootstrap admin). */
 @Component({
   selector: 'app-email-step',
-  imports: [ButtonDirective],
+  imports: [ButtonDirective, NoticeComponent],
   templateUrl: './email-step.component.html',
   styleUrl: './step.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

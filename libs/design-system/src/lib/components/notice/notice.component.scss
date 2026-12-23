@@ -1,30 +1,80 @@
 @use '../../../styles/scale' as t;
 
+// A message about the page or an action: tone (tinted background, tone border with a 3px leading edge, readable text),
+// optional icon, optional bold title, recovery actions under the text. The tone class sits on the host.
+
 :host {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   box-sizing: border-box;
-  padding: 0.625rem 0.875rem;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  padding: 10px 14px;
+  border: 1px solid var(--color-divider);
+  border-left-width: 3px;
   border-radius: var(--radius-md, 0);
-  color: var(--color-text, #1d1f20);
+  color: var(--color-text);
   font-size: t.$text-body;
   line-height: 1.4;
 }
 
+.ds-notice__icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  margin-top: 1px;
+}
+
+.ds-notice__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ds-notice__title {
+  margin: 0 0 2px;
+  font-weight: 600;
+}
+
+.ds-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+
+  // Collapse the slot when no action is projected so it adds no extra spacing.
+  &:empty {
+    display: none;
+  }
+}
+
 :host(.ds-notice--error) {
-  border-color: var(--color-error, #ec3013);
-  background: color-mix(in srgb, var(--color-error, #ec3013) 8%, transparent);
-  color: var(--color-error, #ec3013);
+  border-color: color-mix(in srgb, var(--color-error) 40%, transparent);
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  color: var(--color-error-strong);
 }
 
 :host(.ds-notice--warning) {
-  border-color: var(--color-warning, #ff9500);
-  background: color-mix(in srgb, var(--color-warning, #ff9500) 10%, transparent);
-  color: var(--color-warning, #ff9500);
+  border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  color: var(--status-waiting-text);
 }
 
 :host(.ds-notice--success) {
-  border-color: var(--color-success, #34c759);
-  background: var(--color-success-bg, color-mix(in srgb, var(--color-success, #34c759) 10%, transparent));
-  color: var(--color-success, #34c759);
+  border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+  color: var(--status-success-text);
+}
+
+// The info text is the body text: the info hue is the tint, the border and the icon (--color-info-text is for text on
+// the page only, it is under 4.5:1 on an info tint in two skins).
+:host(.ds-notice--info) {
+  border-color: color-mix(in srgb, var(--color-info) 40%, transparent);
+  background: color-mix(in srgb, var(--color-info) 12%, transparent);
+  color: var(--color-text);
+}
+
+:host(.ds-notice--neutral) {
+  border-color: var(--color-divider);
+  border-left-color: var(--color-neutral-500);
+  color: var(--color-text);
 }

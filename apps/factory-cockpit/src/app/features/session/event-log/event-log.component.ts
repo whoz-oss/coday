@@ -5,7 +5,7 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle'
 import { MatCheckboxModule } from '@angular/material/checkbox'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { dsDialogSize } from '@whoz-oss/design-system'
+import { dsDialogSize, EmptyStateComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { UsdPipe, DurationPipe } from '../../../shared/pipes/format.pipes'
 import { CaseEventStateService } from '../../../core/case-event-state.service'
 import { CaseMetricsStateService } from '../../../core/case-metrics-state.service'
@@ -39,7 +39,16 @@ type Filter = 'all' | RunEventType
  */
 @Component({
   selector: 'sf-event-log',
-  imports: [ScrollingModule, MatButtonToggleModule, MatCheckboxModule, MatIconModule, UsdPipe, DurationPipe],
+  imports: [
+    ScrollingModule,
+    MatButtonToggleModule,
+    MatCheckboxModule,
+    MatIconModule,
+    EmptyStateComponent,
+    SpinnerComponent,
+    UsdPipe,
+    DurationPipe,
+  ],
   templateUrl: './event-log.component.html',
   styleUrl: './event-log.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

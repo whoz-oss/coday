@@ -83,18 +83,6 @@
   padding: 1.5rem;
 }
 
-.exchange-drawer__error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-md, 0);
-  font-size: 0.8125rem;
-  color: var(--color-error, #ff3b30);
-  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-}
-
 .exchange-drawer__preparing {
   display: flex;
   flex-direction: column;

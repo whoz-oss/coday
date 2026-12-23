@@ -12,10 +12,10 @@
 
     @if (preview() && blocked()) {
       <!-- Nothing to confirm while a case runs: the deletion would stop runs other members started. -->
-      <div class="delete-project-dialog__blocked" id="delete-project-warning" role="alert">
-        <p class="delete-project-dialog__blocked-lead">
-          This project cannot be deleted while cases are running. Stop them first:
-        </p>
+      <ds-notice
+        id="delete-project-warning"
+        heading="This project cannot be deleted while cases are running. Stop them first:"
+      >
         <ul class="delete-project-dialog__list">
           @for (running of running(); track running.id) {
             <li>{{ running.title }}</li>
@@ -24,9 +24,10 @@
         @if (unnamedRunning() > 0) {
           <p class="delete-project-dialog__more">and {{ unnamedRunning() }} more.</p>
         }
-      </div>
+      </ds-notice>
     } @else if (preview()) {
-      <div class="delete-project-dialog__warning" id="delete-project-warning">
+      <!-- Static content of an alertdialog that already points to it with aria-describedby: not announced twice. -->
+      <ds-notice id="delete-project-warning" [announce]="false">
         <p class="delete-project-dialog__lead"><strong>This cannot be undone.</strong> Deleting the project removes:</p>
         <ul class="delete-project-dialog__consequences">
           @for (line of consequences(); track line.what) {
@@ -36,7 +37,7 @@
           }
         </ul>
         <p class="delete-project-dialog__unaffected">{{ unaffected }}</p>
-      </div>
+      </ds-notice>
 
       <label class="delete-project-dialog__confirm" for="delete-project-name">
         Type the name of the project to confirm:

@@ -18,15 +18,13 @@
     </div>
   </header>
   @if (state.loading()) {
-    <div class="state" data-workflow-detail-loading>
-      <mat-progress-spinner diameter="32" mode="indeterminate" /> Loading definition…
-    </div>
+    <ds-spinner size="lg" showLabel label="Loading definition…" data-workflow-detail-loading />
   }
   @if (state.error(); as message) {
-    <div class="banner banner--warn" role="alert" data-workflow-detail-error>{{ message }}</div>
+    <ds-notice data-workflow-detail-error>{{ message }}</ds-notice>
   }
   @if (state.saved(); as message) {
-    <p role="status" data-save-success>{{ message }}</p>
+    <ds-notice tone="success" data-save-success>{{ message }}</ds-notice>
   }
   @if (state.definition(); as def) {
     @if (!state.editing() && !state.creating() && !state.loading()) {
@@ -58,7 +56,7 @@
           }
         </div>
         @if (deleteError(); as message) {
-          <p class="banner banner--warn" role="alert" data-delete-error>{{ message }}</p>
+          <ds-notice data-delete-error>{{ message }}</ds-notice>
         }
         <p class="sf-muted">
           Read-only definition. Editing saves a new immutable version; existing runs keep their version and hash.
@@ -135,15 +133,15 @@
           </select>
         </label>
         @if (state.agentsLoading()) {
-          <p role="status">Loading agents…</p>
+          <ds-spinner size="sm" showLabel label="Loading agents…" />
         }
         @if (state.discoveryError(); as message) {
-          <p role="alert">{{ message }}</p>
+          <ds-notice>{{ message }}</ds-notice>
         }
         @if (state.namespaceId() && !state.agentsLoading() && !state.agents().length) {
-          <p role="status">
+          <ds-notice tone="neutral">
             No enabled agents discovered. Existing assignments are preserved; choose another namespace or retry.
-          </p>
+          </ds-notice>
         }
       </section>
     }
@@ -829,7 +827,7 @@
             </button>
           }
         } @else {
-          <div class="banner banner--warn" data-legacy-contract>
+          <ds-notice tone="warning" [announce]="false" data-legacy-contract>
             <div>
               <h3>Legacy instructions — not an empty prompt</h3>
               <p>
@@ -861,7 +859,7 @@
                 </p>
               }
             </div>
-          </div>
+          </ds-notice>
         }
       </section>
     }

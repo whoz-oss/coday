@@ -21,7 +21,7 @@ import { SectionHeaderComponent } from './components/section-header/section-head
  *
  * ds-page, ds-section-header, ds-form-field, ds-fieldset, ds-group, ds-form-actions, ds-card, ds-notice,
  * dsButton, dsIconButton, dsControl, dsCheck, dsDefinitionList. Add `TableDirective`, `TagComponent`, `StatusComponent`,
- * `SegmentedComponent`, `DisclosureComponent` or `MemberRowComponent` on top when the page needs them.
+ * `SegmentedComponent`, `DisclosureComponent`, `MemberRowComponent`, `SpinnerComponent` or `EmptyStateComponent` on top when the page needs them.
  */
 export const DS_PAGE_KIT = [
   PageComponent,

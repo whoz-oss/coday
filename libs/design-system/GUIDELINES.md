@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`) live here, and `DS_PAGE_KIT` imports the common ones at once.
+`libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides the reusable UI primitives of the app, with no business logic and no knowledge of any specific application. The page building blocks of the settings pages (`ds-page`, `ds-section-header`, `ds-form-field`, `ds-fieldset`, `ds-group`, `ds-form-actions`, `ds-card`, `ds-notice`, `ds-spinner`, `ds-empty-state`, `ds-segmented`, `ds-disclosure`, `ds-member-row`, `ds-side-panel`, `ds-panel-section`, `dsButton`, `dsIconButton`, `dsControl`, `dsCheck`, `dsDefinitionList`, `dsTable`, `ds-tag`, `ds-status`, `ds-dialog`, `ds-confirm-dialog`) live here, and `DS_PAGE_KIT` imports the common ones at once.
 
 ## Component Conventions
 
@@ -82,6 +82,47 @@ Two primitives, two meanings:
 - The label (the projected text) is mandatory: a status is never shown by colour alone. The icon is optional and decorative (`aria-hidden`); `spin` is for an activity in progress only.
 - The mapping from business statuses to tones is a typed table in the consumer (`Record<BusinessStatus, DsStatusTone>`), next to the page or the utils that own the status, with a spec that checks every value. Never put a business status in the design system.
 - The contrast of the seven tones (text on the page and on its tint, six skin x mode) is checked by `tools/design-tokens/src/skin-tokens.spec.ts`; a tone that fails is a token question for the designer, not a local override.
+
+## Feedback
+
+Three primitives, three meanings. A local banner, callout, placeholder or spinner is never drawn: `tools/design-tokens/src/feedback-family.spec.ts` fails on it.
+
+- `ds-notice` is **a message about the page or an action**, not tied to one field (a failed save, a warning, a done action, an information). It may offer recovery actions.
+- `ds-spinner` says **something is loading**; with `showLabel` it says what.
+- `ds-empty-state` says **there is nothing to show here** (empty, no match), or that the content could not be loaded (`tone="error"`), with optional actions.
+
+**`ds-notice` tones** (border: 40 % mix of the fill, background: 12 % mix, 3 px leading edge):
+
+| tone | fill | text | use |
+| --- | --- | --- | --- |
+| `error` (default) | `--color-error` | `--color-error-strong` | a failed load or save |
+| `warning` | `--color-warning` | `--status-waiting-text` | a real warning (unusable files, partial results, legacy contract) |
+| `success` | `--color-success` | `--status-success-text` | a done action |
+| `info` | `--color-info` | `--color-text` | an informational note |
+| `neutral` | none (`--color-divider`, `--color-neutral-500` edge) | `--color-text` | a plain explanation |
+
+`icon` is an optional decorative ligature (`cloud_off` for a failed load, `error`, `warning`, `check_circle`, `info`, or the icon of the cause): when a screen uses icons on its notices, all its notices have one. `heading` is an optional bold first line. Recovery actions (Retry, Reload…) are projected with the `dsNoticeActions` attribute (`<ng-container ngProjectAs="[dsNoticeActions]">` for several) and laid out under the text. Inline content (text, `<span class="ds-mono">`) stays in normal flow. `--color-info-text` is for info text on the page only, never on an info tint.
+
+**Roles and announcements** (one rule, no live region inside another):
+
+| what | role |
+| --- | --- |
+| `ds-notice` error | `alert` |
+| `ds-notice` warning, success, info, neutral | `status` |
+| `ds-notice [announce]="false"` (a static explanation present with the page) | none |
+| `ds-spinner` | `status`, `aria-live="polite"`, name = `label` |
+| `ds-spinner decorative` (inside an element that already announces or is `aria-hidden`) | none, `aria-hidden` |
+| `ds-empty-state` / `tone="error"` | `status` / `alert` |
+
+A notice is rendered by an `@if` of the consumer, so it is announced once when it appears; never re-create it on a timer.
+
+**`ds-spinner`**: `size` `sm` / `md` / `lg`, `label`, `showLabel` (prints the label next to the circle), `decorative`. Under `prefers-reduced-motion` it turns slowly (1.6 s) instead of stopping.
+
+**`ds-empty-state`**: `heading` (the main message; never `title`, which printed a native tooltip), `hint`, `icon`, `tone` (`neutral` or `error`), `compact` (a panel or a card). Actions are projected content.
+
+**Snackbars** stay on the shared Material adapter: a snackbar is for a transient confirmation of the user's own action, never the only copy of an error that needs an action (use `ds-notice`), and it is opened without `panelClass`.
+
+A class kept on a `ds-*` host is a layout hook only (margin, gap, flex, alignment), never a look.
 
 ## Adding a New Component
 
