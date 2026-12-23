@@ -4,7 +4,7 @@ import { BehaviorSubject, of, Subject } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { ExchangeEnvironmentService, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ExchangeDragService } from '../../services/exchange-drag.service'
 import { EXCHANGE_DRAG_TYPE } from '../../services/exchange-drag-drop.utils'
 import { ExchangeDrawerComponent } from './exchange-drawer.component'
@@ -624,6 +624,28 @@ describe('ExchangeDrawerComponent file manager', () => {
       press,
     }
   }
+
+  describe('project section', () => {
+    it('browses to the path of a crumb of the project breadcrumb, never inside an archive', () => {
+      const { fixture, el, folderOpened } = setup()
+      fixture.componentRef.setInput('projectSectionVisible', true)
+      fixture.componentRef.setInput('projectStatus', 'ready')
+      fixture.componentRef.setInput('projectBreadcrumb', [
+        { label: 'docs', path: 'docs' },
+        { label: 'api', path: 'docs/api' },
+      ])
+      fixture.detectChanges()
+
+      el.querySelector<HTMLButtonElement>('[data-track="ExchangeFolderNav-ancestor_docs"]')!.click()
+      expect(folderOpened).toHaveBeenLastCalledWith({ scope: PROJECT_SCOPE, path: 'docs' })
+
+      el.querySelector<HTMLButtonElement>('[data-track="ExchangeFolderNav-root"]')!.click()
+      expect(folderOpened).toHaveBeenLastCalledWith({ scope: PROJECT_SCOPE, path: '' })
+
+      el.querySelector<HTMLButtonElement>('.folder-nav__back')!.click()
+      expect(folderOpened).toHaveBeenLastCalledWith({ scope: PROJECT_SCOPE, path: 'docs' })
+    })
+  })
 
   describe.each([
     ['case', CASE, 'docs', 'notes.md', 'Case'],

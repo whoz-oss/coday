@@ -334,7 +334,7 @@
                       [breadcrumb]="projectBreadcrumb()"
                       [scope]="PROJECT"
                       [canWrite]="canWriteProject()"
-                      (navigated)="onFolderOpen(PROJECT, $event)"
+                      (navigated)="onFolderOpen(PROJECT, $event.path)"
                       (moveDropped)="onMoveDropped($event)"
                       (filesDropped)="onFilesDropped($event)"
                     />
