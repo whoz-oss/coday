@@ -7,7 +7,7 @@
   top: 0;
   z-index: 1;
   padding-bottom: 8px;
-  background: var(--color-bg, #f2f2f3);
+  background: var(--color-bg);
 }
 
 .folder-nav {
@@ -36,12 +36,12 @@
     padding: 2px 4px;
     font: inherit;
     cursor: pointer;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
     overflow-wrap: anywhere;
 
     &:hover {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-      color: var(--color-text, #1d1d1f);
+      background: var(--color-bg-hover);
+      color: var(--color-text);
     }
 
     &:focus-visible {
@@ -52,7 +52,7 @@
     &--current {
       cursor: default;
       font-weight: 600;
-      color: var(--color-text, #1d1d1f);
+      color: var(--color-text);
 
       &:hover {
         background: none;
@@ -61,18 +61,18 @@
   }
 
   &__sep {
-    color: var(--color-text-secondary, #6b7280);
+    color: var(--color-text-secondary);
   }
 }
 
 // A folder hovered by a drag: accepts the item, or refuses it.
 .exchange-drop--over {
-  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
-  outline: 2px solid var(--color-primary, #007aff);
+  background: var(--color-bg-hover);
+  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 
 .exchange-drop--invalid {
-  outline: 2px dashed var(--color-error, #ff3b30);
+  outline: 2px dashed var(--color-error);
   outline-offset: -2px;
 }

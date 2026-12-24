@@ -3,14 +3,14 @@
   position: relative;
   flex: 0 0 auto;
   // The category colours, defined once: the segments and the swatches of the legend read the same.
-  --usage-input: var(--color-accent, #5980a6);
-  --usage-output: var(--color-accent-800, #2c455d);
-  --usage-cache: var(--color-neutral-500, #98989b);
-  --usage-other: var(--color-divider, rgba(136, 136, 136, 0.33));
+  --usage-input: var(--color-accent);
+  --usage-output: var(--color-accent-800);
+  --usage-cache: var(--color-neutral-500);
+  --usage-other: var(--color-divider);
 }
 
 .usage {
-  border-bottom: 1px solid var(--color-border, #8885);
+  border-bottom: 1px solid var(--color-divider);
   font-size: 0.85rem;
 }
 
@@ -34,10 +34,10 @@
   color: var(--color-text-tertiary);
 }
 .usage__title--paused {
-  color: var(--status-pending-text, #b06f1e);
+  color: var(--status-pending-text);
 }
 .usage--paused {
-  border-left: 3px solid #c68a24;
+  border-left: 3px solid var(--status-paused-color);
 }
 
 // One metric: a button without chrome, label over a value on the same baseline.
@@ -238,7 +238,7 @@
   line-height: 1.15;
   white-space: nowrap;
   // White on the dark categories; the text colour on the pale ones, below.
-  color: var(--color-text-inverse, #fff);
+  color: var(--color-text-inverse);
 
   &--input {
     background: var(--usage-input);

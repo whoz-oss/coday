@@ -79,8 +79,10 @@ The baseline is an ESLint *suppressions* file, `tools/design-tokens/baseline.jso
 count, all of its violations count as **new** (this is ESLint's own rule). The Node API of ESLint does not apply the
 file, so `report.cjs` applies the same rule itself (`src/diff.cjs`).
 
-**The baseline is committed since DS 02 (WZ-36918)**: it lists the existing debt (colour fallbacks and literal colours)
-per file. There is no `no-undefined-token` entry: an undefined token fails at once.
+**The baseline is committed since DS 02 (WZ-36918) and empty since DS 16 (WZ-36987)**: the colour debt is cleared, so
+any colour fallback or literal colour fails at once. A literal that must stay is justified in place with
+`eslint-disable-next-line … -- reason` (see Justified exceptions); the baseline is never refilled. There is no
+`no-undefined-token` entry: an undefined token fails at once.
 
 In CI (`validate.yml`, job `validate-ts`):
 

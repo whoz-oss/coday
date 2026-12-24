@@ -145,7 +145,7 @@ h1 {
 }
 .phase-tag--failure {
   --tone: var(--color-error);
-  --tone-text: var(--red-deep);
+  --tone-text: var(--color-error-strong);
   border-color: color-mix(in srgb, var(--tone) 40%, transparent);
   background: color-mix(in srgb, var(--tone) 12%, transparent);
   color: var(--tone-text);
