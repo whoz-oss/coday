@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'child_process'
+import { EventEmitter } from 'events'
 import * as fs from 'fs'
 import * as net from 'net'
 import * as os from 'os'
@@ -11,13 +12,14 @@ import {
   buildCommand,
   cleanEnvironment,
   datasetEnabled,
-  datasetFailure,
   datasetFailureMessage,
   datasetMessage,
+  datasetMissingMessage,
   DEFAULT_TTL_SECONDS,
   defaultPrefix,
   DEV_DATASET_TARGET,
   descendants,
+  evaluateAgentosHealth,
   freshTargets,
   frontDistPaths,
   INHERITED_ENV_ALLOWLIST,
@@ -46,15 +48,22 @@ import {
   summary,
   supervisorScript,
   usesDefaultAgentosData,
+  waitForReadiness,
   windowState,
   WINDOWS,
+  type HealthReading,
+  type ReadinessDeps,
 } from './utils/dev-stack-helpers'
 import { devDatasetJarPath, findBuiltJar, findDevDatasetJar } from './utils/built-jars'
 import {
   additionalConfigLocation,
-  devDatasetKeyFile,
+  createDevDatasetKeyTransport,
   devDatasetKeyFileContent,
-  syncDevDatasetKeyFile,
+  disposeOnProcessEnd,
+  legacyDevDatasetKeyFile,
+  recoverStaleKeyTransports,
+  removeLegacyDevDatasetKeyFile,
+  type ProcessLike,
 } from './utils/dev-dataset-key'
 
 describe('sanitisePrefix / sessionName', () => {
@@ -386,6 +395,19 @@ describe('datasetEnabled', () => {
     expect(requestyKeyMessage(true)).toMatch(/is set/)
     expect(requestyKeyMessage(false)).toMatch(/is not set.*skipped/)
   })
+
+  it('does not claim the key is given to the provider: the dataset is create-only, an existing provider keeps its key', () => {
+    expect(requestyKeyMessage(true)).toMatch(/only if the requesty provider has to be created/)
+    expect(requestyKeyMessage(true)).toMatch(/existing provider keeps its key/)
+    expect(requestyKeyMessage(true)).not.toMatch(/is given to the requesty provider/)
+    expect(requestyKeyMessage(false)).toMatch(/existing provider is left as it is/)
+    expect(requestyKeyMessage(false)).not.toMatch(/no model to call/)
+  })
+
+  it('no longer says the key goes through a file of the stack', () => {
+    expect(requestyKeyMessage(true)).not.toMatch(/stack, mode 600|file of the stack/)
+    expect(requestyKeyMessage(true)).toMatch(/private temporary file/)
+  })
 })
 
 describe('frontDistPaths / missingFrontBuilds', () => {
@@ -565,8 +587,11 @@ describe('the Requesty key of the dataset', () => {
   // A key with characters a properties file and a shell both care about.
   const secret = "sk-do'not print\\and$HOME"
   const base = agentBlocks()[0] as number
-  let root: string
-  let file: string
+  let sandbox: string
+  let repoDir: string
+  let tmpRoot: string
+  const transport = (key = secret, pid?: number) =>
+    createDevDatasetKeyTransport(key, { repo: repoDir, tmpRoot, ...(pid === undefined ? {} : { pid }) })
   const input = (keyFile?: string) => ({
     repo: '/w',
     base,
@@ -578,55 +603,212 @@ describe('the Requesty key of the dataset', () => {
   })
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-dataset-key-'))
-    file = devDatasetKeyFile(root)
+    sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dev-dataset-key-')))
+    repoDir = path.join(sandbox, 'checkout')
+    tmpRoot = path.join(sandbox, 'tmp')
+    fs.mkdirSync(repoDir)
+    fs.mkdirSync(tmpRoot)
   })
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+  afterEach(() => fs.rmSync(sandbox, { recursive: true, force: true }))
 
-  it('goes to a file of the stack root, mode 600, one property line', () => {
-    expect(syncDevDatasetKeyFile(file, secret)).toBe(file)
+  it('goes to a private directory (0700) outside the checkout, one exclusive file (0600), one property line', () => {
+    const t = transport()
 
-    expect(file).toBe(path.join(root, 'agentos', 'dev-dataset.properties'))
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
-    expect(fs.readFileSync(file, 'utf8')).toBe(devDatasetKeyFileContent(secret))
-    expect(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)).toHaveLength(1)
-    expect(fs.readFileSync(file, 'utf8')).toMatch(
+    expect(path.dirname(t.dir)).toBe(tmpRoot)
+    expect(path.relative(repoDir, t.file).startsWith('..')).toBe(true)
+    expect(path.basename(t.dir)).toMatch(/^coday-dev-dataset-\d+-[A-Za-z0-9]{6}$/)
+    expect(fs.statSync(t.dir).mode & 0o777).toBe(0o700)
+    expect(fs.statSync(t.file).mode & 0o777).toBe(0o600)
+    expect(fs.readdirSync(t.dir)).toEqual(['requesty-key.properties'])
+    expect(fs.readFileSync(t.file, 'utf8')).toBe(devDatasetKeyFileContent(secret))
+    expect(fs.readFileSync(t.file, 'utf8').split('\n').filter(Boolean)).toHaveLength(1)
+    expect(fs.readFileSync(t.file, 'utf8')).toMatch(
       /^agentos\.dev-dataset\.requesty-api-key=sk-do'not print\\\\and\$HOME\n$/
+    )
+    t.dispose()
+  })
+
+  it('gives every startup its own directory and file: two concurrent starts never share nor overwrite', () => {
+    const a = transport()
+    const b = transport('another-key')
+
+    expect(a.dir).not.toBe(b.dir)
+    expect(a.file).not.toBe(b.file)
+    a.dispose()
+    expect(fs.existsSync(a.dir)).toBe(false)
+    expect(fs.readFileSync(b.file, 'utf8')).toBe(devDatasetKeyFileContent('another-key'))
+    b.dispose()
+  })
+
+  it('creates the file exclusively: it refuses to write through an existing file or link', () => {
+    const t = transport()
+    const planted = path.join(t.dir, 'requesty-key.properties')
+    expect(() => fs.writeFileSync(planted, 'x', { flag: 'wx', mode: 0o600 })).toThrow(/EEXIST/)
+    t.dispose()
+  })
+
+  it('escapes what a properties file would read otherwise: a backslash, line breaks, a leading space, non-ASCII', () => {
+    expect(devDatasetKeyFileContent('a\\b')).toBe('agentos.dev-dataset.requesty-api-key=a\\\\b\n')
+    expect(devDatasetKeyFileContent('a\nb')).toBe('agentos.dev-dataset.requesty-api-key=a\\nb\n')
+    expect(devDatasetKeyFileContent('a\rb\tc\fd')).toBe('agentos.dev-dataset.requesty-api-key=a\\rb\\tc\\fd\n')
+    expect(devDatasetKeyFileContent(' a')).toBe('agentos.dev-dataset.requesty-api-key=\\ a\n')
+    expect(devDatasetKeyFileContent('é')).toBe('agentos.dev-dataset.requesty-api-key=\\u00e9\n')
+    expect(devDatasetKeyFileContent('😀')).toBe('agentos.dev-dataset.requesty-api-key=\\ud83d\\ude00\n')
+  })
+
+  it('refuses a temporary directory inside the checkout, without writing anything', () => {
+    const inside = path.join(repoDir, 'tmp')
+    fs.mkdirSync(inside)
+    expect(() => createDevDatasetKeyTransport(secret, { repo: repoDir, tmpRoot: inside })).toThrow(
+      /inside the checkout/
+    )
+    expect(fs.readdirSync(inside)).toEqual([])
+    expect(() => createDevDatasetKeyTransport(secret, { repo: repoDir, tmpRoot: repoDir })).toThrow(
+      /inside the checkout/
     )
   })
 
-  it('escapes what a properties file would read otherwise: a backslash, a line break, a leading space', () => {
-    expect(devDatasetKeyFileContent('a\\b')).toBe('agentos.dev-dataset.requesty-api-key=a\\\\b\n')
-    expect(devDatasetKeyFileContent('a\nb')).toBe('agentos.dev-dataset.requesty-api-key=a\\nb\n')
-    expect(devDatasetKeyFileContent(' a')).toBe('agentos.dev-dataset.requesty-api-key=\\ a\n')
+  it('refuses a key or a path Spring Boot would read differently, and never puts the key in an error', () => {
+    expect(() => transport('a${HOME}b')).toThrow(/placeholder/)
+    const odd = path.join(sandbox, 'a,b')
+    fs.mkdirSync(odd)
+    expect(() => createDevDatasetKeyTransport(secret, { repo: repoDir, tmpRoot: odd })).toThrow(/location/)
+    for (const attempt of [
+      () => transport('sk-secret-${x}'),
+      () => createDevDatasetKeyTransport('sk-secret-value', { repo: repoDir, tmpRoot: repoDir }),
+    ]) {
+      try {
+        attempt()
+      } catch (error) {
+        expect(String(error)).not.toMatch(/sk-secret/)
+      }
+    }
+    expect(fs.readdirSync(odd)).toEqual([])
   })
 
-  it('tightens a file that already exists with looser rights, whatever its content, and rewrites it', () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, 'old\n', { mode: 0o644 })
-    fs.chmodSync(file, 0o644)
-
-    syncDevDatasetKeyFile(file, secret)
-
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
-    expect(fs.readFileSync(file, 'utf8')).toBe(devDatasetKeyFileContent(secret))
+  it('dispose removes the file and the directory, and is idempotent', () => {
+    const t = transport()
+    expect(t.dispose()).toBe(true)
+    expect(fs.existsSync(t.dir)).toBe(false)
+    expect(t.dispose()).toBe(true)
   })
 
-  it('with no key, writes nothing and deletes a stale file', () => {
-    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
-    expect(fs.existsSync(file)).toBe(false)
+  it('removes the legacy file of the stack root, with or without a key, and says whether there was one', () => {
+    const root = path.join(sandbox, 'stack')
+    const legacy = legacyDevDatasetKeyFile(root)
+    expect(legacy).toBe(path.join(root, 'agentos', 'dev-dataset.properties'))
+    expect(removeLegacyDevDatasetKeyFile(root)).toBe(false)
 
-    syncDevDatasetKeyFile(file, secret)
-    expect(fs.existsSync(file)).toBe(true)
-    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
-    expect(fs.existsSync(file)).toBe(false)
-    syncDevDatasetKeyFile(file, secret)
-    expect(syncDevDatasetKeyFile(file, '')).toBeUndefined()
-    expect(fs.existsSync(file)).toBe(false)
+    fs.mkdirSync(path.dirname(legacy), { recursive: true })
+    fs.writeFileSync(legacy, 'agentos.dev-dataset.requesty-api-key=old\n', { mode: 0o644 })
+    expect(removeLegacyDevDatasetKeyFile(root)).toBe(true)
+    expect(fs.existsSync(legacy)).toBe(false)
+    expect(fs.existsSync(path.dirname(legacy))).toBe(true)
+    expect(removeLegacyDevDatasetKeyFile(root)).toBe(false)
+  })
+
+  describe('recovery of stale files', () => {
+    const stale = (pid: number, suffix = 'abc123') => {
+      const dir = path.join(tmpRoot, `coday-dev-dataset-${pid}-${suffix}`)
+      fs.mkdirSync(dir, { mode: 0o700 })
+      fs.writeFileSync(path.join(dir, 'requesty-key.properties'), 'k=v\n', { mode: 0o600 })
+      return dir
+    }
+
+    it('removes the directory of a launcher that no longer runs', () => {
+      const dir = stale(111)
+      expect(recoverStaleKeyTransports({ tmpRoot, isAlive: () => false })).toEqual([dir])
+      expect(fs.existsSync(dir)).toBe(false)
+    })
+
+    it('leaves the directory of a launcher that still runs: a concurrent start is not disrupted', () => {
+      const running = stale(222)
+      const gone = stale(333, 'def456')
+      const removed = recoverStaleKeyTransports({ tmpRoot, isAlive: (pid) => pid === 222 })
+      expect(removed).toEqual([gone])
+      expect(fs.existsSync(running)).toBe(true)
+    })
+
+    it('recovers a directory of a reused pid once it is older than a day', () => {
+      const dir = stale(444)
+      const later = Date.now() + 25 * 60 * 60 * 1000
+      expect(recoverStaleKeyTransports({ tmpRoot, isAlive: () => true, now: later })).toEqual([dir])
+    })
+
+    it('ignores anything that is not a transport: other names, files, symlinks, directories of another user', () => {
+      const other = path.join(tmpRoot, 'coday-other')
+      fs.mkdirSync(other)
+      fs.writeFileSync(path.join(tmpRoot, 'coday-dev-dataset-555-abc123'), 'a file')
+      const target = path.join(sandbox, 'target')
+      fs.mkdirSync(target)
+      fs.writeFileSync(path.join(target, 'keep'), 'x')
+      fs.symlinkSync(target, path.join(tmpRoot, 'coday-dev-dataset-666-abc123'))
+      const stalePid = stale(777)
+      const uid = (process.getuid?.() ?? 0) + 1
+
+      expect(recoverStaleKeyTransports({ tmpRoot, isAlive: () => false, uid: process.getuid?.() ?? 0 })).toEqual([
+        stalePid,
+      ])
+      expect(fs.existsSync(other)).toBe(true)
+      expect(fs.existsSync(path.join(target, 'keep'))).toBe(true)
+      const second = stale(888)
+      expect(recoverStaleKeyTransports({ tmpRoot, isAlive: () => false, uid })).toEqual([])
+      expect(fs.existsSync(second)).toBe(true)
+    })
+
+    it('does not remove the live transport of this launcher when it scans', () => {
+      const mine = transport(secret, process.pid)
+      expect(recoverStaleKeyTransports({ tmpRoot, isAlive: (pid) => pid === process.pid })).toEqual([])
+      expect(fs.existsSync(mine.file)).toBe(true)
+      mine.dispose()
+    })
+  })
+
+  describe('removal when the launcher ends', () => {
+    class FakeProcess extends EventEmitter {
+      exitCodes: number[] = []
+      exit = ((code?: number) => {
+        this.exitCodes.push(code ?? 0)
+        this.emit('exit', code ?? 0)
+        return undefined as never
+      }) as ProcessLike['exit']
+    }
+
+    it('removes the file on `exit`, which every process.exit and uncaught error goes through', () => {
+      const t = transport()
+      const proc = new FakeProcess()
+      disposeOnProcessEnd(t, proc as unknown as ProcessLike)
+      proc.emit('exit', 1)
+      expect(fs.existsSync(t.dir)).toBe(false)
+    })
+
+    it.each([
+      ['SIGHUP', 129],
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+    ])('removes the file on %s and exits with %i', (signalName, code) => {
+      const t = transport()
+      const proc = new FakeProcess()
+      disposeOnProcessEnd(t, proc as unknown as ProcessLike)
+      proc.emit(signalName)
+      expect(fs.existsSync(t.dir)).toBe(false)
+      expect(proc.exitCodes).toEqual([code])
+    })
+
+    it('stops reacting once released', () => {
+      const t = transport()
+      const proc = new FakeProcess()
+      const release = disposeOnProcessEnd(t, proc as unknown as ProcessLike)
+      release()
+      expect(proc.listenerCount('exit')).toBe(0)
+      expect(proc.listenerCount('SIGINT')).toBe(0)
+      t.dispose()
+    })
   })
 
   it('is nowhere in the tmux command that starts a window, in the env or argv of any window, nor in the JSON', () => {
-    syncDevDatasetKeyFile(file, secret)
+    const t = transport()
+    const file = t.file
     const baseEnv = { PATH: '/bin', [REQUESTY_KEY_VARIABLE]: secret }
     const commands = serviceCommands(input(file))
 
@@ -660,6 +842,7 @@ describe('the Requesty key of the dataset', () => {
       )
     ).not.toContain(secret)
     expect(requestyKeyMessage(true)).not.toContain(secret)
+    t.dispose()
   })
 
   it('is not in the allowlist under its own name, and no window inherits it', () => {
@@ -671,10 +854,9 @@ describe('the Requesty key of the dataset', () => {
   })
 
   it('is in the commands of no window when the caller has none: no file, no location', () => {
-    expect(syncDevDatasetKeyFile(file, undefined)).toBeUndefined()
     const [agentos] = serviceCommands(input())
     expect(agentos?.env).not.toHaveProperty('SPRING_CONFIG_ADDITIONAL_LOCATION')
-    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.readdirSync(tmpRoot)).toEqual([])
   })
 
   it('reads the location as Spring Boot gives it: optional, of a file', () => {
@@ -682,34 +864,198 @@ describe('the Requesty key of the dataset', () => {
   })
 })
 
-describe('datasetFailure / datasetFailureMessage', () => {
-  const health = (dataset: Record<string, unknown>) =>
-    JSON.stringify({ status: 'DOWN', components: { devDataset: dataset } })
-
-  it('reads the reason of a dataset that is DOWN in the health of AgentOS', () => {
-    expect(datasetFailure(health({ status: 'DOWN', details: { reason: 'failed: namespace' } }))).toBe(
-      'failed: namespace'
-    )
-    expect(datasetFailure(health({ status: 'DOWN' }))).toBe('no reason given')
-  })
-
-  it('keeps waiting for a dataset that is not applied yet (OUT_OF_SERVICE) or is fine (UP)', () => {
-    expect(datasetFailure(health({ status: 'OUT_OF_SERVICE', details: { reason: 'not applied yet' } }))).toBeUndefined()
-    expect(datasetFailure(health({ status: 'UP' }))).toBeUndefined()
-  })
-
-  it('says nothing for a health without the dataset, or that is not JSON (a stack with the dataset off, a starting AgentOS)', () => {
-    expect(
-      datasetFailure(JSON.stringify({ status: 'DOWN', components: { neo4j: { status: 'DOWN' } } }))
-    ).toBeUndefined()
-    expect(datasetFailure('<html>starting</html>')).toBeUndefined()
-    expect(datasetFailure('')).toBeUndefined()
-  })
-
-  it('names the dataset, the reason and the log to read', () => {
+describe('evaluateAgentosHealth', () => {
+  it('names the dataset, the reason and the log to read when it failed', () => {
     expect(datasetFailureMessage('failed: namespace', '/s/logs/agentos.log')).toBe(
       'dev dataset failed (failed: namespace): see the [DevDataset] lines of /s/logs/agentos.log'
     )
+  })
+
+  const logPath = '/s/logs/agentos.log'
+  const reading = (status: string, dataset?: Record<string, unknown>, ok = status === 'UP'): HealthReading => ({
+    ok,
+    body: JSON.stringify({
+      status,
+      components: { ...(dataset ? { devDataset: dataset } : {}), neo4j: { status: 'UP' } },
+    }),
+  })
+  const verdict = (r: HealthReading, requested = true) => evaluateAgentosHealth(r, requested, logPath)
+
+  it('is ready only when the health is UP and devDataset is UP, and says the dataset is applied', () => {
+    expect(verdict(reading('UP', { status: 'UP' }))).toMatchObject({
+      state: 'ready',
+      datasetApplied: true,
+      configRead: true,
+    })
+  })
+
+  it('waits while the dataset is OUT_OF_SERVICE (not applied yet), the health being 503', () => {
+    expect(verdict(reading('OUT_OF_SERVICE', { status: 'OUT_OF_SERVICE', details: { reason: 'x' } }))).toMatchObject({
+      state: 'waiting',
+      datasetApplied: false,
+      configRead: false,
+    })
+  })
+
+  it('fails at once with the reason when the dataset is DOWN, and never counts it as applied', () => {
+    const v = verdict(reading('DOWN', { status: 'DOWN', details: { reason: 'failed: namespace' } }))
+    expect(v).toMatchObject({ state: 'failed', datasetApplied: false })
+    expect(v.error).toBe(datasetFailureMessage('failed: namespace', logPath))
+    expect(verdict(reading('DOWN', { status: 'DOWN' })).error).toContain('no reason given')
+  })
+
+  it('fails explicitly when the health is UP but has no devDataset component', () => {
+    const v = verdict(reading('UP'))
+    expect(v).toMatchObject({ state: 'failed', datasetApplied: false })
+    expect(v.error).toBe(datasetMissingMessage(logPath))
+    expect(v.error).toMatch(/devDataset component/)
+  })
+
+  it('waits when there is no devDataset component yet and the health is not UP, or the body is not JSON', () => {
+    expect(verdict(reading('DOWN'))).toMatchObject({ state: 'waiting' })
+    expect(verdict(reading('OUT_OF_SERVICE'))).toMatchObject({ state: 'waiting' })
+    expect(verdict({ ok: false, body: '<html>starting</html>' })).toMatchObject({ state: 'waiting' })
+    expect(verdict({ ok: true, body: '' })).toMatchObject({ state: 'waiting' })
+    expect(verdict({ ok: true, body: 'null' })).toMatchObject({ state: 'waiting' })
+  })
+
+  it('does not call it ready when the dataset is UP but the global health is not 2xx', () => {
+    const v = verdict(reading('DOWN', { status: 'UP' }, false))
+    expect(v).toMatchObject({ state: 'waiting', datasetApplied: true })
+  })
+
+  it('waits on an unknown dataset status', () => {
+    expect(verdict(reading('UP', { status: 'UNKNOWN' }))).toMatchObject({ state: 'waiting', datasetApplied: false })
+  })
+
+  it('without the dataset, a 2xx is enough and the body is not read', () => {
+    expect(verdict({ ok: true, body: 'not json' }, false)).toMatchObject({ state: 'ready', datasetApplied: false })
+    expect(verdict({ ok: false, body: '' }, false)).toMatchObject({ state: 'waiting' })
+  })
+})
+
+describe('waitForReadiness', () => {
+  const base = agentBlocks()[0] as number
+  const checks = readyChecks(base)
+  const agentosUrl = checks[0]?.url as string
+  const upHealth = (dataset: string | undefined, status = 'UP'): HealthReading => ({
+    ok: status === 'UP',
+    body: JSON.stringify({ status, components: dataset ? { devDataset: { status: dataset } } : {} }),
+  })
+
+  function harness(options: {
+    health: Array<HealthReading | undefined>
+    isUp?: (url: string) => boolean
+    windowAlive?: (window: string) => boolean
+  }) {
+    let clock = 0
+    const healthRequests: string[] = []
+    const logs: string[] = []
+    let configReads = 0
+    let index = 0
+    const deps: ReadinessDeps = {
+      checks,
+      isUp: async (url) => {
+        if (url === agentosUrl) throw new Error('AgentOS must be read through readHealth only')
+        return options.isUp ? options.isUp(url) : true
+      },
+      readHealth: async (url) => {
+        healthRequests.push(url)
+        return options.health[Math.min(index++, options.health.length - 1)]
+      },
+      windowAlive: options.windowAlive ?? (() => true),
+      sleep: async (ms) => void (clock += ms),
+      now: () => clock,
+      log: (m) => void logs.push(m),
+      onAgentosConfigRead: () => void (configReads += 1),
+    }
+    return { deps, healthRequests, logs, configReads: () => configReads }
+  }
+  const run = (h: ReturnType<typeof harness>, datasetRequested = true, timeoutSeconds = 60) =>
+    waitForReadiness(h.deps, { timeoutSeconds, datasetRequested, agentosLog: '/s/logs/agentos.log' })
+
+  it('makes ONE request to the health of AgentOS per poll', async () => {
+    const h = harness({
+      health: [
+        upHealth('OUT_OF_SERVICE', 'OUT_OF_SERVICE'),
+        upHealth('OUT_OF_SERVICE', 'OUT_OF_SERVICE'),
+        upHealth('UP'),
+      ],
+    })
+    const outcome = await run(h)
+    expect(outcome).toEqual({ datasetApplied: true })
+    expect(h.healthRequests).toHaveLength(3)
+  })
+
+  it('keeps waiting for OUT_OF_SERVICE and times out naming what it waited for', async () => {
+    const h = harness({ health: [upHealth('OUT_OF_SERVICE', 'OUT_OF_SERVICE')] })
+    const outcome = await run(h, true, 6)
+    expect(outcome.failedService).toBe('agentos')
+    expect(outcome.error).toMatch(/agentos not ready after 6s/)
+    expect(outcome.error).toMatch(/OUT_OF_SERVICE/)
+    expect(outcome.datasetApplied).toBe(false)
+  })
+
+  it('stops at once on a DOWN dataset with its reason, and on an UP health without the component', async () => {
+    const down = await run(
+      harness({
+        health: [
+          {
+            ok: false,
+            body: JSON.stringify({
+              status: 'DOWN',
+              components: { devDataset: { status: 'DOWN', details: { reason: 'failed: namespace' } } },
+            }),
+          },
+        ],
+      })
+    )
+    expect(down).toMatchObject({ failedService: 'agentos', datasetApplied: false })
+    expect(down.error).toMatch(/dev dataset failed \(failed: namespace\)/)
+
+    const missing = await run(harness({ health: [upHealth(undefined)] }))
+    expect(missing).toMatchObject({ failedService: 'agentos', datasetApplied: false })
+    expect(missing.error).toBe(datasetMissingMessage('/s/logs/agentos.log'))
+  })
+
+  it('reports the dataset applied even when another service fails afterwards', async () => {
+    const h = harness({ health: [upHealth('UP')], isUp: (url) => !url.endsWith('/factory/') })
+    const outcome = await run(h, true, 6)
+    expect(outcome.failedService).toBe('server')
+    expect(outcome.error).toMatch(/cockpit not ready/)
+    expect(outcome.datasetApplied).toBe(true)
+  })
+
+  it('reports the dataset applied when a window dies after AgentOS showed it UP', async () => {
+    const h = harness({
+      health: [upHealth('UP')],
+      isUp: (url) => !url.includes('/actuator/health'),
+      windowAlive: (window) => window !== 'factory',
+    })
+    const outcome = await run(h)
+    expect(outcome).toMatchObject({ failedService: 'factory', datasetApplied: true })
+    expect(outcome.error).toMatch(/factory exited before it was ready/)
+  })
+
+  it('says the dataset is not applied when it was not requested, whatever the body says', async () => {
+    const outcome = await run(harness({ health: [upHealth('UP')] }), false)
+    expect(outcome).toEqual({ datasetApplied: false })
+  })
+
+  it('fails at once when the window of AgentOS is dead and it does not answer', async () => {
+    const outcome = await run(harness({ health: [undefined], windowAlive: (w) => w !== 'agentos' }))
+    expect(outcome).toMatchObject({ failedService: 'agentos', datasetApplied: false })
+    expect(outcome.error).toMatch(/agentos exited before it was ready/)
+  })
+
+  it('announces once that AgentOS has read its configuration: only on a positive dataset health', async () => {
+    const waitingOnly = harness({ health: [upHealth('OUT_OF_SERVICE', 'OUT_OF_SERVICE')] })
+    await run(waitingOnly, true, 6)
+    expect(waitingOnly.configReads()).toBe(0)
+
+    const h = harness({ health: [upHealth('UP', 'DOWN'), upHealth('UP'), upHealth('UP')] })
+    await run(h)
+    expect(h.configReads()).toBe(1)
   })
 })
 

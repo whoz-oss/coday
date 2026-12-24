@@ -70,7 +70,7 @@ A stack starts with what a developer needs to work on this repository, so a new 
 The pieces are independent: one failing (or skipped, see below) does not prevent the others.
 
 **Ready means applied.** The dataset is part of the health of AgentOS (`/management/health`, component `devDataset`):
-it answers 503 until the dataset is applied, so `up` only says `ready` once it is, and `"dataset": true` in the JSON means
+`up` requires both the overall health and `components.devDataset` to report `UP`. A missing component on an otherwise healthy service or an invalid repository path fails startup. `"dataset": true` in the JSON means
 "applied", not "requested". If it failed, `up` stops waiting at once with `status: failed`, an error that names the dataset and
 its reason, and the log to read (`logs/agentos.log`, `[DevDataset]` lines).
 
@@ -81,17 +81,16 @@ the UI, or relaunch with `--fresh`).
 
 **The Requesty key.** The provider needs a key, which comes from the environment of the caller:
 `CODAY_DEV_REQUESTY_API_KEY`. `up` says once whether it is set and never prints it. Without it the provider and its models
-are skipped (a `WARN` in the log, naming the property and this variable), the rest of the dataset is created, and no agent
-can call a model until you add a provider in the stack.
+are not created (a `WARN` names the variable). An existing provider keeps its key even if the variable changes or is unset.
 
-The key is **never on a command line**: a service window is started by a shell string given to `tmux`, visible in `ps`, and
-the environment of a window is part of that string. So `up` writes the key to a file of the stack, mode `0600`
-(`<stack root>/agentos/dev-dataset.properties`, one `agentos.dev-dataset.requesty-api-key=...` line, under `.coday-dev/`,
-which is gitignored), and the window of AgentOS only gets the path of that file as a Spring Boot additional config location
-(`SPRING_CONFIG_ADDITIONAL_LOCATION`; an additional location and not `SPRING_CONFIG_IMPORT`, because `application.yml`
-already sets `spring.config.import`). Without a key the file is deleted, so a key you removed does not linger. **The key is
-stored in plaintext**, in that file and then in the Neo4j of the stack: local mode runs with encryption `NONE`. A dev stack
-is a throwaway of your machine, not a place for a production key.
+**Use a development key only.** The launcher writes it to a temporary file (`0600`) in a private directory (`0700`)
+outside the checkout. Only the path reaches the tmux command (`SPRING_CONFIG_ADDITIONAL_LOCATION`). The launcher removes
+it when `devDataset` reports `UP`, on failure or timeout, and on normal exit, HUP, INT or TERM. A crash or SIGKILL can
+leave a file behind. Subsequent dataset launches check the same OS temporary directory for abandoned transports.
+`up` also removes the old `<stack root>/agentos/dev-dataset.properties` for the selected stack.
+
+**The key remains in plaintext in the stack’s Neo4j** once the provider is created (local encryption `NONE`). Neither
+stopping the stack nor deleting the temporary file revokes it. Use a dedicated, limited key.
 
 **When it is off.** The dataset is on by default; the only way to have none is `--agentos-data-dir`: an existing database is
 somebody's data and nothing is added to it. That is deliberate (one way to switch it off, no second option). `up` prints one

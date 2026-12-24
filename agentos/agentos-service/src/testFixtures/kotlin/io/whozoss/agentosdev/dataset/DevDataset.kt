@@ -28,8 +28,8 @@ import java.util.UUID
  * [apply] is **create-only**, each piece keyed by a stable identifier: it creates what is absent and never updates what
  * exists (the contract of the other startup seeders: existence, not content). What a developer changed afterwards
  * stays as they left it, and applying twice changes nothing. Every piece logs one INFO line, `created ...` or
- * `... already exists, left untouched`, and a piece whose setting is blank or invalid is skipped with a WARN naming the
- * property.
+ * `... already exists, left untouched`. A blank or invalid repository path fails the namespace piece; a blank Requesty
+ * key skips the optional provider and its models with a WARN naming the property.
  *
  * The pieces, the Coday namespace (with its admin grant), the email of the admin user and the Requesty provider (with its
  * models), are **independent**: each runs in its own guard, so a failure of one never hides the others. [apply] throws
@@ -54,7 +54,7 @@ class DevDataset(
     private val aiModelService: AiModelService,
     private val bootstrapService: BootstrapService?,
 ) {
-    /** @throws DevDatasetException when a piece failed, after both have run. */
+    /** @throws DevDatasetException when a piece failed, after all have run. */
     fun apply() {
         val failed = PIECES.filter { (_, piece) -> runCatching { piece(this) }.onFailure { logFailure(it) }.isFailure }.map { it.first }
         if (failed.isNotEmpty()) throw DevDatasetException(failed)
@@ -69,20 +69,15 @@ class DevDataset(
     // -- the Coday namespace --------------------------------------------------------------------------------------
 
     private fun ensureCodayNamespace() {
-        when (val problem = repoPathProblem(properties.repoPath)) {
-            null -> {
-                val namespace =
-                    when (val existing = namespaceService.findByExternalId(CODAY_EXTERNAL_ID)) {
-                        null -> createCodayNamespace()
-                        else -> existing.also { log.info("[DevDataset] namespace '{}' already exists, left untouched", CODAY_NAME) }
-                    }
-                ensureAdmin(namespace)
-            }
+        val problem = repoPathProblem(properties.repoPath)
+        require(problem == null) { "agentos.dev-dataset.repo-path $problem" }
 
-            else -> {
-                log.warn("[DevDataset] namespace '{}' skipped: agentos.dev-dataset.repo-path {}", CODAY_NAME, problem)
+        val namespace =
+            when (val existing = namespaceService.findByExternalId(CODAY_EXTERNAL_ID)) {
+                null -> createCodayNamespace()
+                else -> existing.also { log.info("[DevDataset] namespace '{}' already exists, left untouched", CODAY_NAME) }
             }
-        }
+        ensureAdmin(namespace)
     }
 
     private fun createCodayNamespace(): Namespace {

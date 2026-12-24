@@ -46,13 +46,17 @@ import { isPortFree } from '../apps/server/src/lib/find-available-port'
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { inspectJava, javaBinary } from '../apps/server/src/lib/runtime/java'
 import { discoverPlugins, findBuiltJar, findDevDatasetJar } from './utils/built-jars'
-import { devDatasetKeyFile, syncDevDatasetKeyFile } from './utils/dev-dataset-key'
+import {
+  createDevDatasetKeyTransport,
+  disposeOnProcessEnd,
+  recoverStaleKeyTransports,
+  removeLegacyDevDatasetKeyFile,
+  type DevDatasetKeyTransport,
+} from './utils/dev-dataset-key'
 import {
   agentBlocks,
   buildCommand,
   datasetEnabled,
-  datasetFailure,
-  datasetFailureMessage,
   datasetMessage,
   defaultPrefix,
   DEV_DATASET_TARGET,
@@ -80,9 +84,12 @@ import {
   summary,
   supervisorScript,
   usesDefaultAgentosData,
+  waitForReadiness,
   windowState,
   type CliOptions,
   type DevDatasetLaunch,
+  type HealthReading,
+  type ReadinessOutcome,
   type StackLayout,
   type WindowState,
 } from './utils/dev-stack-helpers'
@@ -113,8 +120,9 @@ OPTIONS
                          The dev dataset is then off (nothing is added to an existing database).
 
 ENVIRONMENT
-  CODAY_DEV_REQUESTY_API_KEY  the Requesty key of the dev dataset (the requesty provider and its models). Not set: they
-                         are skipped. Never printed.
+  CODAY_DEV_REQUESTY_API_KEY  the Requesty key of the dev dataset, used only when the requesty provider has to be created
+                         (an existing provider keeps its key). Not set: that creation is skipped. Never printed, never on a
+                         command line: it goes through a private temporary file removed once AgentOS has read it.
 
 OUTPUT
   stderr: progress lines prefixed [dev-stack]. stdout: ONE JSON line (url, cockpitUrl, ports, session, prefix, repo,
@@ -325,11 +333,9 @@ function requireFrontBuilds(): void {
 
 /**
  * The dev dataset JAR, or undefined when the dataset is off. `--no-build` cannot build it: it fails, naming the target.
- * The Requesty key of the caller is read here, announced (set or not) and never printed: it is written to a file of the
- * stack (mode 0600) that AgentOS reads, and only the path of that file reaches a window (see dev-dataset-key.ts). With no
- * key a stale file of a previous run is deleted, so that a key the caller removed does not linger.
+ * The key is NOT handled here: see `openKeyTransport`.
  */
-function resolveDataset(options: CliOptions, layout: StackLayout): DevDatasetLaunch | undefined {
+function resolveDataset(options: CliOptions): { jar: string } | undefined {
   log(datasetMessage(options))
   if (!datasetEnabled(options)) return undefined
   const jar = findDevDatasetJar(repo)
@@ -338,9 +344,34 @@ function resolveDataset(options: CliOptions, layout: StackLayout): DevDatasetLau
       failedService: 'build',
     })
   }
-  const keyFile = syncDevDatasetKeyFile(devDatasetKeyFile(layout.root), process.env[REQUESTY_KEY_VARIABLE]?.trim())
-  log(requestyKeyMessage(keyFile !== undefined))
-  return { jar, ...(keyFile ? { keyFile } : {}) }
+  return { jar }
+}
+
+/**
+ * Hands the Requesty key of the caller to AgentOS for ONE startup, announced (set or not) and never printed: a private
+ * temporary directory outside the checkout and a file in it (see dev-dataset-key.ts), whose PATH alone reaches the window.
+ * Stale directories of launchers that were killed are recovered first; a launcher that still runs is left alone.
+ * The transport is removed when this launcher ends, by whatever path (`exit`, SIGINT / SIGTERM / SIGHUP), and as soon as
+ * AgentOS has read it (see `up`). Undefined when the caller has no key.
+ */
+function openKeyTransport(): { transport: DevDatasetKeyTransport; release: () => void } | undefined {
+  try {
+    const recovered = recoverStaleKeyTransports({ isAlive })
+    if (recovered.length > 0) log(`removed ${recovered.length} key file(s) left by an earlier launch that was killed`)
+  } catch (error) {
+    log(`could not look for stale key files (${error instanceof Error ? error.message : String(error)})`)
+  }
+  const key = process.env[REQUESTY_KEY_VARIABLE]?.trim()
+  log(requestyKeyMessage(key !== undefined && key !== ''))
+  if (key === undefined || key === '') return undefined
+  try {
+    const transport = createDevDatasetKeyTransport(key, { repo })
+    return { transport, release: disposeOnProcessEnd(transport) }
+  } catch (error) {
+    // The message never holds the key (see createDevDatasetKeyTransport).
+    const reason = error instanceof Error ? error.message : String(error)
+    return failWith(`cannot hand the Requesty key to AgentOS safely: ${reason}`)
+  }
 }
 
 /** The plugins directories only hold what was just built: emptied, then filled with the JARs under their own name. */
@@ -424,61 +455,42 @@ async function isUp(url: string): Promise<boolean> {
   }
 }
 
-/**
- * The reason the dev dataset reports DOWN in the health of AgentOS, undefined otherwise (it answers, or it is not up yet).
- * Only asked once the health is not 2xx: an `OUT_OF_SERVICE` dataset (not applied yet) is waited for, a `DOWN` one never
- * comes back, so waiting for the timeout would only hide it.
- */
-async function datasetDownReason(url: string): Promise<string | undefined> {
+/** ONE request to the health of AgentOS: its 2xx status and its body, undefined when it does not answer. */
+async function readHealth(url: string): Promise<HealthReading | undefined> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(1500) })
-    return datasetFailure(await res.text())
+    return { ok: res.ok, body: await res.text() }
   } catch {
     return undefined
   }
 }
 
 /**
- * Poll every 2 s until all checks answer 2xx. A check whose window is dead (crashed, kept by remain-on-exit) or gone
- * fails at once, the first unready one on timeout. The error names the check (`client`, `cockpit` when Express answers
- * but cannot serve an app), `failedService` is the window to read. The health of AgentOS includes the dev dataset (it
- * answers 503 until the dataset is applied), so a ready stack has its dataset; when the dataset failed (DOWN), the wait
- * stops at once and the error names it and its log.
+ * The loop is `waitForReadiness` (dev-stack-helpers.ts, tested with injected effects): a ready stack answers on every
+ * check and, with the dataset, AgentOS is UP with `devDataset` UP. `onAgentosConfigRead` fires once AgentOS reports its
+ * dataset component, i.e. once its configuration (the key file) has been read.
  */
-async function waitReady(
+function waitReady(
   session: string,
   base: number,
   timeoutSeconds: number,
-  datasetLog: string | undefined
-): Promise<{ failedService?: string; error?: string }> {
-  const checks = readyChecks(base)
-  const ready = new Set<string>()
-  const deadline = Date.now() + timeoutSeconds * 1000
-  for (;;) {
-    for (const check of checks) {
-      if (ready.has(check.service)) continue
-      if (await isUp(check.url)) {
-        ready.add(check.service)
-        log(`${check.service} is up`)
-      } else if (paneState(session, check.window) !== 'alive') {
-        return { failedService: check.window, error: `${check.service}: ${check.window} exited before it was ready` }
-      } else if (datasetLog !== undefined && check.service === 'agentos') {
-        const reason = await datasetDownReason(check.url)
-        if (reason !== undefined) {
-          return { failedService: check.window, error: datasetFailureMessage(reason, datasetLog) }
-        }
-      }
-    }
-    if (ready.size === checks.length) return {}
-    if (Date.now() >= deadline) {
-      const first = checks.find((c) => !ready.has(c.service))!
-      return {
-        failedService: first.window,
-        error: `${first.service} not ready after ${timeoutSeconds}s (${first.url})`,
-      }
-    }
-    await sleep(2000)
-  }
+  datasetRequested: boolean,
+  agentosLog: string,
+  onAgentosConfigRead: () => void
+): Promise<ReadinessOutcome> {
+  return waitForReadiness(
+    {
+      checks: readyChecks(base),
+      isUp,
+      readHealth,
+      windowAlive: (window) => paneState(session, window) === 'alive',
+      sleep,
+      now: Date.now,
+      log,
+      onAgentosConfigRead,
+    },
+    { timeoutSeconds, datasetRequested, agentosLog }
+  )
 }
 
 // --- commands --------------------------------------------------------------------------------------------------------
@@ -495,6 +507,14 @@ async function up(options: CliOptions): Promise<void> {
 
   await takeOver(session)
   if (options.fresh) resetData(layout)
+  // The file an earlier version of the launcher kept in the stack root: removed whether or not the dataset is on.
+  try {
+    if (removeLegacyDevDatasetKeyFile(layout.root))
+      log('removed the key file an earlier launcher left in the stack root')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    log(`WARNING: could not remove the legacy key file of the stack root (${reason}): remove it by hand`)
+  }
   const dataset = datasetEnabled(options)
   if (options.build) build(dataset)
   else {
@@ -511,27 +531,58 @@ async function up(options: CliOptions): Promise<void> {
   } catch (error) {
     return failWith(error instanceof Error ? error.message : String(error), { failedService: 'build' })
   }
-  const datasetLaunch = resolveDataset(options, layout)
+  const datasetJar = resolveDataset(options)
 
-  const base = await reserveBlock(session, options.ttlSeconds, stopCommand(prefix))
-  log(`block ${base} reserved (marker port ${markerPort(base)})`)
+  // From here the key (if any) exists on disk: whatever ends this launcher, the `finally` below, the exit handlers and
+  // the signal handlers remove it. Only a SIGKILL or a crash leaves it, to be recovered by the next launch.
+  const keyTransport = datasetJar === undefined ? undefined : openKeyTransport()
+  let outcome: ReadinessOutcome
+  let base: number
+  try {
+    base = await reserveBlock(session, options.ttlSeconds, stopCommand(prefix))
+    log(`block ${base} reserved (marker port ${markerPort(base)})`)
 
-  fs.mkdirSync(layout.logsDir, { recursive: true })
-  for (const command of serviceCommands({ repo, base, layout, agentosJar, factoryJar, java, dataset: datasetLaunch })) {
-    const file = logFile(layout, command.window)
-    fs.writeFileSync(file, '')
-    // One tmux call creates the window, keeps its pane on exit and pipes its output to the log: a service that dies
-    // at once still leaves its window, with its last output, for diagnosis.
-    tmux(serviceWindowArgs(session, command, file, process.env))
-    log(`${command.window} started`)
+    const datasetLaunch: DevDatasetLaunch | undefined =
+      datasetJar === undefined
+        ? undefined
+        : { ...datasetJar, ...(keyTransport ? { keyFile: keyTransport.transport.file } : {}) }
+    fs.mkdirSync(layout.logsDir, { recursive: true })
+    for (const command of serviceCommands({
+      repo,
+      base,
+      layout,
+      agentosJar,
+      factoryJar,
+      java,
+      dataset: datasetLaunch,
+    })) {
+      const file = logFile(layout, command.window)
+      fs.writeFileSync(file, '')
+      // One tmux call creates the window, keeps its pane on exit and pipes its output to the log: a service that dies
+      // at once still leaves its window, with its last output, for diagnosis.
+      tmux(serviceWindowArgs(session, command, file, process.env))
+      log(`${command.window} started`)
+    }
+
+    outcome = await waitReady(
+      session,
+      base,
+      options.startTimeoutSeconds,
+      datasetLaunch !== undefined,
+      logFile(layout, 'agentos'),
+      () => {
+        if (keyTransport?.transport.dispose())
+          log('AgentOS has read its configuration: the temporary key file is removed')
+      }
+    )
+  } finally {
+    if (keyTransport !== undefined) {
+      if (!keyTransport.transport.dispose()) {
+        log(`could not remove the temporary key directory ${keyTransport.transport.dir}: remove it by hand`)
+      }
+      keyTransport.release()
+    }
   }
-
-  const outcome = await waitReady(
-    session,
-    base,
-    options.startTimeoutSeconds,
-    datasetLaunch === undefined ? undefined : logFile(layout, 'agentos')
-  )
   const failed = outcome.failedService !== undefined
   print(
     summary({
@@ -541,10 +592,12 @@ async function up(options: CliOptions): Promise<void> {
       prefix,
       repo,
       layout,
-      dataset: datasetLaunch !== undefined,
+      // Applied, as AgentOS said it: not merely requested. Kept when another service failed afterwards.
+      dataset: outcome.datasetApplied,
       ttlSeconds: options.ttlSeconds,
       now: new Date(),
-      ...outcome,
+      ...(outcome.failedService === undefined ? {} : { failedService: outcome.failedService }),
+      ...(outcome.error === undefined ? {} : { error: outcome.error }),
     })
   )
   if (failed) {

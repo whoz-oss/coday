@@ -190,31 +190,27 @@ class DevDatasetIntegrationSpec : StringSpec() {
             codayNamespace().shouldNotBeNull().name shouldBe "My Coday"
         }
 
-        "a blank repository path skips the namespace" {
-            reset()
+        listOf(
+            "missing" to "",
+            "blank" to " \t",
+            "relative" to "relative/path",
+            "nonexistent" to repoDir.resolve("nope").path,
+            "invalid" to "private-repo\u0000path",
+            "regular file" to repoDir.resolve("not-a-directory").apply { writeText("probe") }.path,
+        ).forEach { (description, path) ->
+            "a $description repository path fails only the namespace, the independent pieces still apply" {
+                reset()
+                setAdminEmail("")
 
-            dataset(repoPath = " ").apply()
+                val failure = runCatching { dataset(repoPath = path).apply() }.exceptionOrNull()
 
-            codayNamespace().shouldBeNull()
-        }
-
-        "a relative repository path skips the namespace with no write, the provider and its models are still created" {
-            reset()
-
-            dataset(repoPath = "relative/path").apply()
-
-            codayNamespace().shouldBeNull()
-            requesty().shouldNotBeNull()
-            requestyModels().map { it.alias }.toSet() shouldBe setOf("BIG", "SMALL", "default")
-        }
-
-        "a repository path that is not an existing directory skips the namespace the same way" {
-            reset()
-
-            dataset(repoPath = repoDir.resolve("nope").path).apply()
-
-            codayNamespace().shouldBeNull()
-            requesty().shouldNotBeNull()
+                failure.shouldBeInstanceOf<DevDatasetException>().pieces shouldBe listOf("namespace")
+                failure.message shouldBe "dev dataset pieces failed: namespace"
+                codayNamespace().shouldBeNull()
+                adminEmail() shouldBe DevDataset.ADMIN_EMAIL
+                requesty().shouldNotBeNull()
+                requestyModels().map { it.alias }.toSet() shouldBe setOf("BIG", "SMALL", "default")
+            }
         }
 
         "a failing namespace does not hide the provider: both are tried, and the failure names the piece" {
