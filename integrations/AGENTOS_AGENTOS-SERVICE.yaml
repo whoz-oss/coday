@@ -1,0 +1,6 @@
+name: AGENTOS_AGENTOS-SERVICE
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/agentos/agentos-service"
+  readOnly: false
+  scopeGuidance: Paths are relative to agentos/agentos-service/ (e.g. src/main/...). Use DOCS_PLAN for plans.

@@ -1,0 +1,6 @@
+name: LIBS_AGENTOS-UI
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/libs/agentos-ui"
+  readOnly: false
+  scopeGuidance: Paths are relative to libs/agentos-ui/ (e.g. src/lib/...). Use DOCS_PLAN for plans.

@@ -1,0 +1,9 @@
+name: AGENTOS_PLUGINS
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/agentos"
+  readOnly: false
+  scopeGuidance: >-
+    Paths are relative to agentos/. Write only inside agentos-*-plugin/ or agentos-plugins-filesystem/
+    (e.g. agentos-file-plugin/src/...). Never edit the SDK, service, shared modules or root build files.
+    Use DOCS_PLAN for plans.

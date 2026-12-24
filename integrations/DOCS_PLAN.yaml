@@ -1,0 +1,6 @@
+name: DOCS_PLAN
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/docs/plan"
+  readOnly: false
+  scopeGuidance: Write only your own contribution relative to docs/plan/ (e.g. issue-123/uiay.md).

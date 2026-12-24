@@ -1,0 +1,5 @@
+name: REPO_READ
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}"
+  readOnly: true

@@ -1,0 +1,6 @@
+name: AGENTOS_AGENTOS-SDK
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/agentos/agentos-sdk"
+  readOnly: false
+  scopeGuidance: Paths are relative to agentos/agentos-sdk/ (e.g. src/main/...). Use DOCS_PLAN for plans.

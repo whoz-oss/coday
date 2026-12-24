@@ -1,0 +1,6 @@
+name: DOCS
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/docs"
+  readOnly: false
+  scopeGuidance: Paths are relative to docs/ (e.g. plan/issue-123/thinker.md).
