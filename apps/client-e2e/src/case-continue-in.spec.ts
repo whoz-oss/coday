@@ -191,6 +191,22 @@ test('continue in: continuing in the same namespace creates a new case there, an
   expect(mutations).toEqual([])
 })
 
+test('continue in: a new case that the server puts in a project opens in that project', async ({ page }) => {
+  const PROJECT_ID = '55555555-5555-4555-8555-555555555555'
+  const { calls } = await mockApi(page, (call) => ({
+    status: 200,
+    body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId, projectId: PROJECT_ID },
+  }))
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.body.targetNamespaceId).toBe(SOURCE_NS)
+  await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&project=${PROJECT_ID}&case=${calls[0]!.body.caseId}`))
+})
+
 test('continue in: unchecking the box continues without the files', async ({ page }) => {
   const { calls } = await mockApi(page, (call) => ({
     status: 200,

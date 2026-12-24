@@ -84,6 +84,9 @@ export class ContinueCaseDialogComponent {
   /** The namespace of the case: marked "(this namespace)", and the only one that needs no warning about admins. */
   readonly currentNamespaceId = input<string | null>(null)
 
+  /** Name of the project of the case to continue, null for a namespace-level case. */
+  readonly sourceProjectName = input<string | null>(null)
+
   /** The new case, created. */
   readonly continued = output<Case>()
 
@@ -102,6 +105,12 @@ export class ContinueCaseDialogComponent {
     const selected = this.selected()
     return selected !== null && selected.id !== this.currentNamespaceId()
   })
+
+  /** Whether the new case stays in the project of the case: a continuation in the same namespace keeps it. */
+  protected readonly staysInProject = computed(() => !this.isOtherNamespace() && !!this.sourceProjectName())
+
+  /** Whether the new case leaves the project of the case: a project never spans namespaces. */
+  protected readonly leavesProject = computed(() => this.isOtherNamespace() && !!this.sourceProjectName())
 
   /** Whether the files of the case are copied too: checked on every opening. */
   protected readonly includeFiles = signal(true)

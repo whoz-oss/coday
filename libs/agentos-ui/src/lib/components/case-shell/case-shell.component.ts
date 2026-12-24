@@ -371,6 +371,23 @@ export class CaseShellComponent {
     return found ? (found.projectId ?? null) : this.projectId()
   }
 
+  /**
+   * Name of the project of the case the "Continue in a new case…" dialog is open on, null when the case is at the
+   * namespace level or its project is unknown: the dialog then says nothing about a project.
+   */
+  protected readonly continueSourceProjectName = computed<string | null>(() => {
+    const sourceId = this.continueSourceId()
+    if (!sourceId) return null
+    const id = this.projectOfCase(sourceId)
+    if (!id) return null
+    return (
+      this.projectState.projects().find((project) => project.id === id)?.name ??
+      (this.projectState.selectedProject()?.id === id ? this.projectState.selectedProject()?.name : undefined) ??
+      this.projectState.myProjects().find((project) => project.id === id)?.name ??
+      null
+    )
+  })
+
   /** The root case the "Move to…" dialog is open on, or null when it is closed. */
   protected readonly moveCaseId = signal<string | null>(null)
   protected readonly moveCaseTitle = computed(() => this.findCase(this.moveCaseId())?.title ?? '')
@@ -1460,7 +1477,11 @@ export class CaseShellComponent {
     // The banner must name the namespace: with no name to give, no offer is better than a wrong one.
     const namespaceName = this.namespaces().find((namespace) => namespace.id === created.namespaceId)?.name
     if (created.id && namespaceName) this.shareOffer.set({ caseId: created.id, namespaceName })
-    void this.router.navigate(['/agentos/home'], { queryParams: { ns: created.namespaceId, case: created.id } })
+    // A project case continued in its own namespace stays in its project: open it there, not at the namespace level.
+    const project = (created as CaseWithProject).projectId ?? null
+    void this.router.navigate(['/agentos/home'], {
+      queryParams: { ns: created.namespaceId, ...(project ? { project } : {}), case: created.id },
+    })
   }
 
   /** The offer was taken (the share panel opened) or declined: it is not made again. */

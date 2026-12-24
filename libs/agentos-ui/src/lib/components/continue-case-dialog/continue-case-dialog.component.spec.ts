@@ -25,6 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     [caseId]="caseId()"
     [targets]="targets()"
     [currentNamespaceId]="currentNamespaceId()"
+    [sourceProjectName]="sourceProjectName()"
     (continued)="continued.push($event)"
     (cancelled)="cancelled = cancelled + 1"
   />`,
@@ -34,6 +35,7 @@ class HostComponent {
   readonly caseId = signal<string | null>('source-1')
   readonly targets = signal<NamespaceListItem[]>(TARGETS)
   readonly currentNamespaceId = signal<string | null>('cur')
+  readonly sourceProjectName = signal<string | null>(null)
   readonly continued: Case[] = []
   cancelled = 0
 }
@@ -131,6 +133,34 @@ describe('ContinueCaseDialogComponent', () => {
 
     await pick('cur')
     expect(text()).not.toContain('Admins of')
+  })
+
+  describe('project of the case', () => {
+    it('says nothing about a project for a namespace-level case', async () => {
+      await pick('a')
+
+      expect(text()).not.toContain('stays in the project')
+      expect(text()).not.toContain('will not belong to a project')
+    })
+
+    it('says the new case stays in the project when continued in the namespace of the case', async () => {
+      host.sourceProjectName.set('Apollo')
+      await settle()
+
+      expect(text()).toContain('The new case stays in the project Apollo.')
+      expect(text()).not.toContain('will not belong to a project')
+    })
+
+    it('says the new case will not belong to a project when continued in another namespace', async () => {
+      host.sourceProjectName.set('Apollo')
+      await pick('a')
+
+      expect(text()).toContain('It will not belong to a project.')
+      expect(text()).not.toContain('stays in the project')
+
+      await pick('cur')
+      expect(text()).toContain('The new case stays in the project Apollo.')
+    })
   })
 
   it('continues on the preselected namespace, the one of the case', async () => {
