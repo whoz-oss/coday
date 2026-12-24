@@ -39,6 +39,11 @@ describe('AgentAutocompleteComponent', () => {
     Array.from(host.querySelectorAll<HTMLElement>('.ds-option-list__group'))
   const names = (host: HTMLElement): string[] =>
     options(host).map((option) => option.querySelector('.ds-option-list__label')!.textContent!.trim())
+  /** The group headers and the option labels, in DOM order (an option is read by its label cell, not its whole text). */
+  const order = (host: HTMLElement): string[] =>
+    Array.from(host.querySelectorAll('li')).map((li) =>
+      (li.querySelector('.ds-option-list__label') ?? li).textContent!.trim()
+    )
   const active = (host: HTMLElement): string[] =>
     options(host)
       .filter((option) => option.classList.contains('ds-option-list__item--active'))
@@ -65,9 +70,7 @@ describe('AgentAutocompleteComponent', () => {
     it('lists the agents then the people, each group under its heading', () => {
       const host = render([agent('Archay')], [person('alice')])
 
-      const order = Array.from(host.querySelectorAll('li')).map((li) => li.textContent!.trim().split(/\s+/)[0])
-
-      expect(order).toEqual(['Agents', '@Archay', 'People', '@alice'])
+      expect(order(host)).toEqual(['Agents', '@Archay', 'People', '@alice'])
     })
 
     it('has no Agents heading, and no separator, when there is no agent', () => {
@@ -164,9 +167,7 @@ describe('AgentAutocompleteComponent', () => {
     it('is the first option of the People group, never under Agents', () => {
       const host = render([agent('Archay')], [person('alice')], everyone(3))
 
-      const order = Array.from(host.querySelectorAll('li')).map((li) => li.textContent!.trim().split(/\s+/)[0])
-
-      expect(order).toEqual(['Agents', '@Archay', 'People', '@all', '@alice'])
+      expect(order(host)).toEqual(['Agents', '@Archay', 'People', '@all', '@alice'])
       expect(names(host)).toEqual(['@Archay', '@all', '@alice'])
     })
 
