@@ -3,9 +3,11 @@ package io.whozoss.agentos.plugins.mcp
 import io.modelcontextprotocol.client.McpClient
 import io.modelcontextprotocol.client.McpSyncClient
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport
+import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest
 import io.modelcontextprotocol.spec.McpSchema.Tool
 import io.whozoss.agentos.sdk.logging.classWithRoot
+import io.whozoss.agentos.sdk.logging.cutForLog
 import io.whozoss.agentos.sdk.logging.infoSafe
 import io.whozoss.agentos.sdk.logging.warnSafe
 import mu.KLogging
@@ -55,6 +57,8 @@ class HttpMcpConnection(
      *   (this covers bound credentials; [McpConfigParser] already warns for a static `authToken`).
      * @throws McpConnectionException if the HTTP connection, the MCP handshake or the tool listing fails.
      *   A handshake that declares no tools capability is not a failure: the connection opens with no tools.
+     *   On an HTTP authorization refusal (401, 403) the message carries the status, the `WWW-Authenticate` challenge
+     *   and the message of the root cause, for the DEBUG side only: that text comes from the remote server.
      */
     fun connect(authorization: AuthorizationHeader? = null) {
         require(config.transport == McpTransport.HTTP) {
@@ -107,7 +111,8 @@ class HttpMcpConnection(
             // The class of the failure and of its root (a timeout, a refused connection) is what diagnoses it above DEBUG; the
             // caller (ToolResolverService) logs it. The message keeps the SDK words for the user, the URL scrubbed.
             throw McpConnectionException(
-                "Failed to initialise MCP HTTP session for '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}",
+                "Failed to initialise MCP HTTP session for '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}" +
+                    e.httpFailureDetail(url, label).asSuffix(),
                 e,
             )
         }
@@ -128,7 +133,8 @@ class HttpMcpConnection(
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
             throw McpConnectionException(
-                "Failed to list the tools of MCP HTTP server '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}",
+                "Failed to list the tools of MCP HTTP server '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}" +
+                    e.httpFailureDetail(url, label).asSuffix(),
                 e,
             )
         }
@@ -144,7 +150,13 @@ class HttpMcpConnection(
             val result = try {
                 client.callTool(request)
             } catch (e: Exception) {
-                throw McpConnectionException("Tool call '$toolName' failed: ${e.message}", e)
+                // connect() succeeded, so the url is set
+                val url = config.url!!
+                throw McpConnectionException(
+                    "Tool call '$toolName' failed (${e.classWithRoot()}): ${e.message.scrubbed(url, config.label)}" +
+                        e.httpFailureDetail(url, config.label).asSuffix(),
+                    e,
+                )
             }
             val formatted = McpResultFormatter.format(result)
             return if (result.isError == true) {
@@ -184,6 +196,42 @@ class HttpMcpConnection(
          * can echo the request URI, query string included. The message is otherwise kept as is.
          */
         private fun String?.scrubbed(url: String, label: String): String? = this?.replace(url, label)
+
+        /** [this] as a suffix of an exception message: `"; "` then itself, or nothing when empty. */
+        private fun String.asSuffix(): String = if (isEmpty()) "" else "; $this"
+
+        /**
+         * What the message of [this] failure lacks to diagnose it, for the DEBUG side only (the text comes from the remote
+         * server): the HTTP status and the `WWW-Authenticate` challenge of an authorization refusal, then the message of
+         * the root cause. Empty when there is nothing to add. Bounded and scrubbed of the raw [url] like the rest of the
+         * message.
+         *
+         * Never reads the request snapshot of the SDK exception: it holds our `Authorization` header. Only the status and
+         * the `WWW-Authenticate` values of the response are read.
+         */
+        internal fun Throwable.httpFailureDetail(url: String, label: String): String {
+            val chain = generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH).toList()
+            val parts = mutableListOf<String>()
+
+            chain.filterIsInstance<McpHttpClientTransportAuthorizationException>().firstOrNull()?.responseInfo?.let { response ->
+                val challenge = response.headers().allValues("WWW-Authenticate")
+                parts +=
+                    if (challenge.isEmpty()) {
+                        "HTTP ${response.statusCode()}, no WWW-Authenticate header"
+                    } else {
+                        "HTTP ${response.statusCode()}, WWW-Authenticate: ${challenge.joinToString(", ")}"
+                    }
+            }
+
+            val root = chain.last()
+            if (root !== this && !root.message.isNullOrBlank() && root.message != message) {
+                parts += "root cause: ${root.message}"
+            }
+
+            return parts.joinToString("; ").scrubbed(url, label)!!.cutForLog()
+        }
+
+        private const val MAX_CAUSE_DEPTH = 10
 
         /**
          * Splits a full MCP URL into (baseUrl, endpoint) for the MCP Java SDK.
