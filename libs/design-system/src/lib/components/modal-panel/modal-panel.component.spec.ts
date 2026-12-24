@@ -109,13 +109,18 @@ describe('ModalPanelComponent', () => {
   it('traps Tab and Shift+Tab inside the panel', async () => {
     await render()
 
-    el('#b').focus()
-    const tab = press(el('#b'), 'Tab')
+    // The panel holds three tab stops (#a, #b, #c): Tab goes forward, wraps from the last to the first, and Shift+Tab
+    // wraps from the first to the last.
+    press(el('#a'), 'Tab')
+    expect(document.activeElement).toBe(el('#b'))
+
+    el('#c').focus()
+    const tab = press(el('#c'), 'Tab')
     expect(tab.defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(el('#a'))
 
     press(el('#a'), 'Tab', { shiftKey: true })
-    expect(document.activeElement).toBe(el('#b'))
+    expect(document.activeElement).toBe(el('#c'))
   })
 
   it('brings back a focus moved outside by a script', async () => {
