@@ -36,6 +36,11 @@
       @if (isOtherNamespace()) {
         <p class="ds-hint">Admins of {{ target.name }} will be able to see it.</p>
       }
+      @if (staysInProject()) {
+        <p class="ds-hint">The new case stays in the project {{ sourceProjectName() }}.</p>
+      } @else if (leavesProject()) {
+        <p class="ds-hint">It will not belong to a project.</p>
+      }
     } @else {
       <p class="continue-case-dialog__notice">No namespace is available.</p>
     }

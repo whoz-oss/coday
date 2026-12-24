@@ -60,7 +60,15 @@ class FreeCaseStarterForUserToolUnitSpec :
         fun input(
             user: String = targetId.toString(),
             agent: String = "Reporter",
-        ) = FreeCaseStarterForUserTool.Input(agentName = agent, prompt = "prompt", userId = user)
+            project: String? = null,
+            namespaceLevel: Boolean? = null,
+        ) = FreeCaseStarterForUserTool.Input(
+            agentName = agent,
+            prompt = "prompt",
+            userId = user,
+            project = project,
+            namespaceLevel = namespaceLevel,
+        )
 
         "is named FreeCaseStarterForUser, prefixed by the integration config name when there is one" {
             tool().name shouldBe "FreeCaseStarterForUser"
@@ -161,12 +169,59 @@ class FreeCaseStarterForUserToolUnitSpec :
                 CaseStarterOutput(caseId = newCaseId)
         }
 
+        "in a project, the text, the metadata and the structured output say which one" {
+            val projectId = UUID.randomUUID()
+            val starter =
+                mockk<CaseStarterService> {
+                    every { start(any()) } returns started().copy(projectId = projectId, projectName = "Alpha")
+                }
+
+            val result = tool(starter).execute(input(), context())
+
+            result.output shouldContain "in project 'Alpha'"
+            result.metadata["projectId"] shouldBe projectId.toString()
+            mapper.treeToValue(result.structuredOutput, CaseStarterOutput::class.java) shouldBe
+                CaseStarterOutput(caseId = newCaseId, projectId = projectId)
+        }
+
+        // -------------------------------------------------------------------------
+        // Destination
+        // -------------------------------------------------------------------------
+
+        "without project nor namespaceLevel the destination is the one of the calling case" {
+            val request = slot<CaseStarterRequest>()
+            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+
+            tool(starter).execute(input(), context())
+
+            request.captured.destination shouldBe CaseDestination.SameAsCaller
+        }
+
+        "a project, trimmed, or the namespace level, is handed to the service as the destination" {
+            val request = slot<CaseStarterRequest>()
+            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+
+            tool(starter).execute(input(project = " Alpha "), context())
+            request.captured.destination shouldBe CaseDestination.Project("Alpha")
+
+            tool(starter).execute(input(namespaceLevel = true), context())
+            request.captured.destination shouldBe CaseDestination.NamespaceLevel
+        }
+
+        "a project together with namespaceLevel true, or a blank project, is INVALID_INPUT, and nothing is started" {
+            val starter = service()
+
+            tool(starter).execute(input(project = "Alpha", namespaceLevel = true), context()).errorType shouldBe "INVALID_INPUT"
+            tool(starter).execute(input(project = " "), context()).errorType shouldBe "INVALID_INPUT"
+            verify(exactly = 0) { starter.start(any()) }
+        }
+
         // -------------------------------------------------------------------------
         // Schema and description
         // -------------------------------------------------------------------------
 
         "the input schema declares exactly the fields of Input, and requires the userId" {
-            val everyField = FreeCaseStarterForUserTool.Input("agent", "prompt", "user", "title", emptyMap())
+            val everyField = FreeCaseStarterForUserTool.Input("agent", "prompt", "user", "title", emptyMap(), "project", true)
             val inputFields = mapper.valueToTree<JsonNode>(everyField).propertyNames().asSequence().toList()
             val schema = mapper.readTree(tool().inputSchema)
 
@@ -184,6 +239,13 @@ class FreeCaseStarterForUserToolUnitSpec :
         "the description says the case runs for the given user, and that only an administrator can name another one" {
             tool().description shouldContain "given by userId"
             tool().description shouldContain "administrator of the namespace"
+        }
+
+        "the description says the case lands in the project of the current case, and that the user must access the chosen project" {
+            tool().description shouldContain "in the project of the current case"
+            tool().description shouldContain "`project`"
+            tool().description shouldContain "`namespaceLevel`"
+            tool().description shouldContain "to that project"
         }
 
         "the description lists the allowed and the denied agents, each only when they restrict something" {

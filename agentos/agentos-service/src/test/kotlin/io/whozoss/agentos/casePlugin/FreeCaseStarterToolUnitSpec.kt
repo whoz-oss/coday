@@ -234,14 +234,104 @@ class FreeCaseStarterToolUnitSpec :
                 CaseStarterOutput(caseId = newCaseId)
         }
 
-        "the structured output is a CaseStarterOutput, with exactly the fields the output schema declares, all required" {
+        "the structured output is a CaseStarterOutput, with exactly the fields the output schema declares, and only caseId required" {
             val t = tool()
             val schema = t.outputSchema()!!
             val result = t.execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context())
             val declared = schema["properties"].propertyNames().asSequence().toList()
 
             result.structuredOutput!!.propertyNames().asSequence().toList() shouldContainExactlyInAnyOrder declared
-            schema["required"].values().map { it.asText() } shouldContainExactlyInAnyOrder declared
+            schema["required"].values().map { it.asText() } shouldBe listOf("caseId")
+        }
+
+        "in a project, the text, the metadata and the structured output say which one" {
+            val projectId = UUID.randomUUID()
+            val starter = service(started().copy(projectId = projectId, projectName = "Alpha"))
+
+            val result = tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context())
+
+            result.output shouldContain "in project 'Alpha'"
+            result.metadata["projectId"] shouldBe projectId.toString()
+            mapper.treeToValue(result.structuredOutput, CaseStarterOutput::class.java) shouldBe
+                CaseStarterOutput(caseId = newCaseId, projectId = projectId)
+        }
+
+        "in a project whose name is unknown, the text falls back to the id" {
+            val projectId = UUID.randomUUID()
+            val starter = service(started().copy(projectId = projectId, projectName = null))
+
+            tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context()).output shouldContain
+                "in project '$projectId'"
+        }
+
+        "at the namespace level, the text says so and the metadata has no projectId" {
+            val result = tool().execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context())
+
+            result.output shouldContain "at the namespace level"
+            result.metadata.containsKey("projectId") shouldBe false
+            result.structuredOutput!!["projectId"].isNull shouldBe true
+        }
+
+        // -------------------------------------------------------------------------
+        // Destination
+        // -------------------------------------------------------------------------
+
+        "without project nor namespaceLevel the destination is the one of the calling case" {
+            val request = slot<CaseStarterRequest>()
+            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+
+            tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt", namespaceLevel = false), context())
+
+            request.captured.destination shouldBe CaseDestination.SameAsCaller
+        }
+
+        "a project is handed over trimmed, as a project destination" {
+            val request = slot<CaseStarterRequest>()
+            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+
+            tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt", project = "  Alpha "), context())
+
+            request.captured.destination shouldBe CaseDestination.Project("Alpha")
+        }
+
+        "namespaceLevel true is handed over as the namespace level" {
+            val request = slot<CaseStarterRequest>()
+            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+
+            tool(starter).executeWithJson("""{"agentName": "Reporter", "prompt": "go", "namespaceLevel": true}""", context())
+
+            request.captured.destination shouldBe CaseDestination.NamespaceLevel
+        }
+
+        "a project together with namespaceLevel true is INVALID_INPUT, and nothing is started" {
+            val starter = service()
+
+            val result =
+                tool(starter).execute(
+                    FreeCaseStarterTool.Input("Reporter", "prompt", project = "Alpha", namespaceLevel = true),
+                    context(),
+                )
+
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_INPUT"
+            verify(exactly = 0) { starter.start(any()) }
+        }
+
+        "a blank project is INVALID_INPUT, and nothing is started" {
+            val starter = service()
+
+            val result = tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt", project = "   "), context())
+
+            result.errorType shouldBe "INVALID_INPUT"
+            verify(exactly = 0) { starter.start(any()) }
+        }
+
+        "the new refusal PROJECT_NOT_FOUND reaches the LLM as its errorType" {
+            val result =
+                tool(refusingService(CaseStarterRefusal.PROJECT_NOT_FOUND))
+                    .execute(FreeCaseStarterTool.Input("Reporter", "prompt", project = "Nowhere"), context())
+
+            result.errorType shouldBe "PROJECT_NOT_FOUND"
         }
 
         "a refusal becomes a tool error carrying its reason as errorType, and no structured output" {
@@ -313,6 +403,12 @@ class FreeCaseStarterToolUnitSpec :
         "the description says the case runs for the current user, and does not mention userId" {
             tool().description shouldContain "for the current user"
             tool().description shouldNotContain "userId"
+        }
+
+        "the description says the case lands in the project of the current case, and how to choose another place" {
+            tool().description shouldContain "in the project of the current case"
+            tool().description shouldContain "`project`"
+            tool().description shouldContain "`namespaceLevel`"
         }
 
         "the description lists the allowed agents only when they are restricted" {

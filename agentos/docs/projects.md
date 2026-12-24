@@ -97,6 +97,17 @@ The namespace-level case lists (`/by-parentId/{ns}`, `/by-parentId/{ns}/mine`, `
 cases. A case created from a project case (a sub-case, or one started by `FreeCaseStarter`) belongs to the same project;
 `FreeCaseStarterForUser` refuses a target user who cannot contribute to it.
 
+### CASE tools
+
+`CurrentCase` and `GetCase` show the project of a case (`projectId`, `projectName`; none at the namespace level).
+`FreeCaseStarter` and `FreeCaseStarterForUser` create the case in the project of the calling case by default, and accept
+two optional inputs to choose: `project` (id or name of a project of the current namespace) or `namespaceLevel: true`
+(both together, or a blank `project`, is `INVALID_INPUT`). An unknown, removed, other-namespace or unreadable project is
+`PROJECT_NOT_FOUND`; a project the caller cannot contribute to is `FORBIDDEN`, and for another user who cannot
+contribute to it `TARGET_NO_ACCESS`. Their result carries the `projectId` of the new case. `ContinueInNewCase` and
+`POST /api/cases/{id}/continue` keep a project case in its project when continued in its own namespace (403 when the
+caller cannot contribute to it); continued in another namespace, the new case is a namespace-level case.
+
 ## Resources: shared and local
 
 - **Shared with the namespace**: the agents and the integrations stay managed at namespace level. A project case keeps its

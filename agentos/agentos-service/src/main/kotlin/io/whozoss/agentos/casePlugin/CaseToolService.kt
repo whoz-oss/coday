@@ -7,6 +7,8 @@ import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.Project
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -23,6 +25,7 @@ import java.util.UUID
  *   [CaseToolService.MAX_CHILDREN].
  * @param childrenTotal The readable, active, direct sub-cases before the cap.
  * @param isCurrent True when the case is the one the calling agent runs in.
+ * @param project The project the case belongs to, null for a namespace-level case (or a project that cannot be loaded).
  */
 data class CaseCard(
     val case: Case,
@@ -32,6 +35,7 @@ data class CaseCard(
     val children: List<CaseEntry>,
     val childrenTotal: Int,
     val isCurrent: Boolean,
+    val project: Project? = null,
 )
 
 /**
@@ -75,7 +79,18 @@ class CaseToolService(
     private val caseRepository: CaseRepository,
     private val caseEventService: CaseEventService,
     private val permissionService: PermissionService,
+    private val projectRepository: ProjectRepository,
 ) {
+    /**
+     * The project of the case [caseId], or null for a namespace-level case, a missing case or a project that cannot be
+     * loaded. No permission check: it serves the case the calling agent runs in (see `CurrentCase`).
+     */
+    fun findCurrentCaseProject(caseId: UUID): Project? =
+        caseRepository
+            .findByIds(listOf(caseId))
+            .firstOrNull()
+            ?.let { projectOf(it) }
+
     /**
      * Returns the ordered events of [caseId], or null when:
      * - [userId] is null (anonymous call)
@@ -130,8 +145,12 @@ class CaseToolService(
                 children = entries.take(MAX_CHILDREN),
                 childrenTotal = entries.size,
                 isCurrent = case.id == currentCaseId,
+                // Whoever reads a project case reads its project (agentos/docs/projects.md, permission rule of a project case).
+                project = projectOf(case),
             )
         }
+
+    private fun projectOf(case: Case): Project? = case.projectId?.let { projectRepository.findByIds(listOf(it)).firstOrNull() }
 
     /**
      * [caseId] when [userId] holds Case READ on it, it exists and it belongs to [namespaceId]; null otherwise. The

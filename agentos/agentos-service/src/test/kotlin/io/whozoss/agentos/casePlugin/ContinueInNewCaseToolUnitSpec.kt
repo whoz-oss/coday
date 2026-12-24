@@ -133,6 +133,28 @@ class ContinueInNewCaseToolUnitSpec :
             structured["namespaceName"].asText() shouldBe "Finance"
             structured["copiedFiles"].asInt() shouldBe 0
             structured["created"].asBoolean() shouldBe true
+            structured["projectId"].isNull shouldBe true
+            result.output shouldNotContain "project"
+        }
+
+        "a case continued in a project gives the project of the new case, in the text and the structured output" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            every { f.continuationService.continueCase(any(), any(), any(), any(), any()) } returns
+                ContinuedCase(newCase.copy(projectId = projectId), created = true, copiedFiles = 0)
+
+            val result = f.tool.execute(null, context())
+
+            result.output shouldContain "project $projectId"
+            result.structuredOutput!!["projectId"].asText() shouldBe projectId.toString()
+        }
+
+        "the output schema offers projectId without requiring it, and the description says a project case stays in its project" {
+            val f = Fixture()
+
+            ContinueInNewCaseTool.OUTPUT_SCHEMA["properties"].has("projectId") shouldBe true
+            ("projectId" in ContinueInNewCaseTool.OUTPUT_SCHEMA["required"].values().map { it.asText() }) shouldBe false
+            f.tool.description shouldContain "stays in its project"
         }
 
         "a blank targetNamespace is the current namespace" {
@@ -359,6 +381,7 @@ class ContinueInNewCaseToolUnitSpec :
         "the output schema declares what the tool returns" {
             val properties = ContinueInNewCaseTool.OUTPUT_SCHEMA["properties"].propertyNames().asSequence().toList()
 
-            properties shouldBe listOf("caseId", "reference", "title", "namespaceId", "namespaceName", "copiedFiles", "created")
+            properties shouldBe
+                listOf("caseId", "reference", "title", "namespaceId", "namespaceName", "projectId", "copiedFiles", "created")
         }
     })

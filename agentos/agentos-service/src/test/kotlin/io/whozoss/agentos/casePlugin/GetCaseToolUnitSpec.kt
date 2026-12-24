@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.project.Project
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -56,6 +57,7 @@ class GetCaseToolUnitSpec :
             children: List<Case> = emptyList(),
             total: Int = children.size,
             isCurrent: Boolean = false,
+            project: Project? = null,
         ) = CaseCard(
             case = case,
             lastActivity = active,
@@ -64,6 +66,7 @@ class GetCaseToolUnitSpec :
             children = children.map { CaseEntry(it, active) },
             childrenTotal = total,
             isCurrent = isCurrent,
+            project = project,
         )
 
         fun tool(
@@ -229,5 +232,44 @@ class GetCaseToolUnitSpec :
             structured["children"][0]["reference"].asString() shouldBe "agentos://case/${child.id}"
             val required: List<String> = t.outputSchema()!!.get("required").values().map { node -> node.asString() }
             required.forEach { property -> withClue(property) { structured.has(property) shouldBe true } }
+        }
+
+        "a project case shows its project in the text and the structured output" {
+            val project = Project(namespaceId = namespaceId, name = "Alpha")
+            val target = case().copy(projectId = project.id)
+            val service = mockk<CaseToolService>()
+            every { service.findCaseCard(any(), any(), any(), any()) } returns card(target, project = project)
+
+            val result = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context())
+
+            result.output shouldContain "Project: Alpha (${project.id})"
+            result.structuredOutput!!["projectId"].asString() shouldBe project.id.toString()
+            result.structuredOutput!!["projectName"].asString() shouldBe "Alpha"
+        }
+
+        "a namespace-level case says so and has no project in the structured output" {
+            val target = case()
+            val service = mockk<CaseToolService>()
+            every { service.findCaseCard(any(), any(), any(), any()) } returns card(target)
+
+            val result = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context())
+
+            result.output shouldContain "Project: none (namespace level)"
+            result.structuredOutput!!.has("projectId") shouldBe false
+            result.structuredOutput!!.has("projectName") shouldBe false
+        }
+
+        "a project that cannot be loaded still shows the project id, not the namespace level" {
+            val projectId = UUID.randomUUID()
+            val target = case().copy(projectId = projectId)
+            val service = mockk<CaseToolService>()
+            every { service.findCaseCard(any(), any(), any(), any()) } returns card(target)
+
+            val result = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context())
+
+            result.output shouldContain "Project: $projectId"
+            result.output shouldNotContain "namespace level"
+            result.structuredOutput!!["projectId"].asString() shouldBe projectId.toString()
+            result.structuredOutput!!.has("projectName") shouldBe false
         }
     })

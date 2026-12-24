@@ -636,6 +636,47 @@ describe('CaseShellComponent', () => {
       })
     })
 
+    it('opens the new case in its project when the server says it belongs to one', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+      component['continueSourceId'].set('c-1')
+
+      component['onCaseContinued']({ id: 'new-1', namespaceId: NS_ID, projectId: 'p-1' } as unknown as Case)
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: 'p-1', case: 'new-1' },
+      })
+    })
+
+    describe('name of the project of the case to continue', () => {
+      const inProject = [{ ...caseWith('c-1'), role: CaseRoleEnum.ADMIN, projectId: 'p-1' } as unknown as Case]
+
+      it('is the name of the project the case belongs to', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, inProject, { namespaces: two })
+        projectStateMock.projects.set([{ id: 'p-1', name: 'Apollo' }])
+
+        component['continueSourceId'].set('c-1')
+
+        expect(component['continueSourceProjectName']()).toBe('Apollo')
+      })
+
+      it('is null for a namespace-level case', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+        projectStateMock.projects.set([{ id: 'p-1', name: 'Apollo' }])
+
+        component['continueSourceId'].set('c-1')
+
+        expect(component['continueSourceProjectName']()).toBeNull()
+      })
+
+      it('is null while the dialog is closed, or when the name of the project is unknown', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, inProject, { namespaces: two })
+        expect(component['continueSourceProjectName']()).toBeNull()
+
+        component['continueSourceId'].set('c-1')
+        expect(component['continueSourceProjectName']()).toBeNull()
+      })
+    })
+
     /**
      * The offer to share the new case (#1902): in memory in the shell, given to the chat only while the case it was made
      * for is on display, and spent when the user declines it, takes it, or leaves the case.

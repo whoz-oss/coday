@@ -27,6 +27,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
@@ -107,6 +108,7 @@ class CaseContinuationServiceUnitSpec :
             val caseEventService = mockk<CaseEventService>()
             val namespaceService = mockk<NamespaceService>()
             val broadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
+            val projectAccessPolicy = mockk<ProjectAccessPolicy>()
 
             /** Where the files of the source live: its own case root, unless a test says another directory owns them. */
             var sourceRoot: (Case) -> ResolvedExchangeRoot = { case ->
@@ -153,6 +155,7 @@ class CaseContinuationServiceUnitSpec :
                     exchangeCapabilityService = exchangeCapabilityService,
                     caseListUpdateBroadcaster = broadcaster,
                     clock = Clock.fixed(now, ZoneOffset.UTC),
+                    projectAccessPolicy = projectAccessPolicy,
                 )
 
             val service = newService()
@@ -304,6 +307,55 @@ class CaseContinuationServiceUnitSpec :
             f.continueCase()
 
             verify(exactly = 1) { f.broadcaster.publishCaseCreated(targetNamespace.id) }
+        }
+
+        // -------------------------------------------------------------------------
+        // Projects: a continuation stays in the project of its source, in the same namespace
+        // -------------------------------------------------------------------------
+
+        "a project case continued in its own namespace stays in its project" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[f.source.id] = f.source.copy(projectId = projectId)
+            every { f.projectAccessPolicy.canContribute(caller.id, projectId) } returns true
+
+            val result = f.continueCase(target = sourceNamespace.id)
+
+            result.case.projectId shouldBe projectId
+            f.created.single().projectId shouldBe projectId
+            f.created.single().namespaceId shouldBe sourceNamespace.id
+        }
+
+        "a project case continued in another namespace is a namespace-level case, and no project right is asked" {
+            val f = Fixture()
+            f.cases[f.source.id] = f.source.copy(projectId = UUID.randomUUID())
+
+            f.continueCase(target = targetNamespace.id)
+
+            f.created.single().projectId shouldBe null
+            verify(exactly = 0) { f.projectAccessPolicy.canContribute(any(), any()) }
+        }
+
+        "a namespace-level case continued in its own namespace stays at the namespace level" {
+            val f = Fixture()
+
+            f.continueCase(target = sourceNamespace.id)
+
+            f.created.single().projectId shouldBe null
+            verify(exactly = 0) { f.projectAccessPolicy.canContribute(any(), any()) }
+        }
+
+        "a caller who cannot contribute to the project of the source cannot continue it in its namespace, and nothing is written" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[f.source.id] = f.source.copy(projectId = projectId)
+            every { f.projectAccessPolicy.canContribute(caller.id, projectId) } returns false
+
+            shouldThrow<AccessDeniedException> { f.continueCase(target = sourceNamespace.id) }
+
+            f.created shouldBe emptyList()
+            f.sent shouldBe emptyList()
+            verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import java.util.UUID
  * @param sessionContext What the caller hands to the new case: free key/value data, passed on as given to the
  *   first message, under the context the system resolves for the target user (see [CaseStarterService]). The
  *   calling case's own session context is never inherited.
+ * @param destination Where the new case lands: the project of the calling case by default.
  */
 data class CaseStarterRequest(
     val callerUserId: UUID,
@@ -26,4 +27,5 @@ data class CaseStarterRequest(
     val targetUserId: UUID? = null,
     val title: String? = null,
     val sessionContext: Map<String, Any?>? = null,
+    val destination: CaseDestination = CaseDestination.SameAsCaller,
 )

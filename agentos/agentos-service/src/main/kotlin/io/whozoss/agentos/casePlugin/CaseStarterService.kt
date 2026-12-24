@@ -10,7 +10,9 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.Project
 import io.whozoss.agentos.project.ProjectAccessPolicy
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -75,9 +77,13 @@ import java.util.UUID
  *
  * The calling case's own context is never inherited. Without either source, there is no session context.
  *
- * **Projects.** A case started from a project case belongs to the same project ([Case.projectId]), and one started for
- * another user is refused (`TARGET_NO_ACCESS`) when that user cannot contribute to the project (a guest included).
- * Started from a namespace-level case, it is a namespace-level case.
+ * **Projects.** A case started from a project case belongs to the same project ([Case.projectId]) unless the request
+ * chooses a [CaseDestination]: another project of the namespace (designated by id or name) or the namespace level. The
+ * destination is resolved before anything else is written, and refused when the project is not found for the caller
+ * (`PROJECT_NOT_FOUND`: unknown, removed, of another namespace and unreadable look the same), when the caller cannot
+ * contribute to it, or cannot create a namespace-level case (`FORBIDDEN`). A case started for another user is refused
+ * (`TARGET_NO_ACCESS`) when that user cannot contribute to the resolved project (a guest included). Started from a
+ * namespace-level case without a destination, it is a namespace-level case.
  *
  * The session context is resolved in every flow that starts a case through this service, so a caller such
  * as the loop hands over the entity only and does not resolve the user's context itself.
@@ -99,6 +105,7 @@ class CaseStarterService(
     private val permissionService: PermissionService,
     private val userSessionContextResolver: UserSessionContextResolver,
     private val projectAccessPolicy: ProjectAccessPolicy,
+    private val projectRepository: ProjectRepository,
 ) {
     /**
      * Starts the case and returns it.
@@ -114,7 +121,8 @@ class CaseStarterService(
                 "The current case was itself started by another case, so it cannot start a new one.",
             )
         }
-        val targetUser = resolveTargetUser(request, callerCase.projectId)
+        val destination = resolveDestination(request, callerCase)
+        val targetUser = resolveTargetUser(request, destination.projectId)
         val agentName =
             findDeployedAgent(
                 agentName = request.agentName,
@@ -127,7 +135,7 @@ class CaseStarterService(
 
         val sessionContext = resolveSessionContext(targetUser = targetUser, request = request)
 
-        val case = createCase(request = request, callerCase = callerCase)
+        val case = createCase(request = request, callerCase = callerCase, projectId = destination.projectId)
         startConversation(
             case = case,
             targetUser = targetUser,
@@ -138,9 +146,76 @@ class CaseStarterService(
 
         logger.info {
             "[CaseStarter] case ${case.id} started: agent='$agentName' user=${targetUser.id} " +
-                "namespace=${request.callerNamespaceId} origin=${request.callerCaseId} (by user ${request.callerUserId})"
+                "namespace=${request.callerNamespaceId} project=${destination.projectId} origin=${request.callerCaseId} " +
+                "(by user ${request.callerUserId})"
         }
-        return StartedCase(caseId = case.id, userId = targetUser.id, agentName = agentName)
+        return StartedCase(
+            caseId = case.id,
+            userId = targetUser.id,
+            agentName = agentName,
+            projectId = destination.projectId,
+            projectName = destination.projectName,
+        )
+    }
+
+    /** The project (or none) the new case lands in. [projectName] is null when there is no project or it could not be loaded. */
+    private data class ResolvedDestination(
+        val projectId: UUID?,
+        val projectName: String?,
+    )
+
+    /**
+     * Where the new case lands, refused before anything is written. [CaseDestination.SameAsCaller] keeps the project of
+     * the calling case without a new check, as before destinations existed. A chosen project must belong to the
+     * namespace of the calling case, not be removed and be readable by the caller (else `PROJECT_NOT_FOUND`, the same
+     * answer whatever the reason), and the caller must be able to contribute to it (else `FORBIDDEN`). The namespace
+     * level requires Namespace READ.
+     */
+    private fun resolveDestination(
+        request: CaseStarterRequest,
+        callerCase: Case,
+    ): ResolvedDestination =
+        when (val destination = request.destination) {
+            CaseDestination.SameAsCaller -> {
+                val project = callerCase.projectId?.let { projectRepository.findByIds(listOf(it)).firstOrNull() }
+                ResolvedDestination(callerCase.projectId, project?.name)
+            }
+
+            CaseDestination.NamespaceLevel -> {
+                if (!hasNamespacePermission(request.callerUserId, request.callerNamespaceId, Action.READ)) {
+                    refuse(CaseStarterRefusal.FORBIDDEN, "You cannot create a case at the namespace level.")
+                }
+                ResolvedDestination(null, null)
+            }
+
+            is CaseDestination.Project -> {
+                val project = findReadableProject(destination.reference, request)
+                if (!projectAccessPolicy.canContribute(request.callerUserId, project.id)) {
+                    refuse(CaseStarterRefusal.FORBIDDEN, "You cannot create cases in project '${project.name}'.")
+                }
+                ResolvedDestination(project.id, project.name)
+            }
+        }
+
+    /** The project designated by [reference] (id, else name) when it is a live project of the namespace the caller reads. */
+    private fun findReadableProject(
+        reference: String,
+        request: CaseStarterRequest,
+    ): Project {
+        val asId = runCatching { UUID.fromString(reference) }.getOrNull()
+        val project =
+            when (asId) {
+                null -> projectRepository.findByName(request.callerNamespaceId, reference)
+                else -> projectRepository.findByIds(listOf(asId)).firstOrNull()
+            }
+        return project?.takeIf {
+            it.namespaceId == request.callerNamespaceId &&
+                !it.metadata.removed &&
+                projectAccessPolicy.canRead(request.callerUserId, it.id)
+        } ?: refuse(
+            CaseStarterRefusal.PROJECT_NOT_FOUND,
+            "No project '$reference' that you can read in this namespace.",
+        )
     }
 
     /** The calling case is running: missing, it is a bug. */
@@ -189,7 +264,7 @@ class CaseStarterService(
             refuse(CaseStarterRefusal.TARGET_NO_ACCESS, "The target user has no access to this namespace.")
         }
         if (projectId != null && !projectAccessPolicy.canContribute(user.id, projectId)) {
-            refuse(CaseStarterRefusal.TARGET_NO_ACCESS, "The target user has no access to the project of the current case.")
+            refuse(CaseStarterRefusal.TARGET_NO_ACCESS, "The target user has no access to the project of the new case.")
         }
         return user
     }
@@ -275,7 +350,8 @@ class CaseStarterService(
     }
 
     /**
-     * Creates the case, tracing the calling one as its origin, inheriting its scheduled prompt and keeping its project.
+     * Creates the case, tracing the calling one as its origin, inheriting its scheduled prompt and placing it in
+     * [projectId] (resolved by [resolveDestination]).
      *
      * The [Case.scheduledPromptId] is copied unconditionally from the calling case. There is no risk of
      * unintended propagation across multiple levels: the start depth rule ([isInStartedCase]) already
@@ -287,6 +363,7 @@ class CaseStarterService(
     private fun createCase(
         request: CaseStarterRequest,
         callerCase: Case,
+        projectId: UUID?,
     ): Case =
         caseService.create(
             Case(
@@ -294,7 +371,7 @@ class CaseStarterService(
                 title = (request.title?.takeIf { it.isNotBlank() } ?: request.prompt).take(MAX_TITLE_LENGTH),
                 originCaseId = request.callerCaseId,
                 scheduledPromptId = callerCase.scheduledPromptId,
-                projectId = callerCase.projectId,
+                projectId = projectId,
             ),
         )
 

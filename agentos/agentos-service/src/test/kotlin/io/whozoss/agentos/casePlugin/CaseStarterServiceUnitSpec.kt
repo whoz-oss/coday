@@ -18,7 +18,9 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.Project
 import io.whozoss.agentos.project.ProjectAccessPolicy
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -92,6 +94,19 @@ class CaseStarterServiceUnitSpec :
             val agentConfigService = mockk<AgentConfigService>()
             val permissionService = mockk<PermissionService>()
             val projectAccessPolicy = mockk<ProjectAccessPolicy>()
+
+            /** The projects the repository knows, by id: none by default. */
+            val projects = mutableMapOf<UUID, Project>()
+            val projectRepository =
+                mockk<ProjectRepository> {
+                    every { findByIds(any<Collection<UUID>>()) } answers { firstArg<Collection<UUID>>().mapNotNull { projects[it] } }
+                    every { findByName(any(), any()) } answers {
+                        projects.values.firstOrNull {
+                            it.namespaceId == firstArg<UUID>() && !it.metadata.removed && it.nameKey == Project.nameKeyOf(secondArg())
+                        }
+                    }
+                }
+
             val caseService =
                 mockk<CaseService> {
                     every { findById(any(), any()) } answers {
@@ -119,6 +134,7 @@ class CaseStarterServiceUnitSpec :
                     permissionService = permissionService,
                     userSessionContextResolver = userSessionContextResolver,
                     projectAccessPolicy = projectAccessPolicy,
+                    projectRepository = projectRepository,
                 )
 
             init {
@@ -163,6 +179,7 @@ class CaseStarterServiceUnitSpec :
             targetUserId: UUID? = null,
             title: String? = null,
             sessionContext: Map<String, Any?>? = null,
+            destination: CaseDestination = CaseDestination.SameAsCaller,
         ) = CaseStarterRequest(
             callerUserId = caller.id,
             callerNamespaceId = namespaceId,
@@ -172,6 +189,7 @@ class CaseStarterServiceUnitSpec :
             targetUserId = targetUserId,
             title = title,
             sessionContext = sessionContext,
+            destination = destination,
         )
 
         /** Runs [start] and returns the refusal it throws; fails if it does not refuse. */
@@ -666,6 +684,169 @@ class CaseStarterServiceUnitSpec :
 
             f.created.single().projectId shouldBe projectId
             f.sent.single().actor.id shouldBe other.id.toString()
+        }
+
+        // -------------------------------------------------------------------------
+        // Destination: the project the case lands in
+        // -------------------------------------------------------------------------
+
+        /** A project of the namespace the fixture knows; [canContribute] and [canRead] are what [caller] may do in it. */
+        fun Fixture.project(
+            name: String = "Alpha",
+            ns: UUID = namespaceId,
+            removed: Boolean = false,
+            canRead: Boolean = true,
+            canContribute: Boolean = true,
+        ): Project {
+            val project = Project(metadata = EntityMetadata(removed = removed), namespaceId = ns, name = name)
+            projects[project.id] = project
+            every { projectAccessPolicy.canRead(caller.id, project.id) } returns canRead
+            every { projectAccessPolicy.canContribute(caller.id, project.id) } returns canContribute
+            return project
+        }
+
+        "the default destination keeps the project of the calling case and the result carries its id and name" {
+            val f = Fixture()
+            val project = f.project()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = project.id)
+
+            val started = f.service.start(request())
+
+            f.created.single().projectId shouldBe project.id
+            started.projectId shouldBe project.id
+            started.projectName shouldBe "Alpha"
+        }
+
+        "the default destination from a project that cannot be loaded keeps its id, without a name" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+
+            val started = f.service.start(request())
+
+            f.created.single().projectId shouldBe projectId
+            started.projectId shouldBe projectId
+            started.projectName shouldBe null
+        }
+
+        "the namespace level from a project case creates a namespace-level case" {
+            val f = Fixture()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = UUID.randomUUID())
+
+            val started = f.service.start(request(destination = CaseDestination.NamespaceLevel))
+
+            f.created.single().projectId shouldBe null
+            started.projectId shouldBe null
+            started.projectName shouldBe null
+        }
+
+        "the namespace level needs Namespace READ, else FORBIDDEN and nothing is created" {
+            val f = Fixture()
+            f.namespacePermission(caller, Action.READ, false)
+
+            refusalOf { f.service.start(request(destination = CaseDestination.NamespaceLevel)) }.reason shouldBe
+                CaseStarterRefusal.FORBIDDEN
+            f.created shouldBe emptyList()
+        }
+
+        "a project is chosen by id, from a namespace-level case" {
+            val f = Fixture()
+            val project = f.project()
+
+            val started = f.service.start(request(destination = CaseDestination.Project(project.id.toString())))
+
+            f.created.single().projectId shouldBe project.id
+            started.projectId shouldBe project.id
+            started.projectName shouldBe "Alpha"
+        }
+
+        "a project is chosen by name, ignoring case and surrounding spaces, to leave another project" {
+            val f = Fixture()
+            val beta = f.project(name = "Beta")
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = f.project(name = "Alpha").id)
+
+            val started = f.service.start(request(destination = CaseDestination.Project("  bETA ")))
+
+            f.created.single().projectId shouldBe beta.id
+            started.projectName shouldBe "Beta"
+        }
+
+        "an unknown project is PROJECT_NOT_FOUND, by name or by id, and nothing is created" {
+            val f = Fixture()
+
+            listOf("Nowhere", UUID.randomUUID().toString()).forEach { reference ->
+                refusalOf { f.service.start(request(destination = CaseDestination.Project(reference))) }.reason shouldBe
+                    CaseStarterRefusal.PROJECT_NOT_FOUND
+            }
+            f.created shouldBe emptyList()
+            verify(exactly = 0) { f.caseService.create(any()) }
+        }
+
+        "a project of another namespace is PROJECT_NOT_FOUND" {
+            val f = Fixture()
+            val foreign = f.project(ns = UUID.randomUUID())
+
+            refusalOf { f.service.start(request(destination = CaseDestination.Project(foreign.id.toString()))) }.reason shouldBe
+                CaseStarterRefusal.PROJECT_NOT_FOUND
+            f.created shouldBe emptyList()
+        }
+
+        "a removed project is PROJECT_NOT_FOUND" {
+            val f = Fixture()
+            val gone = f.project(removed = true)
+
+            refusalOf { f.service.start(request(destination = CaseDestination.Project(gone.id.toString()))) }.reason shouldBe
+                CaseStarterRefusal.PROJECT_NOT_FOUND
+            f.created shouldBe emptyList()
+        }
+
+        "a project the caller cannot read is PROJECT_NOT_FOUND, with the same message as an unknown one" {
+            val f = Fixture()
+            val hidden = f.project(name = "Hidden", canRead = false, canContribute = false)
+
+            val unreadable = refusalOf { f.service.start(request(destination = CaseDestination.Project("Hidden"))) }
+            val unknown = refusalOf { f.service.start(request(destination = CaseDestination.Project("Nowhere"))) }
+
+            unreadable.reason shouldBe CaseStarterRefusal.PROJECT_NOT_FOUND
+            unreadable.message shouldBe "No project 'Hidden' that you can read in this namespace."
+            unknown.message shouldBe "No project 'Nowhere' that you can read in this namespace."
+            hidden.name shouldBe "Hidden"
+            f.created shouldBe emptyList()
+        }
+
+        "a project the caller reads but cannot contribute to (a guest) is FORBIDDEN" {
+            val f = Fixture()
+            val project = f.project(canContribute = false)
+
+            refusalOf { f.service.start(request(destination = CaseDestination.Project(project.id.toString()))) }.reason shouldBe
+                CaseStarterRefusal.FORBIDDEN
+            f.created shouldBe emptyList()
+        }
+
+        "for another user, the chosen project (not the one of the calling case) is the one the target must contribute to" {
+            val f = Fixture()
+            f.namespacePermission(caller, Action.WRITE, true)
+            val project = f.project()
+            val callerProject = f.project(name = "Beta")
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = callerProject.id)
+            every { f.projectAccessPolicy.canContribute(other.id, project.id) } returns false
+            every { f.projectAccessPolicy.canContribute(other.id, callerProject.id) } returns true
+
+            refusalOf {
+                f.service.start(request(targetUserId = other.id, destination = CaseDestination.Project(project.id.toString())))
+            }.reason shouldBe CaseStarterRefusal.TARGET_NO_ACCESS
+            f.created shouldBe emptyList()
+        }
+
+        "for another user, the namespace level needs no project access of the target" {
+            val f = Fixture()
+            f.namespacePermission(caller, Action.WRITE, true)
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = UUID.randomUUID())
+
+            val started = f.service.start(request(targetUserId = other.id, destination = CaseDestination.NamespaceLevel))
+
+            started.userId shouldBe other.id
+            f.created.single().projectId shouldBe null
         }
 
         // -------------------------------------------------------------------------
