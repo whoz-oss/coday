@@ -96,6 +96,8 @@
           <button
             class="mobile-drawer__ns-btn"
             type="button"
+            aria-haspopup="dialog"
+            [attr.aria-expanded]="nsMenuOpen()"
             [class.mobile-drawer__ns-btn--open]="nsMenuOpen()"
             (click)="nsMenuToggled.emit($event)"
           >
@@ -125,12 +127,8 @@
               (click)="nsMenuClosed.emit($event)"
               (keyup.escape)="nsMenuClosed.emit($event)"
             ></div>
-            <!-- The panel stops every key: Escape typed in the menu closes the menu only, not the drawer. -->
-            <div
-              class="mobile-drawer__ns-menu"
-              tabindex="-1"
-              (keydown.escape)="closeNsMenu(); $event.stopPropagation()"
-            >
+            <!-- dsPopover stops its own Escape: Escape typed in the menu closes the menu only, not the drawer. -->
+            <div dsPopover aria-label="Namespaces" class="mobile-drawer__ns-menu" (dismissed)="closeNsMenu()">
               <agentos-namespace-menu
                 [namespaces]="namespaces()"
                 [selectedId]="selectedNamespace()?.id ?? null"
@@ -141,7 +139,6 @@
                 (projectSelected)="sharedProjectSelected.emit($event)"
                 (starToggled)="namespaceStarToggled.emit($event)"
                 (configureRequested)="configureNamespaceRequested.emit()"
-                (closeRequested)="closeNsMenu()"
               />
             </div>
           }

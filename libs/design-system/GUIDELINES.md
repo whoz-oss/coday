@@ -144,7 +144,7 @@ A class kept on a `ds-*` host is a layout hook only (margin, gap, flex, alignmen
 
 ## Menus and lists
 
-Four roles, four primitives. A local menu or list look is never drawn: `tools/design-tokens/src/menu-list-family.spec.ts` fails on a hand-written `role="menu"`, on a `mat-menu` without `ds-menu-panel`, on a hand-made `dl` and on the removed copies.
+Roles, primitives. A local menu or list look is never drawn: `tools/design-tokens/src/menu-list-family.spec.ts` fails on a hand-written `role="menu"`, `role="listbox"` or `role="option"`, on a `mat-menu` without `ds-menu-panel`, on a hand-made `dl` and on the removed copies.
 
 | role | primitive | use |
 | --- | --- | --- |
@@ -152,28 +152,30 @@ Four roles, four primitives. A local menu or list look is never drawn: `tools/de
 | menu | `<mat-menu class="ds-menu-panel">` | a Material menu with a custom trigger or links (cockpit) |
 | menu | `dsMenu` + `dsMenuItem` + `dsMenuSeparator` | an in-place menu whose host owns the open state and the position (user menus) |
 | listbox (`role="listbox"`, `option`) | `ds-option-list` | one choice among several; `aria-activedescendant`, the host may drive it |
+| popover (`role="dialog"`, non-modal) | `dsPopover` + native `ul` + `dsListButton` | a filter, or several buttons per row (the namespace picker) |
+| row buttons of a sheet | `dsListButton` | the actions of a modal bottom sheet |
 | list | a native `ul` / `ol` | content: no keyboard, no role |
 | definition list | `dl[dsDefinitionList]` | read-only label / value pairs |
+| member of a roster | `ds-member-row` | `card` (default) for the admin rosters, `variant="flat"` in a side panel; `avatar` is a person (photo or initials, in their colour) or an agent |
 
 - **Never mix them**: no button inside a `menuitem` or an `option`, no `role="menu"` written by hand, no universal list component.
 - **One look for both menu engines**: the Material panel and the in-place `.ds-menu` read the same mixins of `_primitives.scss` (surface, divider border, medium radius, large shadow, 4 px padding; items 36 px, 44 px with a coarse pointer, 14 px text). A group label is `.ds-menu-label`, a trailing state text `.ds-menu-item__meta`, a trailing check `.ds-menu-item__check`, the destructive item of a Material menu `data-variant="danger"`.
 - **A read-only identity header** at the top of a menu (avatar, name, secondary line) is `.ds-menu-header` (`__avatar`, `__text`, `__name`, `__detail`).
 - **A toggle in a menu** is `[checked]` on a `dsMenuItem` (`menuitemcheckbox` + `aria-checked`); a choice among several is `role="menuitemradio"` + `aria-checked` on a `mat-menu-item`. The trigger of an in-place menu has `aria-haspopup="menu"` and `aria-expanded`.
-- **A class kept on a `dsMenu` host is a layout rule** (position, inset, z-index, transform, min-width, max-height, overflow, margin), never a look.
+- **A class kept on a `dsMenu`, `dsPopover` or `dsListButton` host is a layout rule** (position, inset, z-index, transform, min-width, max-height, overflow, margin), never a look.
+- **`ds-option-list`**: `aria-selected` is the chosen value (`selected`), never the active row (the active row is the `--active` class and `aria-activedescendant`); a suggestion list has no chosen value. `[focusable]="false"` when a textarea or a chip drives the list (no Tab stop, a press does not move the focus). `layout="columns"` aligns the typed name (code font) and its description; a `dsOptionContent` template fills the text of a row for a host that shows more (a hint, an icon, a tag, an avatar stack), with `.ds-option-list__label`, `__description`, `__muted`, `__icon`.
 
-| key | `dsMenu` | `ds-option-list` |
-| --- | --- | --- |
-| focus on open | first enabled item | the listbox takes the focus (the options never do; `aria-activedescendant`) |
-| ArrowDown / ArrowUp | next / previous item, wrapping | next / previous option, clamped |
-| Home / End | first / last item | first / last option |
-| Enter / Space | the native click of the item | pick the active option |
-| Escape | `dismissed`, stops there (a drawer or dialog around it stays open) | left to the host |
-| Tab | `dismissed`, the focus moves on | left to the host |
-| on close | the focus goes back to the trigger if it was in the menu | the host decides |
+| key | `dsMenu` | `dsPopover` | `ds-option-list` |
+| --- | --- | --- | --- |
+| focus on open | first enabled item | decided by the content (the namespace menu focuses its filter) | the listbox takes the focus (the options never do; `aria-activedescendant`) |
+| ArrowDown / ArrowUp | next / previous item, wrapping | native | next / previous option, clamped |
+| Home / End | first / last item | native | first / last option |
+| Enter / Space | the native click of the item | native | pick the active option |
+| Escape | `dismissed`, stops there (a drawer or dialog around it stays open) | `dismissed`, stops there | left to the host |
+| Tab | `dismissed`, the focus moves on | native Tab order | left to the host |
+| on close | the focus goes back to the trigger if it was in the menu | the focus goes back to the trigger if it was inside | the host decides |
 
-The focus goes back to the trigger when the trigger had it; a keyboard opening always gives it (a browser that does not focus a button on click, such as Safari, leaves nothing to go back to, as for `ds-dialog`).
-
-The listboxes that are not on `ds-option-list` yet (the composer autocompletes) are frozen by the guard and tracked in WZ-36976.
+The focus goes back to the trigger when the trigger had it; a keyboard opening always gives it (a browser that does not focus a button on click, such as Safari, leaves nothing to go back to, as for `ds-dialog`). The trigger of a popover has `aria-haspopup="dialog"` and `aria-expanded`.
 
 ## Panels, cards and sections
 
@@ -208,3 +210,4 @@ One primitive per responsibility. A local surface (border + radius + background)
 2. Export from `src/index.ts`; add it to `DS_PAGE_KIT` if every page uses it
 3. Use only tokens from the contract (`var(--token)` for colours, no colour fallback; a non-colour fallback is allowed), and sizes from the scale
 4. Keep the component focused — no business logic, no state management
+   A class that a host's template or projected content must wear (a row template, a slot) is global (`_primitives.scss`), never an emulated component rule: the elements a host declares carry the host's style attribute, not the component's.

@@ -1,7 +1,9 @@
+import { NgTemplateOutlet } from '@angular/common'
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  contentChild,
   ElementRef,
   input,
   model,
@@ -10,6 +12,7 @@ import {
   viewChildren,
 } from '@angular/core'
 import { MatIcon } from '@angular/material/icon'
+import { OptionContentDirective } from './option-content.directive'
 
 export interface OptionListItem<T> {
   value: T
@@ -18,7 +21,12 @@ export interface OptionListItem<T> {
   description?: string
   /** Group header: shown before the first option of each run of options sharing the same group. */
   group?: string
+  /** Accessible name of the option when its visible text does not say enough (an `@all` row). Default: its text. */
+  ariaLabel?: string
 }
+
+/** How the text of a row is laid out: label above description, or label and description in two aligned columns. */
+export type OptionListLayout = 'stacked' | 'columns'
 
 /** The keys a host can forward to the list with [OptionListComponent.navigate]. */
 export type OptionListKey = 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'Enter'
@@ -41,28 +49,42 @@ let nextListId = 0
  * controlled (null = start on the selected option), `navigate()` replays the keys of the listbox, and
  * `activeOptionId` is what that control names with `aria-activedescendant`.
  *
- * CSS contract: --color-accent, --color-text, --color-text-secondary, --color-bg-hover
+ * `aria-selected` is the chosen value (`selected`), never the active row: the active row is the `--active` class and
+ * `aria-activedescendant`. A list with no chosen value has no `aria-selected="true"` option (a suggestion list).
+ *
+ * `layout="columns"`: every label in one column as wide as the widest (code font: what is typed), the description in a
+ * second column. `focusable=false`: another control keeps the focus and drives the list (the composer textarea, a
+ * chip): the listbox leaves the Tab order and a press on it does not move the focus. A host that shows more than a
+ * label and a description gives a row template (see `dsOptionContent`).
+ *
+ * The look is global (`_primitives.scss`, "Option list"), so that the elements of a host's row template wear it too.
+ *
+ * CSS contract: --color-accent, --color-text, --color-text-secondary, --color-bg-hover, --color-divider
  *
  * @example
  * <ds-option-list [options]="models" [selected]="model()" label="AI model" (optionSelected)="setModel($event)" />
  */
 @Component({
   selector: 'ds-option-list',
-  imports: [MatIcon],
+  imports: [MatIcon, NgTemplateOutlet],
   template: `
     <ul
       #list
       class="ds-option-list"
       role="listbox"
-      tabindex="0"
+      [class.ds-option-list--columns]="layout() === 'columns'"
+      [attr.tabindex]="focusable() ? 0 : null"
       [id]="idPrefix() + '-listbox'"
       [attr.aria-label]="label() || null"
       [attr.aria-activedescendant]="activeOptionId()"
       (keydown)="onKeydown($event)"
+      (mousedown)="onMousedown($event)"
     >
       @for (option of options(); track $index; let i = $index) {
         @if (option.group !== undefined && option.group !== options()[i - 1]?.group) {
-          <li class="ds-option-list__group" role="presentation">{{ option.group }}</li>
+          <li class="ds-option-list__group" role="presentation" [class.ds-option-list__group--separated]="i > 0">
+            {{ option.group }}
+          </li>
         }
         <li
           #item
@@ -73,14 +95,19 @@ let nextListId = 0
           [class.ds-option-list__item--active]="activeIndex() === i"
           [class.ds-option-list__item--selected]="isSelected(option.value)"
           [attr.aria-selected]="isSelected(option.value)"
+          [attr.aria-label]="option.ariaLabel ?? null"
           (click)="optionSelected.emit(option.value)"
           (keydown.enter)="$event.stopPropagation(); optionSelected.emit(option.value)"
           (mouseenter)="active.set(i)"
         >
           <span class="ds-option-list__text">
-            <span class="ds-option-list__label">{{ option.label }}</span>
-            @if (option.description) {
-              <span class="ds-option-list__description">{{ option.description }}</span>
+            @if (content(); as custom) {
+              <ng-container *ngTemplateOutlet="custom.template; context: { $implicit: option, index: i }" />
+            } @else {
+              <span class="ds-option-list__label">{{ option.label }}</span>
+              @if (option.description) {
+                <span class="ds-option-list__description">{{ option.description }}</span>
+              }
             }
           </span>
           @if (isSelected(option.value)) {
@@ -97,7 +124,7 @@ export class OptionListComponent<T = unknown> {
   readonly options = input.required<ReadonlyArray<OptionListItem<T>>>()
 
   /** The selected value, the one that gets the checkmark (null selects the option whose value is null, if any). */
-  readonly selected = input<T>(null as T)
+  readonly selected = input<T | null>(null)
 
   /** Equality used for the checkmark (default: ===). */
   readonly compareWith = input<(a: T, b: T) => boolean>((a, b) => a === b)
@@ -107,6 +134,18 @@ export class OptionListComponent<T = unknown> {
 
   /** Prefix of the ids of the list (`<prefix>-listbox`) and of its options (`<prefix>-option-<index>`). */
   readonly idPrefix = input(`ds-option-list-${nextListId++}`)
+
+  /** `columns`: every label in one column as wide as the widest, the description in a second column (wrapping). */
+  readonly layout = input<OptionListLayout>('stacked')
+
+  /**
+   * False when another control keeps the focus and drives the list (the composer textarea, a chip): the listbox leaves
+   * the Tab order and a press on it (mousedown) is cancelled, so the focus stays where it is. Default true.
+   */
+  readonly focusable = input(true)
+
+  /** The row template of the host (`dsOptionContent`), if any. */
+  protected readonly content = contentChild(OptionContentDirective)
 
   /** Emitted when an option is picked: click, Enter or Space. */
   readonly optionSelected = output<T>()
@@ -122,7 +161,7 @@ export class OptionListComponent<T = unknown> {
 
   // Start on the selected option, so that Enter right away keeps it.
   private readonly selectedIndex = computed(() => {
-    const selected = this.selected()
+    const selected = this.selected() as T
     const compare = this.compareWith()
     const index = this.options().findIndex((option) => compare(option.value, selected))
     return Math.max(index, 0)
@@ -142,8 +181,12 @@ export class OptionListComponent<T = unknown> {
     this.list().nativeElement.focus()
   }
 
+  protected onMousedown(event: MouseEvent): void {
+    if (!this.focusable()) event.preventDefault()
+  }
+
   protected isSelected(value: T): boolean {
-    return this.compareWith()(value, this.selected())
+    return this.compareWith()(value, this.selected() as T)
   }
 
   protected optionId(index: number): string {

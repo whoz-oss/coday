@@ -373,33 +373,4 @@
   white-space: nowrap;
 }
 
-.namespace-sections__sheet-item {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: 15px;
-  text-align: left;
-  cursor: pointer;
-
-  .material-symbols-outlined {
-    flex: none;
-    font-size: 20px;
-    color: var(--color-neutral-600);
-  }
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: -2px;
-  }
-}
+// The rows of the sheet are `dsListButton`s: `__sheet-item` is a spec hook without a rule.

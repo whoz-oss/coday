@@ -795,8 +795,13 @@ describe('NamespaceSectionsComponent', () => {
     const row = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__row')!
     const moreBtn = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__more-btn')!
     const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet [role="dialog"]')
+    /** One string per row, from its two parts (the glyph name, then the label): the parts are separate spans. */
     const sheetItems = (el: HTMLElement): string[] =>
-      all(el, '.namespace-sections__sheet-item').map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+      all(el, '.namespace-sections__sheet-item').map((item) =>
+        [item.querySelector('.material-symbols-outlined'), item.querySelector('.ds-list-button__label')]
+          .map((part) => part?.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+          .join(' ')
+      )
     const sheetItem = (el: HTMLElement, label: string): HTMLButtonElement =>
       all<HTMLButtonElement>(el, '.namespace-sections__sheet-item').find((item) => item.textContent?.includes(label))!
     /** The icon of the favorite item of the sheet: the glyph is `star` in both states, the FILL class tells them apart. */

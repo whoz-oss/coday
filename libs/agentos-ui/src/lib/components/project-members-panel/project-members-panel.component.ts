@@ -17,13 +17,13 @@ import { ProjectApiService, type MemberItem, type UserMembershipRole } from '@wh
 import {
   AutocompleteInputComponent,
   AutocompleteItem,
-  AvatarComponent,
   ButtonDirective,
   ConfirmDialogComponent,
-  ControlDirective,
   CopyButtonComponent,
   EmptyStateComponent,
-  IconButtonDirective,
+  MemberAvatar,
+  MemberRoleOption,
+  MemberRowComponent,
   NoticeComponent,
   PanelSectionComponent,
   SidePanelComponent,
@@ -66,14 +66,12 @@ export const GUEST_RISK_TEXT =
   selector: 'agentos-project-members-panel',
   imports: [
     AutocompleteInputComponent,
-    AvatarComponent,
     ButtonDirective,
     ConfirmDialogComponent,
-    ControlDirective,
     CopyButtonComponent,
     EmptyStateComponent,
-    IconButtonDirective,
     LowerCasePipe,
+    MemberRowComponent,
     NoticeComponent,
     PanelSectionComponent,
     SidePanelComponent,
@@ -142,6 +140,31 @@ export class ProjectMembersPanelComponent {
 
   protected hue(userId: string): number {
     return hueOf(userId)
+  }
+
+  /** The roles a namespace member can be given. */
+  protected readonly roleOptions: MemberRoleOption[] = [
+    { value: 'MEMBER', label: 'Member' },
+    { value: 'ADMIN', label: 'Admin' },
+  ]
+
+  /** The avatar of a person: their photo or initials, framed in the colour of their avatar in the conversation. */
+  protected personAvatar(userId: string, label: string): MemberAvatar {
+    return this.personAvatars().get(userId) ?? this.buildPersonAvatar(userId, label)
+  }
+
+  // One stable object per person, so that a row is not given a new avatar on every check.
+  private readonly personAvatars = computed(
+    () =>
+      new Map(
+        this.roster().map(
+          (entry) => [entry.userId, this.buildPersonAvatar(entry.userId, entry.label)] as [string, MemberAvatar]
+        )
+      )
+  )
+
+  private buildPersonAvatar(userId: string, label: string): MemberAvatar {
+    return { kind: 'person', src: this.avatarOf(userId), initials: this.initials(label), hue: this.hue(userId) }
   }
 
   // ── Candidates ──
@@ -220,8 +243,7 @@ export class ProjectMembersPanelComponent {
     this.roster.update((entries) => entries.filter((entry) => entry.userId !== userId))
   }
 
-  protected setMemberRole(userId: string, event: Event): void {
-    const role = (event.target as HTMLSelectElement).value
+  protected setMemberRole(userId: string, role: string): void {
     this.roster.update((entries) =>
       entries.map((entry) => {
         if (entry.userId !== userId) return entry

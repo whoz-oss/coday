@@ -143,6 +143,17 @@ describe('ShellTopbarMobileComponent', () => {
       expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
       expect(query(ref, '.namespace-menu__item--config')).toBeNull()
     })
+
+    it('asks to close the menu once, and prevents the key, on Escape anywhere in the popover', () => {
+      const ref = makeComponentRef({ nsMenuOpen: true })
+      const counts = spyOutputs(ref)
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+
+      query(ref, '.shell-topbar-mobile__ns-menu input[type=search]')!.dispatchEvent(escape)
+
+      expect(escape.defaultPrevented).toBe(true)
+      expect(counts).toEqual({ configure: 0, toggled: 0, closed: 1 })
+    })
   })
 
   describe('All at once', () => {

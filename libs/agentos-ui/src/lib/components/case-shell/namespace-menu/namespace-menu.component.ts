@@ -16,14 +16,18 @@ import {
   ControlDirective,
   EmptyStateComponent,
   IconButtonDirective,
+  ListButtonDirective,
+  MenuSeparatorDirective,
   SearchFieldComponent,
 } from '@whoz-oss/design-system'
 import { NamespaceVisibilityStateService } from '../../../services/namespace-visibility-state.service'
 import { buildNamespaceMenu } from './namespace-menu'
 
 /**
- * NamespaceMenuComponent — the content of the namespace picker, shared by the expanded sidebar, the compact rail and
- * the mobile top bar (the three keep only their own positioning container, trigger and backdrop).
+ * NamespaceMenuComponent — the content of the namespace popover (the `dsPopover` of each host): a filter and native
+ * lists of row buttons (`dsListButton`). Escape belongs to the popover. It is shared by the expanded sidebar, the
+ * compact rail and the mobile top bar and drawer (the hosts keep only their own positioning container, trigger and
+ * backdrop).
  *
  * It shows the personal namespace, the starred ones, then the others, a separator between the groups (see
  * {@link buildNamespaceMenu}). Above the visibility threshold it collapses to personal, starred and open namespaces
@@ -35,7 +39,14 @@ import { buildNamespaceMenu } from './namespace-menu'
  */
 @Component({
   selector: 'agentos-namespace-menu',
-  imports: [ControlDirective, EmptyStateComponent, IconButtonDirective, SearchFieldComponent],
+  imports: [
+    ControlDirective,
+    EmptyStateComponent,
+    IconButtonDirective,
+    ListButtonDirective,
+    MenuSeparatorDirective,
+    SearchFieldComponent,
+  ],
   templateUrl: './namespace-menu.component.html',
   styleUrl: './namespace-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -58,8 +69,6 @@ export class NamespaceMenuComponent {
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly configureRequested = output<void>()
-  /** Asked by Escape in the filter: the host owns the open state of the menu. */
-  readonly closeRequested = output<void>()
 
   private readonly visibility = inject(NamespaceVisibilityStateService)
 

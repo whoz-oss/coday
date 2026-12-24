@@ -17,13 +17,13 @@ import { AgentConfig, MemberItem, MemberItemRoleEnum, UserMembershipRoleRoleEnum
 import {
   AutocompleteInputComponent,
   AutocompleteItem,
-  AvatarComponent,
   ButtonDirective,
   ConfirmDialogComponent,
-  ControlDirective,
   CopyButtonComponent,
   EmptyStateComponent,
-  IconButtonDirective,
+  MemberAvatar,
+  MemberRoleOption,
+  MemberRowComponent,
   NoticeComponent,
   PanelSectionComponent,
   SidePanelComponent,
@@ -93,14 +93,12 @@ const AVATAR_SIZE = 22
   selector: 'agentos-case-members',
   imports: [
     AutocompleteInputComponent,
-    AvatarComponent,
     ButtonDirective,
     ConfirmDialogComponent,
-    ControlDirective,
     CopyButtonComponent,
     EmptyStateComponent,
-    IconButtonDirective,
     LowerCasePipe,
+    MemberRowComponent,
     NoticeComponent,
     PanelSectionComponent,
     SidePanelComponent,
@@ -159,6 +157,34 @@ export class CaseMembersComponent {
 
   protected avatarOf(userId: string): string | null {
     return this.avatars().get(userId) ?? null
+  }
+
+  /** The roles a namespace member can be given. */
+  protected readonly roleOptions: MemberRoleOption[] = [
+    { value: 'MEMBER', label: 'Member' },
+    { value: 'ADMIN', label: 'Admin' },
+  ]
+
+  /** The avatar of an invited agent. */
+  protected readonly agentAvatar: MemberAvatar = { kind: 'agent' }
+
+  /** The avatar of a person: their photo or initials, framed in the colour of their avatar in the conversation. */
+  protected personAvatar(userId: string, label: string): MemberAvatar {
+    return this.personAvatars().get(userId) ?? this.buildPersonAvatar(userId, label)
+  }
+
+  // One stable object per person, so that a row is not given a new avatar on every check.
+  private readonly personAvatars = computed(
+    () =>
+      new Map(
+        this.selectedMembers().map(
+          (m) => [m.userId, this.buildPersonAvatar(m.userId, m.label)] as [string, MemberAvatar]
+        )
+      )
+  )
+
+  private buildPersonAvatar(userId: string, label: string): MemberAvatar {
+    return { kind: 'person', src: this.avatarOf(userId), initials: this.initials(label), hue: this.hue(userId) }
   }
 
   protected initials(label: string): string {
@@ -410,8 +436,7 @@ export class CaseMembersComponent {
     this.selectedMembers.update((members) => members.filter((m) => m.userId !== userId))
   }
 
-  protected setMemberRole(userId: string, event: Event): void {
-    const role = (event.target as HTMLSelectElement).value
+  protected setMemberRole(userId: string, role: string): void {
     const nextRole = role === MemberItemRoleEnum.ADMIN ? MemberItemRoleEnum.ADMIN : MemberItemRoleEnum.MEMBER
     this.selectedMembers.update((members) => members.map((m) => (m.userId === userId ? { ...m, role: nextRole } : m)))
   }

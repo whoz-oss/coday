@@ -5,8 +5,9 @@ import * as path from 'node:path'
  * WZ-36929 (DS 13): the menus of AgentOS and the Factory cockpit are drawn by one menu look and one menu behaviour, whatever
  * the engine: the Material menus (`mat-menu`) through the shared `.ds-menu-panel`, the in-place menus through
  * `dsMenu` / `dsMenuItem` / `dsMenuSeparator`. The read-only label / value pairs are `dsDefinitionList`. No local
- * presentation copy is left in `apps/` and `libs/`. What remains of the family (the composer listboxes) is frozen by an
- * allow-list that only shrinks, and tracked in WZ-36976. `apps/desktop` (Electron static pages) is out of this family.
+ * presentation copy is left in `apps/` and `libs/`. The composer listboxes are `ds-option-list` (WZ-36976), the namespace
+ * picker is a `dsPopover` holding `dsListButton` rows, and the participant rows are `ds-member-row`: no remainder is frozen
+ * any more. `apps/desktop` (Electron static pages) is out of this family.
  */
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 
@@ -118,35 +119,58 @@ describe('one menu look and one menu behaviour, no local copy', () => {
     { name: 'the config change card local dl', pattern: /config-change__fields/ },
     { name: 'the removed menu mixins', pattern: /ds\.menu-item|ds\.menu-separator|text-menu-item/ },
     { name: 'the history table local empty row', pattern: /class="mat-cell empty"/ },
+    {
+      name: 'the composer listbox copies',
+      pattern:
+        /(agent|file|prompt)-autocomplete__(item|group-label|description)|agent-autocomplete__name|prompt-autocomplete__param|--autocomplete-(max-height|item-min-height)/,
+    },
+    {
+      name: 'the member row copies',
+      pattern:
+        /case-members__(member-(info|name|email|role|remove)|avatar|agent-avatar|you|agent-warning)|project-members__(avatar|info|name|email|you|role|remove)|--participant-hue/,
+    },
+    {
+      name: 'the namespace picker copies',
+      pattern: /namespace-menu__(separator|item-name|item-hint|item--active|config-icon)|shell-sidebar__ns-item-check/,
+    },
   ]
 
   it.each(REMOVED)('leaves $name nowhere in apps/ and libs/', ({ pattern }) => {
     expect(SOURCES.filter((file) => pattern.test(read(file)))).toEqual([])
   })
 
-  // ── 5: the listboxes that are not on ds-option-list yet are frozen (WZ-36976) ──
-
-  const FROZEN_LISTBOX: Readonly<Record<string, string>> = {
-    'libs/agentos-ui/src/lib/components/agent-autocomplete/agent-autocomplete.component.html': 'WZ-36976',
-    'libs/agentos-ui/src/lib/components/file-autocomplete/file-autocomplete.component.html': 'WZ-36976',
-    'libs/agentos-ui/src/lib/components/prompt-autocomplete/prompt-autocomplete.component.html': 'WZ-36976',
-    'libs/agentos-ui/src/lib/components/model-autocomplete/model-autocomplete.component.html': 'WZ-36976',
-    'libs/agentos-ui/src/lib/components/effort-autocomplete/effort-autocomplete.component.html': 'WZ-36976',
-  }
+  // ── 5: a listbox is ds-option-list, nowhere else (WZ-36976) ──
 
   /** A tag that carries the role (a CSS selector string such as `[role="listbox"]` is not a tag). */
   const LISTBOX_TAG = /<\w[^<>]*\brole="listbox"/
+  const OPTION_TAG = /<\w[^<>]*\brole="option"/
 
-  const listboxFiles = (): string[] =>
-    SOURCES.filter((file) => !file.endsWith('.scss') && !isPrimitive(file) && LISTBOX_TAG.test(read(file)))
+  const filesWith = (tag: RegExp): string[] =>
+    SOURCES.filter((file) => !file.endsWith('.scss') && !isPrimitive(file) && tag.test(read(file)))
 
-  it('has a listbox only in ds-option-list, or in a file frozen for WZ-36976', () => {
-    expect(listboxFiles().filter((file) => FROZEN_LISTBOX[file] === undefined)).toEqual([])
+  it('has a listbox only in ds-option-list', () => {
+    expect(filesWith(LISTBOX_TAG)).toEqual([])
   })
 
-  it('has no stale entry in the frozen listbox list', () => {
-    const found = new Set(listboxFiles())
-    expect(Object.keys(FROZEN_LISTBOX).filter((file) => !found.has(file))).toEqual([])
+  it('has an option role only in ds-option-list', () => {
+    expect(filesWith(OPTION_TAG)).toEqual([])
+  })
+
+  it('renders the namespace menu inside a dsPopover, in the four hosts', () => {
+    const OPENING = /<agentos-namespace-menu/g
+    const INSIDE_POPOVER =
+      /<div\s(?:[^>"']|"[^"]*"|'[^']*')*\bdsPopover\b(?:[^>"']|"[^"]*"|'[^']*')*>\s*<agentos-namespace-menu/g
+    let total = 0
+    const offenders: string[] = []
+    for (const file of SOURCES.filter((source) => source.endsWith('.html'))) {
+      const text = read(file)
+      const opened = (text.match(OPENING) ?? []).length
+      if (opened === 0) continue
+      total += opened
+      if ((text.match(INSIDE_POPOVER) ?? []).length !== opened) offenders.push(file)
+    }
+    expect(offenders).toEqual([])
+    expect(total).toBe(4)
   })
 
   // ── 6: a definition list is dsDefinitionList, or exempted with a reason ──
@@ -172,18 +196,19 @@ describe('one menu look and one menu behaviour, no local copy', () => {
     expect(Object.keys(EXEMPT_DL).filter((file) => !found.has(file))).toEqual([])
   })
 
-  // ── 7: a class kept on a dsMenu is a hook or a layout rule, never a look ──
+  // ── 7: a class kept on a dsMenu, a dsPopover or a dsListButton is a hook or a layout rule, never a look ──
 
   const LOOK = /^(background|border|box-shadow|padding|color|font)/
+  const SURFACE_MARKER = /\s(?:dsMenu|dsPopover|dsListButton)(?![\w-])/
 
-  it('keeps on a dsMenu class a layout rule only, never a look', () => {
+  it('keeps on a dsMenu, dsPopover or dsListButton class a layout rule only, never a look', () => {
     const postcssScss = require('postcss-scss')
     const byFolder = new Map<string, Set<string>>()
     for (const file of SOURCES.filter((source) => !source.endsWith('.scss'))) {
       const text = read(file)
-      if (!text.includes('dsMenu')) continue
+      if (!/dsMenu|dsPopover|dsListButton/.test(text)) continue
       for (const match of text.matchAll(ANY_TAG)) {
-        if (!/\sdsMenu(?![\w-])/.test(match[0])) continue
+        if (!SURFACE_MARKER.test(match[0])) continue
         const folder = file.slice(0, file.lastIndexOf('/'))
         const classes = byFolder.get(folder) ?? new Set<string>()
         for (const cls of classesOf(match[0])) classes.add(cls)
@@ -219,12 +244,16 @@ describe('one menu look and one menu behaviour, no local copy', () => {
 
   // ── 8: the three primitives exist ──
 
-  it('ships the three menu directives', () => {
+  it('ships the menu, popover and list button directives', () => {
     const directive = (file: string): string =>
       fs.readFileSync(path.join(REPO_ROOT, 'libs/design-system/src/lib/components', file), 'utf8')
     expect(directive('menu/menu.directive.ts')).toContain("selector: '[dsMenu]'")
     expect(directive('menu/menu-item.directive.ts')).toContain("selector: 'button[dsMenuItem], a[dsMenuItem]'")
     expect(directive('menu/menu-separator.directive.ts')).toContain("selector: '[dsMenuSeparator]'")
+    expect(directive('popover/popover.directive.ts')).toContain("selector: '[dsPopover]'")
+    expect(directive('list-button/list-button.directive.ts')).toContain(
+      "selector: 'button[dsListButton], a[dsListButton]'"
+    )
   })
 
   // ── 9: the danger label colour reaches a Material item (compiled CSS of both apps) ──
@@ -259,7 +288,12 @@ describe('one menu look and one menu behaviour, no local copy', () => {
         rule.each((child: any) => {
           if (child.type === 'decl') decls.push({ prop: child.prop, value: child.value })
         })
-        rules.push({ selectors: String(rule.selector).split(',').map((s) => s.trim().replace(/["']/g, '')), decls })
+        rules.push({
+          selectors: String(rule.selector)
+            .split(',')
+            .map((s) => s.trim().replace(/["']/g, '')),
+          decls,
+        })
       })
     })
 

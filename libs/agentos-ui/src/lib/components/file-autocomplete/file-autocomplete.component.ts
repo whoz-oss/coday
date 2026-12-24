@@ -1,13 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChildren,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, viewChild } from '@angular/core'
+import { OptionContentDirective, OptionListComponent, OptionListItem, TagComponent } from '@whoz-oss/design-system'
 import { getFileIcon } from '../../services/exchange-content.utils'
 import { directoryOf, FileSuggestion, fileReference } from '../composer-autocomplete/file-mention'
 
@@ -20,10 +12,12 @@ import { directoryOf, FileSuggestion, fileReference } from '../composer-autocomp
  *
  * Keyboard navigation (ArrowUp/Down/Enter/Escape) is delegated from the parent through `navigate(key)`, like the
  * agent dropdown whose behaviour it mirrors. No HTTP, no state: the list comes from ComposerAutocompleteService.
+ * The list is a `ds-option-list` that never takes the focus (the textarea keeps it); no option is `aria-selected`.
  */
 @Component({
   selector: 'agentos-file-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [OptionListComponent, OptionContentDirective, TagComponent],
   templateUrl: './file-autocomplete.component.html',
   styleUrl: './file-autocomplete.component.scss',
 })
@@ -37,12 +31,16 @@ export class FileAutocompleteComponent {
   /** Emits when the user presses Escape — parent should close the dropdown. */
   readonly dismissed = output<void>()
 
-  protected readonly activeIndex = signal(0)
+  protected readonly rows = computed<OptionListItem<FileSuggestion>[]>(() =>
+    this.files().map((file) => ({ value: file, label: file.filename }))
+  )
+
+  protected readonly activeIndex = signal<number | null>(0)
 
   protected readonly iconFor = (file: FileSuggestion): string => getFileIcon(file.filename)
   protected readonly directoryOf = directoryOf
 
-  private readonly itemRefs = viewChildren<ElementRef<HTMLLIElement>>('fileItem')
+  private readonly list = viewChild.required<OptionListComponent<FileSuggestion>>(OptionListComponent)
 
   constructor() {
     // Reset selection index whenever the list changes.
@@ -57,41 +55,12 @@ export class FileAutocompleteComponent {
    * @param key ArrowUp | ArrowDown | Enter | Escape
    */
   navigate(key: 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Escape'): void {
-    const list = this.files()
-    switch (key) {
-      case 'ArrowDown':
-        this.activeIndex.set(Math.min(this.activeIndex() + 1, list.length - 1))
-        this.scrollActiveIntoView()
-        break
-      case 'ArrowUp':
-        this.activeIndex.set(Math.max(this.activeIndex() - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Enter': {
-        const file = list[this.activeIndex()]
-        if (file) this.selected.emit(file)
-        break
-      }
-      case 'Escape':
-        this.dismissed.emit()
-        break
-    }
-  }
-
-  protected onItemClick(file: FileSuggestion): void {
-    this.selected.emit(file)
-  }
-
-  protected isActive(index: number): boolean {
-    return this.activeIndex() === index
+    if (key === 'Escape') this.dismissed.emit()
+    else this.list().navigate(key)
   }
 
   /** Text inserted into the textarea on selection: `<scope>:<path> ` with a trailing space. */
   completionFor(file: FileSuggestion): string {
     return fileReference(file)
-  }
-
-  private scrollActiveIntoView(): void {
-    this.itemRefs()[this.activeIndex()]?.nativeElement.scrollIntoView({ block: 'nearest' })
   }
 }

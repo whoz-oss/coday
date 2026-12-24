@@ -42,7 +42,7 @@ const read = (file: string): string => fs.readFileSync(path.join(REPO_ROOT, file
 /** A tag opening, quote-aware so that a `>` inside `(click)="a > b"` does not end it. */
 const TAG = (name: string): RegExp => new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'g')
 
-const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bdsMenuItem\b|\bmat-menu-item\b|\bmatMenuItem\b/
+const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bdsMenuItem\b|\bdsListButton\b|\bmat-menu-item\b|\bmatMenuItem\b/
 
 /**
  * The buttons that are NOT text or icon buttons of this family, by class, with the family they belong to. This map is the
@@ -75,9 +75,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'namespace-section__toggle': ROW,
   'namespace-section__open': ROW,
   'namespace-section__row': ROW,
-  'namespace-sections__sheet-item': 'bottom sheet menu item (menus and lists family)',
   'notification-bell__item': ROW,
-  'namespace-menu__item': 'menu item (menus and lists family)',
   'namespace-badges__item': ROW,
   'project-tree__archives-toggle': ROW,
   'project-tree__chevron': ROW,
@@ -125,7 +123,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
   // list controls
   'case-drawer-list__more-btn': LIST_CONTROL,
   'namespace-sections__more': LIST_CONTROL,
-  'namespace-menu__more': LIST_CONTROL,
   'namespace-badges__more': LIST_CONTROL,
 }
 

@@ -4,6 +4,7 @@ import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import {
   EmptyStateComponent,
   IconButtonDirective,
+  ListButtonDirective,
   ModalPanelComponent,
   SegmentedComponent,
   SegmentedOption,
@@ -77,6 +78,7 @@ export type NamespaceSectionAction =
     CaseDrawerComponent,
     EmptyStateComponent,
     IconButtonDirective,
+    ListButtonDirective,
     ModalPanelComponent,
     ProjectTreeComponent,
     SegmentedComponent,

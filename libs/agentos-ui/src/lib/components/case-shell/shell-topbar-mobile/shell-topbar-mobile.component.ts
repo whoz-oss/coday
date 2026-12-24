@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { IconButtonDirective } from '@whoz-oss/design-system'
+import { IconButtonDirective, PopoverDirective } from '@whoz-oss/design-system'
 import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
@@ -15,7 +15,7 @@ import { namespaceInitials } from '../namespace-sections/namespace-order'
  */
 @Component({
   selector: 'agentos-shell-topbar-mobile',
-  imports: [IconButtonDirective, NamespaceMenuComponent, NotificationBellComponent],
+  imports: [IconButtonDirective, NamespaceMenuComponent, NotificationBellComponent, PopoverDirective],
   templateUrl: './shell-topbar-mobile.component.html',
   styleUrl: './shell-topbar-mobile.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -54,7 +54,7 @@ export class ShellTopbarMobileComponent {
   readonly configureNamespaceRequested = output<void>()
 
   /**
-   * Escape in the menu filter. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
+   * Escape in the namespace popover. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
    * propagation, which is harmless on a synthetic one.
    */
   protected closeMenu(): void {
