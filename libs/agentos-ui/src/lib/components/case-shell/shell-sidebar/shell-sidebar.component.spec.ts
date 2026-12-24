@@ -442,9 +442,7 @@ describe('ShellSidebarComponent', () => {
       expect(host(ref).querySelector('.shell-sidebar__compact-ns-menu')).not.toBeNull()
 
       const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-      host(ref)
-        .querySelector('.shell-sidebar__compact-ns-menu input[type=search]')!
-        .dispatchEvent(escape)
+      host(ref).querySelector('.shell-sidebar__compact-ns-menu input[type=search]')!.dispatchEvent(escape)
       ref.changeDetectorRef.detectChanges()
 
       expect(escape.defaultPrevented).toBe(true)
