@@ -69,7 +69,8 @@ const FOCUSABLE = 'button, input, select, textarea, [tabindex], [role="slider"],
  * not choose is shown in italic, so that it reads as inherited rather than chosen. The effort is left out when the
  * model takes none, and reads `auto` when the model keeps the provider's own level. The tooltip names the agent and the
  * alias. Without [effective] (loading, or nothing resolves) the chip keeps its usual display. What the case stores does
- * not change: Default stays a null model and a null effort.
+ * not change: Default stays a null model and a null effort. When the case chose no effort, the popover shows the
+ * inherited level on its slider (display only: nothing is saved until the user moves the slider).
  *
  * Dismissal: while the popover or a picker is open, a pointerdown outside this component (its chip, popover and
  * pickers are inside) closes it, and so does Escape anywhere, without changing the model. The textarea delegation of
@@ -168,6 +169,18 @@ export class CaseSettingsComponent implements OnDestroy {
    */
   protected readonly pendingEffort = signal<ReasoningEffort | undefined>(undefined)
   protected readonly shownEffort = computed(() => this.pendingEffort() ?? this.effort())
+
+  /**
+   * The level the popover displays: the case's own (pending or stored) when set; otherwise the effective one the server
+   * resolves, when it is known and the effort applies to the model; otherwise null. Display only: never saved.
+   */
+  protected readonly displayedEffort = computed<ReasoningEffort | null>(() => {
+    const own = this.shownEffort()
+    if (own !== null) return own
+    const effective = this.effective()
+    if (!effective || effective.effortApplies === false || this.effortDisabled()) return null
+    return effective.reasoningEffort ?? null
+  })
 
   protected readonly view = computed(() => chipView(this.model(), this.shownEffort(), this.effective()))
 
