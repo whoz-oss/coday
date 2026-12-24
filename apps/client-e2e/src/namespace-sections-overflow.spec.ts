@@ -119,7 +119,7 @@ test.describe('mobile drawer, many namespaces expanded', () => {
   test('keeps every section header at its full height and scrolls to the last one', async ({ page }) => {
     await page.goto(`/home?ns=${FIRST_NAMESPACE_ID}`)
     await page.getByTitle('Cases', { exact: true }).tap()
-    const panel = page.locator('.mobile-drawer__panel')
+    const panel = page.locator('.mobile-drawer .ds-modal-panel__panel')
     await expect(panel).toBeVisible()
     const sections = panel.locator('.namespace-section')
 

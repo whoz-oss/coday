@@ -78,6 +78,7 @@
     <div class="grid" data-workflow-list="true">
       @for (definition of definitions(); track definitionKey(definition)) {
         <a
+          dsSurface="interactive"
           class="wf-card"
           [class.wf-card--archived]="isArchived(definition)"
           [routerLink]="detailLink(definition)"

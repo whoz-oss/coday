@@ -582,6 +582,71 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     })
   })
 
+  describe('modal', () => {
+    const dialog = (fixture: ComponentFixture<ShellCaseSwitcherMobileComponent>) =>
+      root(fixture).querySelector<HTMLElement>('[role="dialog"]')!
+
+    it('is a modal dialog named Cases', () => {
+      const fixture = mount([makeCase('a')])
+
+      expect(dialog(fixture).getAttribute('aria-modal')).toBe('true')
+      expect(dialog(fixture).getAttribute('aria-label')).toBe('Cases')
+    })
+
+    it('closes on Escape typed inside', () => {
+      const fixture = mount([makeCase('a')])
+      let closed = 0
+      fixture.componentInstance.closed.subscribe(() => closed++)
+
+      root(fixture)
+        .querySelector<HTMLElement>('.mobile-drawer__ns-btn')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+      expect(closed).toBe(1)
+    })
+
+    it('closes the namespace menu only, not the drawer, on Escape typed in the menu', () => {
+      const fixture = mount([makeCase('a')])
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+      let closed = 0
+      let menuClosed = 0
+      fixture.componentInstance.closed.subscribe(() => closed++)
+      fixture.componentInstance.nsMenuClosed.subscribe(() => menuClosed++)
+
+      root(fixture)
+        .querySelector<HTMLElement>('.mobile-drawer__ns-menu')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+      expect(menuClosed).toBe(1)
+      expect(closed).toBe(0)
+    })
+
+    it('moves the focus inside on open', async () => {
+      // Attached to the document before the first render: a detached element cannot take the focus.
+      const fixture = TestBed.createComponent(ShellCaseSwitcherMobileComponent)
+      document.body.appendChild(root(fixture))
+      try {
+        fixture.componentRef.setInput('open', true)
+        fixture.componentRef.setInput('cases', [makeCase('a')])
+        fixture.componentRef.setInput('activeCaseId', null)
+        fixture.componentRef.setInput('userInitials', 'AB')
+        fixture.componentRef.setInput('userName', 'Alice B')
+        fixture.componentRef.setInput('isAdmin', false)
+        fixture.componentRef.setInput('isDark', false)
+        fixture.componentRef.setInput('showToolCalls', false)
+        fixture.detectChanges()
+        await fixture.whenStable()
+        fixture.detectChanges()
+
+        expect(dialog(fixture).contains(document.activeElement)).toBe(true)
+        expect(document.activeElement).not.toBe(document.body)
+      } finally {
+        root(fixture).remove()
+      }
+    })
+  })
+
   describe('Recent (#2158)', () => {
     it('has a title and no + any more: the New case button of the top bar is the way to create a case', () => {
       const fixture = mount([makeCase('a')])

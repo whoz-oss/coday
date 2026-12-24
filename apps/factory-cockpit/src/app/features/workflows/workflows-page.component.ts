@@ -7,6 +7,7 @@ import {
   EmptyStateComponent,
   NoticeComponent,
   SpinnerComponent,
+  SurfaceDirective,
   TagComponent,
 } from '@whoz-oss/design-system'
 import { WorkflowDefinition, WorkflowDefinitionDiagnostic } from '../../core/factory-api.service'
@@ -39,6 +40,7 @@ const REPOSITORY_UNAVAILABLE = 'WORKFLOW_REPOSITORY_UNAVAILABLE'
     MatSlideToggleModule,
     NoticeComponent,
     SpinnerComponent,
+    SurfaceDirective,
     TagComponent,
   ],
   templateUrl: './workflows-page.component.html',

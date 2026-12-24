@@ -19,6 +19,7 @@ import {
   FormFieldComponent,
   NoticeComponent,
   SpinnerComponent,
+  SurfaceDirective,
   TagComponent,
 } from '@whoz-oss/design-system'
 import { finalize, skip, take } from 'rxjs'
@@ -54,6 +55,7 @@ export function formatJson(value: unknown): string {
     NoticeComponent,
     RouterLink,
     SpinnerComponent,
+    SurfaceDirective,
     TagComponent,
     WorkflowDefinitionDiagramComponent,
   ],

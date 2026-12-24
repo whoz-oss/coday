@@ -75,12 +75,12 @@
   </button>
   <mat-menu #userMenu="matMenu" xPosition="before" class="ds-menu-panel">
     @if (user.hasIdentity()) {
-      <div class="sf-user-menu__identity" data-user-identity>
-        <span class="sf-user-menu__avatar"><ds-avatar [src]="user.avatarUrl()" [initials]="user.initials()" /></span>
-        <span class="sf-user-menu__text">
-          <strong class="sf-user-menu__name" data-user-name>{{ displayName() }}</strong>
+      <div class="ds-menu-header" data-user-identity>
+        <span class="ds-menu-header__avatar"><ds-avatar [src]="user.avatarUrl()" [initials]="user.initials()" /></span>
+        <span class="ds-menu-header__text">
+          <strong class="ds-menu-header__name" data-user-name>{{ displayName() }}</strong>
           @if (user.fullName() && user.email()) {
-            <span class="sf-user-menu__email" data-user-email>{{ user.email() }}</span>
+            <span class="ds-menu-header__detail" data-user-email>{{ user.email() }}</span>
           }
         </span>
       </div>

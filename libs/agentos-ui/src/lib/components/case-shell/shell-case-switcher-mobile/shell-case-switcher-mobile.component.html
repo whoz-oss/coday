@@ -1,271 +1,291 @@
 @if (open()) {
-  <div class="mobile-drawer__overlay">
-    <button
-      class="mobile-drawer__backdrop"
-      type="button"
-      aria-label="Close cases drawer"
-      (click)="closed.emit()"
-    ></button>
-
-    <!-- Panneau slide-in -->
-    <div
-      class="mobile-drawer__panel"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cases"
-      (click)="$event.stopPropagation()"
-      (keydown)="$event.stopPropagation()"
-    >
-      @if (allNamespaces()) {
-        <!-- "All at once": close, search, bell and avatar in the header, then the sections of every namespace.
-             No namespace picker and no footer. -->
-        <div class="mobile-drawer__header">
-          <button
-            dsIconButton
-            class="mobile-drawer__close-btn mobile-drawer__close-btn--leading"
-            label="Close"
-            (click)="closed.emit()"
+  <ds-modal-panel class="mobile-drawer" label="Cases" (dismissed)="closed.emit()">
+    @if (allNamespaces()) {
+      <!-- "All at once": close, search, bell and avatar in the header, then the sections of every namespace.
+           No namespace picker and no footer. -->
+      <div class="mobile-drawer__header">
+        <button
+          dsIconButton
+          class="mobile-drawer__close-btn mobile-drawer__close-btn--leading"
+          label="Close"
+          (click)="closed.emit()"
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            aria-hidden="true"
           >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-          <div class="mobile-drawer__header-search">
-            <ds-search-field>
-              <input
-                dsControl
-                class="mobile-drawer__search-input"
-                type="search"
-                placeholder="Search all namespaces…"
-                aria-label="Search cases in every namespace"
-                [value]="filterQuery()"
-                (input)="filterQuery.set($any($event.target).value)"
-                autocomplete="off"
-              />
-            </ds-search-field>
-          </div>
-          <agentos-notification-bell variant="topbar" />
-          <div class="mobile-drawer__user">
-            <button
-              type="button"
-              class="mobile-drawer__avatar-btn"
-              [title]="userName() || 'User menu'"
-              aria-label="User menu"
-              aria-haspopup="menu"
-              [attr.aria-expanded]="userMenuOpen()"
-              (click)="userMenuOpen.set(!userMenuOpen())"
-            >
-              <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />
-            </button>
-            <agentos-shell-user-menu
-              variant="topbar"
-              [open]="userMenuOpen()"
-              [isAdmin]="isAdmin()"
-              [isDark]="isDark()"
-              [canToggleMode]="canToggleMode()"
-              [themeVariant]="themeVariant()"
-              [showToolCalls]="showToolCalls()"
-              (navigateTo)="onMenuNavigate($event)"
-              (themeToggled)="onMenuThemeToggle()"
-              (themeVariantChanged)="onMenuThemeVariantChange($event)"
-              (toolCallsToggled)="onMenuToolCallsToggle()"
-              (closed)="userMenuOpen.set(false)"
-            />
-          </div>
-        </div>
-
-        <div class="mobile-drawer__list mobile-drawer__list--sections">
-          <agentos-namespace-sections
-            [mobile]="true"
-            [sections]="sections()"
-            [activeCaseId]="activeCaseId()"
-            [filterQuery]="filterQuery()"
-            [unreadCaseIds]="unreadCaseIds()"
-            [unreadNamespaceIds]="unreadNamespaceIds()"
-            [searching]="searching()"
-            [hiddenNamespaces]="hiddenNamespaces()"
-            [canShowLess]="canShowLess()"
-            [canMoveCases]="canMoveCases()"
-            [projectCases]="projectCases()"
-            [projectNodeOverrides]="projectNodeOverrides()"
-            [selectedProjectId]="selectedProjectId()"
-            [showProjects]="showProjects()"
-            [projectOnly]="projectOnly()"
-            (action)="sectionAction.emit($event)"
-            (showAllToggled)="namespaceListToggled.emit()"
-          />
-        </div>
-      } @else {
-        <!-- Header: namespace picker, notification bell, close -->
-        <div class="mobile-drawer__header">
-          <div class="mobile-drawer__ns-wrap">
-            <button
-              class="mobile-drawer__ns-btn"
-              type="button"
-              aria-haspopup="dialog"
-              [attr.aria-expanded]="nsMenuOpen()"
-              [class.mobile-drawer__ns-btn--open]="nsMenuOpen()"
-              (click)="nsMenuToggled.emit($event)"
-            >
-              <span class="mobile-drawer__ns-mark">{{
-                (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase()
-              }}</span>
-              <span class="mobile-drawer__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="mobile-drawer__ns-chevron"
-                aria-hidden="true"
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-
-            @if (nsMenuOpen()) {
-              <div
-                class="mobile-drawer__ns-backdrop"
-                role="presentation"
-                tabindex="-1"
-                (click)="nsMenuClosed.emit($event)"
-                (keyup.escape)="nsMenuClosed.emit($event)"
-              ></div>
-              <div dsPopover aria-label="Namespaces" class="mobile-drawer__ns-menu" (dismissed)="closeNsMenu()">
-                <agentos-namespace-menu
-                  [namespaces]="namespaces()"
-                  [selectedId]="selectedNamespace()?.id ?? null"
-                  [selectedName]="selectedNamespace()?.name ?? null"
-                  [showConfigureEntry]="!projectOnly()"
-                  [sharedProjects]="sharedProjects()"
-                  (namespaceSelected)="namespaceSelected.emit($event)"
-                  (projectSelected)="sharedProjectSelected.emit($event)"
-                  (starToggled)="namespaceStarToggled.emit($event)"
-                  (configureRequested)="configureNamespaceRequested.emit()"
-                />
-              </div>
-            }
-          </div>
-          <agentos-notification-bell variant="topbar" />
-          <button dsIconButton class="mobile-drawer__close-btn" label="Close" (click)="closed.emit()">
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Search -->
-        <div class="mobile-drawer__search-wrap">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+        <div class="mobile-drawer__header-search">
           <ds-search-field>
             <input
               dsControl
               class="mobile-drawer__search-input"
               type="search"
-              placeholder="Filter cases…"
-              aria-label="Filter cases"
+              placeholder="Search all namespaces…"
+              aria-label="Search cases in every namespace"
               [value]="filterQuery()"
               (input)="filterQuery.set($any($event.target).value)"
               autocomplete="off"
             />
           </ds-search-field>
         </div>
+        <agentos-notification-bell variant="topbar" />
+        <div class="mobile-drawer__user">
+          <button
+            type="button"
+            class="mobile-drawer__avatar-btn"
+            [title]="userName() || 'User menu'"
+            aria-label="User menu"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="userMenuOpen()"
+            (click)="userMenuOpen.set(!userMenuOpen())"
+          >
+            <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />
+          </button>
+          <agentos-shell-user-menu
+            variant="topbar"
+            [open]="userMenuOpen()"
+            [isAdmin]="isAdmin()"
+            [isDark]="isDark()"
+            [canToggleMode]="canToggleMode()"
+            [themeVariant]="themeVariant()"
+            [showToolCalls]="showToolCalls()"
+            (navigateTo)="onMenuNavigate($event)"
+            (themeToggled)="onMenuThemeToggle()"
+            (themeVariantChanged)="onMenuThemeVariantChange($event)"
+            (toolCallsToggled)="onMenuToolCallsToggle()"
+            (closed)="userMenuOpen.set(false)"
+          />
+        </div>
+      </div>
 
-        <!-- Case list -->
-        @if (showProjects()) {
-          <div class="mobile-drawer__list mobile-drawer__list--tree">
-            <agentos-project-tree
-              [compact]="true"
-              [projects]="projects()"
-              [projectCases]="projectCases()"
-              [expandedOverrides]="projectNodeOverrides()"
-              [selectedProjectId]="selectedProjectId()"
-              [activeCaseId]="activeCaseId()"
-              [canCreate]="!projectOnly()"
-              [canMoveCases]="canMoveCases()"
-              [filterQuery]="filterQuery()"
-              [unreadCaseIds]="unreadCaseIds()"
-              [workspaces]="workspaces()"
-              (action)="projectAction.emit($event)"
-            />
-          </div>
-        }
-        @if (showProjects() && !projectOnly()) {
-          <div class="mobile-drawer__recent-header">
-            <span class="mobile-drawer__recent-title">Recent</span>
-          </div>
-        }
-        @if (canSwitchListMode()) {
-          <div class="mobile-drawer__list-mode" [attr.title]="listModeHint">
-            <ds-segmented
-              [label]="listModeHint"
-              [options]="listModeOptions"
-              [value]="listMode()"
-              (valueChange)="listModeChanged.emit($event)"
-            />
-          </div>
-        }
-        <div class="mobile-drawer__list">
-          <!-- Same list component as the fixed sidebar: same order, groups and nested sub-cases. -->
-          @if (projectOnly()) {
-            <!-- A guest reads projects, not the namespace level: nothing to list below the tree. -->
-          } @else if (recentList(); as recent) {
-            <agentos-case-drawer
-              [cases]="recent"
-              [workspaces]="workspaces()"
-              [activeCaseId]="activeCaseId()"
-              [compact]="false"
-              [mobile]="true"
-              [filterQuery]="filterQuery()"
-              [unreadCaseIds]="unreadCaseIds()"
-              [canMoveCases]="canMoveCases()"
-              (caseSelected)="caseSelected.emit($event)"
-              (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
-              (deleteRequested)="deleteRequested.emit($event)"
-              (killRequested)="killRequested.emit($event)"
-              (moveRequested)="moveRequested.emit($event)"
-              (starToggled)="starToggled.emit($event)"
-              (renameRequested)="renameRequested.emit($event)"
-            />
-          } @else {
-            <ds-spinner size="sm" showLabel label="Loading…" class="mobile-drawer__recent-loading" />
+      <div class="mobile-drawer__list mobile-drawer__list--sections">
+        <agentos-namespace-sections
+          [mobile]="true"
+          [sections]="sections()"
+          [activeCaseId]="activeCaseId()"
+          [filterQuery]="filterQuery()"
+          [unreadCaseIds]="unreadCaseIds()"
+          [unreadNamespaceIds]="unreadNamespaceIds()"
+          [searching]="searching()"
+          [hiddenNamespaces]="hiddenNamespaces()"
+          [canShowLess]="canShowLess()"
+          [canMoveCases]="canMoveCases()"
+          [projectCases]="projectCases()"
+          [projectNodeOverrides]="projectNodeOverrides()"
+          [selectedProjectId]="selectedProjectId()"
+          [showProjects]="showProjects()"
+          [projectOnly]="projectOnly()"
+          (action)="sectionAction.emit($event)"
+          (showAllToggled)="namespaceListToggled.emit()"
+        />
+      </div>
+    } @else {
+      <!-- Header: namespace picker, notification bell, close -->
+      <div class="mobile-drawer__header">
+        <div class="mobile-drawer__ns-wrap">
+          <button
+            class="mobile-drawer__ns-btn"
+            type="button"
+            aria-haspopup="dialog"
+            [attr.aria-expanded]="nsMenuOpen()"
+            [class.mobile-drawer__ns-btn--open]="nsMenuOpen()"
+            (click)="nsMenuToggled.emit($event)"
+          >
+            <span class="mobile-drawer__ns-mark">{{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}</span>
+            <span class="mobile-drawer__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="mobile-drawer__ns-chevron"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+
+          @if (nsMenuOpen()) {
+            <div
+              class="mobile-drawer__ns-backdrop"
+              role="presentation"
+              tabindex="-1"
+              (click)="nsMenuClosed.emit($event)"
+              (keyup.escape)="nsMenuClosed.emit($event)"
+            ></div>
+            <!-- dsPopover stops its own Escape: Escape typed in the menu closes the menu only, not the drawer. -->
+            <div dsPopover aria-label="Namespaces" class="mobile-drawer__ns-menu" (dismissed)="closeNsMenu()">
+              <agentos-namespace-menu
+                [namespaces]="namespaces()"
+                [selectedId]="selectedNamespace()?.id ?? null"
+                [selectedName]="selectedNamespace()?.name ?? null"
+                [showConfigureEntry]="!projectOnly()"
+                [sharedProjects]="sharedProjects()"
+                (namespaceSelected)="namespaceSelected.emit($event)"
+                (projectSelected)="sharedProjectSelected.emit($event)"
+                (starToggled)="namespaceStarToggled.emit($event)"
+                (configureRequested)="configureNamespaceRequested.emit()"
+              />
+            </div>
           }
         </div>
+        <agentos-notification-bell variant="topbar" />
+        <button dsIconButton class="mobile-drawer__close-btn" label="Close" (click)="closed.emit()">
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
 
-        <!-- User menu footer -->
-        <div class="mobile-drawer__footer">
-          @if (userMenuOpen()) {
-            <button
-              class="mobile-drawer__user-menu-backdrop"
-              type="button"
-              aria-label="Close user menu"
-              (click)="userMenuOpen.set(false)"
-            ></button>
-            <div dsMenu aria-label="User menu" class="mobile-drawer__user-menu" (dismissed)="userMenuOpen.set(false)">
-              <button dsMenuItem (click)="onMenuNavigate('/agentos/user')">
+      <!-- Search -->
+      <div class="mobile-drawer__search-wrap">
+        <ds-search-field>
+          <input
+            dsControl
+            class="mobile-drawer__search-input"
+            type="search"
+            placeholder="Filter cases…"
+            aria-label="Filter cases"
+            [value]="filterQuery()"
+            (input)="filterQuery.set($any($event.target).value)"
+            autocomplete="off"
+          />
+        </ds-search-field>
+      </div>
+
+      <!-- Case list -->
+      @if (showProjects()) {
+        <div class="mobile-drawer__list mobile-drawer__list--tree">
+          <agentos-project-tree
+            [compact]="true"
+            [projects]="projects()"
+            [projectCases]="projectCases()"
+            [expandedOverrides]="projectNodeOverrides()"
+            [selectedProjectId]="selectedProjectId()"
+            [activeCaseId]="activeCaseId()"
+            [canCreate]="!projectOnly()"
+            [canMoveCases]="canMoveCases()"
+            [filterQuery]="filterQuery()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [workspaces]="workspaces()"
+            (action)="projectAction.emit($event)"
+          />
+        </div>
+      }
+      @if (showProjects() && !projectOnly()) {
+        <div class="mobile-drawer__recent-header">
+          <span class="mobile-drawer__recent-title">Recent</span>
+        </div>
+      }
+      @if (canSwitchListMode()) {
+        <div class="mobile-drawer__list-mode" [attr.title]="listModeHint">
+          <ds-segmented
+            [label]="listModeHint"
+            [options]="listModeOptions"
+            [value]="listMode()"
+            (valueChange)="listModeChanged.emit($event)"
+          />
+        </div>
+      }
+      <div class="mobile-drawer__list">
+        <!-- Same list component as the fixed sidebar: same order, groups and nested sub-cases. -->
+        @if (projectOnly()) {
+          <!-- A guest reads projects, not the namespace level: nothing to list below the tree. -->
+        } @else if (recentList(); as recent) {
+          <agentos-case-drawer
+            [cases]="recent"
+            [workspaces]="workspaces()"
+            [activeCaseId]="activeCaseId()"
+            [compact]="false"
+            [mobile]="true"
+            [filterQuery]="filterQuery()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [canMoveCases]="canMoveCases()"
+            (caseSelected)="caseSelected.emit($event)"
+            (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
+            (deleteRequested)="deleteRequested.emit($event)"
+            (killRequested)="killRequested.emit($event)"
+            (moveRequested)="moveRequested.emit($event)"
+            (starToggled)="starToggled.emit($event)"
+            (renameRequested)="renameRequested.emit($event)"
+          />
+        } @else {
+          <ds-spinner size="sm" showLabel label="Loading…" class="mobile-drawer__recent-loading" />
+        }
+      </div>
+
+      <!-- User menu footer -->
+      <div class="mobile-drawer__footer">
+        @if (userMenuOpen()) {
+          <button
+            class="mobile-drawer__user-menu-backdrop"
+            type="button"
+            aria-label="Close user menu"
+            (click)="userMenuOpen.set(false)"
+          ></button>
+          <div dsMenu aria-label="User menu" class="mobile-drawer__user-menu" (dismissed)="userMenuOpen.set(false)">
+            <button dsMenuItem (click)="onMenuNavigate('/agentos/user')">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="8" r="4" />
+                <path d="M20 21a8 8 0 0 0-16 0" />
+              </svg>
+              User settings
+            </button>
+            <button dsMenuItem (click)="onMenuNavigate('/agentos/namespaces')">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect width="7" height="7" x="3" y="3" />
+                <rect width="7" height="7" x="14" y="3" />
+                <rect width="7" height="7" x="14" y="14" />
+                <rect width="7" height="7" x="3" y="14" />
+              </svg>
+              Namespaces
+            </button>
+            @if (isAdmin()) {
+              <button dsMenuItem (click)="onMenuNavigate('/agentos/admin')">
                 <svg
                   width="16"
                   height="16"
@@ -277,32 +297,35 @@
                   stroke-linejoin="round"
                   aria-hidden="true"
                 >
-                  <circle cx="12" cy="8" r="4" />
-                  <path d="M20 21a8 8 0 0 0-16 0" />
+                  <path
+                    d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"
+                  />
                 </svg>
-                User settings
+                Administration
               </button>
-              <button dsMenuItem (click)="onMenuNavigate('/agentos/namespaces')">
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect width="7" height="7" x="3" y="3" />
-                  <rect width="7" height="7" x="14" y="3" />
-                  <rect width="7" height="7" x="14" y="14" />
-                  <rect width="7" height="7" x="3" y="14" />
-                </svg>
-                Namespaces
-              </button>
-              @if (isAdmin()) {
-                <button dsMenuItem (click)="onMenuNavigate('/agentos/admin')">
+            }
+            <button dsMenuItem [checked]="showToolCalls()" (click)="onMenuToolCallsToggle()">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 18l6-6-6-6" />
+                <path d="M4 6h8M4 12h5M4 18h8" />
+              </svg>
+              Tool calls
+              <span class="ds-menu-item__meta">{{ showToolCalls() ? 'On' : 'Off' }}</span>
+            </button>
+            @if (canToggleMode()) {
+              <div dsMenuSeparator></div>
+              <button dsMenuItem [checked]="isDark()" (click)="onMenuThemeToggle()">
+                @if (!isDark()) {
                   <svg
                     width="16"
                     height="16"
@@ -314,108 +337,67 @@
                     stroke-linejoin="round"
                     aria-hidden="true"
                   >
-                    <path
-                      d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"
-                    />
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
                   </svg>
-                  Administration
-                </button>
-              }
-              <button dsMenuItem [checked]="showToolCalls()" (click)="onMenuToolCallsToggle()">
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9 18l6-6-6-6" />
-                  <path d="M4 6h8M4 12h5M4 18h8" />
-                </svg>
-                Tool calls
-                <span class="ds-menu-item__meta">{{ showToolCalls() ? 'On' : 'Off' }}</span>
+                } @else {
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2" />
+                    <path d="M12 20v2" />
+                    <path d="m4.93 4.93 1.41 1.41" />
+                    <path d="m17.66 17.66 1.41 1.41" />
+                    <path d="M2 12h2" />
+                    <path d="M20 12h2" />
+                    <path d="m6.34 17.66-1.41 1.41" />
+                    <path d="m19.07 4.93-1.41 1.41" />
+                  </svg>
+                }
+                Dark mode
+                <span class="ds-menu-item__meta">{{ isDark() ? 'On' : 'Off' }}</span>
               </button>
-              @if (canToggleMode()) {
-                <div dsMenuSeparator></div>
-                <button dsMenuItem [checked]="isDark()" (click)="onMenuThemeToggle()">
-                  @if (!isDark()) {
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-                    </svg>
-                  } @else {
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <circle cx="12" cy="12" r="4" />
-                      <path d="M12 2v2" />
-                      <path d="M12 20v2" />
-                      <path d="m4.93 4.93 1.41 1.41" />
-                      <path d="m17.66 17.66 1.41 1.41" />
-                      <path d="M2 12h2" />
-                      <path d="M20 12h2" />
-                      <path d="m6.34 17.66-1.41 1.41" />
-                      <path d="m19.07 4.93-1.41 1.41" />
-                    </svg>
-                  }
-                  Dark mode
-                  <span class="ds-menu-item__meta">{{ isDark() ? 'On' : 'Off' }}</span>
-                </button>
-              }
-            </div>
-          }
-          <button
-            class="mobile-drawer__user-btn"
-            type="button"
-            aria-haspopup="menu"
-            [attr.aria-expanded]="userMenuOpen()"
-            (click)="userMenuOpen.set(!userMenuOpen())"
+            }
+          </div>
+        }
+        <button
+          class="mobile-drawer__user-btn"
+          type="button"
+          aria-haspopup="menu"
+          [attr.aria-expanded]="userMenuOpen()"
+          (click)="userMenuOpen.set(!userMenuOpen())"
+        >
+          <span class="mobile-drawer__user-avatar">
+            <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials()" />
+          </span>
+          <span class="mobile-drawer__user-info">
+            <span class="mobile-drawer__user-name">{{ userName() }}</span>
+          </span>
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="mobile-drawer__user-chevron"
+            aria-hidden="true"
           >
-            <span class="mobile-drawer__user-avatar">
-              <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials()" />
-            </span>
-            <span class="mobile-drawer__user-info">
-              <span class="mobile-drawer__user-name">{{ userName() }}</span>
-            </span>
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="mobile-drawer__user-chevron"
-              aria-hidden="true"
-            >
-              <path d="m7 15 5 5 5-5" />
-              <path d="m7 9 5-5 5 5" />
-            </svg>
-          </button>
-        </div>
-      }
-    </div>
-  </div>
+            <path d="m7 15 5 5 5-5" />
+            <path d="m7 9 5-5 5 5" />
+          </svg>
+        </button>
+      </div>
+    }
+  </ds-modal-panel>
 }

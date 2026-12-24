@@ -3,7 +3,8 @@
   min-width: 0;
 }
 
-fieldset {
+// Not a surface: a dsSurface fieldset (.step-contract) keeps the frame of the primitive, a bare type reset would beat it.
+fieldset:not(.ds-surface) {
   border: 0;
   padding: 0;
   margin: 0;
@@ -75,9 +76,8 @@ p {
 
 .step-contract {
   min-width: 0;
+  margin: 0;
   padding: 16px;
-  border: 1px solid var(--color-divider);
-  border-radius: 8px;
 }
 
 /* Read-only marker of an archived (DEPRECATED) definition: a `ds-tag`, kept apart from the sentence that follows. */
@@ -132,9 +132,6 @@ h1 {
 .json-block {
   margin: 0;
   padding: 20px 24px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid var(--color-divider);
-  background: var(--color-surface-muted);
   font-family: var(--font-heading);
   font-size: 13px;
   line-height: 1.6;

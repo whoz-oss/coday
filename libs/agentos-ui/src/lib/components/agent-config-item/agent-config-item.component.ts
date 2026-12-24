@@ -1,7 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core'
 import { Router } from '@angular/router'
 import { AgentConfig, AgentConfigExecutionModeEnum } from '@whoz-oss/agentos-api-client'
-import { BlueprintDirective, IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import {
+  BlueprintDirective,
+  IconButtonComponent,
+  KebabMenuComponent,
+  KebabMenuItem,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 
 /**
  * AgentConfigItemComponent — presentational component for a single agent config card.
@@ -14,7 +20,7 @@ import { BlueprintDirective, IconButtonComponent, KebabMenuComponent, KebabMenuI
  */
 @Component({
   selector: 'agentos-agent-config-item',
-  imports: [BlueprintDirective, KebabMenuComponent, IconButtonComponent],
+  imports: [BlueprintDirective, KebabMenuComponent, IconButtonComponent, SurfaceDirective],
   templateUrl: './agent-config-item.component.html',
   styleUrl: './agent-config-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

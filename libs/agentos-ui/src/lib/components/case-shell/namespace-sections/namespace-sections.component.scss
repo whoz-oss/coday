@@ -359,37 +359,8 @@
   }
 }
 
-// Bottom sheet of the actions of one namespace. Its z-index values sit above the panel of the mobile drawer (which is
-// its stacking context) and below the notification bell panel.
-.namespace-sections__sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  padding: 0;
-  border: 0;
-  background: color-mix(in srgb, var(--color-neutral-900) 35%, transparent);
-  cursor: default;
-}
-
-.namespace-sections__sheet {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 61;
-  max-height: 70dvh;
-  overflow-y: auto;
-  padding-bottom: env(safe-area-inset-bottom);
-  background: var(--color-bg);
-  border-top: 1px solid var(--color-divider);
-  border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
-  box-shadow: var(--shadow-lg);
-
-  &:focus {
-    outline: none;
-  }
-}
-
+// Bottom sheet of the actions of one namespace: the frame, backdrop and focus are `ds-modal-panel`; the title and the
+// items below are projected into it.
 .namespace-sections__sheet-title {
   margin: 0;
   padding: 12px 16px 6px;

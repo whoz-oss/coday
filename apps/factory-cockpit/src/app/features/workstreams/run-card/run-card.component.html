@@ -1,7 +1,8 @@
 @let r = run();
 @let v = view();
-<mat-card
-  appearance="outlined"
+<article
+  dsSurface
+  dsSurfaceEdge
   class="card"
   [class]="'card--' + v.tone"
   role="region"
@@ -11,7 +12,11 @@
 >
   <!-- 1. State: the only coloured text of the card -->
   <div class="state">
-    <mat-icon class="state-icon" aria-hidden="true" [class.sf-spin]="v.spinning">{{ v.stateIcon }}</mat-icon>
+    @if (v.spinning) {
+      <ds-spinner size="sm" decorative class="state-icon" />
+    } @else {
+      <mat-icon class="state-icon" aria-hidden="true">{{ v.stateIcon }}</mat-icon>
+    }
     <span class="state-label">{{ v.stateLabel }}</span>
     @if (v.stepLabel) {
       <span class="state-step">· {{ v.stepLabel }}</span>
@@ -148,4 +153,4 @@
       </mat-menu>
     }
   </footer>
-</mat-card>
+</article>

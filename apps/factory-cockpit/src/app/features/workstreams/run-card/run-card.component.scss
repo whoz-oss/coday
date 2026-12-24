@@ -1,11 +1,12 @@
 .card {
   --tone: var(--color-neutral-500);
   --tone-text: var(--color-text-secondary);
+  // The leading edge of dsSurfaceEdge takes the tone of the run (resolved after the tone modifiers below).
+  --ds-surface-edge-color: var(--tone);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border-left: 3px solid var(--tone);
 }
 .card--accent {
   --tone: var(--color-accent);

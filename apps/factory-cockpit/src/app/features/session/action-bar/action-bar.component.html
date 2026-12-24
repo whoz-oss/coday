@@ -8,19 +8,20 @@
           {{ groupTitle('failure') }}
         </span>
         @for (blocker of blockerGroups().failures; track $index) {
-          <div class="blocker blocker--failure">
-            <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-            <div class="blocker-body">
-              <span class="blocker-label">{{ blocker.label }}</span>
-              @if (blocker.stepId) {
-                <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-              }
-              @if (blocker.details) {
-                <span class="blocker-details sf-mono">{{ blocker.details }}</span>
-              }
+          <ds-notice class="blocker blocker--failure" tone="error" [icon]="blockerIcon(blocker)" [announce]="false">
+            <div class="blocker-line">
+              <div class="blocker-body">
+                <span class="blocker-label">{{ blocker.label }}</span>
+                @if (blocker.stepId) {
+                  <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+                }
+                @if (blocker.details) {
+                  <span class="blocker-details sf-mono">{{ blocker.details }}</span>
+                }
+              </div>
+              <span class="blocker-code sf-mono">{{ blocker.code }}</span>
             </div>
-            <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-          </div>
+          </ds-notice>
         }
       </div>
     }
@@ -32,109 +33,121 @@
           {{ groupTitle('consequence') }}
         </span>
         @for (blocker of blockerGroups().consequences; track $index) {
-          <div class="blocker blocker--consequence">
-            <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-            <div class="blocker-body">
-              <span class="blocker-label">{{ blocker.label }}</span>
-              @if (blocker.stepId) {
-                <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-              }
+          <ds-notice
+            class="blocker blocker--consequence"
+            tone="warning"
+            [icon]="blockerIcon(blocker)"
+            [announce]="false"
+          >
+            <div class="blocker-line">
+              <div class="blocker-body">
+                <span class="blocker-label">{{ blocker.label }}</span>
+                @if (blocker.stepId) {
+                  <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+                }
+              </div>
+              <span class="blocker-code sf-mono">{{ blocker.code }}</span>
             </div>
-            <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-          </div>
+          </ds-notice>
         }
       </div>
     }
     <!-- Information or access needed outside the cockpit -->
     @for (blocker of blockerGroups().research; track $index) {
-      <div class="blocker blocker--research">
-        <mat-icon aria-hidden="true">info</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">Information or access needed</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--research" tone="info" icon="info" [announce]="false">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">Information or access needed</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
+          <span class="blocker-code sf-mono">{{ blocker.code }}</span>
         </div>
-        <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-      </div>
+      </ds-notice>
     }
     <!-- Human gate -->
     @for (blocker of blockerGroups().waiting; track $index) {
-      <div class="blocker blocker--waiting">
-        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">{{ blocker.label }}</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--waiting" tone="warning" [icon]="blockerIcon(blocker)" [announce]="false">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">{{ blocker.label }}</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
+          <span class="blocker-code sf-mono">{{ blocker.code }}</span>
         </div>
-        <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-      </div>
+      </ds-notice>
     }
     <!-- A human decision already recorded and being applied: read-only, server state wins over any local flag -->
     @for (blocker of blockerGroups().processing; track $index) {
-      <div class="blocker blocker--processing" role="status">
-        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">{{ processingLine(blocker) }}</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--processing" tone="info" [icon]="blockerIcon(blocker)">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">{{ processingLine(blocker) }}</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
         </div>
-      </div>
+      </ds-notice>
     }
     <!-- Budget pause -->
     @for (blocker of blockerGroups().cost; track $index) {
-      <div class="blocker blocker--cost">
-        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">{{ blocker.label }}</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--cost" tone="info" [icon]="blockerIcon(blocker)" [announce]="false">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">{{ blocker.label }}</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
+          <span class="blocker-code sf-mono">{{ blocker.code }}</span>
         </div>
-        <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-      </div>
+      </ds-notice>
     }
     <!-- Indeterminate runtime -->
     @for (blocker of blockerGroups().indeterminate; track $index) {
-      <div class="blocker blocker--indeterminate">
-        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">{{ blocker.label }}</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--indeterminate" tone="warning" [icon]="blockerIcon(blocker)" [announce]="false">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">{{ blocker.label }}</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
+          <span class="blocker-code sf-mono">{{ blocker.code }}</span>
         </div>
-        <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-      </div>
+      </ds-notice>
     }
     <!-- Other / unknown -->
     @for (blocker of blockerGroups().unknown; track $index) {
-      <div class="blocker blocker--unknown">
-        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
-        <div class="blocker-body">
-          <span class="blocker-label">{{ blocker.label }}</span>
-          @if (blocker.stepId) {
-            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
-          }
+      <ds-notice class="blocker blocker--unknown" tone="neutral" [icon]="blockerIcon(blocker)" [announce]="false">
+        <div class="blocker-line">
+          <div class="blocker-body">
+            <span class="blocker-label">{{ blocker.label }}</span>
+            @if (blocker.stepId) {
+              <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+            }
+          </div>
+          <span class="blocker-code sf-mono">{{ blocker.code }}</span>
         </div>
-        <span class="blocker-code sf-mono">{{ blocker.code }}</span>
-      </div>
+      </ds-notice>
     }
   </section>
 }
 
 @if (hasActions()) {
   <section dsSurface class="actions" aria-label="Allowed actions">
-    <header class="actions-head">
+    <header class="actions-head" dsSurfaceHeader>
       <mat-icon aria-hidden="true">bolt</mat-icon>
       <h2>Allowed actions</h2>
     </header>
 
     <div class="actions-body">
       @for (group of correctionGroups(); track group.id) {
-        <div class="action-card correction-decision">
+        <div dsSurface="muted" class="action-card correction-decision">
           <div class="action-title">
             <mat-icon aria-hidden="true">rule</mat-icon>
             <span>Correction budget exhausted</span>
@@ -194,7 +207,7 @@
         </div>
       }
       @if (agentQuestionsError(); as error) {
-        <div class="action-card agent-question">
+        <div dsSurface="muted" class="action-card agent-question">
           <div class="action-title">
             <mat-icon aria-hidden="true">warning</mat-icon>
             <span>Question available in AgentOS</span>
@@ -209,7 +222,7 @@
       }
 
       @for (question of agentQuestions(); track question.questionEventId) {
-        <div class="action-card agent-question">
+        <div dsSurface="muted" class="action-card agent-question">
           <div class="action-title">
             <mat-icon aria-hidden="true">question_answer</mat-icon>
             <span>Agent question</span>
@@ -277,7 +290,7 @@
       }
 
       @for (action of replyActions(); track $index) {
-        <div class="action-card">
+        <div dsSurface="muted" class="action-card">
           <div class="action-title">
             <mat-icon aria-hidden="true">question_answer</mat-icon>
             <span>{{ action.label ?? 'Reply to an interaction' }}</span>
@@ -287,7 +300,7 @@
               <p class="action-prompt sf-muted">{{ interaction.prompt }}</p>
             }
             @if (interaction.submission; as submission) {
-              <div class="submission" aria-label="Submitted work">
+              <div dsSurface="muted" class="submission" aria-label="Submitted work">
                 @if (submission.instructions) {
                   <p class="submission-instructions sf-muted">{{ submission.instructions }}</p>
                 }
@@ -357,7 +370,7 @@
       }
 
       @for (action of continueAgentActions(); track action.stepId ?? $index) {
-        <div class="action-card continue-agent">
+        <div dsSurface="muted" class="action-card continue-agent">
           <div class="action-title">
             <mat-icon aria-hidden="true">play_circle</mat-icon>
             <span>{{ action.label ?? 'Continue agent' }}</span>
@@ -388,7 +401,7 @@
 
       @for (action of codeRetryActions(); track action.stepId ?? $index) {
         @if (action.stepId && action.expectedRevision !== undefined) {
-          <div class="action-card code-step-retry">
+          <div dsSurface="muted" class="action-card code-step-retry">
             <div class="action-title">
               <mat-icon aria-hidden="true">refresh</mat-icon>
               <span>{{ action.label ?? 'Retry failed step' }}</span>
@@ -485,7 +498,7 @@
       }
 
       @for (action of cancelActions(); track $index) {
-        <div class="action-card">
+        <div dsSurface="muted" class="action-card">
           <div class="action-title">
             <mat-icon aria-hidden="true">cancel</mat-icon>
             <span>{{ action.label ?? 'Cancel attempt' }}</span>
@@ -505,7 +518,7 @@
       }
 
       @for (action of continueCostActions(); track $index) {
-        <div class="action-card">
+        <div dsSurface="muted" class="action-card">
           <div class="action-title">
             <mat-icon aria-hidden="true">play_circle</mat-icon>
             <span>{{ action.label ?? 'Resume run' }}</span>
@@ -517,7 +530,7 @@
       }
 
       @for (action of stopCostActions(); track $index) {
-        <div class="action-card">
+        <div dsSurface="muted" class="action-card">
           <div class="action-title">
             <mat-icon aria-hidden="true">stop_circle</mat-icon>
             <span>{{ action.label ?? 'Stop run' }}</span>

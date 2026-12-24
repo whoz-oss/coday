@@ -17,7 +17,7 @@
  * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
  * What remains here is what the cockpit alone needs: the `sf-*` text utilities (mono, muted, id, workflow, spacer,
- * ellipsis, spin) and the identity header of the user menu (WZ-36979).
+ * ellipsis).
  * Always var(--token) of the DS contract, never a color of its own.
  */
 
@@ -91,55 +91,6 @@ agentos-shell {
     text-overflow: ellipsis;
     min-width: 0;
   }
-
-  /* The topbar user menu (shell.component.html): read-only identity header, then mode and theme radio items. */
-  .sf-user-menu__identity {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
-  }
-  .sf-user-menu__avatar {
-    flex-shrink: 0;
-    width: 36px;
-    height: 36px;
-    overflow: hidden;
-    border-radius: var(--radius-pill, 0);
-    display: grid;
-    place-items: center;
-    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
-    color: var(--color-accent-700);
-    font-family: var(--font-heading);
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .sf-user-menu__text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .sf-user-menu__name {
-    color: var(--color-text);
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .sf-user-menu__email {
-    color: var(--color-text-secondary);
-    font-size: 12.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-@keyframes sf-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.sf-spin {
-  animation: sf-spin 1s linear infinite;
 }
 
 /* CRT scanlines overlay, terminal dark only, like the Coday client. */
@@ -156,10 +107,4 @@ agentos-shell {
     rgba(255, 255, 255, 0.025) 3px,
     rgba(255, 255, 255, 0.025) 6px
   );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sf-spin {
-    animation: none;
-  }
 }

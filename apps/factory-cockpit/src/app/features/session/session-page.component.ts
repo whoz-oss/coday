@@ -14,7 +14,13 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
-import { NoticeComponent, StatusComponent, SurfaceDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  NoticeComponent,
+  StatusComponent,
+  SurfaceDirective,
+  SurfaceHeaderDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { MatDialog } from '@angular/material/dialog'
 import { ButtonDirective, ControlDirective, dsDialogSize, IconButtonDirective } from '@whoz-oss/design-system'
 import {
@@ -56,6 +62,7 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     NoticeComponent,
     StatusComponent,
     SurfaceDirective,
+    SurfaceHeaderDirective,
     TagComponent,
     MetricChipComponent,
     ActionBarComponent,

@@ -1,49 +1,10 @@
 @use 'libs/design-system/src/styles' as ds;
 
-// ── Overlay container (position:fixed, full screen) ─────────────────────────────
+// ── Modal panel (backdrop, slide-in, focus, Escape: ds-modal-panel) ─────────────────────────────
 
-.mobile-drawer__overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-}
-
-// ── Backdrop ───────────────────────────────────────────────────────────────────
-
-.mobile-drawer__backdrop {
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--color-neutral-900) 45%, transparent);
-  border: none;
-  cursor: default;
-  padding: 0;
-}
-
-// ── Panel ────────────────────────────────────────────────────────────────────
-
-.mobile-drawer__panel {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+.mobile-drawer {
   // The drawer is opened from the mobile top bar only (below 900px) and covers the whole screen.
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-bg);
-  border-right: 1px solid var(--color-divider);
-  animation: mobile-drawer-slidein 0.22s ease;
-  overflow: hidden;
-}
-
-@keyframes mobile-drawer-slidein {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
+  --ds-modal-panel-width: 100%;
 }
 
 // ── Header ───────────────────────────────────────────────────────────────────

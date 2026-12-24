@@ -6,8 +6,9 @@ import * as path from 'node:path'
  * the family: `ds-drawer` (the engine: persistent on a wide viewport, modal on a narrow one), `ds-side-panel` (the frame),
  * `ds-panel-section`, `ds-card` and `dsSurface` (the box of a block of a page), `ds-section-header`, `ds-group`,
  * `ds-disclosure`. The cockpit copies (`.sf-panel`, `.sf-overline`) and the dead drawer binding are gone, the seven
- * components of the family have no colour fallback left, and what remains of the family (hand-made modal panels, muted
- * blocks, run card, item cards) is frozen by an allow-list that only shrinks, and tracked in WZ-36979.
+ * components of the family have no colour fallback left, and the remainder is migrated (WZ-36979): the two hand-made modal
+ * panels are `ds-modal-panel`, the muted blocks, run card and item cards are `dsSurface` (muted / interactive / edge), the
+ * panel headers `dsSurfaceHeader`. What is not a panel (popovers, triggers, message content) is exempted with a reason.
  * `apps/desktop` (Electron static pages) is out of this family.
  */
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -81,6 +82,12 @@ describe('one surface, one drawer engine, no local copy', () => {
     { name: 'the cockpit sf-panel', pattern: /sf-panel/ },
     { name: 'the cockpit sf-overline', pattern: /sf-overline/ },
     { name: 'the dead drawer overlay class', pattern: /ds-drawer__sidenav--overlay/ },
+    { name: 'the hand-made mobile drawer overlay', pattern: /mobile-drawer__overlay/ },
+    { name: 'the hand-made mobile drawer backdrop', pattern: /mobile-drawer__backdrop/ },
+    { name: 'the hand-made namespace sheet backdrop', pattern: /namespace-sections__sheet-backdrop/ },
+    { name: 'the cockpit user menu identity classes', pattern: /sf-user-menu__/ },
+    { name: 'the cockpit spinner class', pattern: /\bsf-spin\b/ },
+    { name: 'the Material card in the cockpit', pattern: /<mat-card\b/ },
   ]
 
   it.each(REMOVED)('leaves $name nowhere in apps/ and libs/', ({ pattern }) => {
@@ -103,43 +110,12 @@ describe('one surface, one drawer engine, no local copy', () => {
     expect(offenders).toEqual([])
   })
 
-  // ── 3: a hand-made surface (divider border + medium radius in one rule or one mixin body) is the primitive, or frozen ──
+  // ── 3: a hand-made surface (divider border + medium radius in one rule or one mixin body) is the primitive, or exempted ──
 
-  const FROZEN = 'WZ-36979'
-  const COCKPIT = 'apps/factory-cockpit/src/app/features'
+  const POPOVER = 'floating popover or picker surface (shadow-lg): menus and popovers family (dsPopover, WZ-36976)'
+  const TRIGGER = 'bordered trigger button: buttons family (IDENTITY exemption of button-family.spec.ts)'
+  const CONTENT = 'content of a message or a document (trace, diff, thumbnail, chip, notice), not a panel'
   const AGENTOS = 'libs/agentos-ui/src/lib/components'
-
-  /** Hand-made surfaces still to move onto `dsSurface` / `ds-card`, by ticket. The list only shrinks. */
-  const FROZEN_SURFACE: Readonly<Record<string, string>> = {
-    [`${COCKPIT}/admin/github-keys-panel/github-keys-panel.component.scss`]: FROZEN,
-    [`${COCKPIT}/session/action-bar/_action-card.scss`]: FROZEN,
-    [`${COCKPIT}/session/action-bar/action-bar.component.scss`]: FROZEN,
-    [`${COCKPIT}/session/agent-timeline/agent-timeline.component.scss`]: FROZEN,
-    [`${COCKPIT}/session/session-page.component.scss`]: FROZEN,
-    [`${COCKPIT}/workflows/workflow-detail-page.component.scss`]: FROZEN,
-    [`${COCKPIT}/workflows/workflows-page.component.scss`]: FROZEN,
-    [`${AGENTOS}/agent-config-item/agent-config-item.component.scss`]: FROZEN,
-    [`${AGENTOS}/ai-model-item/ai-model-item.component.scss`]: FROZEN,
-    [`${AGENTOS}/ai-provider-item/ai-provider-item.component.scss`]: FROZEN,
-    [`${AGENTOS}/integration-config-item/integration-config-item.component.scss`]: FROZEN,
-    [`${AGENTOS}/user-item/user-item.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-chat/case-chat.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-home/case-home.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-settings/case-settings.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-shell/case-shell.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-shell/namespace-sections/namespace-sections.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-shell/shell-sidebar/shell-sidebar.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-shell/shell-topbar-mobile/shell-topbar-mobile.component.scss`]: FROZEN,
-    [`${AGENTOS}/case-usage/case-usage.component.scss`]: FROZEN,
-    [`${AGENTOS}/composer-project-picker/composer-project-picker.component.scss`]: FROZEN,
-    [`${AGENTOS}/exchange-content-viewer/exchange-content-viewer.component.scss`]: FROZEN,
-    [`${AGENTOS}/file-chip/_file-chip-styles.scss`]: FROZEN,
-    [`${AGENTOS}/message-annotator/message-annotator.component.scss`]: FROZEN,
-    [`${AGENTOS}/message-image/message-image.component.scss`]: FROZEN,
-    [`${AGENTOS}/notification-bell/notification-bell.component.scss`]: FROZEN,
-    [`${AGENTOS}/selection-composer/selection-composer.component.scss`]: FROZEN,
-  }
 
   /** Surfaces that are not this family, each with its reason. */
   const EXEMPT_SURFACE: Readonly<Record<string, string>> = {
@@ -147,6 +123,22 @@ describe('one surface, one drawer engine, no local copy', () => {
       'the folder browser of the onboarding: a page widget of the Welcome flow (DS 06)',
     'apps/client/src/app/welcome/steps/providers-step.component.scss':
       'the provider choice cards of the onboarding: page cards of the Welcome flow (DS 06)',
+    [`${AGENTOS}/case-chat/case-chat.component.scss`]: CONTENT,
+    [`${AGENTOS}/case-home/case-home.component.scss`]: POPOVER,
+    [`${AGENTOS}/case-settings/case-settings.component.scss`]: POPOVER,
+    [`${AGENTOS}/case-shell/case-shell.component.scss`]: TRIGGER,
+    [`${AGENTOS}/case-shell/shell-sidebar/shell-sidebar.component.scss`]: TRIGGER,
+    [`${AGENTOS}/case-shell/shell-topbar-mobile/shell-topbar-mobile.component.scss`]: TRIGGER,
+    [`${AGENTOS}/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.scss`]:
+      'bordered trigger buttons and the namespace menu popover of the mobile drawer: buttons and menus families (dsPopover, WZ-36976)',
+    [`${AGENTOS}/case-usage/case-usage.component.scss`]: POPOVER,
+    [`${AGENTOS}/composer-project-picker/composer-project-picker.component.scss`]: POPOVER,
+    [`${AGENTOS}/exchange-content-viewer/exchange-content-viewer.component.scss`]: CONTENT,
+    [`${AGENTOS}/file-chip/_file-chip-styles.scss`]: CONTENT,
+    [`${AGENTOS}/message-annotator/message-annotator.component.scss`]: CONTENT,
+    [`${AGENTOS}/message-image/message-image.component.scss`]: CONTENT,
+    [`${AGENTOS}/notification-bell/notification-bell.component.scss`]: POPOVER,
+    [`${AGENTOS}/selection-composer/selection-composer.component.scss`]: POPOVER,
   }
 
   const BORDER_PROP = /^border(-top|-right|-bottom|-left)?(-color)?$/
@@ -179,41 +171,43 @@ describe('one surface, one drawer engine, no local copy', () => {
       return found
     })
 
-  it('draws a surface (divider border + medium radius) only through the primitive, or in a frozen file', () => {
-    const offenders = handMadeSurfaceFiles().filter(
-      (file) => FROZEN_SURFACE[file] === undefined && EXEMPT_SURFACE[file] === undefined
-    )
+  it('draws a surface (divider border + medium radius) only through the primitive, or in an exempted file', () => {
+    const offenders = handMadeSurfaceFiles().filter((file) => EXEMPT_SURFACE[file] === undefined)
     expect(offenders).toEqual([])
   })
 
-  it('has no stale entry in the frozen or exempted surface lists', () => {
+  it('has no stale entry in the exempted surface list', () => {
     const found = new Set(handMadeSurfaceFiles())
-    expect([...Object.keys(FROZEN_SURFACE), ...Object.keys(EXEMPT_SURFACE)].filter((file) => !found.has(file))).toEqual(
-      []
-    )
+    expect(Object.keys(EXEMPT_SURFACE).filter((file) => !found.has(file))).toEqual([])
   })
 
-  // ── 4: a class kept on a dsSurface element is a layout rule, never a look ──
+  // ── 4: a class kept on a dsSurface / dsSurfaceHeader element is a layout rule, never a look ──
 
   const LOOK = /^(background|border|box-shadow)/
+  const SURFACE_ATTRIBUTE = /\sdsSurface(Header)?(?=[\s=>])/
 
-  it('keeps on a dsSurface class a layout rule only, never a look', () => {
+  it('keeps on a dsSurface or dsSurfaceHeader class a layout rule only, never a look', () => {
     const byFolder = new Map<string, Set<string>>()
+    const tagsByFolder = new Map<string, Set<string>>()
     for (const file of SOURCES.filter((source) => !source.endsWith('.scss'))) {
       const text = read(file)
       if (!text.includes('dsSurface')) continue
       for (const match of text.matchAll(ANY_TAG)) {
-        if (!/\sdsSurface(?![\w-])/.test(match[0])) continue
+        if (!SURFACE_ATTRIBUTE.test(match[0])) continue
         const folder = file.slice(0, file.lastIndexOf('/'))
         const classes = byFolder.get(folder) ?? new Set<string>()
         for (const cls of classesOf(match[0])) classes.add(cls)
         byFolder.set(folder, classes)
+        const tags = tagsByFolder.get(folder) ?? new Set<string>()
+        tags.add(/^<([a-zA-Z][\w-]*)/.exec(match[0])?.[1] ?? '')
+        tagsByFolder.set(folder, tags)
       }
     }
     expect(byFolder.size).toBeGreaterThan(0)
 
     const violations: string[] = []
     for (const [folder, classes] of byFolder) {
+      const tags = tagsByFolder.get(folder) ?? new Set<string>()
       const scssFiles = fs
         .readdirSync(path.join(REPO_ROOT, folder))
         .filter((name) => name.endsWith('.scss'))
@@ -222,6 +216,15 @@ describe('one surface, one drawer engine, no local copy', () => {
         postcssScss.parse(read(file)).walkRules((rule: any) => {
           for (const selector of resolvedSelectors(rule)) {
             const subject = selector.split(/[\s>+~]+/).pop() ?? ''
+            // A bare type selector (`fieldset { border: 0 }`) is more specific than `.ds-surface` and defeats it.
+            // `fieldset:not(.ds-surface)` is not bare: it leaves the surfaces alone.
+            if (tags.has(subject)) {
+              rule.each((child: any) => {
+                if (child.type === 'decl' && LOOK.test(child.prop)) {
+                  violations.push(`${file}:${child.source?.start?.line} ${subject} reset beats dsSurface`)
+                }
+              })
+            }
             for (const cls of classes) {
               if (!new RegExp(`\\.${cls}(?![\\w-])`).test(subject)) continue
               rule.each((child: any) => {
@@ -244,6 +247,11 @@ describe('one surface, one drawer engine, no local copy', () => {
   it('ships the dsSurface directive and puts its class on the ds-card host', () => {
     expect(component('surface/surface.directive.ts')).toContain("selector: '[dsSurface]'")
     expect(component('card/card.component.ts')).toContain("'ds-surface'")
+  })
+
+  it('ships the dsSurfaceHeader directive and the ds-modal-panel component', () => {
+    expect(component('surface/surface-header.directive.ts')).toContain("selector: '[dsSurfaceHeader]'")
+    expect(component('modal-panel/modal-panel.component.ts')).toContain("selector: 'ds-modal-panel'")
   })
 
   // ── 6: a frame is never modal; only the engine decides ──

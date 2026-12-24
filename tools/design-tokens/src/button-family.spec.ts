@@ -119,8 +119,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'user-trigger': IDENTITY,
   // backdrops
   'image-lightbox__backdrop': BACKDROP,
-  'namespace-sections__sheet-backdrop': BACKDROP,
-  'mobile-drawer__backdrop': BACKDROP,
   'mobile-drawer__user-menu-backdrop': BACKDROP,
   // list controls
   'case-drawer-list__more-btn': LIST_CONTROL,

@@ -11,6 +11,7 @@ import {
 } from '@angular/core'
 import { MatIconModule } from '@angular/material/icon'
 import { MatTooltipModule } from '@angular/material/tooltip'
+import { SurfaceDirective } from '@whoz-oss/design-system'
 import { BlockSelection, TimelineBlock, TimelineLane } from '../../../core/models'
 import { DurationPipe, formatAxisTick, niceTickStep } from '../../../shared/pipes/format.pipes'
 
@@ -25,7 +26,7 @@ const NOW_LABEL_CLEARANCE_PCT = 5
 /** Agent timeline with one lane per actor (human, workspace, agents). */
 @Component({
   selector: 'sf-agent-timeline',
-  imports: [MatIconModule, MatTooltipModule, DurationPipe],
+  imports: [MatIconModule, MatTooltipModule, DurationPipe, SurfaceDirective],
   templateUrl: './agent-timeline.component.html',
   styleUrl: './agent-timeline.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

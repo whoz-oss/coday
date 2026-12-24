@@ -146,7 +146,7 @@ async function expectTitlesAligned(parentRow: Locator, leafRow: Locator): Promis
 async function openDrawer(page: Page): Promise<void> {
   await page.goto(`/home?ns=${NAMESPACE_ID}`)
   await page.getByTitle('Cases', { exact: true }).tap()
-  await expect(page.locator('.mobile-drawer__panel')).toBeVisible()
+  await expect(page.locator('.mobile-drawer .ds-modal-panel__panel')).toBeVisible()
   await expect(page.locator('.case-tree-node__row').first()).toBeVisible()
 }
 
@@ -165,7 +165,7 @@ for (const viewport of [
     test('takes the full width of the screen', async ({ page }) => {
       await openDrawer(page)
 
-      const panel = await size(page.locator('.mobile-drawer__panel'))
+      const panel = await size(page.locator('.mobile-drawer .ds-modal-panel__panel'))
       expect(panel.width).toBe(viewport.width)
     })
 
@@ -332,7 +332,7 @@ for (const viewport of [
 
       await close.tap()
 
-      await expect(page.locator('.mobile-drawer__panel')).toBeHidden()
+      await expect(page.locator('.mobile-drawer .ds-modal-panel__panel')).toBeHidden()
     })
   })
 }
