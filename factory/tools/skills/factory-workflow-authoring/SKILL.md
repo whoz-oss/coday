@@ -229,4 +229,12 @@ See `factory/factory-service/src/main/kotlin/io/whozoss/factory/workflow/domain/
 
 ## Sharing a registry workflow in a repository
 
-Factory reads definitions from the registry AND from repository files `<configDir>/factory/workflows/<workflowType>/<version>.json` (see `factory/workflows/README.md`), but only ever writes to the registry. To share a registry workflow with a repository: read it with `FACTORY_AUTHORING__get_definition`, write its `definition` object unchanged to the conventional path of the destination repository, check it with `FACTORY_AUTHORING__validate_definition` (the returned `definitionHash` must equal the registry one), open a pull request, and once merged update the checkout of the namespace so the catalog sees it (no cache). A file with the same type and version but different content is a conflict, never an overwrite: publish changes as a new version.
+Factory reads definitions from the registry AND from repository files (see `factory/workflows/README.md`), but only ever writes to the registry. In a repository, the identity of a definition is its content (`workflowType` + `version`), not its path: every `*.json` under `<configDir>/factory/workflows/` (up to 3 levels deep) is read. The recommended layout is the latest version in `factory/workflows/<workflowType>.json` and older versions in `factory/workflows/<workflowType>/<version>.json`.
+
+To share a registry workflow with a repository: read it with `FACTORY_AUTHORING__get_definition`, then write its `definition` object unchanged:
+
+- **First version of a type**: write it to `factory/workflows/<workflowType>.json`.
+- **New version of an existing type**, in this order: 1) copy `<workflowType>.json` unchanged to `<workflowType>/<current version>.json`; 2) edit `<workflowType>.json`: set the new `version`, then apply the requested changes. Between the two steps both files hold the same content, which is not an error.
+- **Never edit a published version in place**: neither a `<workflowType>/<version>.json`, nor `<workflowType>.json` without a new `version`.
+
+Check each file with `FACTORY_AUTHORING__validate_definition` (the returned `definitionHash` must equal the registry one when sharing a registry workflow), open a pull request, and once merged update the checkout of the namespace so the catalog sees it (no cache). A file with the same type and version as a registry entry but different content is a conflict, never an overwrite: publish changes as a new version. Two repository files with the same type and version but different content are both refused (`WORKFLOW_FILE_DUPLICATE_IDENTITY`).
