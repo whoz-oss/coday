@@ -105,7 +105,7 @@ describe('ProjectMembersPanelComponent', () => {
     it('does not repeat the email when it is the label', () => {
       const fixture = render({ members: [{ id: 'x', email: 'x@acme.test', externalId: 'x', role: 'MEMBER' }] })
 
-      expect(host(fixture).querySelectorAll('.project-members__email')).toHaveLength(0)
+      expect(host(fixture).querySelectorAll('.ds-member__detail')).toHaveLength(0)
     })
 
     it('never sends a change', () => {
@@ -138,7 +138,7 @@ describe('ProjectMembersPanelComponent', () => {
       expect(row.querySelector('select')).toBeNull()
       expect(row.querySelector('button[title^="Remove"]')).toBeNull()
       expect(row.textContent).toContain('(you)')
-      expect(row.querySelector('.project-members__role')?.textContent).toContain('admin')
+      expect(row.querySelector('.ds-member__role-label')?.textContent).toContain('admin')
     })
 
     it('suggests the members of the namespace who are not on the project yet', async () => {

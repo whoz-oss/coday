@@ -22,29 +22,34 @@
         <div class="shell-sidebar__ns-wrap">
           @if (allNamespaces()) {
             <div class="shell-sidebar__search-row">
-              <input
-                #searchInput
-                class="input shell-sidebar__search"
-                [id]="searchInputId"
-                placeholder="Search every namespace…"
-                type="search"
-                aria-label="Search cases in every namespace"
-                [value]="caseFilter()"
-                (input)="caseFilter.set($any($event.target).value)"
-                (keyup.escape)="closeSearch()"
-              />
+              <ds-search-field class="shell-sidebar__search-field">
+                <input
+                  #searchInput
+                  dsControl
+                  class="shell-sidebar__search"
+                  [id]="searchInputId"
+                  placeholder="Search every namespace…"
+                  type="search"
+                  aria-label="Search cases in every namespace"
+                  [value]="caseFilter()"
+                  (input)="caseFilter.set($any($event.target).value)"
+                  (keyup.escape)="closeSearch()"
+                />
+              </ds-search-field>
             </div>
           } @else {
             <div class="shell-sidebar__ns-picker">
               <button
                 type="button"
                 class="shell-sidebar__ns-trigger"
+                aria-haspopup="dialog"
+                [attr.aria-expanded]="nsMenuOpen()"
                 [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
                 (click)="nsMenuToggled.emit()"
               >
                 <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
                 <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
-                @if (canConfigureNamespace() && selectedNamespace()) {
+                @if (selectedNamespace() && !projectOnly()) {
                   <span class="shell-sidebar__ns-gear-slot" aria-hidden="true"></span>
                 }
                 <svg
@@ -65,7 +70,7 @@
                 </svg>
               </button>
 
-              @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+              @if (!projectOnly() && selectedNamespace(); as ns) {
                 <button
                   dsIconButton
                   size="sm"
@@ -84,7 +89,12 @@
                   (click)="nsMenuClosed.emit($event)"
                   (keyup.escape)="nsMenuClosed.emit($event)"
                 ></div>
-                <div class="shell-sidebar__ns-menu">
+                <div
+                  dsPopover
+                  aria-label="Namespaces"
+                  class="shell-sidebar__ns-menu"
+                  (dismissed)="nsMenuToggled.emit()"
+                >
                   <agentos-namespace-menu
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
@@ -93,7 +103,6 @@
                     (namespaceSelected)="namespaceSelected.emit($event)"
                     (projectSelected)="sharedProjectSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
-                    (closeRequested)="nsMenuToggled.emit()"
                   />
                 </div>
               }
@@ -166,30 +175,34 @@
 
           @if (!allNamespaces() && searchVisible()) {
             <div class="shell-sidebar__search-row">
-              <input
-                #searchInput
-                class="input shell-sidebar__search"
-                [id]="searchInputId"
-                placeholder="Filter cases…"
-                type="search"
-                aria-label="Filter cases"
-                [value]="caseFilter()"
-                (input)="caseFilter.set($any($event.target).value)"
-                (keyup.escape)="closeSearch()"
-              />
-              @if (caseFilter()) {
-                <button
-                  dsIconButton
-                  size="sm"
-                  class="shell-sidebar__search-clear"
-                  label="Clear filter"
-                  (click)="closeSearch()"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  </svg>
-                </button>
-              }
+              <ds-search-field class="shell-sidebar__search-field">
+                <input
+                  #searchInput
+                  dsControl
+                  class="shell-sidebar__search"
+                  [id]="searchInputId"
+                  placeholder="Filter cases…"
+                  type="search"
+                  aria-label="Filter cases"
+                  [value]="caseFilter()"
+                  (input)="caseFilter.set($any($event.target).value)"
+                  (keyup.escape)="closeSearch()"
+                />
+                @if (caseFilter()) {
+                  <button
+                    dsIconButton
+                    dsSearchFieldClear
+                    size="sm"
+                    class="shell-sidebar__search-clear"
+                    label="Clear filter"
+                    (click)="closeSearch()"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                    </svg>
+                  </button>
+                }
+              </ds-search-field>
             </div>
           }
         </div>
@@ -280,7 +293,7 @@
             (renameRequested)="renameRequested.emit($event)"
           />
         } @else {
-          <p class="shell-sidebar__recent-loading">Loading…</p>
+          <ds-spinner size="sm" showLabel label="Loading…" class="shell-sidebar__recent-loading" />
         }
       }
     </div>
@@ -291,7 +304,14 @@
       <div class="shell-sidebar__bottom">
         <!-- User button -->
         <div class="shell-sidebar__user-menu">
-          <button class="shell-sidebar__user-btn" type="button" title="User menu" (click)="menuToggled.emit($event)">
+          <button
+            class="shell-sidebar__user-btn"
+            type="button"
+            title="User menu"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="menuOpen()"
+            (click)="menuToggled.emit($event)"
+          >
             <!-- Initials square -->
             <span class="shell-sidebar__user-avatar">
               <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '??'" />
@@ -375,6 +395,8 @@
       <button
         type="button"
         class="shell-sidebar__compact-ns-btn"
+        aria-haspopup="dialog"
+        [attr.aria-expanded]="compactNsMenuOpen()"
         [title]="selectedNamespace()?.name ?? 'Select namespace'"
         [class.shell-sidebar__compact-ns-btn--open]="compactNsMenuOpen()"
         (click)="onCompactNsBtnClick($event)"
@@ -391,22 +413,23 @@
           role="presentation"
         ></div>
         <div
+          dsPopover
+          aria-label="Namespaces"
           class="shell-sidebar__compact-ns-menu"
           [style.top.px]="compactNsMenuTop()"
           [style.left.px]="compactNsMenuLeft()"
+          (dismissed)="closeCompactNsMenu()"
         >
           <agentos-namespace-menu
             [namespaces]="namespaces()"
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
-            [canConfigure]="canConfigureNamespace()"
-            [showConfigureEntry]="true"
+            [showConfigureEntry]="!projectOnly()"
             [sharedProjects]="sharedProjects()"
             (namespaceSelected)="onCompactNsSelected($event)"
             (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
-            (closeRequested)="closeCompactNsMenu()"
           />
         </div>
       }
@@ -459,29 +482,33 @@
         [style.top.px]="compactSearchTop()"
         [style.left.px]="compactSearchLeft()"
       >
-        <input
-          class="input shell-sidebar__compact-search-input"
-          type="search"
-          placeholder="Filter cases…"
-          aria-label="Filter cases"
-          [value]="caseFilter()"
-          (input)="onCompactSearchInput($any($event.target).value)"
-          (keyup.escape)="closeCompactSearch()"
-          #compactSearchInput
-        />
-        @if (caseFilter()) {
-          <button
-            dsIconButton
-            size="sm"
-            class="shell-sidebar__compact-search-clear"
-            label="Clear filter"
-            (click)="clearCompactSearch()"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-          </button>
-        }
+        <ds-search-field class="shell-sidebar__compact-search-field">
+          <input
+            dsControl
+            class="shell-sidebar__compact-search-input"
+            type="search"
+            placeholder="Filter cases…"
+            aria-label="Filter cases"
+            [value]="caseFilter()"
+            (input)="onCompactSearchInput($any($event.target).value)"
+            (keyup.escape)="closeCompactSearch()"
+            #compactSearchInput
+          />
+          @if (caseFilter()) {
+            <button
+              dsIconButton
+              dsSearchFieldClear
+              size="sm"
+              class="shell-sidebar__compact-search-clear"
+              label="Clear filter"
+              (click)="clearCompactSearch()"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          }
+        </ds-search-field>
       </div>
     }
 
@@ -513,6 +540,8 @@
         type="button"
         class="shell-sidebar__user-avatar-btn"
         title="User menu"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="menuOpen()"
         (click)="onCompactUserBtnClick($event)"
       >
         <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />

@@ -2,7 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { Namespace, User } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, TableDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SpinnerComponent,
+  TableDirective,
+} from '@whoz-oss/design-system'
 import { combineLatest, debounceTime, startWith, Subject } from 'rxjs'
 import { UserAdminStateService } from '../../services/user-admin-state.service'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
@@ -32,6 +38,9 @@ const SEARCH_DEBOUNCE_MS = 300
   selector: 'agentos-user-list',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
+    SpinnerComponent,
     TableDirective,
     TableFilterComponent,
     NamespaceSelectComponent,

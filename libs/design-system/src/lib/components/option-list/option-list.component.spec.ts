@@ -1,6 +1,7 @@
 import { Component, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { OptionListComponent, OptionListItem } from './option-list.component'
+import { OptionContentDirective } from './option-content.directive'
+import { OptionListComponent, OptionListItem, OptionListLayout } from './option-list.component'
 
 const OPTIONS: OptionListItem<string | null>[] = [
   { value: null, label: 'Default', description: 'Recommended' },
@@ -275,5 +276,129 @@ describe('OptionListComponent', () => {
     list$.focus()
 
     expect(document.activeElement).toBe(list())
+  })
+})
+
+interface Extra {
+  hint: string
+}
+
+@Component({
+  imports: [OptionListComponent, OptionContentDirective],
+  template: `
+    <ds-option-list [options]="options" idPrefix="cus" label="Custom">
+      <ng-template dsOptionContent let-option let-index="index">
+        <span class="ds-option-list__label custom-label">{{ index }}:{{ option.label }}</span>
+        <span class="ds-option-list__description custom-description">{{ option.value.hint }}</span>
+      </ng-template>
+    </ds-option-list>
+  `,
+})
+class CustomContentHostComponent {
+  readonly options: OptionListItem<Extra>[] = [
+    { value: { hint: 'one' }, label: '/one' },
+    { value: { hint: 'two' }, label: '/two' },
+    { value: { hint: 'three' }, label: '/three' },
+  ]
+}
+
+@Component({
+  imports: [OptionListComponent],
+  template: `
+    <ds-option-list
+      [options]="options()"
+      [selected]="selected()"
+      [layout]="layout()"
+      [focusable]="focusable()"
+      idPrefix="ext"
+      label="Extra"
+    />
+  `,
+})
+class ExtendedHostComponent {
+  readonly options = signal<OptionListItem<Extra>[]>([
+    { value: { hint: 'one' }, label: '/one', group: 'First' },
+    { value: { hint: 'two' }, label: '/two', group: 'Second', ariaLabel: 'Second command' },
+    { value: { hint: 'three' }, label: '/three', group: 'Second' },
+  ])
+  readonly selected = signal<Extra>(null as unknown as Extra)
+  readonly layout = signal<OptionListLayout>('stacked')
+  readonly focusable = signal(true)
+}
+
+describe('OptionListComponent layout, row template, focus and chosen value', () => {
+  function setup() {
+    TestBed.configureTestingModule({ imports: [ExtendedHostComponent] })
+    const fixture = TestBed.createComponent(ExtendedHostComponent)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const list = () => el.querySelector<HTMLElement>('[role="listbox"]')!
+    const options = () => Array.from(el.querySelectorAll<HTMLElement>('[role="option"]'))
+    return { fixture, host: fixture.componentInstance, el, list, options }
+  }
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('adds the columns class only for the columns layout', () => {
+    const { fixture, host, list } = setup()
+    expect(list().classList).not.toContain('ds-option-list--columns')
+
+    host.layout.set('columns')
+    fixture.detectChanges()
+
+    expect(list().classList).toContain('ds-option-list--columns')
+  })
+
+  it('renders the row template instead of the label and description, with the option and its index', () => {
+    TestBed.configureTestingModule({ imports: [CustomContentHostComponent] })
+    const fixture = TestBed.createComponent(CustomContentHostComponent)
+    fixture.detectChanges()
+    const options = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[role="option"]'))
+
+    expect(options.map((o) => o.querySelector('.custom-label')?.textContent)).toEqual(['0:/one', '1:/two', '2:/three'])
+    expect(options.map((o) => o.querySelector('.custom-description')?.textContent)).toEqual(['one', 'two', 'three'])
+    expect(options[0]!.querySelectorAll('.ds-option-list__label')).toHaveLength(1)
+  })
+
+  it('names an option with its ariaLabel when it has one', () => {
+    const { options } = setup()
+
+    expect(options().map((o) => o.getAttribute('aria-label'))).toEqual([null, 'Second command', null])
+  })
+
+  it('separates every group but the first', () => {
+    const { el } = setup()
+    const groups = Array.from(el.querySelectorAll<HTMLElement>('.ds-option-list__group'))
+
+    expect(groups.map((g) => g.classList.contains('ds-option-list__group--separated'))).toEqual([false, true])
+  })
+
+  it('stays in the Tab order and takes the press by default', () => {
+    const { list, options } = setup()
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+
+    options()[0]!.dispatchEvent(press)
+
+    expect(list().getAttribute('tabindex')).toBe('0')
+    expect(press.defaultPrevented).toBe(false)
+  })
+
+  it('leaves the Tab order and cancels a press when it is not focusable', () => {
+    const { fixture, host, list, options } = setup()
+    host.focusable.set(false)
+    fixture.detectChanges()
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+
+    options()[0]!.dispatchEvent(press)
+
+    expect(list().hasAttribute('tabindex')).toBe(false)
+    expect(press.defaultPrevented).toBe(true)
+  })
+
+  it('marks no option as chosen when no value is selected, whatever the active row', () => {
+    const { options } = setup()
+
+    expect(options().map((o) => o.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false'])
+    expect(options()[0]!.classList).toContain('ds-option-list__item--active')
   })
 })

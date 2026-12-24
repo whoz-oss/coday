@@ -24,7 +24,7 @@ import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
 import { MatSelectModule } from '@angular/material/select'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent, SurfaceDirective } from '@whoz-oss/design-system'
 import { FactoryApiError, WorkflowInputDefinition } from '../../core/factory-api.service'
 import { LaunchStateService } from '../../core/launch-state.service'
 import { FactoryStore } from '../../core/factory.store'
@@ -80,7 +80,7 @@ function inputValidators(input: WorkflowInputDefinition, legacy: boolean): Valid
  * The cockpit still submits the exact `definitionVersion` + `definitionHash` of the chosen definition.
  * The workflow catalog (registry + repository files) belongs to a destination: it is loaded when a workstream is
  * chosen and reloaded when it changes, and no workflow is offered before that.
- * A backend failure keeps the form visible and surfaces a readable banner.
+ * A backend failure keeps the form visible and surfaces a readable notice.
  */
 @Component({
   selector: 'sf-launch-page',
@@ -88,6 +88,8 @@ function inputValidators(input: WorkflowInputDefinition, legacy: boolean): Valid
     ReactiveFormsModule,
     RouterLink,
     ButtonDirective,
+    NoticeComponent,
+    SurfaceDirective,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,

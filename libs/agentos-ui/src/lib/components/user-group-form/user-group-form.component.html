@@ -6,7 +6,7 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
@@ -89,7 +89,6 @@
               type="text"
               aria-label="External ID or email of the member to add"
               placeholder="Enter external ID or email…"
-              [attr.aria-invalid]="!!memberInputError()"
               [value]="memberInputValue()"
               (input)="onMemberInputChange($any($event.target).value)"
               (keydown)="onMemberInputKeydown($event)"

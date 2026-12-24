@@ -1,7 +1,7 @@
 @if (session(); as s) {
   <div class="page">
     <!-- Run header -->
-    <section class="run-head sf-panel">
+    <section dsSurface class="run-head">
       <div class="title-row">
         @if (renaming()) {
           <form
@@ -11,6 +11,7 @@
             data-rename-form="true"
           >
             <input
+              dsControl
               id="rename-run"
               class="rename-input"
               type="text"
@@ -148,7 +149,7 @@
 
     <!-- Parent Run chain of fragments, persistent findings & run-level escalation (Lot 5) -->
     @if (parentRun(); as pRun) {
-      <section class="parent-run sf-panel" aria-label="Parent Run Overview">
+      <section dsSurface class="parent-run" aria-label="Parent Run Overview">
         <div class="title-row">
           <div>
             <strong>Parent Run:</strong>
@@ -161,19 +162,17 @@
         </div>
 
         @if (pRun.activeEscalation; as esc) {
-          <div class="escalation-banner" role="alert">
-            <div>
-              <strong>Run Escalation:</strong> {{ esc.question }}
-              <span class="sf-muted">({{ esc.reason }})</span>
-            </div>
-            <div class="escalation-actions">
+          <ds-notice tone="warning" icon="help" heading="Run escalation">
+            {{ esc.question }}
+            <span class="sf-muted">({{ esc.reason }})</span>
+            <ng-container ngProjectAs="[dsNoticeActions]">
               @for (opt of esc.options; track opt) {
                 <button dsButton (click)="onReplyRunEscalation(opt)">
                   {{ opt }}
                 </button>
               }
-            </div>
-          </div>
+            </ng-container>
+          </ds-notice>
         }
 
         <div class="fragment-chain">
@@ -211,7 +210,7 @@
     }
 
     @if (s.routingSteps; as routingSteps) {
-      <section class="sf-panel flow-panel" aria-label="Conditional routing state">
+      <section dsSurface class="flow-panel" aria-label="Conditional routing state">
         <h2>Routes and convergence</h2>
         <p class="sf-muted">
           Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.
@@ -226,7 +225,7 @@
       </section>
     }
     @if (s.correction; as correction) {
-      <section class="sf-panel flow-panel" aria-label="Correction cycle">
+      <section dsSurface class="flow-panel" aria-label="Correction cycle">
         <h2>
           {{
             correctionHeading(
@@ -271,8 +270,8 @@
     <!-- Phase detail + events -->
     <div class="bottom">
       @if (selectedPhase(); as phase) {
-        <section class="phase sf-panel" aria-labelledby="phase-title">
-          <header class="phase-head">
+        <section dsSurface class="phase" aria-labelledby="phase-title">
+          <header class="phase-head" dsSurfaceHeader>
             <h2 id="phase-title">{{ phase.name }}</h2>
             @if (phase.stepStatus === 'waiting_human') {
               <ds-status tone="waiting" size="sm" icon="person_alert">waiting for human</ds-status>
@@ -349,7 +348,7 @@
                   @if (sec.items?.length) {
                     <ul class="section-items">
                       @for (item of sec.items; track $index) {
-                        <li class="section-item">
+                        <li dsSurface="muted" class="section-item">
                           <span class="item-title">{{ item.title }}</span>
                           @if (item.status) {
                             <ds-tag variant="neutral">{{ item.status }}</ds-tag>
@@ -383,7 +382,7 @@
           </mat-accordion>
         </section>
       } @else {
-        <section class="phase sf-panel" aria-labelledby="phase-title">
+        <section dsSurface class="phase" aria-labelledby="phase-title">
           <p class="sf-muted" style="padding: 20px">Select a step in the timeline to see its detail.</p>
         </section>
       }

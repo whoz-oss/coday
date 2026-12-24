@@ -1,8 +1,19 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AgentConfig, AgentConfigControllerService } from '@whoz-oss/agentos-api-client'
+import {
+  AgentConfig,
+  AgentConfigControllerService,
+  AgentConfigExecutionModeEnum,
+  MemberItemRoleEnum,
+} from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
+import { hasAtLeastRole } from '../namespace-settings-layout/namespace-settings-access'
+import { NamespaceRole, NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { NamespaceAgentConfigsComponent } from './namespace-agent-configs.component'
+
+const canMaintain = (role: NamespaceRole) => ({
+  canMaintainNamespace$: () => of(hasAtLeastRole(role, MemberItemRoleEnum.MAINTAINER)),
+})
 
 /**
  * The Enabled column of the namespace agent-configs list: a switch on namespace rows that enables or disables
@@ -32,7 +43,7 @@ describe('NamespaceAgentConfigsComponent (enabled column)', () => {
   const root = () => fixture.nativeElement as HTMLElement
   const switchOf = (name: string) =>
     root().querySelector<HTMLInputElement>(`input[role="switch"][aria-label="Enabled: ${name}"]`)
-  const alert = () => root().querySelector('.settings-table__error')
+  const alert = () => root().querySelector('ds-notice')
 
   function render(namespace: AgentConfig[], platform: AgentConfig[] = []): void {
     controller.listByParentAgentConfig.mockReturnValue(of(namespace))
@@ -61,6 +72,7 @@ describe('NamespaceAgentConfigsComponent (enabled column)', () => {
         { provide: AgentConfigControllerService, useValue: controller },
         { provide: ActivatedRoute, useValue: { snapshot: { params: { namespaceId: 'ns-1' } } } },
         { provide: Router, useValue: { navigate: jest.fn() } },
+        { provide: NamespaceRoleStateService, useValue: canMaintain(MemberItemRoleEnum.MAINTAINER) },
       ],
     })
   })
@@ -155,5 +167,63 @@ describe('NamespaceAgentConfigsComponent (enabled column)', () => {
 
     expect(switchOf('Beta')).not.toBeNull()
     expect(switchOf('Alpha')).toBeNull()
+  })
+
+  describe('by role', () => {
+    const button = (label: string) =>
+      Array.from(root().querySelectorAll('button')).find((b) => b.textContent?.trim() === label)
+    const names = [agent({ id: 'a-1', name: 'Alpha', enabled: true })]
+    const platform = [agent({ id: 'p-1', namespaceId: undefined, name: 'Shared' })]
+
+    it.each([MemberItemRoleEnum.ADMIN, MemberItemRoleEnum.MAINTAINER])(
+      'offers New, Edit, Delete and a working Enabled switch to a %s',
+      (role) => {
+        TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(role) })
+        render(names)
+
+        expect(button('New agent config')).toBeDefined()
+        expect(button('Edit')).toBeDefined()
+        expect(root().querySelector('agentos-row-delete-action')).not.toBeNull()
+        expect(switchOf('Alpha')?.disabled).toBe(false)
+      }
+    )
+
+    it('hides New, Edit and Delete from a Member, disables the Enabled switch, and keeps Inspect', () => {
+      TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(MemberItemRoleEnum.MEMBER) })
+      render(names, platform)
+
+      expect(button('New agent config')).toBeUndefined()
+      expect(button('Edit')).toBeUndefined()
+      expect(root().querySelector('agentos-row-delete-action')).toBeNull()
+      expect(switchOf('Alpha')?.disabled).toBe(true)
+      expect(button('Inspect')).toBeDefined()
+    })
+
+    const loopAgent = [agent({ id: 'a-3', name: 'Looper', executionMode: AgentConfigExecutionModeEnum.LOOP })]
+
+    it.each([MemberItemRoleEnum.ADMIN, MemberItemRoleEnum.MAINTAINER])(
+      'offers Launch on a loop agent to a %s',
+      (role) => {
+        TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(role) })
+        render(loopAgent)
+
+        expect(button('Launch')).toBeDefined()
+      }
+    )
+
+    it('hides Launch from a Member', () => {
+      TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(MemberItemRoleEnum.MEMBER) })
+      render(loopAgent)
+
+      expect(button('Launch')).toBeUndefined()
+      expect(button('Inspect')).toBeDefined()
+    })
+
+    it('shows the Enabled state of a Member as data: the switch stays checked', () => {
+      TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(MemberItemRoleEnum.MEMBER) })
+      render(names)
+
+      expect(switchOf('Alpha')?.checked).toBe(true)
+    })
   })
 })

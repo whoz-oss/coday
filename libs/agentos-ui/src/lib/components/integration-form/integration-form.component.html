@@ -12,18 +12,13 @@
   }
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-fieldset legend="Scope" [disabled]="isEditMode()">
-        @for (opt of scopeOptions; track trackByScope($index, opt)) {
+        @for (opt of offeredScopeOptions(); track trackByScope($index, opt)) {
           <label dsCheck>
-            <input
-              type="radio"
-              [value]="opt.value"
-              [formControl]="scopeControl"
-              [disabled]="opt.value === 'namespace' && !isAdmin()"
-            />
+            <input type="radio" [value]="opt.value" [formControl]="scopeControl" />
             {{ opt.label }}
           </label>
         }

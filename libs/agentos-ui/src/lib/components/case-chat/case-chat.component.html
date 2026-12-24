@@ -29,6 +29,7 @@
         <!-- ── Edit mode ── -->
         <div class="case-chat__header-edit">
           <input
+            dsControl
             class="case-chat__header-edit-title"
             type="text"
             placeholder="Case title"
@@ -38,17 +39,19 @@
             aria-label="Case title"
             autocomplete="off"
           />
-          <input
-            class="case-chat__header-edit-threshold"
-            type="number"
-            min="0"
-            step="0.01"
-            placeholder="Cost limit"
-            [value]="draftThreshold()"
-            (input)="draftThreshold.set($any($event.target).value)"
-            (keydown)="onEditKeydown($event)"
-            aria-label="Run cost threshold"
-          />
+          <span class="case-chat__header-edit-threshold-wrap">
+            <input
+              dsControl
+              type="number"
+              min="0"
+              step="0.01"
+              placeholder="Cost limit"
+              [value]="draftThreshold()"
+              (input)="draftThreshold.set($any($event.target).value)"
+              (keydown)="onEditKeydown($event)"
+              aria-label="Run cost threshold"
+            />
+          </span>
           <button
             dsIconButton
             variant="primary"
@@ -225,7 +228,7 @@
         <div #messagesContainer class="case-chat__messages">
           @if (timeline().length === 0) {
             <div class="case-chat__empty">
-              <p>No messages yet.</p>
+              <ds-empty-state heading="No messages yet." />
             </div>
           } @else {
             @for (item of timeline(); track trackTimelineItem($index, item)) {
@@ -394,7 +397,7 @@
                     />
                   }
                   @if (rerunErrorOf(item.event); as rerunFailure) {
-                    <p class="case-chat__rerun-error" role="alert">{{ rerunFailure }}</p>
+                    <ds-notice class="case-chat__rerun-error">{{ rerunFailure }}</ds-notice>
                   }
                   <!-- What this answer cost, from the usage the service attached to the turn. -->
                   @if (item.metrics; as metrics) {
@@ -436,15 +439,12 @@
                   ></div>
                 </div>
               } @else if (item.kind === 'notice') {
-                <div
+                <ds-notice
                   class="case-chat__execution-notice"
-                  [class.case-chat__execution-notice--warning]="item.notice.severity === 'warning'"
-                  [class.case-chat__execution-notice--error]="
-                    item.notice.severity === 'error' || item.notice.severity === 'terminal'
-                  "
-                  role="status"
+                  [tone]="item.notice.severity === 'warning' ? 'warning' : 'error'"
+                  [heading]="item.notice.title"
+                  [announce]="false"
                 >
-                  <span class="case-chat__execution-notice-title">{{ item.notice.title }}</span>
                   @if (item.notice.detail) {
                     <span class="case-chat__execution-notice-detail">{{ item.notice.detail }}</span>
                   }
@@ -455,16 +455,9 @@
                     !composerClosed() &&
                     !attachments.isUploading()
                   ) {
-                    <button
-                      dsButton
-                      type="button"
-                      class="case-chat__execution-notice-action"
-                      (click)="continueAfterLimit()"
-                    >
-                      Continue
-                    </button>
+                    <button dsButton dsNoticeActions type="button" (click)="continueAfterLimit()">Continue</button>
                   }
-                </div>
+                </ds-notice>
               } @else if (item.kind === 'technical') {
                 <details class="case-chat__log">
                   <summary class="case-chat__log-summary">
@@ -678,9 +671,9 @@
           </header>
           <p class="case-chat__aside-question">{{ sideQuestions.question() }}</p>
           @if (sideQuestions.pending()) {
-            <p class="case-chat__aside-pending" role="status">Thinking…</p>
+            <ds-spinner size="sm" showLabel label="Thinking…" class="case-chat__aside-pending" />
           } @else if (sideQuestions.error(); as sideError) {
-            <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
+            <ds-notice class="case-chat__aside-error">{{ sideError }}</ds-notice>
           } @else if (sideQuestions.answer(); as sideAnswer) {
             <div
               class="case-chat__aside-answer case-chat__message-text--markdown"
@@ -970,7 +963,7 @@
     >
       <span class="case-chat__tool-call-icon" aria-hidden="true">
         @if (!call.response) {
-          <span class="case-chat__tool-call-spinner"></span>
+          <ds-spinner size="sm" decorative class="case-chat__tool-call-spinner" />
         } @else if (call.response.success) {
           <span class="material-symbols-outlined case-chat__tool-call-icon--success">check_circle</span>
         } @else {
@@ -1090,6 +1083,7 @@
   message="The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards."
   confirmLabel="Stop case"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="kill()"
   (cancelled)="confirmingKill.set(false)"
 />
@@ -1100,6 +1094,7 @@
   message="The case, its sub-cases and its conversation will be deleted. This cannot be undone."
   confirmLabel="Delete case"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteRequested.emit(caseId); confirmingDelete.set(false)"
   (cancelled)="confirmingDelete.set(false)"
 />
@@ -1110,6 +1105,7 @@
   message="This message and everything after it will be removed from the conversation. Its text goes back in the composer so you can edit and resend it. Files, sub-cases and costs already spent are kept."
   confirmLabel="Rewind"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="rewind()"
   (cancelled)="rewindTarget.set(null)"
 />
@@ -1120,6 +1116,7 @@
   message="This message will be permanently deleted, for everyone, and the agents will no longer see it. This cannot be undone."
   confirmLabel="Delete"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteMessage()"
   (cancelled)="deleteMessageTarget.set(null)"
 />
@@ -1130,6 +1127,7 @@
   [message]="deleteFileMessage()"
   confirmLabel="Delete"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="deleteFile()"
   (cancelled)="deleteFileTarget.set(null)"
 />

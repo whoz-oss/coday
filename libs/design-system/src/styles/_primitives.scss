@@ -4,10 +4,18 @@
 /// Plain CSS for the primitives that wrap a NATIVE element and so cannot carry component styles:
 ///   dsButton          button[dsButton], a[dsButton]            -> .ds-button  (+ --primary --danger --danger-solid --ghost --ghost-danger, --md --lg)
 ///   dsIconButton      button[dsIconButton], a[dsIconButton]    -> .ds-icon-button  (+ --primary --danger --neutral --filled --outlined, --sm --md, --round, --pressed)
-///   dsControl         input / select / textarea [dsControl]    -> .ds-control
+///   dsControl         input / select / textarea [dsControl]    -> .ds-control  (inside a ds-form-field it computes aria-describedby / aria-invalid / aria-required; outside, the `invalid` and `describedBy` inputs)
 ///   dsCheck           label[dsCheck]                           -> .ds-check
 ///   dsDefinitionList  dl[dsDefinitionList]                     -> .ds-dl
+///   dsMenu            [dsMenu]                                 -> .ds-menu  (+ .ds-menu-item__meta, __check, .ds-menu-label, .ds-menu-header; the Material menus share it through .ds-menu-panel)
+///   dsMenuItem        button[dsMenuItem], a[dsMenuItem]        -> .ds-menu-item
+///   dsMenuSeparator   [dsMenuSeparator]                        -> .ds-menu-separator
+///   dsPopover         [dsPopover]                              -> .ds-popover  (the menu surface, for a floating panel with a filter and lists)
+///   dsListButton      button[dsListButton], a[dsListButton]    -> .ds-list-button  (+ --current, __label, __hint; the menu item geometry)
+///   ds-option-list    (component, global look)                 -> .ds-option-list  (+ --columns, __item, __group, __label, __description, __muted, __icon, __check)
 ///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
+///   dsSurface         [dsSurface]                              -> .ds-surface  (+ --muted --interactive --edge; also the host of ds-card)
+///   dsSurfaceHeader   [dsSurfaceHeader]                        -> .ds-surface-header
 ///
 /// The host application includes this file ONCE, after the theme tokens are defined:
 ///
@@ -337,45 +345,58 @@
 
 // ── Control (input, select, textarea) ───────────────────────────────────────────────────────────────────
 
+// At least 14px text and 32px high on desktop, 44px on a coarse pointer or below 760px (strategy/ux.md): no compact
+// size.
 .ds-control {
   box-sizing: border-box;
   width: 100%;
+  min-height: 32px;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md, 0);
-  background: var(--color-surface, #fff);
-  color: var(--color-text, #1d1f20);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-family: var(--font-body, sans-serif);
   font-size: t.$text-body;
   line-height: 1.4;
   transition: border-color 0.15s ease;
 
   &:focus {
-    border-color: var(--color-accent, #5980a6);
+    border-color: var(--color-focus-ring);
     outline: none;
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-accent, #5980a6);
+    outline: 2px solid var(--color-focus-ring);
     outline-offset: 1px;
   }
 
   &::placeholder {
-    color: var(--color-neutral-500, #98989b);
+    color: var(--color-neutral-500);
   }
 
   // background-color, not the shorthand: it would reset the arrow image of a disabled select.
   &:disabled,
   &[readonly] {
-    background-color: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
-    color: var(--color-text-secondary, #5c5c5f);
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-secondary);
     cursor: default;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
   }
 
   // One validation look for every form: a touched control that is invalid, or one flagged by the page.
   &.ng-invalid.ng-touched,
   &[aria-invalid='true'] {
-    border-color: var(--color-error, #ec3013);
+    border-color: var(--color-error);
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .ds-control {
+    min-height: 44px;
   }
 }
 
@@ -393,8 +414,8 @@ select.ds-control {
   padding-right: 2.25rem;
   appearance: none;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--color-text-secondary, #5c5c5f) 50%),
-    linear-gradient(135deg, var(--color-text-secondary, #5c5c5f) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, var(--color-text-secondary) 50%),
+    linear-gradient(135deg, var(--color-text-secondary) 50%, transparent 50%);
   background-position:
     calc(100% - 1.25rem) 50%,
     calc(100% - 0.9375rem) 50%;
@@ -415,7 +436,25 @@ input[type='password'].ds-control {
 }
 
 .ds-control--mono {
-  font-size: t.$text-small;
+  font-size: t.$text-body;
+}
+
+// Inside ds-search-field: room for the search icon (start) and the clear button (end), always reserved so the text
+// does not jump when the button appears. The native cancel button would duplicate the page's.
+.ds-control--search {
+  padding-inline: 2rem 2.25rem;
+
+  &::-webkit-search-cancel-button {
+    appearance: none;
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  // the sm icon button is 44px with a coarse pointer
+  .ds-control--search {
+    padding-inline-end: 2.75rem;
+  }
 }
 
 // ── Check / radio row ──────────────────────────────────────────────────────────────────────
@@ -424,7 +463,8 @@ input[type='password'].ds-control {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--color-text, #1d1f20);
+  min-height: 32px;
+  color: var(--color-text);
   cursor: pointer;
   font-size: t.$text-body;
   user-select: none;
@@ -432,8 +472,28 @@ input[type='password'].ds-control {
   input {
     flex-shrink: 0;
     margin: 0;
-    accent-color: var(--color-accent, #5980a6);
+    accent-color: var(--color-accent);
     cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-focus-ring);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+
+  &:has(input:disabled) {
+    color: var(--color-text-secondary);
+    cursor: default;
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .ds-check {
+    min-height: 44px;
   }
 }
 
@@ -441,28 +501,29 @@ input[type='password'].ds-control {
 
 .ds-hint {
   margin: 0;
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-size: t.$text-small;
   line-height: 1.4;
 
   a {
-    color: var(--color-accent-700, var(--color-accent, #416180));
+    color: var(--color-accent-700);
   }
 }
 
+// Orange text is under 3:1 on light modes: the waiting text token is the readable one.
 .ds-hint--warning {
-  color: var(--color-warning, #ff9500);
+  color: var(--status-waiting-text);
 }
 
 .ds-error {
   margin: 0;
-  color: var(--color-error, #ec3013);
+  color: var(--color-error-strong);
   font-size: t.$text-small;
   line-height: 1.3;
 }
 
 .ds-link {
-  color: var(--color-accent-700, var(--color-accent, #416180));
+  color: var(--color-accent-700);
   font-size: t.$text-small;
   text-decoration: none;
 
@@ -471,7 +532,7 @@ input[type='password'].ds-control {
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-accent, #5980a6);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 }
@@ -492,6 +553,458 @@ input[type='password'].ds-control {
   border: 0;
 }
 
+// ── Surface (dsSurface, and the host of ds-card) ─────────────────────────────────────────────────────────────
+
+// The box of a block of a page. One owner: ds-card puts this class on its host, so the two cannot drift.
+.ds-surface {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: var(--color-bg);
+}
+
+// An inner block inside a block of a page (form, submitted work, list item, code block).
+.ds-surface--muted {
+  background: var(--color-surface-muted);
+}
+
+// The whole block is a link or a button: it keeps only its layout.
+.ds-surface--interactive {
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+
+  &:hover {
+    background: var(--color-state-hover);
+    border-color: var(--color-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+// The default tone is set on the class; a host class of higher specificity (or later) overrides the property.
+.ds-surface--edge {
+  --ds-surface-edge-color: var(--color-neutral-500);
+
+  border-left: 3px solid var(--ds-surface-edge-color);
+}
+
+// The header row of a surface panel (dsSurfaceHeader).
+.ds-surface-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--color-divider);
+
+  > h2 {
+    margin: 0;
+    font-family: var(--font-heading);
+    font-size: t.$text-heading;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  > mat-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    color: var(--color-text-secondary);
+  }
+}
+
+// ── Menu ─────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// One look for the two menu engines: the in-place menus (dsMenu, the host owns the open state and the position) and the
+// Material menus (`<mat-menu class="ds-menu-panel">`, whose panel lives in the CDK overlay, outside every component).
+// Both read the same two mixins, so they cannot drift. Items are 36px high, 44px with a coarse pointer.
+
+@mixin -menu-surface {
+  box-sizing: border-box;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+@mixin -menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm, 0);
+  font-family: var(--font-body);
+  font-size: t.$text-body;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: none;
+
+  svg,
+  .material-symbols-outlined,
+  .mat-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: 16px;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 44px;
+  }
+}
+
+.ds-menu {
+  @include -menu-surface;
+}
+
+// A floating, non-modal panel (role=dialog) that holds a filter and lists of row buttons: the same surface as a menu.
+.ds-popover {
+  @include -menu-surface;
+}
+
+// The item colour is NOT in the shared mixin: a Material item takes its label colour from
+// `--mat-menu-item-label-text-color` (so the danger variant can change it), a dsMenuItem from `color` below.
+// A dsListButton (a row action of a popover or a sheet) has the same geometry and states.
+.ds-menu-item,
+.ds-list-button {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+
+  @include -menu-item;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: var(--color-state-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: -2px;
+  }
+
+  // A toggle that is on, or the entry in use.
+  &[aria-checked='true'],
+  &.ds-list-button--current {
+    background: var(--color-state-selected);
+    color: var(--color-accent-700);
+
+    svg,
+    .material-symbols-outlined,
+    .mat-icon {
+      color: var(--color-accent-700);
+    }
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: var(--opacity-disabled);
+  }
+}
+
+// A trailing state text ("On" / "Off").
+.ds-menu-item__meta {
+  margin-left: auto;
+  color: var(--color-text-secondary);
+  font-family: var(--font-heading);
+  font-size: t.$text-micro;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+// A trailing check glyph (`mat-icon` of a Material item, or a glyph of a dsMenuItem).
+.ds-menu-item .ds-menu-item__check {
+  margin-left: auto;
+  color: var(--color-accent);
+}
+
+.ds-menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--color-divider);
+}
+
+// The text of a dsListButton (takes the room, ellipsised) and its trailing dimmed hint.
+.ds-list-button__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-list-button__hint {
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  font-size: t.$text-small;
+}
+
+// A group label (micro caps) inside a menu or a popover list.
+.ds-menu-label {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--color-text-secondary);
+
+  @include t.micro-label;
+}
+
+// Read-only identity header at the top of a menu (avatar, name, secondary line).
+.ds-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.ds-menu-header__avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--radius-pill, 0);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  color: var(--color-accent-700);
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ds-menu-header__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ds-menu-header__name {
+  color: var(--color-text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-menu-header__detail {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// The Material menus: <mat-menu class="ds-menu-panel">. The danger variant is `data-variant='danger'` on the item.
+.ds-menu-panel {
+  &.mat-mdc-menu-panel {
+    @include -menu-surface;
+  }
+
+  .mat-mdc-menu-content {
+    padding: 0;
+  }
+
+  .mat-mdc-menu-item {
+    --mat-menu-item-label-text-font: var(--font-body);
+    --mat-menu-item-label-text-size: #{t.$text-body};
+    --mat-menu-item-label-text-weight: 500;
+
+    @include -menu-item;
+
+    &[data-variant='danger'] {
+      --mat-menu-item-label-text-color: var(--color-error);
+      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--color-error) 10%, transparent);
+
+      .mat-icon {
+        color: var(--color-error);
+      }
+    }
+  }
+
+  .mat-divider {
+    margin: 4px 0;
+    border-color: var(--color-divider);
+  }
+
+  // After the item rules, which reset the glyph margin and colour with the same weight.
+  .mat-mdc-menu-item .ds-menu-item__check {
+    margin-left: auto;
+    color: var(--color-accent);
+  }
+}
+
+// ── Option list (ds-option-list) ─────────────────────────────────────────────────────────────────────────────
+//
+// Global, not in the component stylesheet: a host's row template (dsOptionContent) is declared in the host component, so
+// the elements it renders carry the host's emulation attribute and an emulated rule of the list could not reach them.
+
+.ds-option-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: var(--ds-option-list-max-height, 320px);
+  overflow-y: auto;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+}
+
+.ds-option-list__group {
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-family: var(--font-body);
+  font-size: t.$text-micro;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+// A group that is not the first row: a divider above it.
+.ds-option-list__group--separated {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.ds-option-list__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: var(--ds-option-list-item-min-height, 36px);
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: t.$text-body;
+  color: var(--color-text);
+
+  &--active {
+    background: var(--color-bg-hover);
+  }
+
+  // The current choice: a subtle tint, with the checkmark. When it is also the active (hover, keyboard) row the tint
+  // deepens, so the user always sees where Enter will act.
+  &--selected {
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+}
+
+.ds-option-list__item--selected.ds-option-list__item--active {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.ds-option-list__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ds-option-list__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-option-list__description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: t.$text-small;
+  color: var(--color-text-secondary);
+}
+
+// A dimmed part of a label or a description (a parameter hint, a path).
+.ds-option-list__muted {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+
+// A leading glyph of a row.
+.ds-option-list__icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--color-text-secondary);
+}
+
+.ds-option-list__check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--color-accent);
+}
+
+// Two aligned columns: label (code font: what is typed, `/cmd` or `@name`), description, then the check.
+.ds-option-list--columns {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+
+  .ds-option-list__group {
+    grid-column: 1 / -1;
+  }
+
+  .ds-option-list__item {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: 24px;
+  }
+
+  .ds-option-list__text {
+    display: contents;
+  }
+
+  .ds-option-list__label {
+    display: flex;
+    grid-column: 1;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-code);
+    font-weight: 600;
+  }
+
+  .ds-option-list__description {
+    grid-column: 2;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  .ds-option-list__check {
+    grid-column: 3;
+  }
+}
+
 // ── Definition list (read-only label / value pairs) ─────────────────────────────────────────────────────────────
 
 .ds-dl {
@@ -502,7 +1015,7 @@ input[type='password'].ds-control {
 
   dt {
     align-self: baseline;
-    color: var(--color-text-secondary, #5c5c5f);
+    color: var(--color-text-secondary);
     font-size: t.$text-small;
     font-weight: 500;
   }
@@ -510,7 +1023,7 @@ input[type='password'].ds-control {
   dd {
     align-self: baseline;
     margin: 0;
-    color: var(--color-text, #1d1f20);
+    color: var(--color-text);
     font-size: t.$text-body;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
@@ -544,8 +1057,8 @@ table.ds-table {
 
   th {
     padding: 7px;
-    border-bottom: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
-    color: var(--color-neutral-600, #7a7a7d);
+    border-bottom: 1px solid var(--color-divider);
+    color: var(--color-neutral-600);
     font-family: var(--font-heading, monospace);
     font-size: t.$text-micro;
     font-weight: 600;
@@ -556,11 +1069,11 @@ table.ds-table {
 
   td {
     padding: 7px;
-    border-bottom: 1px solid color-mix(in srgb, var(--color-text, #1d1f20) 8%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
   }
 
   tbody tr:hover {
-    background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
+    background: var(--color-bg-hover);
   }
 
   // A row that opens its entity when clicked. The buttons of its actions cell stop the click.
@@ -573,16 +1086,10 @@ table.ds-table {
   overflow-x: auto;
 }
 
-.settings-table__status {
-  margin: 20px 0;
-  color: var(--color-text-secondary, #5c5c5f);
-  font-size: t.$text-body;
-}
-
-.settings-table__error {
-  margin: 0 0 0.75rem;
-  color: var(--color-error, #ec3013);
-  font-size: t.$text-body;
+// A notice or a loading spinner of a list page that is not in a ds-page (layout only: the look is the primitive's).
+.settings-table__feedback {
+  display: flex;
+  margin-block: 0.75rem;
 }
 
 .settings-table__name {
@@ -590,7 +1097,7 @@ table.ds-table {
 }
 
 .settings-table__secondary {
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
 }
 
 .settings-table__stacked {
@@ -604,7 +1111,7 @@ table.ds-table {
 }
 
 .settings-table__confirm-label {
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-size: t.$text-small;
 }
 
@@ -675,8 +1182,8 @@ table.ds-table {
       display: flex;
       flex-direction: column;
       padding: 12px;
-      background: var(--color-surface, #fff);
-      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      background: var(--color-surface);
+      border: 1px solid var(--color-divider);
     }
 
     td {
@@ -696,7 +1203,7 @@ table.ds-table {
       // browsers keep the first one. Interpolated so Sass emits the CSS alt-text syntax verbatim.
       content: attr(data-label);
       content: #{"attr(data-label) / ''"};
-      color: var(--color-neutral-600, #7a7a7d);
+      color: var(--color-neutral-600);
       font-family: var(--font-heading, monospace);
       font-size: t.$text-micro;
       letter-spacing: 0.08em;
@@ -723,7 +1230,7 @@ table.ds-table {
       gap: 4px;
       margin-top: 6px;
       padding: 10px 0 0;
-      border-top: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-top: 1px solid var(--color-divider);
       text-align: right;
 
       &::before {

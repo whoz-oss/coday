@@ -7,7 +7,7 @@ import { compile, Logger } from 'sass'
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 const COLORS = path.join(REPO_ROOT, 'apps/client/src/app/styles/colors.scss')
 
-/** Tokens that the two mixins of colors.scss (semantic-tokens, deprecated-aliases) must give to every skin x mode. */
+/** Tokens that the `semantic-tokens` mixin of colors.scss must give to every skin x mode. */
 const MIXIN_TOKENS = [
   '--status-running-color',
   '--status-running-text',
@@ -35,13 +35,10 @@ const MIXIN_TOKENS = [
   '--color-state-selected',
   '--color-text-disabled',
   '--opacity-disabled',
-  '--red',
-  '--red-deep',
-  '--red-bg',
-  '--color-primary',
-  '--color-primary-hover',
-  '--color-border',
 ]
+
+/** The deprecated aliases removed by WZ-36987: no skin x mode may declare them any more. */
+const REMOVED_ALIASES = ['--red', '--red-deep', '--red-bg', '--color-primary', '--color-primary-hover', '--color-border']
 
 /** Canonical tokens that each skin block (or the base block, same element) must define. */
 const CANONICAL_TOKENS = [
@@ -51,6 +48,7 @@ const CANONICAL_TOKENS = [
   '--color-accent',
   '--color-accent-hover',
   '--color-divider',
+  '--color-document-bg',
   '--color-text-on-accent',
   '--font-code',
 ]
@@ -60,6 +58,7 @@ const COCKPIT_TEXT_TONES = [
   '--status-success-text',
   '--status-waiting-text',
   '--color-error-strong',
+  '--color-text-secondary',
   '--color-accent-700',
   '--color-info-text',
 ]
@@ -78,6 +77,19 @@ const STATUS_TONES: Record<string, { fill: string; text: string }> = {
   neutral: { fill: '--color-neutral-500', text: '--color-text-secondary' },
 }
 
+/**
+ * The four tinted tones of `ds-notice` (WZ-36928): the token of the fill (border and 12 % tint) and the token of the text,
+ * as written in notice.component.scss. The info text is the body text: the info hue is the tint, the border and the icon
+ * (`--color-info-text` is under 4.5:1 on an info tint in Industry light and Terminal light). The neutral tone has no tint:
+ * its text is `--color-text` on the page.
+ */
+const NOTICE_TONES: Record<string, { fill: string; text: string }> = {
+  error: { fill: '--color-error', text: '--color-error-strong' },
+  warning: { fill: '--color-warning', text: '--status-waiting-text' },
+  success: { fill: '--color-success', text: '--status-success-text' },
+  info: { fill: '--color-info', text: '--color-text' },
+}
+
 const NEUTRAL = 'var(--color-neutral-900)'
 const INVERSE = 'var(--color-text-inverse)'
 
@@ -86,7 +98,7 @@ interface Scope {
   selector: string
   /** Value of the three text-on-colour tokens declared by that very rule (plan 5.1 table). */
   textOn: { success: string; warning: string; error: string }
-  /** Only the base block (:root, Industry light) declares the two mixins; every skin block shares its element. */
+  /** Only the base block (:root, Industry light) declares the `semantic-tokens` mixin; every skin block shares its element. */
   ownMixins: boolean
   /** Documented exception: the text on the error fill is below 4.5:1 (large text and icons only), minimum 3:1. */
   errorBelowAA: boolean
@@ -255,11 +267,11 @@ describe('skin token resolution (colors.scss)', () => {
       expect(scopeTokens().has(token)).toBe(true)
     })
 
-    it('declares the deprecated --red as an alias of --color-error, never a literal', () => {
-      expect(scopeTokens().get('--red')).toBe('var(--color-error)')
+    it('declares none of the removed aliases', () => {
+      for (const alias of REMOVED_ALIASES) expect(scopeTokens().has(alias)).toBe(false)
     })
 
-    // Only the base block carries the mixins: every skin block is on the same element (the root).
+    // Only the base block carries the mixin: every skin block is on the same element (the root).
     if (scope.ownMixins) {
       it.each(MIXIN_TOKENS)('declares %s in its own rule', (token) => {
         expect(own().has(token)).toBe(true)
@@ -306,6 +318,24 @@ describe('skin token resolution (colors.scss)', () => {
 
         it('the ds-tag outline text (--color-accent-700) is at least 4.5:1 on the page background', () => {
           expect(contrast(colour('--color-accent-700'), page())).toBeGreaterThanOrEqual(4.5)
+        })
+      })
+
+      describe('notice tones (ds-notice)', () => {
+        const page = (): string => resolve('--color-bg', own(), declarationsOf(rules, BASE_SELECTOR))
+        const colour = (token: string): string => resolve(token, own(), declarationsOf(rules, BASE_SELECTOR))
+
+        it.each(Object.entries(NOTICE_TONES))('%s text is at least 4.5:1 on the page background', (_tone, tokens) => {
+          expect(contrast(colour(tokens.text), page())).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it.each(Object.entries(NOTICE_TONES))('%s text is at least 4.5:1 on its own 12 % tint', (_tone, tokens) => {
+          const background = tint(colour(tokens.fill), page(), 0.12)
+          expect(contrast(colour(tokens.text), background)).toBeGreaterThanOrEqual(4.5)
+        })
+
+        it('neutral text (--color-text) is at least 4.5:1 on the page background', () => {
+          expect(contrast(colour('--color-text'), page())).toBeGreaterThanOrEqual(4.5)
         })
       })
 

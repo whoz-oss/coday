@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common'
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core'
 import { MatDialog, MatDialogRef } from '@angular/material/dialog'
 import { GitWorkspaceSummaryBranchStateEnum, GitWorkspaceSummaryPrStateEnum } from '@whoz-oss/agentos-api-client'
-import { StatusComponent } from '@whoz-oss/design-system'
+import { NoticeComponent, StatusComponent } from '@whoz-oss/design-system'
 import {
   catchError,
   combineLatest,
@@ -30,7 +30,7 @@ const UNAVAILABLE = 'unavailable' as const
 
 @Component({
   selector: 'agentos-exchange-environment',
-  imports: [DatePipe, StatusComponent],
+  imports: [DatePipe, NoticeComponent, StatusComponent],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './exchange-environment.component.html',

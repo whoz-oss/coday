@@ -1,10 +1,19 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AgentConfig, ConfigFileKindEnum, Skill } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, map, of, switchMap } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { skillGrantOf } from '../../services/skill-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
@@ -43,7 +52,10 @@ interface SkillRow {
   selector: 'agentos-namespace-skills',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,
@@ -59,8 +71,12 @@ export class NamespaceSkillsComponent {
   private readonly destroyRef = inject(DestroyRef)
   private readonly skillState = inject(SkillStateService)
   private readonly agentState = inject(AgentStateService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
 
   protected readonly namespaceId = this.route.snapshot.params['namespaceId'] as string
+  protected readonly canMaintain = toSignal(this.namespaceRole.canMaintainNamespace$(this.namespaceId), {
+    initialValue: false,
+  })
 
   private readonly refresh$ = new BehaviorSubject<void>(undefined)
   protected readonly configFiles = injectConfigFileStatuses(this.namespaceId, ConfigFileKindEnum.SKILL, this.refresh$)

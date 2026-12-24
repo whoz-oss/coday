@@ -2,7 +2,7 @@
   <ds-section-header [title]="isEditMode() ? 'Edit namespace' : 'New namespace'" />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field label="Namespace name" controlId="ns-name" required>
@@ -78,8 +78,6 @@
           id="ns-shared-exchange-path"
           type="text"
           placeholder="Default location managed by AgentOS"
-          aria-describedby="ns-shared-exchange-path-hint"
-          [attr.aria-invalid]="canEditSharedExchangePath() && sharedExchangePathControl.invalid"
           [readOnly]="!canEditSharedExchangePath()"
           [formControl]="sharedExchangePathControl"
           autocomplete="off"
@@ -98,7 +96,6 @@
           type="number"
           min="0"
           step="0.01"
-          aria-describedby="ns-run-cost-threshold-hint"
           [placeholder]="runCostThresholdPlaceholder()"
           [formControl]="runCostThresholdControl"
         />
@@ -124,8 +121,6 @@
           min="1"
           step="1"
           placeholder="Server default"
-          aria-describedby="ns-max-tool-rounds-hint"
-          [attr.aria-invalid]="maxToolRoundsControl.invalid || maxToolRoundsUnparsable()"
           [formControl]="maxToolRoundsControl"
           (input)="onMaxToolRoundsInput($event)"
         />
@@ -137,12 +132,7 @@
         hintId="ns-admin-case-listing-hint"
         hint="Choose which conversations the admins of this namespace see in their list. Members always see only their own."
       >
-        <select
-          dsControl
-          id="ns-admin-case-listing"
-          aria-describedby="ns-admin-case-listing-hint"
-          [formControl]="adminCaseListingControl"
-        >
+        <select dsControl id="ns-admin-case-listing" [formControl]="adminCaseListingControl">
           @for (option of adminCaseListingOptions; track option.value) {
             <option [value]="option.value">{{ option.label }}</option>
           }

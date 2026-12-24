@@ -121,10 +121,43 @@ describe('ShellCaseSwitcherMobileComponent', () => {
 
       const beta = namespace('ns-2', 'Beta')
       ;(menu.componentInstance as NamespaceMenuComponent).namespaceSelected.emit(beta)
-      ;(menu.componentInstance as NamespaceMenuComponent).closeRequested.emit()
+      // Escape anywhere in the popover (here, in the filter) asks the shell to close the menu.
+      root(fixture)
+        .querySelector('.mobile-drawer__ns-menu input[type=search]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
 
       expect(selected).toEqual([beta])
       expect(closed).toHaveLength(1)
+    })
+
+    it('offers the Configure row in the open namespace menu, and re-emits it', () => {
+      const fixture = mount([makeCase('a')])
+      const acme = namespace('ns-1', 'Acme')
+      fixture.componentRef.setInput('namespaces', [acme])
+      fixture.componentRef.setInput('selectedNamespace', acme)
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+      let configured = 0
+      fixture.componentInstance.configureNamespaceRequested.subscribe(() => configured++)
+
+      const row = root(fixture).querySelector<HTMLButtonElement>('.namespace-menu__item--config')!
+      expect(row.textContent).toContain('Configure Acme')
+      row.click()
+
+      expect(configured).toBe(1)
+    })
+
+    it('offers no Configure row in the open namespace menu in project-only mode', () => {
+      const fixture = mount([makeCase('a')])
+      const acme = namespace('ns-1', 'Acme')
+      fixture.componentRef.setInput('namespaces', [acme])
+      fixture.componentRef.setInput('selectedNamespace', acme)
+      fixture.componentRef.setInput('projectOnly', true)
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+
+      expect(root(fixture).querySelector('agentos-namespace-menu')).not.toBeNull()
+      expect(root(fixture).querySelector('.namespace-menu__item--config')).toBeNull()
     })
 
     it('closes the namespace menu from its backdrop', () => {
@@ -204,6 +237,14 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     expect(rowTitles(fixture)).toEqual(['Zebra'])
   })
 
+  it('names the case filter', () => {
+    const fixture = mount([makeCase('a')])
+    const input = root(fixture).querySelector<HTMLInputElement>('.mobile-drawer__search-input')!
+
+    expect(input.getAttribute('aria-label')).toBe('Filter cases')
+    expect(input.classList).toContain('ds-control--search')
+  })
+
   it('emits caseSelected when a row is clicked', () => {
     const fixture = mount([makeCase('a')])
     const selected: string[] = []
@@ -221,9 +262,9 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     ): HTMLButtonElement | undefined {
       root(fixture).querySelector<HTMLButtonElement>('.mobile-drawer__user-btn')!.click()
       fixture.detectChanges()
-      return Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('.mobile-drawer__user-menu-item')).find(
-        (item) => item.textContent?.includes(label)
-      )
+      return Array.from(
+        root(fixture).querySelectorAll<HTMLButtonElement>('.mobile-drawer__user-menu .ds-menu-item')
+      ).find((item) => item.textContent?.includes(label))
     }
 
     it('opens the user settings page from "User settings"', () => {
@@ -291,7 +332,6 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       active: false,
       cases: null,
       workspaces: {},
-      canConfigure: false,
       canSwitchListMode: false,
       listMode: 'mine',
       ...extra,
@@ -539,6 +579,71 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       expect(root(fixture).querySelector('.mobile-drawer__ns-btn')).not.toBeNull()
       expect(root(fixture).querySelector('.mobile-drawer__footer')).not.toBeNull()
       expect(searchInput(fixture).placeholder).toBe('Filter cases…')
+    })
+  })
+
+  describe('modal', () => {
+    const dialog = (fixture: ComponentFixture<ShellCaseSwitcherMobileComponent>) =>
+      root(fixture).querySelector<HTMLElement>('[role="dialog"]')!
+
+    it('is a modal dialog named Cases', () => {
+      const fixture = mount([makeCase('a')])
+
+      expect(dialog(fixture).getAttribute('aria-modal')).toBe('true')
+      expect(dialog(fixture).getAttribute('aria-label')).toBe('Cases')
+    })
+
+    it('closes on Escape typed inside', () => {
+      const fixture = mount([makeCase('a')])
+      let closed = 0
+      fixture.componentInstance.closed.subscribe(() => closed++)
+
+      root(fixture)
+        .querySelector<HTMLElement>('.mobile-drawer__ns-btn')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+      expect(closed).toBe(1)
+    })
+
+    it('closes the namespace menu only, not the drawer, on Escape typed in the menu', () => {
+      const fixture = mount([makeCase('a')])
+      fixture.componentRef.setInput('nsMenuOpen', true)
+      fixture.detectChanges()
+      let closed = 0
+      let menuClosed = 0
+      fixture.componentInstance.closed.subscribe(() => closed++)
+      fixture.componentInstance.nsMenuClosed.subscribe(() => menuClosed++)
+
+      root(fixture)
+        .querySelector<HTMLElement>('.mobile-drawer__ns-menu')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+      expect(menuClosed).toBe(1)
+      expect(closed).toBe(0)
+    })
+
+    it('moves the focus inside on open', async () => {
+      // Attached to the document before the first render: a detached element cannot take the focus.
+      const fixture = TestBed.createComponent(ShellCaseSwitcherMobileComponent)
+      document.body.appendChild(root(fixture))
+      try {
+        fixture.componentRef.setInput('open', true)
+        fixture.componentRef.setInput('cases', [makeCase('a')])
+        fixture.componentRef.setInput('activeCaseId', null)
+        fixture.componentRef.setInput('userInitials', 'AB')
+        fixture.componentRef.setInput('userName', 'Alice B')
+        fixture.componentRef.setInput('isAdmin', false)
+        fixture.componentRef.setInput('isDark', false)
+        fixture.componentRef.setInput('showToolCalls', false)
+        fixture.detectChanges()
+        await fixture.whenStable()
+        fixture.detectChanges()
+
+        expect(dialog(fixture).contains(document.activeElement)).toBe(true)
+        expect(document.activeElement).not.toBe(document.body)
+      } finally {
+        root(fixture).remove()
+      }
     })
   })
 

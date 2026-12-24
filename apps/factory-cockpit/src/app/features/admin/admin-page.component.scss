@@ -56,19 +56,10 @@ h1 {
   gap: 12px;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .field {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.field label {
-  font-weight: 600;
 }
 .field__row {
   display: flex;
@@ -76,16 +67,6 @@ h1 {
   align-items: center;
   gap: 12px;
 }
-.field input {
-  width: 120px;
-}
 .field p {
   margin: 0;
-  font-size: 13px;
-}
-.field__error:empty {
-  display: none;
-}
-.field__error {
-  color: var(--color-error);
 }

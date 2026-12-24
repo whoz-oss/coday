@@ -1,7 +1,6 @@
-<label class="table-filter">
-  <span class="table-filter__icon" aria-hidden="true">&#128269;</span>
-  <span class="table-filter__label">{{ label() }}</span>
+<ds-search-field>
   <input
+    dsControl
     class="table-filter__input"
     type="search"
     [attr.aria-label]="label()"
@@ -13,6 +12,7 @@
   @if (query()) {
     <button
       dsIconButton
+      dsSearchFieldClear
       size="sm"
       class="table-filter__clear"
       label="Clear filter"
@@ -21,4 +21,4 @@
       <span class="material-symbols-outlined" aria-hidden="true">close</span>
     </button>
   }
-</label>
+</ds-search-field>

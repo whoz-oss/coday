@@ -12,7 +12,7 @@
   }
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
@@ -45,8 +45,18 @@
       <!-- Agent Config (optional, immutable post-creation) -->
       @if (availableAgentConfigs().length > 0) {
         @if (isEditMode() && agentConfigIdControl.value) {
-          <ds-form-field label="Agent Config" hint="Agent Config cannot be changed after creation.">
-            <input dsControl type="text" [value]="resolveAgentConfigName(agentConfigIdControl.value)" readonly />
+          <ds-form-field
+            label="Agent Config"
+            controlId="prompt-agent-config-readonly"
+            hint="Agent Config cannot be changed after creation."
+          >
+            <input
+              dsControl
+              id="prompt-agent-config-readonly"
+              type="text"
+              [value]="resolveAgentConfigName(agentConfigIdControl.value)"
+              readonly
+            />
           </ds-form-field>
         } @else if (!isEditMode()) {
           <ds-form-field

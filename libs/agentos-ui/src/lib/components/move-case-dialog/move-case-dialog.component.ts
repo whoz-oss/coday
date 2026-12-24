@@ -4,19 +4,24 @@ import {
   computed,
   DestroyRef,
   effect,
-  ElementRef,
   inject,
   input,
   output,
   signal,
   untracked,
-  viewChild,
 } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { CaseMovePreview, CaseWithProject, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { ProjectApiService } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  DialogComponent,
+  FieldsetComponent,
+  NoticeComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 
 /** The destination of a move: a project id, or null for the namespace level. */
 export type MoveDestination = string | null
@@ -76,7 +81,7 @@ export function moveErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'agentos-move-case-dialog',
-  imports: [ButtonDirective],
+  imports: [ButtonDirective, CheckDirective, DialogComponent, FieldsetComponent, NoticeComponent, SpinnerComponent],
   templateUrl: './move-case-dialog.component.html',
   styleUrl: './move-case-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -114,8 +119,6 @@ export class MoveCaseDialogComponent {
     () => this.choice() !== undefined && this.preview() !== null && !this.previewing() && !this.moving()
   )
 
-  private readonly firstOption = viewChild<ElementRef<HTMLInputElement>>('firstOption')
-
   constructor() {
     let wasOpen = false
     effect(() => {
@@ -123,7 +126,6 @@ export class MoveCaseDialogComponent {
       if (isOpen && !wasOpen) untracked(() => this.reset())
       wasOpen = isOpen
     })
-    effect(() => this.firstOption()?.nativeElement.focus())
   }
 
   private reset(): void {
@@ -188,10 +190,6 @@ export class MoveCaseDialogComponent {
   protected onCancel(): void {
     if (this.moving()) return
     this.cancelled.emit()
-  }
-
-  protected onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) this.onCancel()
   }
 
   /** Who is named in a preview list: their name, else their email. */

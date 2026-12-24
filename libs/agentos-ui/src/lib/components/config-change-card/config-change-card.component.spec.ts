@@ -87,6 +87,16 @@ describe('ConfigChangeCardComponent', () => {
     expect(button(root, 'Apply').disabled).toBe(false)
   })
 
+  it('lists the fields of a created item in a dsDefinitionList', () => {
+    const root = render(plan())
+
+    const list = root.querySelector('dl.ds-dl')
+    expect(list).not.toBeNull()
+    expect(Array.from(list!.querySelectorAll('dt')).map((term) => term.textContent?.trim())).toEqual(
+      expect.arrayContaining(['name', 'authType'])
+    )
+  })
+
   it('reads the AI kinds with their own labels and asks for the provider key as a secret', () => {
     const root = render(
       plan({

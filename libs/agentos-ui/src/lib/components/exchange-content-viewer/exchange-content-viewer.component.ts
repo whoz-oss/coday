@@ -22,8 +22,10 @@ import {
   BlueprintDirective,
   ButtonDirective,
   ConfirmDialogComponent,
+  ControlDirective,
   EmptyStateComponent,
   IconButtonComponent,
+  NoticeComponent,
   SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { detectFormat, isEditableFormat, reindentJson, selectionLineRange } from '../../services/exchange-content.utils'
@@ -328,6 +330,8 @@ function unwrapMarks(root: Element): void {
   standalone: true,
   imports: [
     ButtonDirective,
+    ControlDirective,
+    NoticeComponent,
     SpinnerComponent,
     EmptyStateComponent,
     IconButtonComponent,

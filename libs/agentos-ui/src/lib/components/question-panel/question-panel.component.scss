@@ -6,7 +6,7 @@
 .question-panel {
   flex-shrink: 0;
   border-radius: 12px;
-  border: 1px solid var(--color-primary, #0071e3);
+  border: 1px solid var(--color-accent);
   background: var(--color-bg);
   padding: 1rem;
   display: flex;
@@ -26,12 +26,12 @@
     align-items: center;
     gap: 0.35rem;
     font-size: 0.8rem;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__agent {
     font-weight: 600;
-    color: var(--color-primary, #0071e3);
+    color: var(--color-accent);
   }
 
   &__label {
@@ -42,7 +42,7 @@
     margin: 0;
     font-size: 0.95rem;
     font-weight: 500;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
     line-height: 1.5;
   }
 
@@ -63,33 +63,10 @@
     }
   }
 
+  // A `dsControl`: only its place in the row is local.
   &__input {
     flex: 1 1 12rem;
     min-width: 0;
-    min-height: 32px;
-    box-sizing: border-box;
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.15));
-    border-radius: 8px;
-    background: var(--color-surface, #ffffff);
-    color: var(--color-text, #1d1d1f);
-    font-size: 0.9rem;
-    font-family: inherit;
-    outline: none;
-    transition: border-color 0.15s ease;
-
-    &:focus {
-      border-color: var(--color-primary, #0071e3);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-primary, #0071e3);
-      outline-offset: 2px;
-    }
-
-    &::placeholder {
-      color: var(--color-text-secondary, #6e6e73);
-    }
   }
 
   // The look is `dsButton` (primary / secondary); a long option label wraps and aligns left here.
@@ -108,7 +85,7 @@
   &__oauth-hint {
     margin: 0;
     font-size: 0.85rem;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
     line-height: 1.5;
   }
 

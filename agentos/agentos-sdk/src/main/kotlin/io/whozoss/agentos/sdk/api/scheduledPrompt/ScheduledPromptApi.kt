@@ -11,7 +11,7 @@ import java.util.UUID
  *
  * **Scope dispatch on [create]** — inferred from `(body.namespaceId, body.userId)`:
  * - `(null, null)`   → platform (Super Admin only)
- * - `(ns, null)`     → namespace-scoped (WRITE on namespace)
+ * - `(ns, null)`     → namespace-scoped (MAINTAIN on namespace: Maintainer or Admin)
  * - `(null, me)`     → user-global (authenticated only)
  * - `(ns, me)`       → user × namespace (READ on namespace)
  *

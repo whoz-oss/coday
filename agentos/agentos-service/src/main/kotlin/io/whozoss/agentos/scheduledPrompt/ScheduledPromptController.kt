@@ -207,7 +207,7 @@ class ScheduledPromptController(
     }
 
     @PutMapping("/{id}", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'MAINTAIN')")
     @HideOnAccessDenied
     override fun update(@PathVariable id: UUID, @Valid @RequestBody resource: ScheduledPromptDto): ScheduledPromptDto {
         val existing = scheduledPromptService.findById(id)
@@ -219,7 +219,7 @@ class ScheduledPromptController(
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'MAINTAIN')")
     @HideOnAccessDenied
     @ResponseStatus(HttpStatus.NO_CONTENT)
     override fun delete(@PathVariable id: UUID) {
@@ -229,7 +229,7 @@ class ScheduledPromptController(
     }
 
     @PatchMapping("/{id}/enable")
-    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'MAINTAIN')")
     @HideOnAccessDenied
     @Operation(summary = "Enable a scheduled prompt (idempotent)")
     override fun enable(@PathVariable id: UUID): ScheduledPromptDto {
@@ -241,7 +241,7 @@ class ScheduledPromptController(
     }
 
     @PatchMapping("/{id}/disable")
-    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'MAINTAIN')")
     @HideOnAccessDenied
     @Operation(summary = "Disable a scheduled prompt (idempotent)")
     override fun disable(@PathVariable id: UUID): ScheduledPromptDto {
@@ -259,9 +259,9 @@ class ScheduledPromptController(
     /**
      * Proposes a scheduled prompt driving a LOOP agent from a natural-language description. Nothing is persisted.
      *
-     * Authorized like creating a namespace-shared scheduled prompt (Namespace **WRITE**): one can only generate what
+     * Authorized like creating a namespace-shared scheduled prompt (Namespace **MAINTAIN**): one can only generate what
      * one could create, and the call is billed to the namespace's model. The namespace is first resolved, with
-     * Namespace READ, by [OverlayScopeAuthorizer.authorizeEffectiveOrThrow], which also yields the caller; WRITE is
+     * Namespace READ, by [OverlayScopeAuthorizer.authorizeEffectiveOrThrow], which also yields the caller; MAINTAIN is
      * then required by [OverlayScopeAuthorizer.authorizeCreateOrThrow]. Both checks need the request body, which is
      * why this is not a declarative `@PreAuthorize` (see the class KDoc).
      *
@@ -277,7 +277,7 @@ class ScheduledPromptController(
                 "When no baseFlowConfiguration is given, flowConfigurationPresets (named base flow configurations) can be " +
                 "provided: the LLM chooses one from the description, which is then used as the base, and its name is " +
                 "returned as chosenPreset. " +
-                "Requires WRITE on the namespace.",
+                "Requires MAINTAIN on the namespace.",
     )
     @PostMapping("/generate", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("isAuthenticated()")
@@ -310,7 +310,7 @@ class ScheduledPromptController(
      * [ScheduledPromptApi], whose implementations live in external Feign consumers.
      */
     @PostMapping("/{id}/run")
-    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'MAINTAIN')")
     @HideOnAccessDenied
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(summary = "Start one run of a scheduled prompt now, outside its schedule")

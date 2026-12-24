@@ -55,6 +55,7 @@
         <div class="exchange-content-viewer__link-bar" role="group" aria-label="Link">
           <input
             #linkField
+            dsControl
             class="exchange-content-viewer__link-input"
             type="text"
             inputmode="url"
@@ -75,14 +76,21 @@
   </header>
 
   @if (hasSaveProblem()) {
-    <p class="exchange-content-viewer__save-error" role="alert">
+    <ds-notice class="exchange-content-viewer__notice">
       {{ saveError() || 'Save failed' }}
       @if (saveStatus() === 'conflict') {
-        <button dsButton variant="ghost" type="button" class="exchange-content-viewer__link" (click)="onReload()">
+        <button
+          dsButton
+          dsNoticeActions
+          variant="ghost"
+          type="button"
+          class="exchange-content-viewer__link"
+          (click)="onReload()"
+        >
           Reload the latest version (discards your edits)
         </button>
       }
-    </p>
+    </ds-notice>
   }
 
   <div
@@ -94,7 +102,7 @@
     @if (!canView()) {
       <ds-empty-state
         icon="insert_drive_file"
-        title="Preview not available"
+        heading="Preview not available"
         hint="This file is binary or too large to display. Download it to view the contents."
       >
         <button dsButton variant="primary" class="exchange-content-viewer__cta" type="button" (click)="onDownload()">
@@ -106,7 +114,12 @@
         <ds-spinner size="md" label="Loading content" />
       </div>
     } @else if (status() === 'error') {
-      <ds-empty-state icon="error" title="Couldn't load this file" hint="The content could not be retrieved.">
+      <ds-empty-state
+        tone="error"
+        icon="error"
+        heading="Couldn't load this file"
+        hint="The content could not be retrieved."
+      >
         <button dsButton variant="primary" class="exchange-content-viewer__cta" type="button" (click)="onDownload()">
           Download instead
         </button>
@@ -139,7 +152,7 @@
         @if (imageFailed()) {
           <ds-empty-state
             icon="broken_image"
-            title="Preview not available"
+            heading="Preview not available"
             hint="This image could not be displayed. Download it to view it."
           >
             <button
@@ -253,7 +266,7 @@
           />
         } @else if (waitingShown()) {
           <div class="exchange-content-viewer__waiting" dsBlueprint role="status" aria-live="polite">
-            <ds-spinner size="sm" label="Waiting for the agent" />
+            <ds-spinner size="sm" decorative />
             <span class="exchange-content-viewer__waiting-text">Waiting for {{ requestedAgent() }}…</span>
             <ds-icon-button icon="close" variant="default" title="Dismiss the selection" (action)="dismiss()" />
           </div>
@@ -282,7 +295,7 @@
                 <p class="exchange-content-viewer__card-note">Formatting changed</p>
               }
               @if (acceptError()) {
-                <p class="exchange-content-viewer__card-error" role="alert">{{ acceptError() }}</p>
+                <ds-notice class="exchange-content-viewer__card-error">{{ acceptError() }}</ds-notice>
               }
               <div class="exchange-content-viewer__card-actions">
                 @if (editMode()) {
@@ -311,7 +324,7 @@
                 </button>
               </div>
             } @else {
-              <p class="exchange-content-viewer__card-error" role="alert">{{ req.answer || 'The agent failed' }}</p>
+              <ds-notice class="exchange-content-viewer__card-error">{{ req.answer || 'The agent failed' }}</ds-notice>
               <div class="exchange-content-viewer__card-actions">
                 <button dsButton type="button" class="exchange-content-viewer__secondary" (click)="dismiss()">
                   Dismiss
@@ -331,6 +344,7 @@
   message="You have unsaved changes to this file. Discard them?"
   confirmLabel="Discard"
   cancelLabel="Keep editing"
+  [destructive]="true"
   (confirmed)="onConfirmDiscard()"
   (cancelled)="onKeepEditing()"
 />

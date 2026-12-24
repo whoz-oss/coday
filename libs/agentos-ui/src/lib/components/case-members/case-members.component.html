@@ -1,53 +1,36 @@
 <ds-side-panel icon="group" heading="Participants" closeLabel="Close participants panel" (closed)="cancel()">
   @if (isLoading()) {
-    <p class="case-members__loading">Loading&hellip;</p>
+    <ds-spinner size="sm" showLabel label="Loading…" />
   } @else {
     <div class="case-members__sections">
       <ds-panel-section class="case-members__section" heading="Members" hint="ADMIN or MEMBER">
         @if (members().length === 0) {
-          <p class="case-members__empty-hint">No members yet.</p>
+          <ds-empty-state compact heading="No members yet." />
         } @else {
           <ul class="case-members__members">
             @for (member of members(); track member.userId) {
               <li class="case-members__member">
-                <span class="case-members__avatar" [style.--participant-hue]="hue(member.userId)" aria-hidden="true">
-                  <ds-avatar [src]="avatarOf(member.userId)" [initials]="initials(member.label)" />
-                </span>
-                <div class="case-members__member-info">
-                  <span class="case-members__member-name"
-                    >{{ member.label }}
-                    @if (member.userId === currentUserId()?.id) {
-                      <span class="case-members__you">(you)</span>
-                    }
-                  </span>
-                  @if (member.email && member.email !== member.label) {
-                    <span class="case-members__member-email">{{ member.email }}</span>
-                  }
-                </div>
                 @if (member.userId === currentUserId()?.id) {
-                  <span class="case-members__member-role-badge">{{ member.role | lowercase }}</span>
+                  <ds-member-row
+                    variant="flat"
+                    [label]="member.label"
+                    note="(you)"
+                    [detail]="member.email && member.email !== member.label ? member.email : ''"
+                    [avatar]="personAvatar(member.userId, member.label)"
+                    [roleLabel]="member.role | lowercase"
+                    [removable]="false"
+                  />
                 } @else {
-                  <select
-                    class="ds-control ds-control--auto case-members__member-role"
+                  <ds-member-row
+                    variant="flat"
+                    [label]="member.label"
+                    [detail]="member.email && member.email !== member.label ? member.email : ''"
+                    [avatar]="personAvatar(member.userId, member.label)"
                     [value]="member.role"
-                    [attr.aria-label]="'Role of ' + member.label"
-                    (change)="setMemberRole(member.userId, $event)"
-                  >
-                    <option value="MEMBER">Member</option>
-                    <option value="ADMIN">Admin</option>
-                  </select>
-                }
-                @if (member.userId !== currentUserId()?.id) {
-                  <button
-                    dsIconButton
-                    variant="danger"
-                    size="sm"
-                    class="case-members__member-remove"
-                    [label]="'Remove ' + member.label"
-                    (click)="removeMember(member.userId)"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                  </button>
+                    [options]="roleOptions"
+                    (valueChange)="setMemberRole(member.userId, $event)"
+                    (removed)="removeMember(member.userId)"
+                  />
                 }
               </li>
             }
@@ -55,11 +38,11 @@
         }
 
         @if (wouldLockOutAdmins()) {
-          <p class="case-members__warning">At least one ADMIN must remain on the case.</p>
+          <ds-notice tone="warning">At least one ADMIN must remain on the case.</ds-notice>
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Add a member"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"
@@ -68,31 +51,19 @@
 
       <ds-panel-section class="case-members__section" heading="Guests" hint="outside the namespace">
         @if (guests().length === 0) {
-          <p class="case-members__empty-hint">No guests.</p>
+          <ds-empty-state compact heading="No guests." />
         } @else {
           <ul class="case-members__members case-members__guests">
             @for (guest of guests(); track guest.userId) {
               <li class="case-members__member">
-                <span class="case-members__avatar" [style.--participant-hue]="hue(guest.userId)" aria-hidden="true">
-                  <ds-avatar [src]="avatarOf(guest.userId)" [initials]="initials(guest.label)" />
-                </span>
-                <div class="case-members__member-info">
-                  <span class="case-members__member-name">{{ guest.label }}</span>
-                  @if (guest.email && guest.email !== guest.label) {
-                    <span class="case-members__member-email">{{ guest.email }}</span>
-                  }
-                </div>
-                <span class="case-members__member-role-badge">{{ guest.role | lowercase }}</span>
-                <button
-                  dsIconButton
-                  variant="danger"
-                  size="sm"
-                  class="case-members__member-remove"
-                  [label]="'Remove ' + guest.label"
-                  (click)="removeMember(guest.userId)"
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                </button>
+                <ds-member-row
+                  variant="flat"
+                  [label]="guest.label"
+                  [detail]="guest.email && guest.email !== guest.label ? guest.email : ''"
+                  [avatar]="personAvatar(guest.userId, guest.label)"
+                  [roleLabel]="guest.role | lowercase"
+                  (removed)="removeMember(guest.userId)"
+                />
               </li>
             }
           </ul>
@@ -105,49 +76,35 @@
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Invite someone outside the namespace"
           [dataSource]="guestDataSource"
           placeholder="Invite someone outside the namespace…"
           (itemSelected)="onGuestPicked($event)"
         />
         @if (invitedGuest(); as invited) {
-          <p class="case-members__hint" role="status">
+          <ds-notice tone="success">
             {{ invited }} was added as a guest. Send them the link to this case:
-            <ds-copy-button [text]="caseLink" title="Copy the link to this case" />
-          </p>
+            <ds-copy-button dsNoticeActions [text]="caseLink" title="Copy the link to this case" />
+          </ds-notice>
         }
       </ds-panel-section>
 
       <ds-panel-section class="case-members__section" heading="Agents" hint="listening to the discussion">
         @if (selectedAgents().length === 0) {
-          <p class="case-members__empty-hint">No agents invited.</p>
+          <ds-empty-state compact heading="No agents invited." />
         } @else {
           <ul class="case-members__members case-members__agents">
             @for (agent of selectedAgents(); track agent.name) {
               <li class="case-members__member">
-                <span class="case-members__agent-avatar" aria-hidden="true">
-                  <span class="material-symbols-outlined">smart_toy</span>
-                </span>
-                <div class="case-members__member-info">
-                  <span class="case-members__member-name" [title]="'@' + agent.name">&#64;{{ agent.name }}</span>
-                  @if (!agent.description?.trim()) {
-                    <span
-                      class="case-members__agent-warning"
-                      title="The room judges when an agent should speak from its description: without one, it can only guess from the start of its instructions."
-                      >No description: may raise its hand at the wrong time</span
-                    >
-                  }
-                </div>
-                <button
-                  dsIconButton
-                  variant="danger"
-                  size="sm"
-                  class="case-members__member-remove"
-                  [label]="'Remove ' + agent.name"
-                  (click)="removeAgent(agent.name)"
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                </button>
+                <ds-member-row
+                  variant="flat"
+                  [label]="'@' + agent.name"
+                  [removeLabel]="'Remove ' + agent.name"
+                  [avatar]="agentAvatar"
+                  [detail]="agent.description?.trim() ? '' : 'No description: may raise its hand at the wrong time'"
+                  detailTitle="The room judges when an agent should speak from its description: without one, it can only guess from the start of its instructions."
+                  (removed)="removeAgent(agent.name)"
+                />
               </li>
             }
           </ul>
@@ -157,13 +114,11 @@
         }
 
         @if (agentLimitReached()) {
-          <p class="case-members__hint" role="status">
-            At most {{ maxInvitedAgents }} agents can be invited into a case.
-          </p>
+          <ds-notice tone="warning">At most {{ maxInvitedAgents }} agents can be invited into a case.</ds-notice>
         }
 
         <ds-autocomplete-input
-          appearance="compact"
+          label="Invite an agent"
           [dataSource]="agentDataSource"
           [disabled]="agentLimitReached()"
           placeholder="Invite an agent…"
@@ -173,7 +128,7 @@
     </div>
 
     @if (errorMessage()) {
-      <p class="case-members__error">{{ errorMessage() }}</p>
+      <ds-notice class="case-members__error">{{ errorMessage() }}</ds-notice>
     }
   }
 

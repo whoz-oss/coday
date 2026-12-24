@@ -49,7 +49,6 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-radius: var(--radius-md, 0);
 }
 .kpi-value {
   font-family: var(--font-heading);
@@ -80,11 +79,6 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 32px;
-}
-.empty {
-  padding: 24px;
-  text-align: center;
-  margin: 0;
 }
 
 @media (max-width: 760px) {

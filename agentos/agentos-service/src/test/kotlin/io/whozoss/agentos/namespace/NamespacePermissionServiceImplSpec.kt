@@ -10,7 +10,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
-import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -42,12 +41,25 @@ class NamespacePermissionServiceImplSpec : StringSpec({
         externalId = "ns-ext-engineering",
     )
 
-    fun stubCurrentRoles(adminIds: List<String> = emptyList(), readIds: List<String> = emptyList()) {
-        every { permissionService.listEntitiesForUser(userId.toString(), EntityType.NAMESPACE, Action.WRITE) } returns adminIds
-        every { permissionService.listEntitiesForUser(userId.toString(), EntityType.NAMESPACE, Action.READ) } returns readIds
+    /** The user's direct relations, as the sync reads them: [readIds] holds every id, [adminIds] the admin ones. */
+    fun stubCurrentRoles(
+        adminIds: List<String> = emptyList(),
+        readIds: List<String> = emptyList(),
+        maintainerIds: List<String> = emptyList(),
+    ) {
+        every { permissionService.listRelationsForUser(userId.toString(), EntityType.NAMESPACE) } returns
+            (readIds.associateWith { PermissionRelation.MEMBER } +
+                maintainerIds.associateWith { PermissionRelation.MAINTAINER } +
+                adminIds.associateWith { PermissionRelation.ADMIN })
     }
 
-    beforeTest { clearAllMocks() }
+    beforeTest {
+        clearAllMocks()
+        // The members listing and the admin guard also ask for the Maintainers, empty unless a test says otherwise.
+        every {
+            permissionService.listUsersWithPermission(EntityType.NAMESPACE, any(), PermissionRelation.MAINTAINER)
+        } returns emptyList()
+    }
 
     // -------------------------------------------------------------------------
     // Guard: unknown user
@@ -157,20 +169,6 @@ class NamespacePermissionServiceImplSpec : StringSpec({
         verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
     }
 
-    "syncUserRoles grants MEMBER when user has no current relation" {
-        every { userService.findByExternalId(user.externalId) } returns user
-        every { namespaceService.findByExternalIds(listOf(namespace.externalId!!)) } returns listOf(namespace)
-        stubCurrentRoles()
-        every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
-
-        service.syncUserRoles(
-            SyncUserRolesRequest(user.externalId, listOf(NamespaceRoleEntry(namespace.externalId!!, "MEMBER"))),
-        )
-
-        verify(exactly = 1) { permissionService.grantPermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.MEMBER) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
-    }
-
     "syncUserRoles is a no-op when ADMIN role is already correct" {
         every { userService.findByExternalId(user.externalId) } returns user
         every { namespaceService.findByExternalIds(listOf(namespace.externalId!!)) } returns listOf(namespace)
@@ -187,50 +185,59 @@ class NamespacePermissionServiceImplSpec : StringSpec({
         verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
     }
 
-    "syncUserRoles is a no-op when MEMBER role is already correct" {
+    // -------------------------------------------------------------------------
+    // Maintainer rows of the sync table
+    // -------------------------------------------------------------------------
+
+    fun syncWith(current: PermissionRelation?, target: String?) {
         every { userService.findByExternalId(user.externalId) } returns user
         every { namespaceService.findByExternalIds(listOf(namespace.externalId!!)) } returns listOf(namespace)
-        stubCurrentRoles(readIds = listOf(namespaceId.toString()))
-
-        service.syncUserRoles(
-            SyncUserRolesRequest(user.externalId, listOf(NamespaceRoleEntry(namespace.externalId!!, "MEMBER"))),
-        )
-
-        verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
-    }
-
-    "syncUserRoles uses atomic promote (MEMBER -> ADMIN) preserving relation properties" {
-        every { userService.findByExternalId(user.externalId) } returns user
-        every { namespaceService.findByExternalIds(listOf(namespace.externalId!!)) } returns listOf(namespace)
-        stubCurrentRoles(readIds = listOf(namespaceId.toString()))
-        every { permissionService.promoteMemberToAdmin(any(), any(), any()) } returns true
-
-        service.syncUserRoles(
-            SyncUserRolesRequest(user.externalId, listOf(NamespaceRoleEntry(namespace.externalId!!, "ADMIN"))),
-        )
-
-        verify(exactly = 1) { permissionService.promoteMemberToAdmin(userId.toString(), EntityType.NAMESPACE, namespaceId.toString()) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
-        verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
-    }
-
-    "syncUserRoles uses atomic demote (ADMIN -> MEMBER) preserving relation properties" {
-        every { userService.findByExternalId(user.externalId) } returns user
-        every { namespaceService.findByExternalIds(listOf(namespace.externalId!!)) } returns listOf(namespace)
+        every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+        every { permissionService.revokePermission(any(), any(), any(), any()) } just Runs
+        val id = namespaceId.toString()
         stubCurrentRoles(
-            adminIds = listOf(namespaceId.toString()),
-            readIds = listOf(namespaceId.toString()),
+            adminIds = listOfNotNull(id.takeIf { current == PermissionRelation.ADMIN }),
+            readIds = listOfNotNull(id.takeIf { current == PermissionRelation.MEMBER }),
+            maintainerIds = listOfNotNull(id.takeIf { current == PermissionRelation.MAINTAINER }),
         )
-        every { permissionService.demoteAdminToMember(any(), any(), any()) } returns true
+        val entries = target?.let { listOf(NamespaceRoleEntry(namespace.externalId!!, it)) }.orEmpty()
+        service.syncUserRoles(SyncUserRolesRequest(user.externalId, entries))
+    }
 
-        service.syncUserRoles(
-            SyncUserRolesRequest(user.externalId, listOf(NamespaceRoleEntry(namespace.externalId!!, "MEMBER"))),
-        )
+    fun granted(relation: PermissionRelation) =
+        verify(exactly = 1) { permissionService.grantPermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), relation) }
 
-        verify(exactly = 1) { permissionService.demoteAdminToMember(userId.toString(), EntityType.NAMESPACE, namespaceId.toString()) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
+    fun revoked(relation: PermissionRelation) =
+        verify(exactly = 1) { permissionService.revokePermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), relation) }
+
+    fun untouched() {
         verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
+        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
+    }
+
+    "sync: MAINTAINER on a user with no role grants exactly Maintainer" {
+        syncWith(current = null, target = "MAINTAINER")
+        granted(PermissionRelation.MAINTAINER)
+    }
+
+    "sync: MAINTAINER is a no-op on a Maintainer" {
+        syncWith(current = PermissionRelation.MAINTAINER, target = "MAINTAINER")
+        untouched()
+    }
+
+    "sync: ADMIN promotes a Maintainer through the swapping grant" {
+        syncWith(current = PermissionRelation.MAINTAINER, target = "ADMIN")
+        granted(PermissionRelation.ADMIN)
+    }
+
+    "sync: MEMBER is a no-op on a Maintainer, which sync can never demote" {
+        syncWith(current = PermissionRelation.MAINTAINER, target = "MEMBER")
+        untouched()
+    }
+
+    "sync: omitting the namespace revokes a Maintainer" {
+        syncWith(current = PermissionRelation.MAINTAINER, target = null)
+        revoked(PermissionRelation.MAINTAINER)
     }
 
     // -------------------------------------------------------------------------
@@ -526,7 +533,7 @@ class NamespacePermissionServiceImplSpec : StringSpec({
         every {
             permissionService.listUsersWithPermission(EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.MEMBER)
         } returns emptyList()
-        every { userService.findByIds(any()) } returns listOf(user, otherUser)
+        every { userService.findByIds(any()) } returns listOf(user)
         every { permissionService.applyShareBatch(any(), any(), any()) } returns emptyList()
 
         service.updateMembers(
@@ -546,4 +553,71 @@ class NamespacePermissionServiceImplSpec : StringSpec({
             )
         }
     }
+    // -------------------------------------------------------------------------
+    // updateMembers: MAINTAINER
+    // -------------------------------------------------------------------------
+
+    "updateMembers sends a Member -> MAINTAINER change to the share batch" {
+        every { namespaceService.getById(namespaceId) } returns namespace
+        every {
+            permissionService.listRelationsForUsers(EntityType.NAMESPACE, namespaceId.toString(), listOf(userId.toString()))
+        } returns mapOf(userId.toString() to PermissionRelation.MEMBER)
+        every {
+            permissionService.listUsersWithPermission(EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.ADMIN)
+        } returns emptyList()
+        every {
+            permissionService.listUsersWithPermission(EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.MEMBER)
+        } returns emptyList()
+        every { userService.findByIds(any()) } returns listOf(user)
+        every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(userId.toString())
+
+        service.updateMembers(namespaceId, listOf(UserMembershipRole(userId, "MAINTAINER")), callerIsSuperAdmin = false)
+
+        verify(exactly = 1) {
+            permissionService.applyShareBatch(
+                EntityType.NAMESPACE,
+                namespaceId.toString(),
+                listOf(userId.toString() to PermissionRelation.MAINTAINER),
+            )
+        }
+    }
+
+    "updateMembers rejects an unknown role with 422 before any write, whether or not Bean Validation ran" {
+        every { namespaceService.getById(namespaceId) } returns namespace
+
+        shouldThrow<UnprocessableEntityException> {
+            service.updateMembers(namespaceId, listOf(UserMembershipRole(userId, "OWNER")), callerIsSuperAdmin = true)
+        }
+        verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+    }
+
+    "updateMembers refuses to demote the last ADMIN to MAINTAINER: a Maintainer is not an admin" {
+        every { namespaceService.getById(namespaceId) } returns namespace
+        every {
+            permissionService.listRelationsForUsers(EntityType.NAMESPACE, namespaceId.toString(), listOf(userId.toString()))
+        } returns mapOf(userId.toString() to PermissionRelation.ADMIN)
+        every {
+            permissionService.listUsersWithPermission(EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.ADMIN)
+        } returns listOf(userId.toString())
+
+        shouldThrow<UnprocessableEntityException> {
+            service.updateMembers(namespaceId, listOf(UserMembershipRole(userId, "MAINTAINER")), callerIsSuperAdmin = true)
+        }
+        verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+    }
+
+    "updateMembers does not count an existing Maintainer as the remaining admin" {
+        every { namespaceService.getById(namespaceId) } returns namespace
+        every {
+            permissionService.listRelationsForUsers(EntityType.NAMESPACE, namespaceId.toString(), listOf(userId.toString()))
+        } returns mapOf(userId.toString() to PermissionRelation.ADMIN)
+        every {
+            permissionService.listUsersWithPermission(EntityType.NAMESPACE, namespaceId.toString(), PermissionRelation.ADMIN)
+        } returns listOf(userId.toString())
+
+        shouldThrow<UnprocessableEntityException> {
+            service.updateMembers(namespaceId, listOf(UserMembershipRole(userId, "MEMBER")), callerIsSuperAdmin = true)
+        }
+    }
+
 })

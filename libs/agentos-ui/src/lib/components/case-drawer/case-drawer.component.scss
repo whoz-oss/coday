@@ -32,12 +32,9 @@
     font-weight: 600;
   }
 
+  // A `ds-empty-state` (hook of the specs): the look comes from the primitive.
   &__empty {
-    padding: 24px 20px;
-    font-size: 15px;
-    color: var(--color-neutral-500);
-    text-align: center;
-    margin: 0;
+    display: block;
   }
 
   // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.
@@ -447,37 +444,33 @@
     pointer-events: none;
   }
 
-  // Takes the place, and the flex share, of __select so the row keeps its layout.
-  // Relative so the validation message can anchor to it.
+  // Takes the place, and the flex share, of __select. It keeps the height of the title line it replaces (the
+  // zero-width ::before has the font of __name), so the row keeps its height while renaming; the field (a
+  // dsControl, about 42px desktop / 44px touch) is laid over it, centred, and bleeds into the row padding.
+  // Relative so the field and the validation message anchor to it.
   &__edit {
     position: relative;
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
+
+    &::before {
+      content: '\200b';
+      font-size: 15px; // same as __name
+      font-weight: 400;
+    }
   }
 
+  // A dsControl: layout only. Out of flow (see __edit).
   &__name-input {
-    // __name is bare text; the input adds 1px of padding and 1px of border on each side, which
-    // box-sizing does not absorb with height:auto. The negative block margin lets that 4px grow
-    // outward into the row's own vertical padding, so the row keeps its height when the editor
-    // opens and the list below does not shift.
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
     width: 100%;
     min-width: 0;
-    box-sizing: border-box;
-    margin-block: -2px;
-    padding: 1px 6px;
-    font-family: inherit;
-    font-size: 15px;
-    font-weight: 400;
-    color: var(--color-text);
-    background: var(--color-bg-secondary, #fff);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-
-    &:focus-visible {
-      @include ds.focus-ring;
-    }
   }
 
   // Out of flow: rows are laid out in a scrolling list, so an in-flow message would grow the
@@ -490,8 +483,8 @@
     margin: 2px 0 0;
     padding: 2px 6px;
     font-size: 11px;
-    color: var(--color-error, #ff3b30);
-    background: var(--color-bg-secondary, #fff);
+    color: var(--color-error);
+    background: var(--color-bg-secondary);
     border-radius: 4px;
     white-space: nowrap;
   }

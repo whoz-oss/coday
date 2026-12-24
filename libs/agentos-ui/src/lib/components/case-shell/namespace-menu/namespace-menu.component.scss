@@ -1,9 +1,9 @@
-@use 'libs/design-system/src/styles' as ds;
-
 :host {
   display: block;
 }
 
+// The look of the rows (buttons, separators, group title) comes from `dsListButton`, `dsMenuSeparator` and
+// `.ds-menu-label`; this file keeps layout and the identity mark only.
 .namespace-menu {
   &__filter {
     padding: 2px 2px 4px;
@@ -13,100 +13,26 @@
     width: 100%;
   }
 
+  &__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  // A namespace: its button, then its star.
   &__row {
     display: flex;
     align-items: center;
     gap: 2px;
   }
 
+  // A `dsListButton`: the class is a hook, and the button takes the room of the row next to the star.
   &__item {
-    @include ds.button-reset;
-
-    display: flex;
-    align-items: center;
-    gap: 6px;
     flex: 1;
     min-width: 0;
-    width: 100%;
-    padding: 7px 8px;
-    color: var(--color-text);
-    font-size: 14px;
-    border-radius: var(--radius-sm, 0);
-    transition: background 100ms;
-
-    &:hover {
-      background: var(--color-bg-hover);
-    }
-
-    &--active {
-      background: var(--color-accent-100);
-      color: var(--color-accent-900);
-    }
-
-    &--config {
-      color: var(--color-neutral-600);
-
-      &:hover {
-        color: var(--color-accent);
-      }
-    }
-  }
-
-  &__group-title {
-    margin: 0;
-    padding: 4px 8px 2px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--color-text-secondary);
-  }
-
-  &__item-hint {
-    margin-left: auto;
-    padding-left: 8px;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--color-text-secondary);
-  }
-
-  &__more {
-    @include ds.button-reset;
-
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    padding: 7px 8px;
-    color: var(--color-neutral-600);
-    font-size: 13px;
-    text-align: left;
-    border-radius: var(--radius-sm, 0);
-    transition: background 100ms;
-
-    .material-symbols-outlined {
-      width: 18px;
-      flex: none;
-      font-size: 18px;
-    }
-
-    &:hover {
-      background: var(--color-bg-hover);
-      color: var(--color-text);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
   }
 
   &__item-mark {
-    width: 18px;
-    height: 18px;
     flex: none;
     display: grid;
     place-items: center;
@@ -116,15 +42,6 @@
     color: var(--color-neutral-600);
     font-family: var(--font-heading);
     font-weight: 600;
-    font-size: 10px;
-  }
-
-  &__item-name {
-    flex: 1;
-    text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   // The star is a `dsIconButton` (sm, pressed while favourite): the class is a hook.
@@ -132,23 +49,13 @@
     flex: none;
   }
 
-  &__separator {
-    height: 1px;
-    margin: 4px 0;
-    background: var(--color-divider);
-  }
+  // A `ds-empty-state`: the look comes from the primitive (`__empty` is a hook without a rule).
+}
 
-  &__empty {
-    margin: 0;
-    padding: 8px;
-    color: var(--color-neutral-600);
-    font-size: 13px;
-  }
-
-  &__config-icon {
-    width: 18px;
-    flex: none;
-    font-size: 16px;
-    text-align: center;
-  }
+// The identity mark keeps its own frame over the glyph size of a list button (`.ds-list-button .material-symbols-outlined`,
+// two classes): this selector is more specific. Layout sizes only.
+.namespace-menu__item .namespace-menu__item-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
 }

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core'
 import { Router } from '@angular/router'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, NoticeComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { SetupStateService, LandingTarget } from '../setup-state.service'
 import { StepState } from '../setup.models'
 
@@ -21,7 +21,7 @@ const ICONS: Record<StepState, string> = {
  */
 @Component({
   selector: 'app-progress-step',
-  imports: [ButtonDirective],
+  imports: [ButtonDirective, NoticeComponent, SpinnerComponent],
   templateUrl: './progress-step.component.html',
   styleUrls: ['./step.scss', './progress-step.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

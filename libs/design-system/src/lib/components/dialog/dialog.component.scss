@@ -1,0 +1,90 @@
+@use '../../../styles/scale' as t;
+
+:host {
+  display: contents;
+}
+
+.ds-dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: var(--color-overlay);
+}
+
+.ds-dialog__panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  background: var(--color-modal-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-modal-border);
+  border-radius: var(--radius-lg, 0);
+  box-shadow: var(--color-modal-shadow);
+
+  // The panel is focused only as a fallback, when the dialog has nothing focusable.
+  &:focus {
+    outline: none;
+  }
+}
+
+.ds-dialog__title {
+  flex: none;
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: t.$text-dialog-title;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ds-dialog__description {
+  flex: none;
+  margin: 0;
+  font-size: t.$text-body;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+// Only the content scrolls: the title and the actions stay visible.
+.ds-dialog__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  font-size: t.$text-body;
+}
+
+.ds-dialog__actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+
+  &:empty {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .ds-dialog__backdrop {
+    padding: 0.5rem;
+  }
+
+  .ds-dialog__panel {
+    padding: 1rem;
+    max-height: calc(100dvh - 1rem);
+  }
+}

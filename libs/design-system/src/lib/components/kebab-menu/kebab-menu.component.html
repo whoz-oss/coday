@@ -9,7 +9,7 @@
   <mat-icon aria-hidden="true">more_vert</mat-icon>
 </button>
 
-<mat-menu #menu="matMenu">
+<mat-menu #menu="matMenu" class="ds-menu-panel">
   @for (item of items; track item.key) {
     @if (item.variant === 'separator') {
       <mat-divider />

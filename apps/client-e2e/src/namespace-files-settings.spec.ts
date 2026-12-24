@@ -38,6 +38,10 @@ async function mockApi(page: Page, namespaceId: string, capability: Capability) 
     const method = request.method()
     const json = (status: number, body: unknown) => route.fulfill({ status, json: body })
 
+    // A super-admin: the settings pages are open to every role this spec needs (`capability` is mocked on its own).
+    if (url.pathname === '/api/agentos/api/users/me') {
+      return json(200, { id: 'me', externalId: 'me', email: 'me@example.com', isAdmin: true })
+    }
     if (url.pathname === '/api/agentos/api/git-workspaces-configuration') return json(200, { enabled: false })
     if (url.pathname === '/api/agentos/api/usage-configuration') return json(200, { enabled: false })
     if (url.pathname === '/api/agentos/api/integration-types') return json(200, [])

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
+import { MenuItemDirective } from '@whoz-oss/design-system'
 import { BrowserNotificationService } from '../../services/browser-notification.service'
 import { CompanionPipService } from '../../services/companion-pip.service'
 
@@ -10,13 +11,15 @@ import { CompanionPipService } from '../../services/companion-pip.service'
  * notifications stay in the inbox and in the Companion, and which ones exist is chosen in the notification preferences.
  *
  * Rendered inside ShellUserMenuComponent, which is shared across the desktop sidebar
- * (expanded + compact rail), the topbar, and the mobile menu.
+ * (expanded + compact rail), the topbar, and the mobile menu. Its items are `dsMenuItem`s, found by the enclosing
+ * dsMenu through the DOM.
  */
 @Component({
   selector: 'agentos-companion-device-toggles',
   templateUrl: './companion-device-toggles.component.html',
   styleUrl: './companion-device-toggles.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [MenuItemDirective],
 })
 export class CompanionDeviceTogglesComponent {
   protected readonly browserNotifications = inject(BrowserNotificationService)

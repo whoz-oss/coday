@@ -14,9 +14,15 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { MatExpansionModule } from '@angular/material/expansion'
 import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
-import { StatusComponent, TagComponent } from '@whoz-oss/design-system'
+import {
+  NoticeComponent,
+  StatusComponent,
+  SurfaceDirective,
+  SurfaceHeaderDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { MatDialog } from '@angular/material/dialog'
-import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, ControlDirective, dsDialogSize, IconButtonDirective } from '@whoz-oss/design-system'
 import {
   RelaunchRunDialogComponent,
   RelaunchRunDialogResult,
@@ -49,10 +55,14 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     DatePipe,
     RouterLink,
     ButtonDirective,
+    ControlDirective,
     IconButtonDirective,
     MatExpansionModule,
     MatIconModule,
+    NoticeComponent,
     StatusComponent,
+    SurfaceDirective,
+    SurfaceHeaderDirective,
     TagComponent,
     MetricChipComponent,
     ActionBarComponent,
@@ -227,7 +237,10 @@ export class SessionPageComponent implements OnDestroy {
 
   protected openRelaunch(run: FactoryRun): void {
     this.dialog
-      .open(RelaunchRunDialogComponent, { width: '560px', data: { workflowId: run.id, namespaceId: run.namespaceId } })
+      .open(RelaunchRunDialogComponent, {
+        ...dsDialogSize('md'),
+        data: { workflowId: run.id, namespaceId: run.namespaceId },
+      })
       .afterClosed()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((result: RelaunchRunDialogResult | undefined) => {

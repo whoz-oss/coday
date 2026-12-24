@@ -10,7 +10,7 @@ import {
   RouterModule,
 } from '@angular/router'
 import { filter, map } from 'rxjs'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, EmptyStateComponent, SpinnerComponent } from '@whoz-oss/design-system'
 
 type Event_ = NavigationStart | NavigationEnd | NavigationCancel | NavigationError | NavigationSkipped
 
@@ -21,7 +21,7 @@ const toPhase = (event: Event_): NavigationPhase =>
   event instanceof NavigationStart ? 'pending' : event instanceof NavigationError ? 'failed' : 'idle'
 
 @Component({
-  imports: [ButtonDirective, RouterModule],
+  imports: [ButtonDirective, EmptyStateComponent, RouterModule, SpinnerComponent],
   selector: 'app-root',
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.Eager,

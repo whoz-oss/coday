@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core'
 import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
-import { EntityListItem } from '@whoz-oss/design-system'
 
-/**
- * A drawer list item for a case. Extends the shared [EntityListItem] with the
- * case-specific `favorite`, `canDelete` and `canRename` flags (kept off the design-system
- * interface, which only needs `groupKey`/`groupLabel`).
- */
-export interface CaseListItem extends EntityListItem {
+/** The drawer list item of a case: its identity, the optional grouping, and the flags of what the caller may do. */
+export interface CaseListItem {
+  id: string
+  name: string
+  description?: string
+  /** Key of the group the item belongs to (e.g. Favorites). */
+  groupKey?: string
+  /** Label of that group. */
+  groupLabel?: string
   /** Per-user favorite flag — drives the Favorites grouping and the star menu action. */
   favorite: boolean
   /**
@@ -24,10 +26,9 @@ export interface CaseListItem extends EntityListItem {
 }
 
 /**
- * CaseItemComponent — maps a Case to an EntityListItem for use in ds-entity-list.
+ * CaseItemComponent — maps a Case to the list item shown in the case drawer.
  *
  * Presentational helper: pure mapping, no state, no side effects.
- * Used as itemTemplate inside CaseDrawerComponent.
  */
 @Component({
   selector: 'agentos-case-item',
@@ -37,7 +38,7 @@ export interface CaseListItem extends EntityListItem {
 export class CaseItemComponent {
   @Input({ required: true }) case!: Case
 
-  /** Map a Case to the list-item shape expected by ds-entity-list. */
+  /** Map a Case to the list item of the case drawer. */
   static toListItem(c: Case): CaseListItem {
     return {
       id: c.id ?? '',

@@ -12,7 +12,7 @@ import {
 } from '@angular/core'
 import { Router, RouterLink } from '@angular/router'
 import { NotificationItem } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
+import { ButtonDirective, EmptyStateComponent, IconButtonDirective } from '@whoz-oss/design-system'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { groupNotifications, NotificationGroup } from '../../utils/notification-inbox-groups'
 import { presentNotification, toNotificationContent } from '../../utils/notification-content'
@@ -57,7 +57,7 @@ interface NotificationView {
  */
 @Component({
   selector: 'agentos-notification-bell',
-  imports: [ButtonDirective, IconButtonDirective, RouterLink],
+  imports: [ButtonDirective, EmptyStateComponent, IconButtonDirective, RouterLink],
   templateUrl: './notification-bell.component.html',
   styleUrl: './notification-bell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -5,7 +5,7 @@
   />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     @if (errorMessage()) {
       <ds-notice>{{ errorMessage() }}</ds-notice>
@@ -109,6 +109,7 @@
           [ngModel]="gitRootPath()"
           (ngModelChange)="gitRootPath.set($event)"
           name="gitRootPath"
+          [describedBy]="resolvedGitRoot() ? 'git-root-resolved' : null"
         />
         @if (resolvedGitRoot(); as resolved) {
           <p id="git-root-resolved" class="ds-hint">
@@ -136,6 +137,7 @@
           [ngModel]="worktreesPath()"
           (ngModelChange)="worktreesPath.set($event)"
           name="worktreesPath"
+          [describedBy]="resolvedWorktrees() ? 'git-worktrees-resolved' : null"
         />
         @if (resolvedWorktrees(); as resolved) {
           <p id="git-worktrees-resolved" class="ds-hint">
@@ -220,6 +222,7 @@
   message="Existing workspaces keep their worktree."
   confirmLabel="Remove"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="confirmRemove()"
   (cancelled)="confirmingRemove.set(false)"
 />

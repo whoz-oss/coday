@@ -188,13 +188,13 @@ export function pullRequestIndicator(view?: WorkspaceView): { icon: string; labe
       state = { icon: 'edit_note', label: 'Draft', color: 'var(--color-text-secondary, currentColor)' }
       break
     case GitWorkspaceSummaryPrStateEnum.OPEN:
-      state = { icon: 'call_split', label: 'Open', color: 'var(--color-success, #218739)' }
+      state = { icon: 'call_split', label: 'Open', color: 'var(--color-success)' }
       break
     case GitWorkspaceSummaryPrStateEnum.MERGED:
-      state = { icon: 'merge', label: 'Merged', color: 'var(--color-info, #8957e5)' }
+      state = { icon: 'merge', label: 'Merged', color: 'var(--color-info)' }
       break
     case GitWorkspaceSummaryPrStateEnum.CLOSED_UNMERGED:
-      state = { icon: 'cancel', label: 'Closed', color: 'var(--color-error, #d34444)' }
+      state = { icon: 'cancel', label: 'Closed', color: 'var(--color-error)' }
       break
     default:
       return null

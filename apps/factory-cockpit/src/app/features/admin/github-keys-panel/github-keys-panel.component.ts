@@ -2,8 +2,22 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { FormsModule } from '@angular/forms'
 import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
-import { ButtonDirective, DsStatusTone, IconButtonDirective, StatusComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  ControlDirective,
+  DsStatusTone,
+  dsDialogSize,
+  EmptyStateComponent,
+  FieldsetComponent,
+  FormFieldComponent,
+  IconButtonDirective,
+  NoticeComponent,
+  NoticeTone,
+  SpinnerComponent,
+  StatusComponent,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 import { firstValueFrom } from 'rxjs'
 import {
   FactoryApiError,
@@ -91,7 +105,21 @@ function plural(count: number, noun: string): string {
  */
 @Component({
   selector: 'sf-github-keys-panel',
-  imports: [FormsModule, ButtonDirective, IconButtonDirective, MatIconModule, MatProgressSpinnerModule, StatusComponent],
+  imports: [
+    FormsModule,
+    ButtonDirective,
+    CheckDirective,
+    ControlDirective,
+    FieldsetComponent,
+    FormFieldComponent,
+    IconButtonDirective,
+    MatIconModule,
+    NoticeComponent,
+    SpinnerComponent,
+    EmptyStateComponent,
+    StatusComponent,
+    SurfaceDirective,
+  ],
   templateUrl: './github-keys-panel.component.html',
   styleUrl: './github-keys-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -213,8 +241,13 @@ export class GitHubKeysPanelComponent {
   protected readonly selectedTargetKeys = signal<string[]>([])
   protected readonly formError = signal<string | null>(null)
 
-  /** Result of the last test / delete / save: a banner under the table. */
+  /** Result of the last test / delete / save: a notice under the table. */
   protected readonly feedback = signal<Feedback | null>(null)
+
+  /** The `ds-notice` tone of a feedback tone (`warn` is the `warning` tone). */
+  protected feedbackTone(tone: Feedback['tone']): NoticeTone {
+    return tone === 'warn' ? 'warning' : tone
+  }
 
   protected readonly editedKey = computed(() => {
     const form = this.form()
@@ -473,8 +506,8 @@ export class GitHubKeysPanelComponent {
     return firstValueFrom(
       this.dialog
         .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+          ...dsDialogSize('sm'),
           data,
-          width: '480px',
         })
         .afterClosed()
     ).then((result) => result === true)

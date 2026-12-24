@@ -12,7 +12,7 @@
     <ds-form-field label="Namespace" controlId="ti-namespace" required>
       @if (isPlatformMode) {
         @if (namespacesLoading()) {
-          <p class="ds-hint">Loading namespaces&hellip;</p>
+          <ds-spinner size="sm" showLabel label="Loading namespaces…" />
         } @else {
           <select dsControl id="ti-namespace" formControlName="namespaceId">
             <option value="" disabled>Select a namespace</option>

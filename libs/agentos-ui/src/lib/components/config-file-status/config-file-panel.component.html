@@ -14,7 +14,7 @@
 
     <ds-card [heading]="'File ' + entry.path">
       @if (loading()) {
-        <p class="ds-hint" role="status">Loading the differences&hellip;</p>
+        <ds-spinner size="sm" showLabel label="Loading the differences…" />
       } @else if (loadError()) {
         <ds-notice>Couldn't load the differences with the file.</ds-notice>
       } @else if (diff(); as result) {
@@ -59,8 +59,10 @@
             </dl>
           </section>
         }
-        @for (reason of result.cannotWrite; track reason) {
-          <p class="ds-hint ds-hint--warning">{{ reason }}</p>
+        @if (mayWriteToFile()) {
+          @for (reason of result.cannotWrite; track reason) {
+            <p class="ds-hint ds-hint--warning">{{ reason }}</p>
+          }
         }
         @if (result.alsoReadBy.length > 0) {
           <p class="ds-hint">
@@ -78,15 +80,17 @@
 
         <ds-form-actions>
           @if (result.modified) {
-            <button
-              dsButton
-              variant="primary"
-              type="button"
-              [disabled]="busy() || !canWrite()"
-              (click)="pending.set('write')"
-            >
-              Write to file
-            </button>
+            @if (mayWriteToFile()) {
+              <button
+                dsButton
+                variant="primary"
+                type="button"
+                [disabled]="busy() || !canWrite()"
+                (click)="pending.set('write')"
+              >
+                Write to file
+              </button>
+            }
             <button
               dsButton
               variant="danger"
@@ -117,6 +121,7 @@
       [message]="confirmation().message"
       [confirmLabel]="confirmation().label"
       cancelLabel="Cancel"
+      [destructive]="confirmation().destructive"
       (confirmed)="run()"
       (cancelled)="pending.set(null)"
     />

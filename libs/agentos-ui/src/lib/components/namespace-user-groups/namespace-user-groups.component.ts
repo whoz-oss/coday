@@ -2,7 +2,14 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { UserGroupSearchResult } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+} from '@whoz-oss/design-system'
 import { catchError, Observable, of, tap } from 'rxjs'
 import { UserGroupStateService } from '../../services/user-group-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
@@ -13,7 +20,16 @@ import { TableFilterComponent } from '../table-filter/table-filter.component'
 /** Namespace-scoped user-group settings page. */
 @Component({
   selector: 'agentos-namespace-user-groups',
-  imports: [ButtonDirective, SectionHeaderComponent, TableDirective, TableFilterComponent, RowDeleteActionComponent],
+  imports: [
+    ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
+    SectionHeaderComponent,
+    SpinnerComponent,
+    TableDirective,
+    TableFilterComponent,
+    RowDeleteActionComponent,
+  ],
   templateUrl: './namespace-user-groups.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

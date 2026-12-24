@@ -1,3 +1,5 @@
+@use '../../../styles/scale' as t;
+
 :host {
   display: flex;
   flex-direction: column;
@@ -9,7 +11,7 @@
 // Divider between consecutive sections.
 :host(:not(:first-child)) {
   padding-top: 12px;
-  border-top: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  border-top: 1px solid var(--color-divider);
 }
 
 .ds-panel-section__header {
@@ -30,22 +32,18 @@
 }
 
 .ds-panel-section__title {
+  @include t.micro-label;
   margin: 0;
-  font-family: var(--font-heading, monospace);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
 .ds-panel-section__hint {
   font-family: var(--font-body, sans-serif);
-  font-size: 11px;
+  font-size: t.$text-micro;
   font-weight: 400;
   letter-spacing: normal;
   text-transform: none;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
 .ds-panel-section__actions {

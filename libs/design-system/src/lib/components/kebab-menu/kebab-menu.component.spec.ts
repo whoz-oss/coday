@@ -58,6 +58,13 @@ describe('KebabMenuComponent', () => {
     expect(del?.getAttribute('data-variant')).toBe('danger')
   })
 
+  it('puts the shared ds-menu-panel class on the panel', () => {
+    const { fixture, trigger } = setup()
+    trigger().click()
+    fixture.detectChanges()
+    expect(document.querySelector('.mat-mdc-menu-panel')!.classList).toContain('ds-menu-panel')
+  })
+
   it('fills the icon of an item flagged iconFilled, and only that one', () => {
     const { fixture, trigger } = setup({
       items: [

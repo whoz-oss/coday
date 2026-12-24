@@ -56,7 +56,7 @@
                 </p>
               }
               @if (op.action === 'CREATE' && op.value) {
-                <dl class="config-change__fields">
+                <dl dsDefinitionList>
                   @for (field of fields(op); track field.key) {
                     <dt>{{ field.key }}</dt>
                     <dd>
@@ -131,6 +131,8 @@
               <span class="config-change__secret-for">for step {{ secret.op.order }} · {{ secret.op.name }}</span>
             </span>
             <input
+              dsControl
+              class="config-change__secret-input"
               type="password"
               autocomplete="off"
               [attr.aria-label]="secret.input.label"
@@ -144,15 +146,17 @@
     }
 
     @if (report(); as result) {
-      <p class="config-change__report" role="status">{{ decisionLabel(result.decision) }}</p>
+      <ds-notice class="config-change__report" [tone]="decisionTone(result.decision)">{{
+        decisionLabel(result.decision)
+      }}</ds-notice>
       @if (result.answerPosted === false) {
-        <p class="config-change__error" role="alert">
+        <ds-notice class="config-change__error">
           The configuration was changed but the agent could not be told. Click Apply again to send it the result.
-        </p>
+        </ds-notice>
       }
     }
     @if (errorMessage(); as message) {
-      <p class="config-change__error" role="alert">{{ message }}</p>
+      <ds-notice class="config-change__error">{{ message }}</ds-notice>
     }
 
     @if (stateLabel(); as label) {
@@ -161,6 +165,7 @@
     @if (rejecting()) {
       <div class="config-change__reject">
         <textarea
+          dsControl
           class="config-change__comment"
           rows="2"
           aria-label="Why do you reject this plan? (optional)"
@@ -191,10 +196,10 @@
         </div>
       </div>
     } @else if (plan.canApply) {
+      @if (applyHint(); as hint) {
+        <ds-notice tone="info" class="config-change__hint">{{ hint }}</ds-notice>
+      }
       <div class="config-change__actions">
-        @if (applyHint(); as hint) {
-          <p class="config-change__hint" role="status">{{ hint }}</p>
-        }
         <button
           dsButton
           class="config-change__btn config-change__btn--secondary"
@@ -229,8 +234,8 @@
       </div>
     }
   } @else if (errorMessage(); as message) {
-    <p class="config-change__error" role="alert">{{ message }}</p>
+    <ds-notice class="config-change__error">{{ message }}</ds-notice>
   } @else {
-    <p class="config-change__note">Loading the plan…</p>
+    <ds-spinner size="sm" showLabel label="Loading the plan…" />
   }
 </section>

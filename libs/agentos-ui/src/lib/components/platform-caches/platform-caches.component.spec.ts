@@ -10,7 +10,7 @@ describe('PlatformCachesComponent', () => {
 
   const button = (): HTMLButtonElement => fixture.nativeElement.querySelector('button')
   const status = (): string =>
-    fixture.nativeElement.querySelector('[role="status"]').textContent.replace(/\s+/g, ' ').trim()
+    fixture.nativeElement.querySelector('[role="status"]')?.textContent.replace(/\s+/g, ' ').trim() ?? ''
   const alert = (): HTMLElement | null => fixture.nativeElement.querySelector('[role="alert"]')
 
   beforeEach(() => {

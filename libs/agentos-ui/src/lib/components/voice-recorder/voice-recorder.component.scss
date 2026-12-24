@@ -26,7 +26,7 @@
     // Centered on the first line of text (line-height 1.55 * 14px = 21.7px).
     margin-top: 7px;
     border-radius: 50%;
-    background: var(--color-error, #d13438);
+    background: var(--color-error);
     animation: voice-recorder-pulse 1.2s ease-in-out infinite;
   }
 
@@ -64,7 +64,7 @@
     padding: 0 16px 4px;
     font-family: var(--font-body);
     font-size: 0.75rem;
-    color: var(--color-error, #d13438);
+    color: var(--color-error);
   }
 }
 

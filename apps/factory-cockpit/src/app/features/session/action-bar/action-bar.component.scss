@@ -12,25 +12,11 @@
   flex-direction: column;
   gap: 8px;
 }
-/* A blocker is a tone (--tone, its fill) with a readable text tone, tinted background and border built from it. */
-.blocker {
-  --tone: var(--color-neutral-500);
-  --tone-text: var(--color-text-secondary);
+/* A blocker is a ds-notice (tone, icon, look); only its content layout is local. */
+.blocker-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 12px;
-  padding: 12px 16px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
-
-  mat-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 18px;
-    flex: 0 0 auto;
-    color: var(--tone-text);
-  }
 }
 .blocker-body {
   display: flex;
@@ -56,51 +42,6 @@
   letter-spacing: 0.04em;
   color: var(--color-text-secondary);
   white-space: nowrap;
-}
-
-.blocker--research {
-  --tone: var(--color-accent);
-  --tone-text: var(--color-accent-700);
-}
-.blocker--waiting {
-  --tone: var(--color-warning);
-  --tone-text: var(--status-waiting-text);
-}
-/* A decision already taken that the run is applying: calm, read-only. */
-.blocker--processing {
-  --tone: var(--color-accent);
-  --tone-text: var(--color-accent-700);
-}
-/* Real execution failures — high severity */
-.blocker--failure {
-  --tone: var(--color-error);
-  --tone-text: var(--color-error-strong);
-  border-color: color-mix(in srgb, var(--tone) 60%, transparent);
-  background: color-mix(in srgb, var(--tone) 16%, transparent);
-}
-/* Downstream consequences — mitigated, lower severity */
-.blocker--consequence {
-  --tone: var(--color-warning);
-  --tone-text: var(--status-waiting-text);
-}
-/* Keep legacy blocked class for backwards-compat */
-.blocker--blocked {
-  --tone: var(--color-error);
-  --tone-text: var(--color-error-strong);
-}
-.blocker--cost {
-  --tone: var(--color-accent);
-  --tone-text: var(--color-accent-700);
-}
-/* Indeterminate: distinct from failures, shown as warning */
-.blocker--indeterminate {
-  --tone: var(--color-warning);
-  --tone-text: var(--status-waiting-text);
-  border-style: dashed;
-}
-.blocker--unknown {
-  --tone: var(--color-neutral-500);
-  --tone-text: var(--color-text-secondary);
 }
 
 /* Blocker group header */
@@ -138,27 +79,6 @@
   flex-direction: column;
   overflow: hidden;
 }
-.actions-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--color-divider);
-
-  mat-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 18px;
-    color: var(--color-accent-700);
-  }
-  h2 {
-    margin: 0;
-    font-family: var(--font-heading);
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-  }
-}
 .actions-body {
   display: flex;
   flex-wrap: wrap;
@@ -167,35 +87,7 @@
 }
 @include action-card.card;
 
-/* Correction budget decision card: label, guidance field and counter mirror the step context form. */
-.context-label {
-  font-size: 12px;
-  font-weight: 700;
-}
-.context-field {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 110px;
-  resize: vertical;
-  padding: 10px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid var(--color-divider);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-body);
-  font-size: 13px;
-  line-height: 1.45;
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
-  }
-}
-.context-help {
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  text-align: right;
-}
+/* Correction budget decision card: the guidance field is a `ds-form-field` (label, counter, control). */
 .action-meta {
   font-size: 12px;
   color: var(--color-text-secondary);
@@ -209,9 +101,6 @@
   max-height: 260px;
   overflow: auto;
   padding: 10px 12px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid var(--color-divider);
-  background: var(--color-surface);
 }
 .submission-item {
   display: flex;
@@ -238,18 +127,7 @@
 .submission-text a {
   color: var(--color-accent-700);
 }
+/* A `dsControl`: the class is only a hook, the look is the primitive's. */
 .reply-text {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid var(--color-divider);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-body);
-  font-size: 13px;
-
-  &:focus {
-    outline: none;
-    border-color: var(--color-accent);
-  }
+  min-width: 0;
 }

@@ -17,7 +17,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * One single set of values is shared by the case and the namespace scope: an agent sees the same
  * limits wherever a file lives, and an operator gets one knob per concern rather than two. The
  * plugin's three remaining keys are deliberately absent here — `rootPath` and `readOnly` are
- * computed per run (scope root, invoking user's Namespace WRITE right), and `readMaxSizeMb` derives
+ * computed per run (scope root, invoking user's Namespace MAINTAIN right), and `readMaxSizeMb` derives
  * from `agentos.exchange.read-max-size-bytes` so the agent read cap can never drift from the one the
  * REST read/download path enforces.
  *
@@ -68,7 +68,7 @@ data class ExchangeToolsConfigProperties(
      * On by default so agents receive namespace exchange tools unless they explicitly decide
      * otherwise. A default grant is not a blanket access: every namespace grant, this default
      * included, additionally requires the invoking user to hold Namespace READ, and a run without an
-     * identified user is denied (fail-closed). Write access follows the user's Namespace WRITE right,
+     * identified user is denied (fail-closed). Write access follows the user's Namespace MAINTAIN right,
      * a plain member getting read-only tools. An agent that declares the key always wins, including
      * with an empty list — the explicit opt-out.
      */

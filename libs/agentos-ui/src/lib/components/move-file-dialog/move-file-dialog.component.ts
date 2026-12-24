@@ -4,14 +4,12 @@ import {
   computed,
   DestroyRef,
   effect,
-  ElementRef,
   inject,
   Injector,
   input,
   output,
   signal,
   untracked,
-  viewChild,
 } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
@@ -22,7 +20,15 @@ import {
   type ExchangeLocation,
   type ProjectListItem,
 } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  DialogComponent,
+  EmptyStateComponent,
+  FieldsetComponent,
+  NoticeComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 
 /** Where a file lives, or can go: the namespace files, or the files of one project. */
 export interface FilePlace {
@@ -106,7 +112,15 @@ export function fileMoveErrorMessage(err: unknown): string {
  */
 @Component({
   selector: 'agentos-move-file-dialog',
-  imports: [ButtonDirective],
+  imports: [
+    ButtonDirective,
+    CheckDirective,
+    DialogComponent,
+    EmptyStateComponent,
+    FieldsetComponent,
+    NoticeComponent,
+    SpinnerComponent,
+  ],
   templateUrl: './move-file-dialog.component.html',
   styleUrl: './move-file-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -146,8 +160,6 @@ export class MoveFileDialogComponent {
     () => this.choice() !== null && this.preview() !== null && !this.previewing() && !this.moving()
   )
 
-  private readonly firstOption = viewChild<ElementRef<HTMLInputElement>>('firstOption')
-
   constructor() {
     let wasOpen = false
     effect(() => {
@@ -155,7 +167,6 @@ export class MoveFileDialogComponent {
       if (isOpen && !wasOpen) untracked(() => this.reset())
       wasOpen = isOpen
     })
-    effect(() => this.firstOption()?.nativeElement.focus())
   }
 
   private reset(): void {
@@ -221,9 +232,5 @@ export class MoveFileDialogComponent {
   protected onCancel(): void {
     if (this.moving()) return
     this.cancelled.emit()
-  }
-
-  protected onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) this.onCancel()
   }
 }

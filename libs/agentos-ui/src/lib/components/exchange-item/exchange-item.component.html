@@ -31,9 +31,6 @@
       <span class="exchange-item__name">{{ row().filename }}</span>
       <span class="exchange-item__meta">
         {{ row().meta }}
-        @for (badge of row().badges; track badge.label) {
-          <ds-status size="sm" [tone]="badge.tone">{{ badge.label }}</ds-status>
-        }
         @if (copyState() !== 'idle') {
           <span class="exchange-item__copy-feedback" aria-hidden="true">{{ copyFeedbackLabel() }}</span>
         }

@@ -6,19 +6,14 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       @if (!isPlatformMode) {
         <ds-fieldset legend="Configuration scope" [disabled]="isEditMode()">
-          @for (opt of scopeOptions; track trackByScope($index, opt)) {
+          @for (opt of offeredScopeOptions(); track trackByScope($index, opt)) {
             <label dsCheck>
-              <input
-                type="radio"
-                [formControl]="scopeControl"
-                [value]="opt.value"
-                [disabled]="opt.value === 'namespace' && !isAdmin()"
-              />
+              <input type="radio" [formControl]="scopeControl" [value]="opt.value" />
               {{ opt.label }}
             </label>
           }
@@ -81,8 +76,22 @@
         <div class="ds-stack ds-stack--sm" [formArrayName]="'headers'">
           @for (headerGroup of headersArray.controls; track $index) {
             <div class="ds-inline" [formGroupName]="$index">
-              <input dsControl type="text" placeholder="Header name" formControlName="key" autocomplete="off" />
-              <input dsControl type="text" placeholder="Value" formControlName="value" autocomplete="off" />
+              <input
+                dsControl
+                type="text"
+                placeholder="Header name"
+                formControlName="key"
+                autocomplete="off"
+                [attr.aria-label]="'Header name ' + ($index + 1)"
+              />
+              <input
+                dsControl
+                type="text"
+                placeholder="Value"
+                formControlName="value"
+                autocomplete="off"
+                [attr.aria-label]="'Header value ' + ($index + 1)"
+              />
               <button dsIconButton variant="danger" size="sm" label="Remove header" (click)="removeHeader($index)">
                 <mat-icon aria-hidden="true">close</mat-icon>
               </button>

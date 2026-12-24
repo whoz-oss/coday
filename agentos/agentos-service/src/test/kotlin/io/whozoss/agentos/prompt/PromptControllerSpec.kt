@@ -210,9 +210,9 @@ class PromptControllerSpec : StringSpec({
     // create — namespace scope (namespaceId != null)
     // -------------------------------------------------------------------------
 
-    "create namespace prompt succeeds when caller has WRITE on namespace" {
+    "create namespace prompt succeeds when caller has MAINTAIN on namespace" {
         every {
-            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns true
         val captured = slot<Prompt>()
         every { service.create(capture(captured)) } answers { firstArg() }
@@ -223,9 +223,9 @@ class PromptControllerSpec : StringSpec({
         verify(exactly = 1) { namespaceService.findById(namespaceId) }
     }
 
-    "create namespace prompt throws AccessDeniedException when caller lacks WRITE" {
+    "create namespace prompt throws AccessDeniedException when caller lacks MAINTAIN" {
         every {
-            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns false
 
         shouldThrow<AccessDeniedException> {
@@ -240,7 +240,7 @@ class PromptControllerSpec : StringSpec({
         val unknownNs = UUID.randomUUID()
         every { namespaceService.findById(unknownNs) } returns null
         every {
-            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, unknownNs.toString(), Action.WRITE)
+            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, unknownNs.toString(), Action.MAINTAIN)
         } returns true
 
         shouldThrow<ResourceNotFoundException> {
@@ -253,7 +253,7 @@ class PromptControllerSpec : StringSpec({
         val unknownNs = UUID.randomUUID()
         every { namespaceService.findById(unknownNs) } returns null
         every {
-            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, unknownNs.toString(), Action.WRITE)
+            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, unknownNs.toString(), Action.MAINTAIN)
         } returns false
 
         shouldThrow<AccessDeniedException> {
@@ -265,7 +265,7 @@ class PromptControllerSpec : StringSpec({
 
     "create assigns a fresh UUID to the persisted entity regardless of body id" {
         every {
-            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+            permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
         } returns true
         val captured = slot<Prompt>()
         every { service.create(capture(captured)) } answers { firstArg() }

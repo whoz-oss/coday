@@ -9,7 +9,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 14px 16px;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
   animation: cost-pause-in 0.2s ease;
 
   &__head {
@@ -21,7 +21,7 @@
   &__icon {
     flex: none;
     font-size: 20px;
-    color: var(--status-pending-text, var(--color-warning, #b06f1e));
+    color: var(--status-pending-text);
   }
 
   &__lead {
@@ -35,13 +35,12 @@
     margin: 0;
     font-size: 0.85rem;
     line-height: 1.5;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
+  // A `ds-notice`: layout only, the look comes from the notice.
   &__error {
     margin: 0;
-    font-size: 0.85rem;
-    color: var(--color-error, #b3261e);
   }
 
   &__actions {

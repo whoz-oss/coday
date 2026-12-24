@@ -80,6 +80,14 @@ describe('NewProjectDialogComponent', () => {
     expect(host().querySelector('form')).toBeNull()
   })
 
+  it('puts the initial focus on the name input', async () => {
+    render()
+    fixture.detectChanges()
+    await fixture.whenStable()
+
+    expect(document.activeElement).toBe(host().querySelector('input[type="text"]'))
+  })
+
   it('keeps Create disabled until a name is typed', () => {
     render()
     const button = () => host().querySelector('button[type="submit"]') as HTMLButtonElement
@@ -192,13 +200,13 @@ describe('NewProjectDialogComponent', () => {
     render()
     ;(host().querySelector('.new-project-dialog__button--cancel') as HTMLButtonElement).click()
     expect(cancelled).toBe(1)
-    ;(host().querySelector('.new-project-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
     expect(cancelled).toBe(2)
 
     create.mockReturnValue(new Subject())
     type('input[type="text"]', 'Alpha')
     submit()
-    ;(host().querySelector('.new-project-dialog__backdrop') as HTMLElement).click()
+    ;(host().querySelector('.ds-dialog__backdrop') as HTMLElement).click()
     expect(cancelled).toBe(2)
   })
 

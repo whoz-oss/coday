@@ -9,7 +9,8 @@ import {
   output,
   signal,
 } from '@angular/core'
-import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
+import { ActivatedRoute } from '@angular/router'
 import { HttpErrorResponse } from '@angular/common/http'
 import {
   ConfigFile,
@@ -26,6 +27,7 @@ import {
   DisclosureComponent,
   FormActionsComponent,
   NoticeComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import {
   catchError,
@@ -41,6 +43,7 @@ import {
   switchMap,
 } from 'rxjs'
 import { ConfigFilesService } from '../../services/config-files.service'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { ConfigFileDiffRow, configFileDiffRows } from './config-file-diff-rows'
 
 type Action = 'write' | 'discard'
@@ -82,6 +85,7 @@ const PREFIX: Record<ConfigFileDiffRow['kind'], string> = { same: '  ', removed:
     DisclosureComponent,
     FormActionsComponent,
     NoticeComponent,
+    SpinnerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './config-file-panel.component.html',
@@ -99,6 +103,16 @@ export class ConfigFilePanelComponent {
 
   private readonly service = inject(ConfigFilesService)
   private readonly destroyRef = inject(DestroyRef)
+  private readonly namespaceId = inject(ActivatedRoute).snapshot.params['namespaceId'] as string | undefined
+
+  /**
+   * Write to file is the server's WRITE level (namespace Admin): the file's folder may be shared with other
+   * namespaces. A Maintainer keeps the diff and Discard.
+   */
+  protected readonly mayWriteToFile = toSignal(
+    this.namespaceId ? inject(NamespaceRoleStateService).isAdminOfNamespace$(this.namespaceId) : of(false),
+    { initialValue: false }
+  )
 
   protected readonly fileState = ConfigFileStateEnum.FILE
   protected readonly diff = signal<ConfigFileDiff | null>(null)
@@ -261,7 +275,12 @@ export class ConfigFilePanelComponent {
     return lost.length > 0 ? ` It removes ${lost.join(', ')}, which sit inside a field this copy changes.` : ''
   }
 
-  private confirmationOf(action: Action | null): { title: string; message: string; label: string } {
+  private confirmationOf(action: Action | null): {
+    title: string
+    message: string
+    label: string
+    destructive: boolean
+  } {
     const result = this.diff()
     const path = result?.path ?? 'the file'
     const others = result?.alsoReadBy?.length
@@ -275,6 +294,7 @@ export class ConfigFilePanelComponent {
           `${this.lostSentence(result)} Then the copy is deleted: AgentOS reads the file again. ` +
           `Commit the file as you usually do.${others}`,
         label: 'Write to file',
+        destructive: false,
       }
     }
     if (result?.modified) {
@@ -283,12 +303,14 @@ export class ConfigFilePanelComponent {
         title: 'Discard the changes?',
         message: `The changes made in AgentOS are lost and AgentOS reads ${path} again.${keep}`,
         label: 'Discard changes',
+        destructive: true,
       }
     }
     return {
       title: 'Use the file again?',
       message: `This copy says the same as ${path}. It is deleted and AgentOS reads the file again.`,
       label: 'Use the file',
+      destructive: false,
     }
   }
 }

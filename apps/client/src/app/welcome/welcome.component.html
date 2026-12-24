@@ -3,9 +3,9 @@
 
   <section class="welcome__card" aria-live="polite">
     @if (state.preview(); as preview) {
-      <p class="welcome__preview" data-testid="preview-badge">
+      <ds-notice class="welcome__notice" tone="warning" [announce]="false" data-testid="preview-badge">
         Preview: {{ preview }}. Nothing is saved and this page stays here.
-      </p>
+      </ds-notice>
     }
     <header class="welcome__header">
       <div class="welcome__logo" aria-hidden="true">C</div>
@@ -36,7 +36,7 @@
     }
 
     @if (state.statusError() && !state.status()) {
-      <p class="welcome__banner welcome__banner--error" role="alert">{{ state.statusError() }}</p>
+      <ds-notice class="welcome__notice">{{ state.statusError() }}</ds-notice>
     }
 
     <div class="welcome__step" [class.welcome__step--loading]="state.mode() === 'loading'">

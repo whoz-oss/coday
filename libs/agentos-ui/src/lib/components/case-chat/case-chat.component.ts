@@ -67,12 +67,16 @@ import {
   BlueprintDirective,
   ButtonDirective,
   ConfirmDialogComponent,
+  ControlDirective,
   CopyButtonComponent,
   DrawerComponent,
+  EmptyStateComponent,
   IconButtonComponent,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
+  NoticeComponent,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { CaseStateService } from '../../services/case-state.service'
@@ -269,10 +273,12 @@ function hasActiveSelection(): boolean {
     ComposerToolbarComponent,
     ConfigChangeCardComponent,
     ConfirmDialogComponent,
+    ControlDirective,
     CopyButtonComponent,
     CostPipe,
     DelegationCardComponent,
     DrawerComponent,
+    EmptyStateComponent,
     ExchangeShellComponent,
     FileChipComponent,
     MessageImageComponent,
@@ -284,8 +290,10 @@ function hasActiveSelection(): boolean {
     MessageActionsComponent,
     MessageEditorComponent,
     NgTemplateOutlet,
+    NoticeComponent,
     QuestionPanelComponent,
     ShareOfferBannerComponent,
+    SpinnerComponent,
     TokenCountPipe,
     ComposerAttachmentsComponent,
     PromptAutocompleteComponent,
@@ -1423,8 +1431,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private readonly turnMetrics = computed(() => buildTurnMetrics(this.events()))
 
-  /** How full the model's context window is after the latest turn that reported it, for the usage strip. */
-  protected readonly contextUsage = computed(() => latestContextUsage(this.events()))
+  /** How full the model's context window is: the live figure of the running case, else the latest turn that reported it. */
+  protected readonly contextUsage = computed(() => this.runCost.liveContext() ?? latestContextUsage(this.events()))
 
   /**
    * What the agent is doing right now — shown in place of a spinner while the turn runs.

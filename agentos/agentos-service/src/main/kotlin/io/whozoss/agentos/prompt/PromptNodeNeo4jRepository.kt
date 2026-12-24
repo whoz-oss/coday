@@ -83,7 +83,7 @@ interface PromptNodeNeo4jRepository : Neo4jRepository<PromptNode, String> {
      *   The user must have access to the prompt's namespace via:
      *     a) no namespace (platform or user-global, p.namespaceId IS NULL): always included
      *     b) super-admin: u.isAdmin = true
-     *     c) namespace membership: user is MEMBER|ADMIN of the namespace node in the graph
+     *     c) namespace membership: user is MEMBER|MAINTAINER|ADMIN of the namespace node in the graph
      *
      * Performance:
      *   - u and ns resolved once via UNIQUE id constraints.
@@ -102,7 +102,7 @@ interface PromptNodeNeo4jRepository : Neo4jRepository<PromptNode, String> {
               WHERE NOT COALESCE(ag.removed, false)
             WITH u, ns,
                  COALESCE(u.isAdmin, false) AS isAdmin,
-                 EXISTS { MATCH (u)-[:MEMBER|ADMIN]->(ns) } AS isMemberOfNs,
+                 EXISTS { MATCH (u)-[:MEMBER|MAINTAINER|ADMIN]->(ns) } AS isMemberOfNs,
                  collect(ag.id) AS accessibleGroupIds
             MATCH (p:Prompt)
             WHERE NOT COALESCE(p.removed, false)

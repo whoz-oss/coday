@@ -26,12 +26,12 @@ interface SelectedMember {
 }
 
 /**
- * NamespaceMembersComponent — dedicated screen to manage a namespace's ADMIN/MEMBER roster.
+ * NamespaceMembersComponent — dedicated screen to manage a namespace's ADMIN/MAINTAINER/MEMBER roster.
  *
  * Loaded at /:namespaceId/members. Modeled after UserGroupFormComponent's members block (the
  * explicit PO reference), with two key differences:
  *
- * 1. Roles are EXCLUSIVE here (ADMIN xor MEMBER xor absent), unlike UserGroup where ADMIN is
+ * 1. Roles are EXCLUSIVE here (ADMIN xor MAINTAINER xor MEMBER xor absent), unlike UserGroup where ADMIN is
  *    additive to roster membership — so each row has a single role `<select>`, not a
  *    membership-checkbox-plus-admin-flag.
  * 2. Authorization is two-tier server-side (see NamespacePermissionEndpoints.updateMembers):
@@ -39,7 +39,8 @@ interface SelectedMember {
  *    `GET /api/users`, is SUPER_ADMIN-only), while changing the role of — or removing — an
  *    EXISTING member only requires namespace ADMIN (WRITE). The add-member autocomplete is
  *    therefore only rendered for super-admins; a namespace admin who is not a super-admin still
- *    sees the full roster with role-change and remove actions.
+ *    sees the full roster with role-change and remove actions. The page itself is for namespace admins:
+ *    the route guard keeps the other roles away.
  *
  * This is a standalone page (not folded into NamespaceFormComponent) because member management
  * is orthogonal to the name/description/configPath entity form, and cannot apply to a namespace
@@ -68,8 +69,9 @@ export class NamespaceMembersComponent implements OnInit {
   protected readonly isSuperAdmin = signal(false)
 
   protected readonly memberRoleOptions: ReadonlyArray<MemberRoleOption> = [
-    { value: 'MEMBER', label: 'Member' },
-    { value: 'ADMIN', label: 'Admin' },
+    { value: MemberItemRoleEnum.MEMBER, label: 'Member' },
+    { value: MemberItemRoleEnum.MAINTAINER, label: 'Maintainer' },
+    { value: MemberItemRoleEnum.ADMIN, label: 'Admin' },
   ]
   protected readonly selectedMembers = signal<SelectedMember[]>([])
   private originalMembers: MemberRoleEntry[] = []
@@ -157,7 +159,7 @@ export class NamespaceMembersComponent implements OnInit {
   }
 
   protected setMemberRole(userId: string, role: string): void {
-    const nextRole = role === MemberItemRoleEnum.ADMIN ? MemberItemRoleEnum.ADMIN : MemberItemRoleEnum.MEMBER
+    const nextRole = Object.values(MemberItemRoleEnum).find((value) => value === role) ?? MemberItemRoleEnum.MEMBER
     this.selectedMembers.update((members) =>
       members.map((member) => (member.userId === userId ? { ...member, role: nextRole } : member))
     )

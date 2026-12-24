@@ -10,24 +10,8 @@
   overflow: hidden;
 }
 
+/* The header row is dsSurfaceHeader (divider, h2 and icon look); the count is local. */
 .log-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--color-divider);
-  mat-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 18px;
-    color: var(--color-text-secondary);
-  }
-  h2 {
-    margin: 0;
-    font-family: var(--font-heading);
-    font-size: 15px;
-    font-weight: 600;
-  }
   .count {
     font-size: 13px;
     color: var(--color-text-secondary);
@@ -226,35 +210,13 @@
   opacity: 0.7;
 }
 
-.state-placeholder--error {
-  color: var(--color-error-strong);
-  mat-icon {
-    color: var(--color-error);
-    opacity: 0.7;
-  }
-  span:not(.sf-muted) {
-    font-weight: 600;
-  }
-}
-
-.state-placeholder {
+/* The loading place: centres the spinner where the list will be. */
+.event-log__state {
   display: flex;
-  flex-direction: column;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  flex: 1;
   min-height: 160px;
-  color: var(--color-text-secondary);
-  mat-icon {
-    width: 28px;
-    height: 28px;
-    font-size: 28px;
-    opacity: 0.5;
-  }
-  span {
-    font-size: 13px;
-  }
 }
 
 /* Phones: the row height stays 33px, it is the itemSize of the virtual scroll. */
@@ -280,18 +242,6 @@
   .viewport {
     min-height: 300px;
   }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-.spin {
-  animation: spin 1s linear infinite;
 }
 
 .activity {

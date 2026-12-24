@@ -346,6 +346,7 @@ describe('CaseShellComponent', () => {
     { caseRole: CaseRoleEnum.MEMBER, namespaceRole: NamespaceListItemRoleEnum.MEMBER, expected: false },
     { caseRole: CaseRoleEnum.ADMIN, namespaceRole: NamespaceListItemRoleEnum.MEMBER, expected: true },
     { caseRole: CaseRoleEnum.MEMBER, namespaceRole: NamespaceListItemRoleEnum.ADMIN, expected: true },
+    { caseRole: CaseRoleEnum.MEMBER, namespaceRole: NamespaceListItemRoleEnum.MAINTAINER, expected: false },
     { caseRole: undefined, namespaceRole: NamespaceListItemRoleEnum.SUPER_ADMIN, expected: true },
   ])('derives workspace WRITE access from case and namespace roles: %j', ({ caseRole, namespaceRole, expected }) => {
     const component = makeComponent({ ns: NS_ID, case: 'root' }, [{ ...caseWith('root'), role: caseRole }], {
@@ -1142,19 +1143,42 @@ describe('CaseShellComponent', () => {
         })
       })
 
-      it('offers settings on the namespaces the caller administers, and on all of them to a platform admin', () => {
-        const mixed = [
-          { id: 'ns-a', name: 'Alpha', role: R.ADMIN },
-          { id: 'ns-b', name: 'Bravo', role: R.MEMBER },
-        ]
-        const member = makeComponent({ ns: 'ns-a' }, [], { namespaces: mixed, allNamespaces: true })
-        expect(section(member, 'ns-a').canConfigure).toBe(true)
-        expect(section(member, 'ns-b').canConfigure).toBe(false)
+      it.each([
+        [R.MEMBER, false],
+        [R.MAINTAINER, false],
+        [R.ADMIN, true],
+      ])('gives a %s of the namespace case write rights: %s', (role, canWrite) => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [{ id: 'ns-a', name: 'Alpha', role }],
+          allNamespaces: true,
+        })
 
-        TestBed.resetTestingModule()
-        const admin = makeComponent({ ns: 'ns-a' }, [], { namespaces: mixed, allNamespaces: true, isAdmin: true })
-        expect(section(admin, 'ns-b').canConfigure).toBe(true)
+        expect(component['canWriteCasesOfNamespace']()).toBe(canWrite)
+        expect(component['canWriteActiveCase']()).toBe(canWrite)
       })
+
+      it('gives a platform admin case write rights', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [{ id: 'ns-a', name: 'Alpha', role: R.MEMBER }],
+          allNamespaces: true,
+          isAdmin: true,
+        })
+
+        expect(component['canWriteCasesOfNamespace']()).toBe(true)
+      })
+
+      it.each([R.MEMBER, R.MAINTAINER])(
+        'lists only their own cases for a %s, whatever the namespace setting',
+        (role) => {
+          const component = makeComponent({ ns: 'ns-a' }, [], {
+            namespaces: [{ id: 'ns-a', name: 'Alpha', role, adminCaseListingEffective: AdminCaseListing.ALL }],
+            allNamespaces: true,
+          })
+
+          expect(component['adminCaseListing']()).toBe(AdminCaseListing.OWN)
+          expect(component['effectiveListMode']()).toBe('mine')
+        }
+      )
 
       it('offers the Mine / All switch only on the namespaces set to SWITCH for an administrator', () => {
         const component = makeComponent({ ns: 'ns-a' }, [], {
@@ -1559,7 +1583,7 @@ describe('CaseShellComponent', () => {
 
         component['onSectionAction']({ kind: 'configure', namespaceId: 'ns-b' })
 
-        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos', 'ns-b', 'edit'])
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos', 'ns-b'])
       })
 
       it('stars a namespace through the existing handler', () => {
@@ -2239,6 +2263,15 @@ describe('CaseShellComponent', () => {
         const component = asGuest({ ns: 'ns-stranger' })
 
         expect(component['projectOnly']()).toBe(false)
+      })
+
+      it('opens no namespace settings: onConfigureNamespace navigates nowhere', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+        routerMock.navigate.mockClear()
+
+        component['onConfigureNamespace']()
+
+        expect(routerMock.navigate).not.toHaveBeenCalled()
       })
 
       it('is not redirected to the default namespace: the stand-in is the selected one', () => {

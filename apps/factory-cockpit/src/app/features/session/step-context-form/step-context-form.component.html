@@ -1,4 +1,4 @@
-<form [class]="'action-card ' + cardClass()" (submit)="$event.preventDefault(); submit()">
+<form dsSurface="muted" [class]="'action-card ' + cardClass()" (submit)="$event.preventDefault(); submit()">
   <div class="action-title">
     <mat-icon aria-hidden="true">{{ icon() }}</mat-icon>
     <span>{{ title() }}</span>
@@ -6,32 +6,29 @@
   @if (help()) {
     <p class="action-prompt sf-muted">{{ help() }}</p>
   }
-  <label class="context-label" [for]="fieldId()">{{ fieldLabel() }}</label>
-  <textarea
-    class="context-field"
-    [id]="fieldId()"
-    [rows]="rows()"
-    maxlength="4000"
-    [required]="required()"
-    [attr.aria-describedby]="helpId()"
-    [disabled]="disabled()"
-    [value]="draft()"
-    (input)="setDraft($any($event.target).value)"
-    (blur)="markTouched()"
-  ></textarea>
-  <span class="context-help" [id]="helpId()">{{ draft().length }} / {{ maxLength }} characters</span>
-  @if (showInvalid()) {
-    <p class="action-feedback action-feedback--error" role="alert">{{ invalidMessage() }}</p>
-  }
+  <ds-form-field
+    [label]="fieldLabel()"
+    [controlId]="fieldId()"
+    [hintId]="helpId()"
+    [hint]="draft().length + ' / ' + maxLength + ' characters'"
+    [error]="showInvalid() ? invalidMessage() : null"
+  >
+    <textarea
+      dsControl
+      [id]="fieldId()"
+      [rows]="rows()"
+      maxlength="4000"
+      [required]="required()"
+      [disabled]="disabled()"
+      [value]="draft()"
+      (input)="setDraft($any($event.target).value)"
+      (blur)="markTouched()"
+    ></textarea>
+  </ds-form-field>
   @if (stepFeedback(); as feedback) {
-    <p
-      class="action-feedback"
-      [class.action-feedback--conflict]="feedback.kind === 'conflict'"
-      [class.action-feedback--error]="feedback.kind !== 'conflict'"
-      role="alert"
-    >
-      {{ feedback.message }}
-    </p>
+    <ds-notice class="action-feedback" [tone]="feedback.kind === 'conflict' ? 'warning' : 'error'">{{
+      feedback.message
+    }}</ds-notice>
   }
   <div class="action-row">
     <button dsButton variant="primary" type="submit" [disabled]="disabled() || !valid()">

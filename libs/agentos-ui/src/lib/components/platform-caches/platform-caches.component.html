@@ -7,12 +7,12 @@
   </button>
 </ds-section-header>
 @if (error()) {
-  <p class="settings-table__error" role="alert">Clearing the caches failed. Try again.</p>
+  <ds-notice class="settings-table__feedback">Clearing the caches failed. Try again.</ds-notice>
 }
-<p class="settings-table__status" role="status">
-  @if (clearedCount() !== null) {
+@if (clearedCount() !== null) {
+  <ds-notice class="settings-table__feedback" tone="success">
     {{ clearedCount() }} {{ clearedCount() === 1 ? 'directory' : 'directories' }} cleared. Files will be read again on
     next access.
-  }
-</p>
-<p class="settings-table__status">Only the AgentOS instance that receives the request is concerned.</p>
+  </ds-notice>
+}
+<p class="ds-hint">Only the AgentOS instance that receives the request is concerned.</p>

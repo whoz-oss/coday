@@ -320,8 +320,8 @@ export class UserProfileComponent implements OnInit {
   /**
    * Composite key of the entry that is currently in "armed" state (first click on
    * Delete). When non-null, the row template swaps the Delete button for
-   * Confirm/Cancel. Mirrors the 2-step pattern used by the in-list items
-   * ([io.whozoss.agentos.aiModel.AiModelItemComponent] etc.) so the UX is consistent
+   * Confirm/Cancel. Mirrors the 2-step pattern of the delete action of the list rows
+   * (`agentos-row-delete-action`) so the UX is consistent
    * across the recap and the namespace-page lists.
    */
   protected readonly pendingDeleteKey = signal<string | null>(null)

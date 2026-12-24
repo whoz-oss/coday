@@ -8,9 +8,9 @@
 .environment {
   margin: 0 0 12px;
   padding: 4px;
-  border: 1px solid var(--color-divider, #ddd);
-  background: var(--color-surface-muted, rgba(0, 0, 0, 0.03));
-  color: var(--color-text, #1d1d1f);
+  border: 1px solid var(--color-divider);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
   font-family: var(--font-body, sans-serif);
   font-size: 12px;
   line-height: 1.4;
@@ -40,7 +40,7 @@
     transition: background 120ms ease;
 
     &:hover {
-      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+      background: var(--color-bg-hover);
     }
 
     &:focus-visible {
@@ -54,7 +54,7 @@
     flex: 0 0 16px;
     width: 16px;
     font-size: 16px;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__chevron {
@@ -77,11 +77,11 @@
   }
 
   &__added {
-    color: color-mix(in srgb, var(--color-success, #34c759) 65%, var(--color-text, #1d1d1f));
+    color: color-mix(in srgb, var(--color-success) 65%, var(--color-text));
   }
 
   &__removed {
-    color: var(--red-deep, #bc3030);
+    color: var(--color-error-strong);
   }
 
   &__details {
@@ -105,10 +105,10 @@
     margin: 0 8px 8px 32px;
     padding: 6px 8px;
     border: 0;
-    border-left: 1px solid var(--color-divider, #ddd);
+    border-left: 1px solid var(--color-divider);
     border-radius: 0;
     background: transparent;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
     font-family: var(--font-heading, monospace);
     font-size: 10px;
     line-height: 1.6;
@@ -126,14 +126,11 @@
   }
 
   &__muted {
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
+  // A `ds-notice`: layout only, the look comes from the notice.
   &__error {
     margin: 4px 8px 8px;
-    color: var(--color-text-secondary, #6e6e73);
-    font-size: 11px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
   }
 }

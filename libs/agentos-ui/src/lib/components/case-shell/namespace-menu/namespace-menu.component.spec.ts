@@ -17,25 +17,19 @@ describe('NamespaceMenuComponent', () => {
 
   function render(
     namespaces: NamespaceListItem[],
-    options: {
-      selectedId?: string | null
-      selectedName?: string | null
-      canConfigure?: boolean
-      showConfigureEntry?: boolean
-    } = {}
+    options: { selectedId?: string | null; selectedName?: string | null; showConfigureEntry?: boolean } = {}
   ): HTMLElement {
     fixture = TestBed.createComponent(NamespaceMenuComponent)
     fixture.componentRef.setInput('namespaces', namespaces)
     fixture.componentRef.setInput('selectedId', options.selectedId ?? null)
     fixture.componentRef.setInput('selectedName', options.selectedName ?? null)
-    fixture.componentRef.setInput('canConfigure', options.canConfigure ?? false)
     fixture.componentRef.setInput('showConfigureEntry', options.showConfigureEntry ?? false)
     fixture.detectChanges()
     return fixture.nativeElement as HTMLElement
   }
 
   const itemNames = (el: HTMLElement): string[] =>
-    Array.from(el.querySelectorAll('.namespace-menu__row .namespace-menu__item-name')).map((n) => n.textContent!.trim())
+    Array.from(el.querySelectorAll('.namespace-menu__row .ds-list-button__label')).map((n) => n.textContent!.trim())
 
   const type = (el: HTMLElement, text: string): void => {
     const input = el.querySelector<HTMLInputElement>('input[type=search]')!
@@ -74,7 +68,7 @@ describe('NamespaceMenuComponent', () => {
     expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Bravo', 'Other'])
     expect(el.querySelectorAll('[role=separator]')).toHaveLength(2)
     // the first separator sits right after the first row (the personal namespace)
-    expect(el.querySelector('.namespace-menu__row + [role=separator]')).not.toBeNull()
+    expect(el.querySelector('.namespace-menu__list + [role=separator]')).not.toBeNull()
     expect(moreButton(el)).toBeNull()
   })
 
@@ -173,17 +167,14 @@ describe('NamespaceMenuComponent', () => {
       expect(el.querySelector('[role=status]')).toBeNull()
     })
 
-    it('does not select a namespace nor ask to close the menu when the line is clicked', () => {
+    it('does not select a namespace when the line is clicked', () => {
       const el = render(six(), { selectedId: 'c' })
       const selected: NamespaceListItem[] = []
-      let closed = 0
       fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
-      fixture.componentInstance.closeRequested.subscribe(() => closed++)
 
       moreButton(el)!.click()
 
       expect(selected).toEqual([])
-      expect(closed).toBe(0)
     })
 
     it('hides the line while filtering, searches every namespace, and restores the list when cleared', () => {
@@ -226,7 +217,7 @@ describe('NamespaceMenuComponent', () => {
   it('marks the open namespace', () => {
     const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })], { selectedId: 'b' })
 
-    const active = el.querySelectorAll('.namespace-menu__item--active')
+    const active = el.querySelectorAll('.namespace-menu__item[aria-current="true"]')
     expect(active).toHaveLength(1)
     expect(active[0].textContent).toContain('Bravo')
   })
@@ -283,33 +274,31 @@ describe('NamespaceMenuComponent', () => {
       expect(starOf('Star Bravo').classList).not.toContain('ds-icon--filled')
     })
 
-    it('stays open: nothing asks to close the menu', () => {
+    it('stays open: it does not select the namespace either', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })])
-      let closed = 0
-      fixture.componentInstance.closeRequested.subscribe(() => closed++)
+      const selected: NamespaceListItem[] = []
+      fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
 
       el.querySelector<HTMLButtonElement>('.namespace-menu__star')!.click()
 
-      expect(closed).toBe(0)
+      expect(selected).toEqual([])
     })
   })
 
-  it('asks to close on Escape in the filter', () => {
+  it('leaves Escape to the popover that holds it: the filter does not handle it', () => {
     const el = render([ns('a', 'Alpha')])
-    let closed = 0
-    fixture.componentInstance.closeRequested.subscribe(() => closed++)
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
 
-    el.querySelector('input[type=search]')!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape' }))
+    el.querySelector('input[type=search]')!.dispatchEvent(escape)
 
-    expect(closed).toBe(1)
+    expect(escape.defaultPrevented).toBe(false)
   })
 
   describe('Configure entry', () => {
-    it('is shown for an admin with a selected namespace when the host asks for it, and emits configureRequested', () => {
+    it('is shown with a selected namespace when the host asks for it, and emits configureRequested', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })], {
         selectedId: 'a',
         selectedName: 'Alpha',
-        canConfigure: true,
         showConfigureEntry: true,
       })
       let requested = 0
@@ -322,31 +311,14 @@ describe('NamespaceMenuComponent', () => {
       expect(requested).toBe(1)
     })
 
-    it('is hidden by default, even for an admin with a selected namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        selectedId: 'a',
-        selectedName: 'Alpha',
-        canConfigure: true,
-      })
-
-      expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
-    })
-
-    it('is hidden without the right to configure', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        selectedId: 'a',
-        selectedName: 'Alpha',
-        showConfigureEntry: true,
-      })
+    it('is hidden by default, even with a selected namespace', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })], { selectedId: 'a', selectedName: 'Alpha' })
 
       expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
     })
 
     it('is hidden without a selected namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })], {
-        canConfigure: true,
-        showConfigureEntry: true,
-      })
+      const el = render([ns('a', 'Alpha', { favorite: true })], { showConfigureEntry: true })
 
       expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
     })
@@ -377,7 +349,7 @@ describe('NamespaceMenuComponent', () => {
       expect(el.querySelector('.namespace-menu__group-title')?.textContent).toContain('Shared projects')
       expect(
         entries(el).map((entry) =>
-          Array.from(entry.querySelectorAll('.namespace-menu__item-name, .namespace-menu__item-hint')).map((part) =>
+          Array.from(entry.querySelectorAll('.ds-list-button__label, .ds-list-button__hint')).map((part) =>
             part.textContent?.trim()
           )
         )

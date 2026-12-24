@@ -21,78 +21,64 @@
   </header>
 
   @if (error(); as message) {
-    <div class="banner banner--warn" role="alert" data-workflow-error="true">
-      <mat-icon aria-hidden="true">cloud_off</mat-icon>
-      <span>{{ message }}</span>
-    </div>
+    <ds-notice icon="cloud_off" data-workflow-error="true">{{ message }}</ds-notice>
   }
 
   @if (problems().length > 0) {
-    <section
-      class="banner banner--warn diagnostics"
-      role="alert"
+    <ds-notice
+      tone="warning"
+      icon="warning"
+      heading="Some repository workflow files cannot be used and are never launched."
       aria-label="Repository workflow problems"
       data-workflow-diagnostics
     >
-      <mat-icon aria-hidden="true">warning</mat-icon>
-      <div>
-        <p class="diagnostics__title">Some repository workflow files cannot be used and are never launched.</p>
-        <ul class="diagnostics__list">
-          @for (diagnostic of problems(); track $index) {
-            <li data-workflow-diagnostic>
-              <span class="sf-mono">{{ diagnostic.path ?? 'repository' }}</span> –
-              <span class="sf-mono">{{ diagnostic.code }}</span>
-              @if (diagnostic.message) {
-                : {{ diagnostic.message }}
-              }
-            </li>
-          }
-        </ul>
-      </div>
-    </section>
+      <ul class="diagnostics__list">
+        @for (diagnostic of problems(); track $index) {
+          <li data-workflow-diagnostic>
+            <span class="sf-mono">{{ diagnostic.path ?? 'repository' }}</span> –
+            <span class="sf-mono">{{ diagnostic.code }}</span>
+            @if (diagnostic.message) {
+              : {{ diagnostic.message }}
+            }
+          </li>
+        }
+      </ul>
+    </ds-notice>
   }
 
   @if (unavailableSources().length > 0) {
-    <section
-      class="banner banner--info diagnostics"
-      role="status"
+    <ds-notice
+      tone="info"
+      icon="info"
+      heading="Repository workflows could not be loaded from some sources."
       aria-label="Unavailable repository workflow sources"
       data-workflow-repository-info
     >
-      <mat-icon aria-hidden="true">info</mat-icon>
-      <div>
-        <p class="diagnostics__title">Repository workflows could not be loaded from some sources.</p>
-        <p class="diagnostics__note">
-          Workflows that loaded successfully remain available; normal launch validation still applies.
-        </p>
-        <ul class="diagnostics__list">
-          @for (diagnostic of unavailableSources(); track $index) {
-            <li data-workflow-repository-unavailable>
-              <span data-workflow-repository-namespace>{{ unavailableSourceLabel(diagnostic) }}</span>
-              @if (diagnostic.message) {
-                – {{ diagnostic.message }}
-              }
-            </li>
-          }
-        </ul>
-      </div>
-    </section>
+      <p class="diagnostics__note">
+        Workflows that loaded successfully remain available; normal launch validation still applies.
+      </p>
+      <ul class="diagnostics__list">
+        @for (diagnostic of unavailableSources(); track $index) {
+          <li data-workflow-repository-unavailable>
+            <span data-workflow-repository-namespace>{{ unavailableSourceLabel(diagnostic) }}</span>
+            @if (diagnostic.message) {
+              – {{ diagnostic.message }}
+            }
+          </li>
+        }
+      </ul>
+    </ds-notice>
   }
 
   @if (loading()) {
-    <div class="state" data-workflow-loading="true">
-      <mat-progress-spinner diameter="32" mode="indeterminate" />
-      <span class="sf-muted">Loading definitions…</span>
-    </div>
+    <ds-spinner size="lg" showLabel label="Loading definitions…" data-workflow-loading="true" />
   } @else if (definitions().length === 0) {
-    <div class="state sf-panel" data-workflow-empty="true">
-      <mat-icon aria-hidden="true">inventory_2</mat-icon>
-      <p class="sf-muted">No workflow definitions registered.</p>
-    </div>
+    <ds-empty-state icon="inventory_2" heading="No workflow definitions registered." data-workflow-empty="true" />
   } @else {
     <div class="grid" data-workflow-list="true">
       @for (definition of definitions(); track definitionKey(definition)) {
         <a
+          dsSurface="interactive"
           class="wf-card"
           [class.wf-card--archived]="isArchived(definition)"
           [routerLink]="detailLink(definition)"

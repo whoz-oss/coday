@@ -1,15 +1,32 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core'
 import { MatIconModule } from '@angular/material/icon'
 import { MatTooltipModule } from '@angular/material/tooltip'
+import { SurfaceDirective } from '@whoz-oss/design-system'
 import { BlockSelection, TimelineBlock, TimelineLane } from '../../../core/models'
-import { DurationPipe } from '../../../shared/pipes/format.pipes'
+import { DurationPipe, formatAxisTick, niceTickStep } from '../../../shared/pipes/format.pipes'
 
 const MIN_WIDTH_PCT = 3.5
+/** Minimal horizontal room given to one tick label. */
+const TICK_MIN_SPACING_PX = 90
+/** Tick budget before the axis has been measured (about a 940 px axis). */
+const FALLBACK_MAX_TICKS = 10
+/** A tick label closer than this to the now badge (in % of the axis) is hidden; its grid line stays. */
+const NOW_LABEL_CLEARANCE_PCT = 5
 
 /** Agent timeline with one lane per actor (human, workspace, agents). */
 @Component({
   selector: 'sf-agent-timeline',
-  imports: [MatIconModule, MatTooltipModule, DurationPipe],
+  imports: [MatIconModule, MatTooltipModule, DurationPipe, SurfaceDirective],
   templateUrl: './agent-timeline.component.html',
   styleUrl: './agent-timeline.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -21,7 +38,6 @@ export class AgentTimelineComponent {
   readonly activelyRunning = input(false)
   /** Canonical ISO origin shared with the lane mapper. */
   readonly timelineOriginAt = input<string>()
-  readonly tickEverySec = input(120)
   /** Exact timeline selection: attempt/execution wins over stable logical step. */
   readonly selected = input<BlockSelection | null>(null)
   readonly blockSelect = output<TimelineBlock>()
@@ -29,6 +45,9 @@ export class AgentTimelineComponent {
   /** Local wall clock; read by effectiveNowSec so signal writes refresh OnPush views. */
   private readonly clockMs = signal(Date.now())
 
+  /** Axis row track, measured to know how many tick labels fit. */
+  private readonly axisTrack = viewChild<ElementRef<HTMLElement>>('axisTrack')
+  private readonly trackWidthPx = signal(0)
   private readonly isOpenWait = (block: TimelineBlock): boolean =>
     block.kind === 'human_wait' && block.waitState === 'waiting' && !block.waitUnconfirmed
 
@@ -42,6 +61,16 @@ export class AgentTimelineComponent {
       this.clockMs.set(Date.now())
       const handle = setInterval(() => this.clockMs.set(Date.now()), 1000)
       onCleanup(() => clearInterval(handle))
+    })
+    effect((onCleanup) => {
+      const track = this.axisTrack()
+      if (!track || typeof ResizeObserver === 'undefined') return
+      const observer = new ResizeObserver((entries) => {
+        const width = Math.round(entries[0]?.contentRect.width ?? 0)
+        if (width !== this.trackWidthPx()) this.trackWidthPx.set(width)
+      })
+      observer.observe(track.nativeElement)
+      onCleanup(() => observer.disconnect())
     })
   }
 
@@ -88,17 +117,32 @@ export class AgentTimelineComponent {
     })
   })
 
+  /** Tick labels that fit the measured axis, one per `TICK_MIN_SPACING_PX`, at least two. */
+  protected readonly maxTicks = computed(() => {
+    const width = this.trackWidthPx()
+    return width > 0 ? Math.max(2, Math.floor(width / TICK_MIN_SPACING_PX)) : FALLBACK_MAX_TICKS
+  })
+
+  /** Round tick step for the run duration and the axis width. */
+  protected readonly tickStep = computed(() => niceTickStep(this.effectiveNowSec() * 1.04, this.maxTicks()))
+
   /** Axis end: now + ~5%, rounded up to the next tick */
   protected readonly axisEnd = computed(() => {
-    const step = Math.max(this.tickEverySec(), 1)
+    const step = this.tickStep()
     return Math.max(Math.ceil((this.effectiveNowSec() * 1.04) / step) * step, step)
   })
 
+  /** Every tick draws a grid line; the label of a tick under the now badge is hidden. */
   protected readonly ticks = computed(() => {
-    const out: { sec: number; label: string }[] = []
-    const step = Math.max(this.tickEverySec(), 1)
+    const out: { sec: number; label: string; hidden: boolean }[] = []
+    const step = this.tickStep()
+    const nowPct = this.pct(this.effectiveNowSec())
     for (let s = 0; s < this.axisEnd(); s += step) {
-      out.push({ sec: s, label: s === 0 ? '0s' : `${s / 60}m` })
+      out.push({
+        sec: s,
+        label: formatAxisTick(s),
+        hidden: Math.abs(this.pct(s) - nowPct) < NOW_LABEL_CLEARANCE_PCT,
+      })
     }
     return out
   })

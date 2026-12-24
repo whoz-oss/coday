@@ -185,8 +185,8 @@ class ProjectDeletionServiceUnitSpec :
 
             f.calls shouldBe
                 listOf("case:${root.id}", "files") +
-                // Two holders (an admin and a guest), each revoked as ADMIN and as MEMBER.
-                List(4) { "revoke" } +
+                // Two holders (an admin and a guest), each revoked once per relation.
+                List(2 * PermissionRelation.entries.size) { "revoke" } +
                 listOf("cache", "broadcast")
             f.exists() shouldBe false
         }
@@ -206,7 +206,7 @@ class ProjectDeletionServiceUnitSpec :
             verify(exactly = 0) { f.caseService.delete(grandChild.id) }
         }
 
-        "deleting revokes both relations of everybody who holds a role, the guests included" {
+        "deleting revokes every relation of everybody who holds a role, the guests included" {
             val f = Fixture()
 
             f.service.delete(f.project.id, caller.id)

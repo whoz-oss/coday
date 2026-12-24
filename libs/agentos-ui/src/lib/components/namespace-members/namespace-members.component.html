@@ -1,10 +1,10 @@
 <ds-page>
   <ds-section-header title="Members">
-    <span headerMeta class="ds-hint">Exactly one role per user: ADMIN or MEMBER.</span>
+    <span headerMeta class="ds-hint">Exactly one role per user: ADMIN, MAINTAINER or MEMBER.</span>
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     @if (!isSuperAdmin()) {
       <p class="ds-hint">
@@ -39,6 +39,7 @@
 
       @if (isSuperAdmin()) {
         <ds-autocomplete-input
+          label="Add a member"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"

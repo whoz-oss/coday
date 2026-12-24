@@ -2,7 +2,15 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { ConfigFileKindEnum, IntegrationConfig, NamespaceControllerService } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  EmptyStateComponent,
+  NoticeComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { map, of, Subject, switchMap } from 'rxjs'
 import {
   IntegrationConfigStateService,
@@ -33,7 +41,10 @@ interface IntegrationRow {
   selector: 'agentos-integrations-all-scopes',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,

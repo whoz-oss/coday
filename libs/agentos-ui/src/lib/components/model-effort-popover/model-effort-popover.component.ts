@@ -14,9 +14,12 @@ import {
 } from '@angular/core'
 import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import {
+  ControlDirective,
+  EmptyStateComponent,
   IconButtonComponent,
   OptionListComponent,
   OptionListItem,
+  SearchFieldComponent,
   SliderComponent,
   SliderStep,
 } from '@whoz-oss/design-system'
@@ -61,7 +64,14 @@ function toItem(choice: ModelChoice, group?: string): OptionListItem<string | nu
  */
 @Component({
   selector: 'agentos-model-effort-popover',
-  imports: [IconButtonComponent, OptionListComponent, SliderComponent],
+  imports: [
+    ControlDirective,
+    EmptyStateComponent,
+    IconButtonComponent,
+    OptionListComponent,
+    SearchFieldComponent,
+    SliderComponent,
+  ],
   templateUrl: './model-effort-popover.component.html',
   styleUrl: './model-effort-popover.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

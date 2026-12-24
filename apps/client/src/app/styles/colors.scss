@@ -17,11 +17,11 @@
  * `:root[data-theme='…']`, never `html`. The legacy glass palette was deleted by WZ-36923 (DS 06).
  */
 
-/* ─── agentos-ui — derived and alias tokens, written once ─────────────────────
+/* ─── agentos-ui — derived tokens, written once ───────────────────────────────
  * Same-element resolution: every skin block below targets the root element itself, so a token declared ONCE on the
- * base `:root {}` block with a var() value is computed on that element with the palette of the active skin. The two
- * mixins are therefore included only in the base block; descendants (shell, /welcome, CDK overlay container)
- * inherit the computed values, no copy needed.
+ * base `:root {}` block with a var() value is computed on that element with the palette of the active skin. The
+ * `semantic-tokens` mixin is therefore included only in the base block; descendants (shell, /welcome, CDK overlay
+ * container) inherit the computed values, no copy needed.
  */
 
 /* Canonical tokens derived from the palette of the skin. */
@@ -61,17 +61,6 @@
    * in each skin block, ratios in _contract.scss). --color-text-on-accent is per skin too. */
 }
 
-/* Deprecated aliases: kept one version (removed in the lot after the next release), see _contract.scss.
- * New code uses the canonical name. Defined here and nowhere else. */
-@mixin deprecated-aliases {
-  --red: var(--color-error);
-  --red-deep: var(--color-error-strong);
-  --red-bg: var(--color-error-bg);
-  --color-primary: var(--color-accent);
-  --color-primary-hover: var(--color-accent-hover);
-  --color-border: var(--color-divider);
-}
-
 /* ─── Industry palette (Barlow / steel blue) — the base block, Industry light ───────────────────────────
  * Declared on the root: no `data-theme` attribute means Industry light. The other skins override this block with
  * `:root[data-theme='…']`.
@@ -80,6 +69,9 @@
   /* ── Brand (logo) — skin-independent: keep in sync with public/manifest.json, src/index.html and branding/ ── */
   --color-brand-navy: #182958;
   --color-brand-cyan: #49d6ea;
+
+  /* ── Document page — skin-independent: an HTML report / PDF shown in an iframe assumes a white page ── */
+  --color-document-bg: #ffffff;
 
   /* ── Typography ── */
   --font-body: 'Barlow', system-ui, sans-serif;
@@ -111,7 +103,7 @@
   --color-neutral-700: #5c5c5f;
   --color-neutral-900: #111827;
 
-  /* ── Error (canonical; --red* are aliases) — light ── */
+  /* ── Error — light ── */
   --color-error-strong: #ae1800;
   --color-error-bg: #ffe0d9;
 
@@ -186,7 +178,6 @@
   --color-bubble-system-text: #f2f2f3;
 
   @include semantic-tokens;
-  @include deprecated-aliases;
 }
 
 /* ─── Industry Dark ─────────────────────────────────────────────────────────── */
@@ -210,7 +201,7 @@
   --color-neutral-700: #c4c4c7;
   --color-neutral-900: #f2f2f3;
 
-  /* ── Error (canonical; --red* are aliases) — dark ── */
+  /* ── Error — dark ── */
   --color-error-strong: #ff9783;
   --color-error-bg: #4d170e;
 
@@ -497,7 +488,7 @@
   --color-neutral-700: #4b5262;
   --color-neutral-900: #111827;
 
-  /* ── Error (canonical; --red* are aliases) ── */
+  /* ── Error ── */
   --color-error-strong: #a61b12;
   --color-error-bg: #fde4e1;
 
@@ -598,7 +589,7 @@
   --color-neutral-700: #c3c8d4;
   --color-neutral-900: #eceef4;
 
-  /* ── Error (canonical; --red* are aliases) ── */
+  /* ── Error ── */
   --color-error-strong: #ff9d92;
   --color-error-bg: #4a1a15;
 

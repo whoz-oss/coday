@@ -12,25 +12,41 @@ import {
 } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
-import { IconButtonDirective } from '@whoz-oss/design-system'
+import {
+  ControlDirective,
+  EmptyStateComponent,
+  IconButtonDirective,
+  ListButtonDirective,
+  MenuSeparatorDirective,
+  SearchFieldComponent,
+} from '@whoz-oss/design-system'
 import { NamespaceVisibilityStateService } from '../../../services/namespace-visibility-state.service'
 import { buildNamespaceMenu } from './namespace-menu'
 
 /**
- * NamespaceMenuComponent — the content of the namespace picker, shared by the expanded sidebar, the compact rail and
- * the mobile top bar (the three keep only their own positioning container, trigger and backdrop).
+ * NamespaceMenuComponent — the content of the namespace popover (the `dsPopover` of each host): a filter and native
+ * lists of row buttons (`dsListButton`). Escape belongs to the popover. It is shared by the expanded sidebar, the
+ * compact rail and the mobile top bar and drawer (the hosts keep only their own positioning container, trigger and
+ * backdrop).
  *
  * It shows the personal namespace, the starred ones, then the others, a separator between the groups (see
  * {@link buildNamespaceMenu}). Above the visibility threshold it collapses to personal, starred and open namespaces
  * behind a "Show N more" line, whose state is shared with the sidebar sections and the rail badges
  * ({@link NamespaceVisibilityStateService}). A filter searches every namespace and a star toggle sits on each entry.
  * It owns the filter text only; selection, starring and configuration are emitted for the shell to act on. The
- * configuration row is offered only when the host asks for it (`showConfigureEntry`): the other hosts show a gear on
- * their trigger.
+ * configuration row is offered only when the host asks for it (`showConfigureEntry`), for every role: the hosts
+ * whose trigger has no gear do.
  */
 @Component({
   selector: 'agentos-namespace-menu',
-  imports: [IconButtonDirective],
+  imports: [
+    ControlDirective,
+    EmptyStateComponent,
+    IconButtonDirective,
+    ListButtonDirective,
+    MenuSeparatorDirective,
+    SearchFieldComponent,
+  ],
   templateUrl: './namespace-menu.component.html',
   styleUrl: './namespace-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -40,8 +56,7 @@ export class NamespaceMenuComponent {
   readonly selectedId = input<string | null>(null)
   /** Name shown in the "Configure <name>" entry. */
   readonly selectedName = input<string | null>(null)
-  readonly canConfigure = input(false)
-  /** Shows the "Configure <name>" row. Only the compact rail, whose trigger has no room for a gear, sets it. */
+  /** Shows the "Configure <name>" row. Set by the hosts whose trigger carries no gear: the compact rail and the mobile drawer. */
   readonly showConfigureEntry = input(false)
   /**
    * The projects of the caller in namespaces they do not belong to (what a guest of a project has): listed under
@@ -54,8 +69,6 @@ export class NamespaceMenuComponent {
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly configureRequested = output<void>()
-  /** Asked by Escape in the filter: the host owns the open state of the menu. */
-  readonly closeRequested = output<void>()
 
   private readonly visibility = inject(NamespaceVisibilityStateService)
 

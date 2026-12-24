@@ -13,7 +13,11 @@ import java.util.UUID
  * Possible [role] values:
  * - `"SUPER-ADMIN"` — the caller has `isAdmin = true`; visible for every namespace
  * - `"ADMIN"`       — the caller holds a direct `[:ADMIN]` relation on the namespace
- * - `"MEMBER"`      — the caller holds a direct `[:MEMBER]` relation but no ADMIN
+ * - `"MAINTAINER"`  — the caller holds a direct `[:MAINTAINER]` relation: configures the namespace's agents,
+ *   prompts, skills, scheduled prompts and shared files, without administering it
+ * - `"MEMBER"`      — the caller holds a direct `[:MEMBER]` relation
+ *
+ * The role is the caller's actual relation, so a client must not infer it from what the caller may do.
  *
  * [adminCaseListingEffective] is the resolved value of the namespace setting
  * [NamespaceDto.adminCaseListing] (override, else platform default), so a client does not need to know the default.
@@ -31,7 +35,7 @@ data class NamespaceListItem(
     val defaultAgentName: String? = null,
     @field:Schema(
         description = "The caller's effective role on this namespace.",
-        allowableValues = ["SUPER-ADMIN", "ADMIN", "MEMBER"],
+        allowableValues = ["SUPER-ADMIN", "ADMIN", "MAINTAINER", "MEMBER"],
     )
     val role: String,
     @field:Schema(description = "Resolved cases admins see. Read-only.")

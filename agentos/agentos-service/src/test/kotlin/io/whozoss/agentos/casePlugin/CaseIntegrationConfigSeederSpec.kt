@@ -161,5 +161,6 @@ class CaseIntegrationConfigSeederSpec :
             "${name}__GetCase" shouldBe GetCaseTool.buildToolName(name)
             "${name}__ListCases" shouldBe ListCasesTool.buildToolName(name)
             "${name}__SearchCases" shouldBe SearchCasesTool.buildToolName(name)
+            "${name}__ContinueInNewCase" shouldBe ContinueInNewCaseTool.buildToolName(name)
         }
     })

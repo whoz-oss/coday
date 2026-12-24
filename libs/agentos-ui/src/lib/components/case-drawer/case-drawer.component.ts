@@ -21,6 +21,8 @@ import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos
 import {
   ButtonDirective,
   ConfirmDialogComponent,
+  ControlDirective,
+  EmptyStateComponent,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
@@ -35,8 +37,8 @@ import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 
 /**
  * A case list item extended with a recursive children list (parent/child cases).
- * Only root nodes are passed to ds-entity-list; children are rendered inline by the
- * itemTemplate. Inherits `favorite`, `canDelete` and `canRename` from [CaseListItem] so each
+ * Only root nodes are listed; children are rendered inline by the
+ * row template. Inherits `favorite`, `canDelete` and `canRename` from [CaseListItem] so each
  * row can render the star toggle and the (ADMIN-gated) rename and delete actions.
  */
 export interface CaseTreeItem extends CaseListItem {
@@ -61,7 +63,7 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 /**
  * CaseDrawerComponent — presentational drawer for the case list.
  *
- * Uses ds-entity-list for the chrome (toolbar, search, create button).
+ * Owns the chrome of the drawer (toolbar, search, create button).
  *
  * Two display modes:
  * - **Tree mode** (no active search): root cases with expandable sub-cases; favorited
@@ -70,13 +72,15 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
  *   flat list. Matching is done on title, case ID AND summary.
  *
  * Compact mode (compact input = true):
- * - Hides the ds-entity-list chrome entirely
+ * - Hides the chrome of the drawer entirely
  * - Shows only a vertical list of case-initials badges
  */
 @Component({
   selector: 'agentos-case-drawer',
   imports: [
     ButtonDirective,
+    ControlDirective,
+    EmptyStateComponent,
     IconButtonDirective,
     NgTemplateOutlet,
     CaseStatusGlyphComponent,
@@ -133,7 +137,7 @@ export class CaseDrawerComponent {
 
   @ViewChild('caseRowTpl', { static: true }) caseRowTpl!: TemplateRef<{ node: CaseTreeItem; depth: number }>
 
-  /** Current search query, driven by ds-entity-list's searchChanged output. */
+  /** Current search query, driven by the search field. */
   protected readonly searchQuery = signal('')
 
   /** Active query: external filterQuery takes priority over internal search. */
@@ -213,7 +217,7 @@ export class CaseDrawerComponent {
   })
 
   /**
-   * Items passed to ds-entity-list:
+   * Items listed in the drawer:
    * - flat filtered list when search is active
    * - root tree nodes otherwise
    */
@@ -778,7 +782,7 @@ function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): C
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
   // Reuse the shared mapping so each node carries name, favorite and canDelete; store the
-  // case ID in description so search (and ds-entity-list's filter) also match on it.
+  // case ID in description so the search also matches on it.
   const toNode = (c: Case): CaseTreeItem => ({
     ...CaseItemComponent.toListItem(c),
     description: c.id ?? '',

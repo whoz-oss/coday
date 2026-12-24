@@ -1,14 +1,6 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChildren,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, viewChild } from '@angular/core'
 import { Prompt } from '@whoz-oss/agentos-api-client'
+import { OptionContentDirective, OptionListComponent, OptionListItem } from '@whoz-oss/design-system'
 
 /**
  * PromptAutocompleteComponent — presentational slash-command suggestion dropdown.
@@ -16,14 +8,15 @@ import { Prompt } from '@whoz-oss/agentos-api-client'
  * Receives the filtered list of prompts to display and emits the selected one.
  * Keyboard navigation (ArrowUp/Down/Enter/Escape) is delegated from the parent
  * via the `navigate(key)` method — the parent owns the textarea and intercepts keydown.
+ * The list is a `ds-option-list` that never takes the focus (the textarea keeps it); no option is `aria-selected`.
  *
  * The component is purely presentational: no HTTP calls, no state management.
  */
 @Component({
   selector: 'agentos-prompt-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [OptionListComponent, OptionContentDirective],
   templateUrl: './prompt-autocomplete.component.html',
-  styleUrl: './prompt-autocomplete.component.scss',
 })
 export class PromptAutocompleteComponent {
   /** Filtered list of prompts to display. */
@@ -35,9 +28,17 @@ export class PromptAutocompleteComponent {
   /** Emits when the user presses Escape — parent should close the dropdown. */
   readonly dismissed = output<void>()
 
-  protected readonly activeIndex = signal(0)
+  protected readonly rows = computed<OptionListItem<Prompt>[]>(() =>
+    this.prompts().map((prompt) => ({
+      value: prompt,
+      label: '/' + prompt.name,
+      description: prompt.description || undefined,
+    }))
+  )
 
-  private readonly itemRefs = viewChildren<ElementRef<HTMLLIElement>>('promptItem')
+  protected readonly activeIndex = signal<number | null>(0)
+
+  private readonly list = viewChild.required<OptionListComponent<Prompt>>(OptionListComponent)
 
   constructor() {
     // Reset selection index whenever the list changes.
@@ -52,33 +53,8 @@ export class PromptAutocompleteComponent {
    * @param key ArrowUp | ArrowDown | Enter | Escape
    */
   navigate(key: 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Escape'): void {
-    const list = this.prompts()
-    switch (key) {
-      case 'ArrowDown':
-        this.activeIndex.set(Math.min(this.activeIndex() + 1, list.length - 1))
-        this.scrollActiveIntoView()
-        break
-      case 'ArrowUp':
-        this.activeIndex.set(Math.max(this.activeIndex() - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Enter': {
-        const prompt = list[this.activeIndex()]
-        if (prompt) this.selected.emit(prompt)
-        break
-      }
-      case 'Escape':
-        this.dismissed.emit()
-        break
-    }
-  }
-
-  protected onItemClick(prompt: Prompt): void {
-    this.selected.emit(prompt)
-  }
-
-  protected isActive(index: number): boolean {
-    return this.activeIndex() === index
+    if (key === 'Escape') this.dismissed.emit()
+    else this.list().navigate(key)
   }
 
   /**
@@ -90,9 +66,5 @@ export class PromptAutocompleteComponent {
    */
   completionFor(prompt: Prompt): string {
     return `/${prompt.name} `
-  }
-
-  private scrollActiveIntoView(): void {
-    this.itemRefs()[this.activeIndex()]?.nativeElement.scrollIntoView({ block: 'nearest' })
   }
 }

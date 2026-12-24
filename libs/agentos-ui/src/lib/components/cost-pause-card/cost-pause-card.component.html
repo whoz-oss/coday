@@ -61,7 +61,7 @@
       </div>
     }
     @if (state.error(); as message) {
-      <p class="cost-pause__error" role="status">{{ message }}</p>
+      <ds-notice class="cost-pause__error">{{ message }}</ds-notice>
     }
   </div>
 }

@@ -42,7 +42,7 @@ const read = (file: string): string => fs.readFileSync(path.join(REPO_ROOT, file
 /** A tag opening, quote-aware so that a `>` inside `(click)="a > b"` does not end it. */
 const TAG = (name: string): RegExp => new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'g')
 
-const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bmat-menu-item\b|\bmatMenuItem\b/
+const IN_FAMILY = /\bdsButton\b|\bdsIconButton\b|\bdsMenuItem\b|\bdsListButton\b|\bmat-menu-item\b|\bmatMenuItem\b/
 
 /**
  * The buttons that are NOT text or icon buttons of this family, by class, with the family they belong to. This map is the
@@ -58,8 +58,6 @@ const LIST_CONTROL = 'list control whose geometry is locked by a spec (menus and
 const EXEMPT: Readonly<Record<string, string>> = {
   // rows and disclosure toggles
   entry: ROW,
-  ac: 'clickable card (panels family)',
-  ac__name: CHIP,
   'case-chat__hand-body': ROW,
   'case-chat__tool-call-header': ROW,
   'case-chat__tool-group-header': ROW,
@@ -75,17 +73,13 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'namespace-section__toggle': ROW,
   'namespace-section__open': ROW,
   'namespace-section__row': ROW,
-  'namespace-sections__sheet-item': 'bottom sheet menu item (menus and lists family)',
   'notification-bell__item': ROW,
-  'namespace-menu__item': 'menu item (menus and lists family)',
   'namespace-badges__item': ROW,
   'project-tree__archives-toggle': ROW,
   'project-tree__chevron': ROW,
   'project-tree__item': ROW,
   'ds-disclosure__header': ROW,
   'ds-segmented__option': 'segmented control option (selection controls family)',
-  'shell-user-menu__item': 'menu item (menus and lists family)',
-  'mobile-drawer__user-menu-item': 'menu item (menus and lists family)',
   block: 'timeline block of the cockpit (row of a chart)',
   'ev-message-button': 'event-log row (menus and lists family)',
   'ev-diagnostic-button': 'event-log row (menus and lists family)',
@@ -117,19 +111,13 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'mobile-drawer__avatar-btn': IDENTITY,
   'mobile-drawer__ns-btn': IDENTITY,
   'mobile-drawer__user-btn': IDENTITY,
-  'header__user-btn': IDENTITY,
-  'header__brand': 'brand logo link (panels family)',
-  'header__admin-btn': IDENTITY,
   'user-trigger': IDENTITY,
   // backdrops
   'image-lightbox__backdrop': BACKDROP,
-  'namespace-sections__sheet-backdrop': BACKDROP,
-  'mobile-drawer__backdrop': BACKDROP,
   'mobile-drawer__user-menu-backdrop': BACKDROP,
   // list controls
   'case-drawer-list__more-btn': LIST_CONTROL,
   'namespace-sections__more': LIST_CONTROL,
-  'namespace-menu__more': LIST_CONTROL,
   'namespace-badges__more': LIST_CONTROL,
 }
 
@@ -233,7 +221,9 @@ function resolvedSelectors(rule: any): string[] {
       .split(',')
       .map((selector: string) => selector.trim())
     parents = parents.flatMap((parent) =>
-      own.map((selector: string) => (selector.includes('&') ? selector.replace(/&/g, parent) : `${parent} ${selector}`.trim()))
+      own.map((selector: string) =>
+        selector.includes('&') ? selector.replace(/&/g, parent) : `${parent} ${selector}`.trim()
+      )
     )
   }
   return parents
@@ -301,7 +291,9 @@ describe('one text button and one icon button, no local copy', () => {
 
   it('keeps on a dsButton / dsIconButton class a hook or a layout rule, never a look (R1)', () => {
     const byFolder = new Map<string, Set<string>>()
-    for (const button of BUTTONS.filter((candidate) => candidate.inFamily && /dsButton|dsIconButton/.test(candidate.tag))) {
+    for (const button of BUTTONS.filter(
+      (candidate) => candidate.inFamily && /dsButton|dsIconButton/.test(candidate.tag)
+    )) {
       const folder = button.file.slice(0, button.file.lastIndexOf('/'))
       const classes = byFolder.get(folder) ?? new Set<string>()
       for (const cls of button.classes) if (!/^ds-(button|icon-button)\b/.test(cls)) classes.add(cls)

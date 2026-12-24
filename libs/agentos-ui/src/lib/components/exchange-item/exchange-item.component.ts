@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { ExchangeDirectoryEntry } from '@whoz-oss/agentos-api-client'
-import { EntityCardBadge, KebabMenuComponent, KebabMenuItem, StatusComponent } from '@whoz-oss/design-system'
+import { KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { GitFileStatus } from '../../services/exchange-environment.service'
 import { GIT_FILE_LABELS } from '../../services/exchange-git-tree.utils'
 import { formatDate, formatSize, getFileIcon } from '../../services/exchange-content.utils'
@@ -15,7 +15,6 @@ export interface ExchangeFileRow {
   filename: string
   meta: string
   icon: string
-  badges?: EntityCardBadge[]
   gitStatus?: GitFileStatus
   missing?: boolean
 }
@@ -28,12 +27,12 @@ export interface ExchangeFileRow {
  * (per the scope's server-computed capability). A deleted (missing) row has no menu. The copied value is
  * `row.path`, which is already relative to the scope root.
  *
- * I/O in signals (decision #8), aligned on `ai-provider-item`.
+ * I/O in signals (decision #8).
  */
 @Component({
   selector: 'agentos-exchange-item',
   standalone: true,
-  imports: [KebabMenuComponent, ExchangeDraggableDirective, StatusComponent],
+  imports: [KebabMenuComponent, ExchangeDraggableDirective],
   templateUrl: './exchange-item.component.html',
   styleUrl: './exchange-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

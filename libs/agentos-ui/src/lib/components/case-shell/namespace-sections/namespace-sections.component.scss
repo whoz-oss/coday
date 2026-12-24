@@ -29,12 +29,7 @@
     background: var(--color-divider);
   }
 
-  &__empty {
-    margin: 0;
-    padding: 12px;
-    font-size: 13px;
-    color: var(--color-neutral-500);
-  }
+  // A `ds-empty-state` / `ds-spinner`: the look comes from the primitive (`__empty` is a hook without a rule).
 
   // "Show N more" / "Show less": expands or collapses the namespaces the visibility rule hides.
   &__more {
@@ -291,15 +286,13 @@
     font-weight: 600;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
+  // A `ds-spinner` (hook of the specs): the look comes from the primitive.
   &__loading {
     flex: none;
-    margin: 0;
     padding: 8px 16px;
-    font-size: 13px;
-    color: var(--color-neutral-500);
   }
 }
 
@@ -366,37 +359,8 @@
   }
 }
 
-// Bottom sheet of the actions of one namespace. Its z-index values sit above the panel of the mobile drawer (which is
-// its stacking context) and below the notification bell panel.
-.namespace-sections__sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  padding: 0;
-  border: 0;
-  background: color-mix(in srgb, var(--color-neutral-900) 35%, transparent);
-  cursor: default;
-}
-
-.namespace-sections__sheet {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 61;
-  max-height: 70dvh;
-  overflow-y: auto;
-  padding-bottom: env(safe-area-inset-bottom);
-  background: var(--color-bg);
-  border-top: 1px solid var(--color-divider);
-  border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
-  box-shadow: var(--shadow-lg);
-
-  &:focus {
-    outline: none;
-  }
-}
-
+// Bottom sheet of the actions of one namespace: the frame, backdrop and focus are `ds-modal-panel`; the title and the
+// items below are projected into it.
 .namespace-sections__sheet-title {
   margin: 0;
   padding: 12px 16px 6px;
@@ -409,33 +373,4 @@
   white-space: nowrap;
 }
 
-.namespace-sections__sheet-item {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: 15px;
-  text-align: left;
-  cursor: pointer;
-
-  .material-symbols-outlined {
-    flex: none;
-    font-size: 20px;
-    color: var(--color-neutral-600);
-  }
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: -2px;
-  }
-}
+// The rows of the sheet are `dsListButton`s: `__sheet-item` is a spec hook without a rule.

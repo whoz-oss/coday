@@ -37,6 +37,7 @@
  *   --color-bg-solid          Solid fallback for page background
  *   --color-bg-secondary      Card / panel background (legacy alias for --color-surface)
  *   --color-bg-hover          Hover state background tint
+ *   --color-document-bg       Page under an embedded document (iframe): white in every skin
  *
  * ── Surfaces ────────────────────────────────────────────────────────────
  *   --color-surface           Primary surface (white in light, dark gray in dark)
@@ -48,8 +49,6 @@
  *   --color-accent            Canonical action / accent color (per skin)
  *   --color-accent-hover      Accent hover state
  *   --color-link              Link color
- *   --color-primary           Deprecated alias of --color-accent
- *   --color-primary-hover     Deprecated alias of --color-accent-hover
  *   --color-focus-ring        Focus ring color
  *   --color-state-hover       Hover overlay
  *   --color-state-pressed     Pressed overlay
@@ -75,14 +74,13 @@
  *
  * ── Borders / Dividers ─────────────────────────────────────────────────
  *   --color-divider           Standard divider / border (canonical name)
- *   --color-border            Deprecated alias of --color-divider
  *   --color-border-light      Subtle border
  *
  * ── Shadows ──────────────────────────────────────────────────────────────
  *   --shadow-sm               Subtle shadow (cards, inputs)
  *   --shadow-lg               Strong shadow (dropdowns, floating bars, modals)
  *   Only --shadow-sm and --shadow-lg exist (no --shadow-md).
- *   --color-shadow            Legacy shadow color (use --shadow-sm/lg instead)
+ *   --color-shadow            Shadow colour for filter: drop-shadow() (a box-shadow uses --shadow-sm/lg)
  *
  * ── Status ────────────────────────────────────────────────────────────────
  *   --color-success
@@ -94,7 +92,6 @@
  *   --color-warning-bg        Warning background tint
  *   --color-info
  *   --color-info-text         Readable text in the info hue (info is a fill)
- *   --red, --red-deep, --red-bg   Deprecated aliases (see Deprecated aliases)
  *
  *   Case and run statuses, one family per status, three tokens each:
  *   --status-{pending,idle,killed,running,waiting,blocked,failed,success,paused}-{color,text,bg}
@@ -162,18 +159,12 @@
  *   one block per mode, Whoz OSS the `whoz-oss-light` and `whoz-oss-dark` mixins (sharing `whoz-oss-base`: font and
  *   radii). Overlay panels need no copy: they inherit from the root.
  *
- * ── Deprecated aliases ───────────────────────────────────────────────────
- *   old                      canonical
- *   --red                    --color-error
- *   --red-deep               --color-error-strong
- *   --red-bg                 --color-error-bg
- *   --color-primary          --color-accent
- *   --color-primary-hover    --color-accent-hover
- *   --color-border           --color-divider
- *
- *   Policy: an alias is defined only in the `deprecated-aliases` mixin of colors.scss; new code uses the canonical
- *   name; an alias is removed one version after this release, and only when `no-undefined-token` proves nothing
- *   reads it any more (remove the alias, run the report: 0 undefined).
+ * ── Renaming a token ─────────────────────────────────────────────────────
+ *   There are no aliases. The libs are not published and every reader is in this monorepo, so a renamed token is
+ *   migrated in the same pull request: every reader moves to the new name and the old name is deleted, with no
+ *   deprecation period (decision of 2026-12-24, WZ-36987). The report then shows 0 `no-undefined-token`.
+ *   The six aliases removed by WZ-36987 (--red, --red-deep, --red-bg, --color-primary, --color-primary-hover,
+ *   --color-border) are forbidden by tools/design-tokens/src/convergence.spec.ts.
  *
  * ── Example host setup (minimal) ─────────────────────────────────────────
  *

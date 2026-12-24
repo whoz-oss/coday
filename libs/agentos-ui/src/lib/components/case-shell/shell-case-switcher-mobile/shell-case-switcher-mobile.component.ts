@@ -2,7 +2,20 @@ import { WorkspaceView } from '../../../services/case-workspace.service'
 import { ChangeDetectionStrategy, Component, computed, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { AvatarComponent, IconButtonDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import {
+  AvatarComponent,
+  ControlDirective,
+  IconButtonDirective,
+  MenuDirective,
+  MenuItemDirective,
+  MenuSeparatorDirective,
+  ModalPanelComponent,
+  PopoverDirective,
+  SearchFieldComponent,
+  SegmentedComponent,
+  SegmentedOption,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
@@ -17,7 +30,8 @@ import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 
 /**
- * ShellCaseSwitcherMobileComponent — full-screen overlay drawer for mobile.
+ * ShellCaseSwitcherMobileComponent — full-screen modal drawer for mobile, on `ds-modal-panel` (focus in, trapped,
+ * restored to the opener; Escape and the backdrop close).
  * Slides in from the left. Two modes:
  *
  * - Menu (default): the namespace picker and the notification bell (the shell's mobile top bar is gone while a case is
@@ -35,12 +49,20 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     CaseDrawerComponent,
     ProjectTreeComponent,
     AvatarComponent,
+    ControlDirective,
     IconButtonDirective,
+    MenuDirective,
+    MenuItemDirective,
+    MenuSeparatorDirective,
+    ModalPanelComponent,
+    PopoverDirective,
+    SearchFieldComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
     NamespaceSectionsComponent,
     NotificationBellComponent,
     ShellUserMenuComponent,
+    SpinnerComponent,
   ],
   templateUrl: './shell-case-switcher-mobile.component.html',
   styleUrl: './shell-case-switcher-mobile.component.scss',
@@ -72,8 +94,6 @@ export class ShellCaseSwitcherMobileComponent {
   readonly selectedNamespace = input<NamespaceListItem | null>(null)
   readonly namespaces = input<NamespaceListItem[]>([])
   readonly nsMenuOpen = input(false)
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -146,7 +166,7 @@ export class ShellCaseSwitcherMobileComponent {
   readonly configureNamespaceRequested = output<void>()
 
   /**
-   * Escape in the menu filter. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
+   * Escape in the namespace popover. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
    * propagation, which is harmless on a synthetic one.
    */
   protected closeNsMenu(): void {

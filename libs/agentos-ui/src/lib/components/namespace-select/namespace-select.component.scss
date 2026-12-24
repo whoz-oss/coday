@@ -12,14 +12,14 @@
     white-space: nowrap;
   }
 
-  // Look (border, arrow, focus) comes from the global .ds-control; only the compact padding is local.
+  // Look (border, arrow, focus, size) comes from the global .ds-control; the width from `ds-control--auto`.
   &__control {
-    padding: 0.35rem 2.25rem 0.35rem 0.6rem;
+    min-width: 0;
   }
 }
 
 // Mobile: label above the control would waste height, so the control takes the free width
-// next to its label and gets a touch-sized target.
+// next to its label (the primitive gives the 44px touch target).
 @media (max-width: 760px) {
   :host {
     display: block;
@@ -31,7 +31,6 @@
     &__control {
       flex: 1 1 auto;
       min-width: 0;
-      min-height: 44px;
     }
   }
 }

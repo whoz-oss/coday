@@ -6,6 +6,7 @@ import io.whozoss.agentos.agent.RunIntegrationCustomizerOrder
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.util.jsonTokensPresent
 import io.whozoss.agentos.util.substituteJsonTokens
 import io.whozoss.agentos.logging.warnSafe
@@ -65,7 +66,8 @@ import java.util.UUID
  *   the identity its triggering event recorded. The only context with no user resolves no case
  *   either, being a definition preview;
  * - the namespace token: Namespace WRITE, which is stricter than the Namespace READ that gets the
- *   namespace file tools granted. Those tools are read-only without WRITE, and a directory handed
+ *   namespace file tools granted, and than the Namespace MAINTAIN that makes them writable. Those tools
+ *   are read-only without MAINTAIN, a maintainer being refused the token on purpose, and a directory handed
  *   to a shell has no read-only mode, so the equivalent of a read-only grant is no integration at
  *   all. Resolving on READ would hand a plain member, through one integration, the write surface
  *   that both the file tools and the REST namespace-file endpoints refuse them. That member still
@@ -107,6 +109,7 @@ class ExchangePathRunIntegration(
     private val exchangeRootResolver: ExchangeRootResolver,
     private val exchangeStorageService: ExchangeStorageService,
     private val exchangeCapabilityService: ExchangeCapabilityService,
+    private val permissionService: PermissionService,
 ) : RunIntegrationCustomizer {
     override fun customize(
         configs: List<IntegrationConfig>,
@@ -211,19 +214,22 @@ class ExchangePathRunIntegration(
     /**
      * The namespace's shared directory, or null when the invoking user does not hold Namespace
      * WRITE. A shell or an MCP server rooted there writes, and nothing can make it read-only, so
-     * the question asked is the one [io.whozoss.agentos.agent.AgentServiceImpl] asks before handing
-     * the namespace file tools their write tools, not the weaker Namespace READ that gets those
-     * tools granted read-only. A run with no identified user is denied fail-closed, as everywhere
-     * else.
+     * the question is stricter than the one [io.whozoss.agentos.agent.AgentServiceImpl] asks before
+     * handing the namespace file tools their write tools (Namespace MAINTAIN), and than the Namespace
+     * READ that gets those tools granted read-only. A maintainer edits the shared files but gets no token.
+     * It is therefore asked directly of the permission service, never through
+     * [ExchangeCapabilityService.canWrite], whose namespace threshold is MAINTAIN. A run with no
+     * identified user is denied fail-closed, as everywhere else.
      */
     private fun namespaceExchangePath(context: AgentExecutionContext): String? {
         val userId = context.userId?.toString()
         val canWrite =
             userId != null &&
-                exchangeCapabilityService.canWrite(
+                permissionService.hasPermission(
                     userId = userId,
                     entityType = EntityType.NAMESPACE,
                     entityId = context.namespaceId.toString(),
+                    action = Action.WRITE,
                 )
         return when {
             !canWrite -> {

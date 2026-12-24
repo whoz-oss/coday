@@ -1,6 +1,6 @@
 <div class="exchange-shell">
   @if (actionError()) {
-    <p class="exchange-shell__upload-error" role="alert">{{ actionError() }}</p>
+    <ds-notice class="exchange-shell__upload-error">{{ actionError() }}</ds-notice>
   }
 
   <agentos-exchange-drawer
@@ -102,6 +102,7 @@
   [message]="deleteMessage()"
   confirmLabel="Delete"
   cancelLabel="Cancel"
+  [destructive]="true"
   (confirmed)="onConfirmDelete()"
   (cancelled)="onCancelDelete()"
 />

@@ -33,7 +33,6 @@ const view = (namespace: NamespaceListItem, extra: Partial<NamespaceSectionView>
   active: false,
   cases: null,
   workspaces: {},
-  canConfigure: false,
   canSwitchListMode: false,
   listMode: 'mine',
   projects: null,
@@ -248,10 +247,10 @@ describe('NamespaceSectionsComponent', () => {
       expect(button(el, 'Unstar Me')).toBeNull()
     })
 
-    it('offers the settings only where the caller may configure the namespace', () => {
-      const el = render([view(ns('a', 'Alpha'), { canConfigure: true }), view(ns('b', 'Bravo'))])
+    it('offers the settings on every namespace', () => {
+      const el = render([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))])
 
-      expect(button(el, 'Configure Bravo')).toBeNull()
+      expect(button(el, 'Configure Bravo')).not.toBeNull()
       button(el, 'Configure Alpha')!.click()
 
       expect(actions).toEqual([{ kind: 'configure', namespaceId: 'a' }])
@@ -795,9 +794,14 @@ describe('NamespaceSectionsComponent', () => {
     }
     const row = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__row')!
     const moreBtn = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__more-btn')!
-    const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet')
+    const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet [role="dialog"]')
+    /** One string per row, from its two parts (the glyph name, then the label): the parts are separate spans. */
     const sheetItems = (el: HTMLElement): string[] =>
-      all(el, '.namespace-sections__sheet-item').map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+      all(el, '.namespace-sections__sheet-item').map((item) =>
+        [item.querySelector('.material-symbols-outlined'), item.querySelector('.ds-list-button__label')]
+          .map((part) => part?.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+          .join(' ')
+      )
     const sheetItem = (el: HTMLElement, label: string): HTMLButtonElement =>
       all<HTMLButtonElement>(el, '.namespace-sections__sheet-item').find((item) => item.textContent?.includes(label))!
     /** The icon of the favorite item of the sheet: the glyph is `star` in both states, the FILL class tells them apart. */
@@ -867,7 +871,7 @@ describe('NamespaceSectionsComponent', () => {
     })
 
     it('has no star, no settings and no desktop name/chevron buttons in the header', () => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+      const el = renderMobile([view(ns('a', 'Alpha'))])
 
       expect(button(el, 'Star Alpha')).toBeNull()
       expect(button(el, 'Configure Alpha')).toBeNull()
@@ -896,16 +900,21 @@ describe('NamespaceSectionsComponent', () => {
       expect(sheet(el)).toBeNull()
     })
 
-    it('offers New case, favorite and Collapse, in that order, for an ordinary namespace', () => {
+    it('offers New case, favorite, Configure and Collapse, in that order, for an ordinary namespace', () => {
       const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
 
       open(el)
 
-      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star Add to favorites', 'unfold_less Collapse'])
+      expect(sheetItems(el)).toEqual([
+        'add New case in Alpha',
+        'star Add to favorites',
+        'settings Configure Alpha',
+        'unfold_less Collapse',
+      ])
     })
 
-    it('offers Configure only where the caller may, between favorite and Collapse', () => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+    it('offers Configure on every namespace, between favorite and Expand', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
 
       open(el)
 
@@ -954,7 +963,7 @@ describe('NamespaceSectionsComponent', () => {
       { label: 'Configure Alpha', action: { kind: 'configure', namespaceId: 'a' } },
       { label: 'Expand', action: { kind: 'toggle', namespaceId: 'a' } },
     ])('emits the action of "$label" and closes the sheet', ({ label, action }) => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+      const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
       sheetItem(el, label).click()
@@ -977,7 +986,7 @@ describe('NamespaceSectionsComponent', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
-      el.querySelector<HTMLButtonElement>('.namespace-sections__sheet-backdrop')!.click()
+      el.querySelector<HTMLElement>('.namespace-sections__sheet .ds-modal-panel__backdrop')!.click()
       fixture.detectChanges()
 
       expect(sheet(el)).toBeNull()
@@ -988,11 +997,31 @@ describe('NamespaceSectionsComponent', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
-      sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       fixture.detectChanges()
 
       expect(sheet(el)).toBeNull()
       expect(actions).toEqual([])
+    })
+
+    it('focuses the first item of the sheet when it opens, and gives the focus back to the ... button on close', async () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      document.body.appendChild(el)
+      try {
+        moreBtn(el).focus()
+        open(el)
+        await fixture.whenStable()
+        fixture.detectChanges()
+
+        expect(document.activeElement).toBe(sheetItem(el, 'New case in Alpha'))
+
+        sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        fixture.detectChanges()
+
+        expect(document.activeElement).toBe(moreBtn(el))
+      } finally {
+        el.remove()
+      }
     })
 
     it('gives the embedded case list the mobile mode, and the desktop flavour does not', () => {

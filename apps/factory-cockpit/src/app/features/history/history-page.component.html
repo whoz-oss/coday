@@ -53,7 +53,7 @@
   </div>
 
   <!-- Table -->
-  <section class="table-wrap sf-panel">
+  <section dsSurface class="table-wrap">
     <table mat-table [dataSource]="dataSource" matSort matSortActive="cost" matSortDirection="desc">
       <ng-container matColumnDef="run">
         <th mat-header-cell *matHeaderCellDef mat-sort-header>Run</th>
@@ -116,7 +116,7 @@
           <button dsIconButton label="Actions" [matMenuTriggerFor]="menu">
             <mat-icon aria-hidden="true">more_vert</mat-icon>
           </button>
-          <mat-menu #menu="matMenu">
+          <mat-menu #menu="matMenu" class="ds-menu-panel">
             <a mat-menu-item [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }"
               ><mat-icon>monitoring</mat-icon>Open session</a
             >
@@ -128,7 +128,9 @@
       <tr mat-header-row *matHeaderRowDef="columns"></tr>
       <tr mat-row *matRowDef="let r; columns: columns" [class.row--active]="r.statusKey === 'running'"></tr>
       <tr class="mat-row" *matNoDataRow>
-        <td class="mat-cell empty" [attr.colspan]="columns.length">No run matches these filters.</td>
+        <td class="mat-cell" [attr.colspan]="columns.length">
+          <ds-empty-state compact heading="No run matches these filters." />
+        </td>
       </tr>
     </table>
 
@@ -143,9 +145,9 @@
   </section>
 
   <!-- Cost per run -->
-  <section class="costs sf-panel" aria-labelledby="costs-title">
+  <section dsSurface class="costs" aria-labelledby="costs-title">
     <header class="costs-head">
-      <h2 id="costs-title" class="sf-overline">Cost per run</h2>
+      <h2 id="costs-title" class="ds-micro">Cost per run</h2>
       <span class="sf-spacer"></span>
       <span class="legend"><i class="sw sw--running"></i>running</span>
       <span class="legend"><i class="sw"></i>not running</span>

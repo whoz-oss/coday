@@ -76,17 +76,15 @@
                 >
               </button>
             }
-            @if (section.canConfigure) {
-              <button
-                dsIconButton
-                size="sm"
-                class="namespace-section__action"
-                [label]="'Configure ' + section.namespace.name"
-                (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-              </button>
-            }
+            <button
+              dsIconButton
+              size="sm"
+              class="namespace-section__action"
+              [label]="'Configure ' + section.namespace.name"
+              (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+            </button>
           </span>
 
           <!-- New case: on hover and keyboard focus (transparent, not removed, so Tab still reaches it). -->
@@ -248,18 +246,22 @@
               "
             />
           } @else {
-            <p class="namespace-section__loading" role="status">Loading…</p>
+            <ds-spinner size="sm" showLabel label="Loading…" class="namespace-section__loading" />
           }
         </div>
       }
     </section>
   } @empty {
     @if (filtering()) {
-      <p class="namespace-sections__empty" role="status">{{ searching() ? 'Searching…' : 'No case matches' }}</p>
+      @if (searching()) {
+        <ds-spinner size="sm" showLabel label="Searching…" class="namespace-sections__empty" />
+      } @else {
+        <ds-empty-state compact heading="No case matches" class="namespace-sections__empty" />
+      }
     }
   }
   @if (searching() && filtering() && visibleSections().length > 0) {
-    <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>
+    <ds-spinner size="sm" showLabel label="Searching the other namespaces…" class="namespace-sections__empty" />
   }
   @if (!filtering()) {
     @if (hiddenNamespaces().length > 0) {
@@ -281,28 +283,26 @@
 
 <!-- Mobile: the actions of one namespace, in a bottom sheet. -->
 @if (mobile() && sheetFor(); as sheet) {
-  <button type="button" class="namespace-sections__sheet-backdrop" aria-label="Close" (click)="closeSheet()"></button>
-  <div
+  <ds-modal-panel
+    side="bottom"
     class="namespace-sections__sheet"
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-    [attr.aria-label]="sheet.namespace.name"
-    (keydown.escape)="closeSheet()"
+    [label]="sheet.namespace.name"
+    (dismissed)="closeSheet()"
   >
     <h2 class="namespace-sections__sheet-title">{{ sheet.namespace.name }}</h2>
     <button
-      #firstSheetItem
       type="button"
+      dsListButton
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'create', namespaceId: sheet.namespace.id })"
     >
       <span class="material-symbols-outlined" aria-hidden="true">add</span>
-      New case in {{ sheet.namespace.name }}
+      <span class="ds-list-button__label">New case in {{ sheet.namespace.name }}</span>
     </button>
     @if (!sheet.namespace.personal) {
       <button
         type="button"
+        dsListButton
         class="namespace-sections__sheet-item"
         (click)="
           sheetAction({
@@ -315,28 +315,30 @@
         <span class="material-symbols-outlined" [class.ds-icon--filled]="sheet.namespace.favorite" aria-hidden="true"
           >star</span
         >
-        {{ sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites' }}
-      </button>
-    }
-    @if (sheet.canConfigure) {
-      <button
-        type="button"
-        class="namespace-sections__sheet-item"
-        (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-        Configure {{ sheet.namespace.name }}
+        <span class="ds-list-button__label">{{
+          sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites'
+        }}</span>
       </button>
     }
     <button
       type="button"
+      dsListButton
+      class="namespace-sections__sheet-item"
+      (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
+    >
+      <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+      <span class="ds-list-button__label">Configure {{ sheet.namespace.name }}</span>
+    </button>
+    <button
+      type="button"
+      dsListButton
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'toggle', namespaceId: sheet.namespace.id })"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{
         sheet.expanded ? 'unfold_less' : 'unfold_more'
       }}</span>
-      {{ sheet.expanded ? 'Collapse' : 'Expand' }}
+      <span class="ds-list-button__label">{{ sheet.expanded ? 'Collapse' : 'Expand' }}</span>
     </button>
-  </div>
+  </ds-modal-panel>
 }

@@ -1,11 +1,19 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, provideRouter, Router } from '@angular/router'
-import { AgentConfig, Skill } from '@whoz-oss/agentos-api-client'
+import { AgentConfig, MemberItemRoleEnum, Skill } from '@whoz-oss/agentos-api-client'
+import { signal } from '@angular/core'
 import { of, throwError } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
+import { hasAtLeastRole } from '../namespace-settings-layout/namespace-settings-access'
+import { NamespaceRole, NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { SkillStateService } from '../../services/skill-state.service'
+import { UserStateService } from '../../services/user-state.service'
 import { downloadTextFile } from '../../utils/download-text-file'
 import { SkillInspectComponent } from './skill-inspect.component'
+
+const canMaintain = (role: NamespaceRole) => ({
+  canMaintainNamespace$: () => of(hasAtLeastRole(role, MemberItemRoleEnum.MAINTAINER)),
+})
 
 jest.mock('../../utils/download-text-file', () => ({ downloadTextFile: jest.fn() }))
 
@@ -49,6 +57,8 @@ describe('SkillInspectComponent (used by)', () => {
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: SkillStateService, useValue: skillState },
         { provide: AgentStateService, useValue: agentState },
+        { provide: NamespaceRoleStateService, useValue: canMaintain(MemberItemRoleEnum.MAINTAINER) },
+        { provide: UserStateService, useValue: { currentUser: signal(null) } },
       ],
     })
     fixture = TestBed.createComponent(SkillInspectComponent)
@@ -130,7 +140,7 @@ describe('SkillInspectComponent (YAML export)', () => {
   const databaseSkill = { id: 'skill-1', name: 'deploy', description: 'd', body: '# deploy', readOnly: false } as Skill
   const filesystemSkill = { ...databaseSkill, readOnly: true } as Skill
 
-  function render(skill: Skill): HTMLElement {
+  function render(skill: Skill, namespaceId: string | null = 'ns-1'): HTMLElement {
     skillState = {
       getById: jest.fn().mockReturnValue(of(skill)),
       exportAsYaml: jest.fn().mockReturnValue(of('name: deploy\n')),
@@ -139,7 +149,12 @@ describe('SkillInspectComponent (YAML export)', () => {
       imports: [SkillInspectComponent],
       providers: [
         provideRouter([]),
-        { provide: ActivatedRoute, useValue: { snapshot: { params: { namespaceId: 'ns-1', skillId: 'skill-1' } } } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: { params: namespaceId ? { namespaceId, skillId: 'skill-1' } : { skillId: 'skill-1' } },
+          },
+        },
         { provide: SkillStateService, useValue: skillState },
         {
           provide: AgentStateService,
@@ -148,6 +163,8 @@ describe('SkillInspectComponent (YAML export)', () => {
             listPlatform: jest.fn().mockReturnValue(of([])),
           },
         },
+        { provide: NamespaceRoleStateService, useValue: canMaintain(MemberItemRoleEnum.MAINTAINER) },
+        { provide: UserStateService, useValue: { currentUser: signal(null) } },
       ],
     })
     fixture = TestBed.createComponent(SkillInspectComponent)
@@ -219,5 +236,57 @@ describe('SkillInspectComponent (YAML export)', () => {
 
     expect(notices(root)).toEqual([])
     expect(downloadTextFile).toHaveBeenCalledWith('name: deploy\n', 'deploy.yaml')
+  })
+
+  describe('by role', () => {
+    it.each([MemberItemRoleEnum.ADMIN, MemberItemRoleEnum.MAINTAINER])('offers Edit skill to a %s', (role) => {
+      TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(role) })
+
+      expect(editLink(render(databaseSkill))).toBeDefined()
+    })
+
+    it('hides Edit skill from a Member but keeps the export, which only needs READ', () => {
+      TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(MemberItemRoleEnum.MEMBER) })
+      const root = render(databaseSkill)
+
+      expect(editLink(root)).toBeUndefined()
+      expect(exportButton(root)).toBeDefined()
+    })
+
+    describe('on a platform config (no namespace), open to every user', () => {
+      // The platform has no Maintainer or Admin: the namespace roles do not reach it, only a super-admin does.
+      const asUser = (isAdmin: boolean) =>
+        TestBed.overrideProvider(UserStateService, { useValue: { currentUser: signal({ id: 'me', isAdmin }) } })
+
+      // The namespace role of the caller (held elsewhere) must not leak into the platform page.
+      it.each([
+        ['a Member', MemberItemRoleEnum.MEMBER],
+        ['a Maintainer', MemberItemRoleEnum.MAINTAINER],
+        ['an Admin', MemberItemRoleEnum.ADMIN],
+      ])('hides Edit skill from %s but keeps the export, which only needs READ', (_who, role) => {
+        TestBed.overrideProvider(NamespaceRoleStateService, { useValue: canMaintain(role) })
+        asUser(false)
+        const root = render(databaseSkill, null)
+
+        expect(editLink(root)).toBeUndefined()
+        expect(exportButton(root)).toBeDefined()
+        expect(root.textContent).toContain('deploy')
+      })
+
+      it('offers Edit skill and the export to a Super Admin', () => {
+        asUser(true)
+        const root = render(databaseSkill, null)
+
+        expect(editLink(root)).toBeDefined()
+        expect(exportButton(root)).toBeDefined()
+      })
+
+      it('offers nothing before the user is known', () => {
+        TestBed.overrideProvider(UserStateService, { useValue: { currentUser: signal(null) } })
+        const root = render(databaseSkill, null)
+
+        expect(editLink(root)).toBeUndefined()
+      })
+    })
   })
 })

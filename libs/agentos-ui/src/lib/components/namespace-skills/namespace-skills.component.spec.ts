@@ -1,10 +1,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AgentConfig, Skill } from '@whoz-oss/agentos-api-client'
+import { AgentConfig, MemberItemRoleEnum, Skill } from '@whoz-oss/agentos-api-client'
 import { defer, of, throwError } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
+import { hasAtLeastRole } from '../namespace-settings-layout/namespace-settings-access'
+import { NamespaceRole, NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { SkillStateService } from '../../services/skill-state.service'
 import { NamespaceSkillsComponent } from './namespace-skills.component'
+
+const canMaintain = (role: NamespaceRole) => ({
+  canMaintainNamespace$: () => of(hasAtLeastRole(role, MemberItemRoleEnum.MAINTAINER)),
+})
 
 /**
  * Focused on what the list adds over a plain listing: the count of agents naming a skill, which
@@ -50,6 +56,7 @@ describe('NamespaceSkillsComponent', () => {
       platformSkills?: Skill[]
       namespaceSkills?: Skill[]
       agentsFail?: boolean
+      role?: MemberItemRoleEnum
     } = {}
   ): Internals {
     skillState = {
@@ -70,6 +77,7 @@ describe('NamespaceSkillsComponent', () => {
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: SkillStateService, useValue: skillState },
         { provide: AgentStateService, useValue: agentState },
+        { provide: NamespaceRoleStateService, useValue: canMaintain(options.role ?? MemberItemRoleEnum.MAINTAINER) },
       ],
     })
     fixture = TestBed.createComponent(NamespaceSkillsComponent)
@@ -221,6 +229,38 @@ describe('NamespaceSkillsComponent', () => {
       component.deletion.request(row.key)
 
       expect(component.deletion.error()).toBeNull()
+    })
+  })
+
+  describe('by role', () => {
+    const root = () => fixture.nativeElement as HTMLElement
+    const button = (label: string) =>
+      Array.from(root().querySelectorAll('button')).find((b) => b.textContent?.trim() === label)
+
+    function render(role: MemberItemRoleEnum): void {
+      setUp({ platformSkills: [skill('shared')], namespaceSkills: [skill('deploy')], role })
+      fixture.detectChanges()
+    }
+
+    it.each([MemberItemRoleEnum.ADMIN, MemberItemRoleEnum.MAINTAINER])(
+      'offers New, Edit and Delete of a mutable skill to a %s',
+      (role) => {
+        render(role)
+
+        expect(button('New skill')).toBeDefined()
+        expect(button('Edit')).toBeDefined()
+        expect(root().querySelectorAll('agentos-row-delete-action')).toHaveLength(1)
+      }
+    )
+
+    it('keeps the list and View but hides New, Edit and Delete from a Member', () => {
+      render(MemberItemRoleEnum.MEMBER)
+
+      expect(root().textContent).toContain('deploy')
+      expect(button('View')).toBeDefined()
+      expect(button('New skill')).toBeUndefined()
+      expect(button('Edit')).toBeUndefined()
+      expect(root().querySelector('agentos-row-delete-action')).toBeNull()
     })
   })
 })

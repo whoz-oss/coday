@@ -2,7 +2,7 @@
   <ds-section-header title="My profile" />
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading…</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else if (currentUser(); as user) {
     <!-- Appearance is mode-independent: visible and editable in both read and edit modes (it is not part of the
          profile form). -->
@@ -131,12 +131,7 @@
             hintId="up-promptCacheTtl-hint"
             hint="Extended keeps the conversation cached through longer pauses (Claude models via Requesty: 1 hour instead of 5 minutes; each cache write costs more). Other models keep their provider's default."
           >
-            <select
-              dsControl
-              id="up-promptCacheTtl"
-              aria-describedby="up-promptCacheTtl-hint"
-              formControlName="promptCacheTtl"
-            >
+            <select dsControl id="up-promptCacheTtl" formControlName="promptCacheTtl">
               @for (option of promptCacheTtlOptions; track option.value) {
                 <option [value]="option.value">{{ option.label }}</option>
               }
@@ -217,6 +212,6 @@
       </ds-disclosure>
     }
   } @else {
-    <p class="ds-hint">Unable to load profile.</p>
+    <ds-empty-state tone="error" heading="Unable to load profile." />
   }
 </ds-page>

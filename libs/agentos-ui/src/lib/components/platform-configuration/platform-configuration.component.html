@@ -12,8 +12,8 @@
 </ds-section-header>
 <div class="settings-table__toolbar">
   <select
-    class="ds-control"
-    style="width: auto"
+    dsControl
+    class="ds-control--auto"
     aria-label="Filter by source"
     [value]="source()"
     (change)="source.set($any($event.target).value)"
@@ -23,8 +23,8 @@
     <option [value]="Source.PROPERTY">Spring properties</option>
   </select>
   <select
-    class="ds-control"
-    style="width: auto"
+    dsControl
+    class="ds-control--auto"
     aria-label="Filter by state"
     [value]="status()"
     (change)="status.set($any($event.target).value)"
@@ -35,13 +35,13 @@
   </select>
 </div>
 @if (loadError()) {
-  <p class="settings-table__error" role="alert">Loading the configuration failed. Try refreshing.</p>
+  <ds-empty-state tone="error" heading="Loading the configuration failed." hint="Try refreshing." />
 } @else if (isLoading()) {
-  <p class="settings-table__status" role="status">Loading configuration…</p>
+  <ds-spinner class="settings-table__feedback" showLabel label="Loading configuration…" />
 } @else if (rows().length === 0) {
-  <p class="settings-table__status">The service reported no settings.</p>
+  <ds-empty-state heading="The service reported no settings." />
 } @else if (visibleRows().length === 0) {
-  <p class="settings-table__status" role="status">No settings match the current filters.</p>
+  <ds-empty-state heading="No settings match the current filters." />
 } @else {
   <div class="settings-table__wrap">
     <table dsTable role="table" aria-label="Effective configuration">

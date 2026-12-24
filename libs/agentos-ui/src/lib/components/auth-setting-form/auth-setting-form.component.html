@@ -6,19 +6,14 @@
   </ds-section-header>
 
   @if (isLoading()) {
-    <p class="ds-hint">Loading&hellip;</p>
+    <ds-spinner showLabel label="Loading…" />
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       @if (!isPlatformMode) {
         <ds-fieldset legend="Configuration scope" [disabled]="isEditMode()">
-          @for (opt of scopeOptions; track trackByScope($index, opt)) {
+          @for (opt of offeredScopeOptions(); track trackByScope($index, opt)) {
             <label dsCheck>
-              <input
-                type="radio"
-                [formControl]="scopeControl"
-                [value]="opt.value"
-                [disabled]="opt.value === 'namespace' && !isAdmin()"
-              />
+              <input type="radio" [formControl]="scopeControl" [value]="opt.value" />
               {{ opt.label }}
             </label>
           }
@@ -89,7 +84,6 @@
                   [placeholder]="field.placeholder"
                   [formControl]="ctrl"
                   [autocomplete]="field.secret ? 'new-password' : 'off'"
-                  [attr.aria-describedby]="field.hint ? 'as-hint-' + field.key : null"
                 />
               </ds-form-field>
             }

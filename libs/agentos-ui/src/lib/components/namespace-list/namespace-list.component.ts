@@ -4,9 +4,12 @@ import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import {
   ButtonDirective,
+  EmptyStateComponent,
   IconButtonDirective,
+  NoticeComponent,
   PageComponent,
   SectionHeaderComponent,
+  SpinnerComponent,
   TableDirective,
 } from '@whoz-oss/design-system'
 import { BehaviorSubject, switchMap } from 'rxjs'
@@ -37,9 +40,12 @@ const byName = (a: NamespaceListItem, b: NamespaceListItem): number =>
   selector: 'agentos-namespace-list',
   imports: [
     ButtonDirective,
+    EmptyStateComponent,
     IconButtonDirective,
+    NoticeComponent,
     PageComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TableFilterComponent,
     RowDeleteActionComponent,
@@ -107,7 +113,7 @@ export class NamespaceListComponent {
   }
 
   protected configure(ns: NamespaceListItem): void {
-    void this.router.navigate(['/agentos', ns.id, 'edit'])
+    void this.router.navigate(['/agentos', ns.id])
   }
 
   // --- Star ---

@@ -2,7 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { PageComponent, SectionHeaderComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
+import {
+  EmptyStateComponent,
+  PageComponent,
+  SectionHeaderComponent,
+  SegmentedComponent,
+  SegmentedOption,
+} from '@whoz-oss/design-system'
 import { UserGroupListComponent } from '../user-group-list/user-group-list.component'
 import { UserListComponent } from '../user-list/user-list.component'
 
@@ -20,7 +26,14 @@ type AdminTab = 'users' | 'groups'
  */
 @Component({
   selector: 'agentos-admin-users-groups',
-  imports: [PageComponent, SectionHeaderComponent, SegmentedComponent, UserListComponent, UserGroupListComponent],
+  imports: [
+    EmptyStateComponent,
+    PageComponent,
+    SectionHeaderComponent,
+    SegmentedComponent,
+    UserListComponent,
+    UserGroupListComponent,
+  ],
   templateUrl: './admin-users-groups.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -57,9 +70,12 @@ export class AdminUsersGroupsComponent {
       .listAllNamespace()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((namespaces) => {
-        // Only namespaces the user administers: super-admins get every namespace (role SUPER-ADMIN),
-        // regular users only those where their role is ADMIN (MEMBER-only namespaces are excluded).
-        const adminNamespaces = namespaces.filter((ns) => ns.role !== NamespaceListItemRoleEnum.MEMBER)
+        // Only namespaces the user administers: super-admins get every namespace (role SUPER-ADMIN), regular
+        // users only those where their role is ADMIN. Explicit allow-list: MEMBER, MAINTAINER and any role added
+        // later are excluded.
+        const adminNamespaces = namespaces.filter(
+          (ns) => ns.role === NamespaceListItemRoleEnum.ADMIN || ns.role === NamespaceListItemRoleEnum.SUPER_ADMIN
+        )
         this.namespaces.set(adminNamespaces)
         const preselected =
           requestedNamespaceId && adminNamespaces.some((ns) => ns.id === requestedNamespaceId)

@@ -5,7 +5,9 @@ import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
 import io.whozoss.agentos.namespace.NamespaceService
-import io.whozoss.agentos.permissions.Action
+import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionRelation
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.user.UserService
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -22,7 +24,7 @@ class ConfigNamespaceDiagnosis(
     private val agentConfigProperties: AgentConfigProperties,
     private val userService: UserService,
     private val integrationsProperties: IntegrationsProperties,
-    private val configReadService: ConfigReadService,
+    private val permissionService: PermissionService,
 ) {
     /**
      * Whether a member's message without `@mention` in [namespaceId] reaches an agent, resolved like
@@ -59,10 +61,13 @@ class ConfigNamespaceDiagnosis(
         callerId: UUID,
         namespaceId: UUID,
     ): Map<String, Any?> {
+        val relation = permissionService.listRelationsForUser(callerId.toString(), EntityType.NAMESPACE)[namespaceId.toString()]
         val namespaceRole =
             when {
-                configReadService.hasNamespaceRight(callerId, namespaceId, Action.WRITE) -> NamespaceRole.ADMIN
-                configReadService.hasNamespaceRight(callerId, namespaceId, Action.READ) -> NamespaceRole.MEMBER
+                userService.findById(callerId)?.isAdmin == true -> NamespaceRole.ADMIN
+                relation == PermissionRelation.ADMIN -> NamespaceRole.ADMIN
+                relation == PermissionRelation.MAINTAINER -> NamespaceRole.MAINTAINER
+                relation == PermissionRelation.MEMBER -> NamespaceRole.MEMBER
                 else -> NamespaceRole.NONE
             }
         return mapOf(

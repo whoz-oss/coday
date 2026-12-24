@@ -74,15 +74,6 @@ body {
   }
 }
 
-@keyframes cd-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @keyframes cd-pulse {
   0%,
   100% {
@@ -148,29 +139,6 @@ agentos-shell {
     }
   }
 
-  /* Input — agentos-ui design system */
-  .input {
-    width: 100%;
-    border: 1px solid var(--color-divider);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font-family: var(--font-body);
-    font-size: 15px;
-    padding: 0 10px;
-    min-height: 34px;
-    outline: none;
-    border-radius: var(--radius-md, 0);
-    box-sizing: border-box;
-
-    &:focus {
-      border-color: var(--color-accent);
-    }
-
-    &::placeholder {
-      color: var(--color-neutral-500);
-    }
-  }
-
   /* Tag — base */
   .tag {
     display: inline-flex;
@@ -199,13 +167,6 @@ agentos-shell {
 .cdk-overlay-pane {
   .mat-mdc-dialog-container {
     max-height: 80vh;
-  }
-}
-
-/* Compact dialog — used for confirmation dialogs and other small modals */
-.cdk-overlay-pane.confirm-dialog-panel {
-  .mat-mdc-dialog-container {
-    height: auto;
   }
 }
 
@@ -261,48 +222,7 @@ agentos-shell {
     to bottom,
     transparent,
     transparent 3px,
-    rgba(255, 255, 255, 0.025) 3px,
-    rgba(255, 255, 255, 0.025) 6px
+    color-mix(in srgb, var(--color-text) 2.5%, transparent) 3px,
+    color-mix(in srgb, var(--color-text) 2.5%, transparent) 6px
   );
-}
-
-/* ds-kebab-menu — panel styles for CDK overlay (mat-menu rendered outside component scope).
- * CDK overlay panels are rendered inside .cdk-overlay-container, a child of body, OUTSIDE agentos-shell. The skin
- * tokens are declared on the root (colors.scss, scope contract), so the panels inherit the active skin and mode with
- * no copy of a palette. Colours, shape, border and shadow of the menu come from the Material adapter (menu-overrides);
- * only the ds-kebab-menu specifics are here. The class is exclusive to agentos-ui.
- */
-.ds-kebab-panel {
-  --mat-menu-item-label-text-font: var(--font-body);
-  --mat-menu-item-label-text-size: 15px;
-  --mat-menu-item-label-text-weight: 500;
-
-  &.mat-mdc-menu-panel {
-    min-width: 160px;
-  }
-
-  .mat-mdc-menu-content {
-    padding: 5px !important;
-  }
-
-  .mat-mdc-menu-item {
-    border-radius: var(--radius-sm, 0);
-    min-height: 36px;
-    padding: 0 10px;
-    font-family: var(--font-body) !important;
-
-    &[data-variant='danger'] {
-      --mat-menu-item-label-text-color: var(--color-error);
-      --mat-menu-item-hover-state-layer-color: color-mix(in srgb, var(--color-error) 10%, transparent);
-
-      .mat-icon {
-        color: var(--color-error);
-      }
-    }
-  }
-
-  .mat-divider {
-    margin: 4px 0;
-    border-color: var(--color-divider);
-  }
 }

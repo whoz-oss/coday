@@ -9,7 +9,7 @@ import java.time.Instant
  *
  * Both [favorite] and [readAt] come from the `[:WATCHES]` relationship properties.
  *
- * @property relation The caller's direct permission relation (ADMIN or MEMBER).
+ * @property relation The caller's direct permission relation (ADMIN or MEMBER; cases only, so never MAINTAINER).
  * @property favorite True when the user has favorited the entity.
  *   Maps directly to [io.whozoss.agentos.sdk.api.case.CaseDto.favorite].
  * @property readAt Timestamp of the user's last read; null means never read (unread).

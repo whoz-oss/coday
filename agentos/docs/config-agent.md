@@ -91,6 +91,15 @@ created without an explicit `enabled`.
   history. Integration parameters are masked closed by default (only keys such as `baseUrl` are
   shown) and auth setting secrets are fully masked. To copy an integration faithfully the agent
   uses `copyFrom` (below) rather than reading its parameters.
+- **Agent deployment** is off by default (`agentos.config-agent.allow-agent-deployment`, env
+  `AGENTOS_CONFIG_AGENT_ALLOW_AGENT_DEPLOYMENT`, platform-wide, read at startup). With `false`, `propose`
+  refuses every operation that changes where an agent is deployed or takes it away from its users: `DEPLOY`,
+  `UNDEPLOY`, `DISABLE` (it undeploys), `deployTo: NAMESPACE`, `deployedOnNamespace` set to any value (create or
+  update), and an update setting `enabled` to `false`. It answers with `errorType` `AGENT_DEPLOYMENT_NOT_ALLOWED`,
+  and apply reports `DENIED` for such an operation of an older plan; each refusal is logged (`WARN`, agent, case,
+  user, op, target, scope). `ENABLE` (which never deploys, but makes the agent available again to the user groups
+  it is still deployed to), `deployTo: NONE` and the manual changes by admins are not affected. It is a platform
+  property, not an integration parameter, so that no agent can propose to lift it.
 
 ## Plans
 
@@ -103,7 +112,8 @@ created without an explicit `enabled`.
   with the REST DTO fields. `{"$op": "<ref>"}` stands for the id an earlier operation of the plan
   creates. A new agent needs an explicit `value.enabled` (the REST API creates it disabled
   otherwise, and nobody can use it) and `deployTo: NAMESPACE | NONE`; `NAMESPACE` deploys it on the
-  namespace it is created in, or on the current one for a platform agent.
+  namespace it is created in, or on the current one for a platform agent, when the platform allows agent
+  deployment (`NONE` otherwise).
 - `CREATE` of an `INTEGRATION` may name `copyFrom`, the id of an integration within the bounds: at
   apply time the server reads it through `IntegrationConfigApi.getById` with the rights of the user
   who clicks, drops its id and scope, and merges `value` over it (objects key by key), so the agent
@@ -138,7 +148,8 @@ created without an explicit `enabled`.
   names a scope is refused with a message saying the scope comes from the provider. A model is named by
   its `alias`, else its `apiModelName`; the read list shows each with its `aiProviderId` and provider name,
   and reading one by id requires reading its provider. Models are unique per alias within a provider.
-- `ENABLE`, `DISABLE`, `DEPLOY`, `UNDEPLOY` (agents only) target an `id`. `DEPLOY` and `UNDEPLOY`
+- `ENABLE`, `DISABLE`, `DEPLOY`, `UNDEPLOY` (agents only) target an `id`; `DISABLE`, `DEPLOY` and `UNDEPLOY` need
+  the platform to allow agent deployment. `DEPLOY` and `UNDEPLOY`
   act on the current namespace, or on the namespace their `scope` names (one the user administers or
   one the plan creates).
 
@@ -153,7 +164,8 @@ creates, and an agent can run on a model the same plan creates).
 
 A plan can create a namespace and configure it in one card, for example to copy the setup of the
 current namespace: `CREATE NAMESPACE` (ref `ns`), then the entities with
-`scope.namespaceId: {"$op": "ns"}`, and `DEPLOY` of existing platform agents with the same scope.
+`scope.namespaceId: {"$op": "ns"}`, and `DEPLOY` of existing platform agents with the same scope
+(that `DEPLOY` needs the agent deployment setting; otherwise the admin deploys them after the plan).
 Agents of the current namespace cannot be deployed elsewhere (the REST API refuses it): copy them
 with `CREATE` instead.
 

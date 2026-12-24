@@ -19,9 +19,13 @@ import {
   AvatarComponent,
   BlueprintDirective,
   ButtonDirective,
+  ControlDirective,
   IconButtonDirective,
+  PopoverDirective,
+  SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
+  SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
@@ -63,7 +67,10 @@ let nextSearchInputId = 0
     ShellUserMenuComponent,
     BlueprintDirective,
     ButtonDirective,
+    ControlDirective,
     IconButtonDirective,
+    PopoverDirective,
+    SearchFieldComponent,
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
@@ -71,6 +78,7 @@ let nextSearchInputId = 0
     NamespaceSectionsComponent,
     NotificationBellComponent,
     AppVersionComponent,
+    SpinnerComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',
@@ -214,8 +222,6 @@ export class ShellSidebarComponent {
   readonly namespaces = input.required<NamespaceListItem[]>()
   readonly showNsPicker = input.required<boolean>()
   readonly nsMenuOpen = input.required<boolean>()
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
   /**
    * "All at once" mode: no namespace picker, every namespace is a section of the case list (a badge when compact).
    * Off: today's picker and single case list.

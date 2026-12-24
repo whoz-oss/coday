@@ -1,0 +1,91 @@
+<ds-page>
+  <ds-section-header title="Prompt">
+    <button dsButton variant="ghost" type="button" title="Back to prompts" (click)="back()">
+      &larr; {{ isPlatformMode ? 'Platform prompts' : 'Prompts' }}
+    </button>
+    @if (prompt() && canMaintain()) {
+      <a headerMeta class="ds-link" [routerLink]="editRoute()">Edit prompt &rarr;</a>
+    }
+    @if (isPlatformMode) {
+      <ds-tag headerMeta variant="outline">Platform level</ds-tag>
+    }
+  </ds-section-header>
+
+  @if (isLoading()) {
+    <ds-spinner showLabel label="Loading…" />
+  } @else if (hasError()) {
+    <ds-notice>Failed to load prompt.</ds-notice>
+  } @else if (prompt(); as p) {
+    @if (exportError()) {
+      <ds-notice>{{ exportError() }}</ds-notice>
+    }
+    <ds-card heading="General">
+      @if (canMaintain()) {
+        <div class="ds-inline">
+          <button dsButton type="button" [disabled]="isExporting()" (click)="exportYaml()">
+            {{ isExporting() ? 'Exporting…' : 'Export as YAML' }}
+          </button>
+        </div>
+      }
+      <dl dsDefinitionList>
+        <dt>Name</dt>
+        <dd class="ds-mono">{{ p.name }}</dd>
+
+        @if (p.title) {
+          <dt>Title</dt>
+          <dd>{{ p.title }}</dd>
+        }
+
+        @if (p.description) {
+          <dt>Description</dt>
+          <dd>{{ p.description }}</dd>
+        }
+
+        <dt>Scope</dt>
+        <dd>{{ p.namespaceId ? 'Namespace' : 'Platform' }}</dd>
+
+        <dt>Source language</dt>
+        <dd>{{ p.sourceLanguage }}</dd>
+
+        @if (p.createdBy) {
+          <dt>Created by</dt>
+          <dd>{{ p.createdBy }}</dd>
+        }
+        @if (p.updatedOn) {
+          <dt>Last updated</dt>
+          <dd>{{ p.updatedOn }}</dd>
+        }
+      </dl>
+    </ds-card>
+
+    <ds-card [heading]="'Parameters (' + p.parameters.length + ')'">
+      @if (p.parameters.length === 0) {
+        <p class="ds-hint">No parameters defined.</p>
+      } @else {
+        <dl dsDefinitionList>
+          @for (param of p.parameters; track param.name) {
+            <dt class="ds-mono">{{ param.name }}</dt>
+            <dd>
+              {{ param.description || '—' }}
+              <span class="ds-hint">Default: </span><span class="ds-mono">{{ param.defaultValue }}</span>
+            </dd>
+          }
+        </dl>
+      }
+    </ds-card>
+
+    <ds-card [heading]="'Content (' + p.content.length + ')'">
+      @if (p.content.length === 0) {
+        <p class="ds-hint">This prompt has no content.</p>
+      } @else {
+        <ul class="ds-list">
+          @for (entry of p.content; track $index) {
+            <li>
+              <pre class="ds-pre">{{ entry }}</pre>
+            </li>
+          }
+        </ul>
+      }
+    </ds-card>
+  }
+</ds-page>

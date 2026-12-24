@@ -3,7 +3,8 @@
   min-width: 0;
 }
 
-fieldset {
+// Not a surface: a dsSurface fieldset (.step-contract) keeps the frame of the primitive, a bare type reset would beat it.
+fieldset:not(.ds-surface) {
   border: 0;
   padding: 0;
   margin: 0;
@@ -16,25 +17,7 @@ legend {
   overflow: hidden;
   clip-path: inset(50%);
 }
-textarea,
-select,
-input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 10px;
-  background: var(--color-surface-muted);
-  color: inherit;
-  border: 1px solid var(--color-divider);
-  border-radius: 6px;
-  font: inherit;
-}
-textarea {
-  display: block;
-  resize: vertical;
-}
-label {
-  display: block;
-}
+// The fields are `ds-form-field` + `dsControl`; only the layout of the blocks around them is local.
 .composer-actions,
 .dependency-chips {
   display: flex;
@@ -56,21 +39,11 @@ label {
 .dependencies p {
   margin-block: 6px 10px;
 }
-select:focus-visible,
-input:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
 .action-row {
   display: flex;
   gap: 8px;
   align-items: center;
   margin-bottom: 10px;
-}
-.action-row label {
-  flex: 1;
-  min-width: 0;
 }
 .save-actions {
   display: flex;
@@ -84,9 +57,8 @@ textarea:focus-visible {
   gap: 12px;
   margin-bottom: 12px;
 }
-.save-fields label {
+.save-fields ds-form-field {
   flex: 1 1 180px;
-  min-width: 0;
 }
 h2 {
   font-size: 18px;
@@ -104,9 +76,8 @@ p {
 
 .step-contract {
   min-width: 0;
+  margin: 0;
   padding: 16px;
-  border: 1px solid var(--color-divider);
-  border-radius: 8px;
 }
 
 /* Read-only marker of an archived (DEPRECATED) definition: a `ds-tag`, kept apart from the sentence that follows. */
@@ -158,18 +129,9 @@ h1 {
   font-size: 14px;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .json-block {
   margin: 0;
   padding: 20px 24px;
-  border-radius: var(--radius-md, 0);
-  border: 1px solid var(--color-divider);
-  background: var(--color-surface-muted);
   font-family: var(--font-heading);
   font-size: 13px;
   line-height: 1.6;

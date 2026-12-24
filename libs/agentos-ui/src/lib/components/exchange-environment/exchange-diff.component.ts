@@ -10,7 +10,14 @@ import {
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
 import { FormsModule } from '@angular/forms'
 import { forkJoin, from, map, Subscription } from 'rxjs'
-import { ButtonDirective, IconButtonDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  IconButtonDirective,
+  NoticeComponent,
+  SearchFieldComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { MatIcon } from '@angular/material/icon'
 import {
   DiffFile,
@@ -21,7 +28,16 @@ import {
 
 @Component({
   selector: 'agentos-exchange-diff',
-  imports: [ButtonDirective, FormsModule, IconButtonDirective, MatIcon],
+  imports: [
+    ButtonDirective,
+    ControlDirective,
+    FormsModule,
+    IconButtonDirective,
+    MatIcon,
+    NoticeComponent,
+    SearchFieldComponent,
+    SpinnerComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './exchange-diff.component.scss',
@@ -40,13 +56,16 @@ import {
       </header>
       <div class="diff-layout">
         <nav aria-label="Changed files">
-          <input
-            type="search"
-            placeholder="Filter files…"
-            aria-label="Filter changed files"
-            [ngModel]="filter()"
-            (ngModelChange)="filter.set($event)"
-          />
+          <ds-search-field class="exchange-diff__filter">
+            <input
+              dsControl
+              type="search"
+              placeholder="Filter files…"
+              aria-label="Filter changed files"
+              [ngModel]="filter()"
+              (ngModelChange)="filter.set($event)"
+            />
+          </ds-search-field>
           @for (file of filtered(); track file.path) {
             <button
               type="button"
@@ -69,18 +88,21 @@ import {
             <p>No changed files</p>
           }
         </nav>
-        <main aria-live="polite">
+        <main>
           @if (selected(); as file) {
             <h3>{{ file.path }}</h3>
           }
           @if (loading()) {
-            <p role="status">Loading diff…</p>
+            <ds-spinner size="sm" showLabel label="Loading diff…" />
           }
           @if (message()) {
-            <p role="status">{{ message() }}</p>
+            <ds-notice tone="info">{{ message() }}</ds-notice>
           }
           @if (error()) {
-            <p role="alert">Couldn't load this diff. <button dsButton type="button" (click)="retry()">Retry</button></p>
+            <ds-notice>
+              Couldn't load this diff.
+              <button dsButton dsNoticeActions type="button" (click)="retry()">Retry</button>
+            </ds-notice>
           }
           <div class="diff-content" [innerHTML]="html()"></div>
         </main>

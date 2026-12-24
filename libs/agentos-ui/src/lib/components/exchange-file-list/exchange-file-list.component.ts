@@ -5,7 +5,7 @@ import { ExchangeFileRow, ExchangeItemComponent } from '../exchange-item/exchang
 /**
  * ExchangeFileListComponent — dense vertical list of exchange file rows for one scope.
  *
- * Replaces `ds-entity-list` (a full-page pattern). Per-row actions are rebuilt into an
+ * Per-row actions are rebuilt into an
  * `ExchangeFileRef` using this list's `scope`. Active-row highlight is wired by hand.
  *
  * Loading / empty / error states are owned by the parent section (exchange-drawer); this

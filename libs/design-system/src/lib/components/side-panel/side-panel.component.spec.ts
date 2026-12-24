@@ -81,4 +81,13 @@ describe('SidePanelComponent', () => {
     const { el } = setup()
     expect(el.querySelector('ds-side-panel')!.hasAttribute('title')).toBe(false)
   })
+
+  it('adds no dialog role, no aria-modal and no tabindex: a frame is never modal', () => {
+    const { el } = setup()
+    for (const node of [el.querySelector('ds-side-panel')!, el.querySelector('.ds-side-panel__header')!]) {
+      expect(node.hasAttribute('role')).toBe(false)
+      expect(node.hasAttribute('aria-modal')).toBe(false)
+      expect(node.hasAttribute('tabindex')).toBe(false)
+    }
+  })
 })

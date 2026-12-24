@@ -1,11 +1,13 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { AgentConfig, Skill } from '@whoz-oss/agentos-api-client'
 import { DisclosureComponent, DS_PAGE_KIT, TagComponent } from '@whoz-oss/design-system'
 import { catchError, forkJoin, of } from 'rxjs'
 import { MarkdownPipe } from '../../pipes/markdown.pipe'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { AgentStateService } from '../../services/agent-state.service'
+import { UserStateService } from '../../services/user-state.service'
 import { skillGrantOf } from '../../services/skill-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
 import { downloadTextFile } from '../../utils/download-text-file'
@@ -46,12 +48,22 @@ export class SkillInspectComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef)
   private readonly skillState = inject(SkillStateService)
   private readonly agentState = inject(AgentStateService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
+  private readonly userState = inject(UserStateService)
 
   protected readonly namespaceId: string | undefined = this.route.snapshot.params['namespaceId'] as string | undefined
   protected readonly skillId = this.route.snapshot.params['skillId'] as string
 
   /** True when viewing from the platform admin section (no namespaceId in route). */
   protected readonly isPlatformMode = !this.namespaceId
+
+  /**
+   * Editing needs the server's MAINTAIN level. On a platform skill only a super-admin holds it, and this page is open
+   * to every user. The export only needs READ: it is not gated by this flag.
+   */
+  protected readonly canMaintain = this.namespaceId
+    ? toSignal(this.namespaceRole.canMaintainNamespace$(this.namespaceId), { initialValue: false })
+    : computed(() => this.userState.currentUser()?.isAdmin === true)
 
   protected readonly isLoading = signal(true)
   protected readonly hasError = signal(false)

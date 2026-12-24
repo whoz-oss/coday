@@ -7,7 +7,13 @@ import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
-import { ButtonDirective } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  dsDialogSize,
+  EmptyStateComponent,
+  NoticeComponent,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 import { FactoryStore } from '../../core/factory.store'
 import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
@@ -30,10 +36,13 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
   imports: [
     RouterLink,
     ButtonDirective,
+    EmptyStateComponent,
     MatChipsModule,
     MatIconModule,
     MatFormFieldModule,
     MatSelectModule,
+    NoticeComponent,
+    SurfaceDirective,
     WorkstreamCardComponent,
     UsdPipe,
     TokensPipe,
@@ -141,7 +150,7 @@ export class WorkstreamsPageComponent {
         const run = this.store.runs().find((r) => r.id === runId)
         if (run)
           this.dialog.open(RelaunchRunDialogComponent, {
-            width: '560px',
+            ...dsDialogSize('md'),
             data: { workflowId: run.id, namespaceId: run.namespaceId },
           })
         return
@@ -170,7 +179,10 @@ export class WorkstreamsPageComponent {
       destructive: true,
     }
     this.dialog
-      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, { data, width: '440px' })
+      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        ...dsDialogSize('sm'),
+        data,
+      })
       .afterClosed()
       .subscribe((confirmed) => {
         if (confirmed === true) this.store.remove(runId)

@@ -38,14 +38,18 @@ import {
 } from '../../services/exchange-state.service'
 import {
   ButtonDirective,
+  ControlDirective,
   EmptyStateComponent,
   IconButtonComponent,
   IconButtonDirective,
   KebabMenuComponent,
   KebabMenuItem,
+  NoticeComponent,
   PanelSectionComponent,
+  SearchFieldComponent,
   SidePanelComponent,
   SpinnerComponent,
+  SurfaceDirective,
 } from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
 import { ExchangeSelectionRequest } from '../../services/exchange-selection-request.service'
@@ -96,12 +100,12 @@ interface ExchangeNameForm {
  *
  * Two scopes are rendered as sections:
  *   - Case files      — read + (when canWriteCase) upload / delete.
- *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin) upload / delete.
+ *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin or maintainer) upload / delete.
  *
  * Selecting a file swaps the list for the content viewer (narrow drawer); the viewer's back
  * button returns to the lists. In `page` mode (namespace settings) the lists and the viewer sit side by side, with no
  * header and no case section. A section is hidden entirely when not visible (forbidden →
- * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (retry banner) / empty
+ * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (notice with Retry) / empty
  * (empty-state) / ready (list).
  *
  * Kept presentational, OnPush, I/O in signals (decision #8).
@@ -111,13 +115,17 @@ interface ExchangeNameForm {
   standalone: true,
   imports: [
     ButtonDirective,
+    ControlDirective,
     ExchangeEnvironmentComponent,
     IconButtonComponent,
     IconButtonDirective,
     KebabMenuComponent,
+    NoticeComponent,
     PanelSectionComponent,
+    SearchFieldComponent,
     SidePanelComponent,
     SpinnerComponent,
+    SurfaceDirective,
     EmptyStateComponent,
     ExchangeFileListComponent,
     ExchangeFolderNavComponent,

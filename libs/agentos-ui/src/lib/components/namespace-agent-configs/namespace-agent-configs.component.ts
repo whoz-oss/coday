@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   AgentConfig,
@@ -10,11 +10,15 @@ import {
 import {
   ButtonDirective,
   CheckDirective,
+  EmptyStateComponent,
+  NoticeComponent,
   SectionHeaderComponent,
+  SpinnerComponent,
   TableDirective,
   TagComponent,
 } from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, of, switchMap } from 'rxjs'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
@@ -31,7 +35,10 @@ interface AgentConfigRow {
   imports: [
     ButtonDirective,
     CheckDirective,
+    EmptyStateComponent,
+    NoticeComponent,
     SectionHeaderComponent,
+    SpinnerComponent,
     TableDirective,
     TagComponent,
     TableFilterComponent,
@@ -46,7 +53,11 @@ export class NamespaceAgentConfigsComponent {
   private readonly router = inject(Router)
   private readonly destroyRef = inject(DestroyRef)
   private readonly controller = inject(AgentConfigControllerService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
   protected readonly namespaceId = this.route.snapshot.params['namespaceId'] as string
+  protected readonly canMaintain = toSignal(this.namespaceRole.canMaintainNamespace$(this.namespaceId), {
+    initialValue: false,
+  })
   private readonly refresh$ = new BehaviorSubject<void>(undefined)
   protected readonly configFiles = injectConfigFileStatuses(this.namespaceId, ConfigFileKindEnum.AGENT, this.refresh$)
   protected readonly isLoading = signal(true)
@@ -155,7 +166,9 @@ export class NamespaceAgentConfigsComponent {
     })
   }
   protected canLaunch(row: AgentConfigRow): boolean {
-    return row.scope === 'namespace' && row.config.executionMode === AgentConfigExecutionModeEnum.LOOP
+    return (
+      row.scope === 'namespace' && this.canMaintain() && row.config.executionMode === AgentConfigExecutionModeEnum.LOOP
+    )
   }
   protected mode(row: AgentConfigRow): string {
     return (
