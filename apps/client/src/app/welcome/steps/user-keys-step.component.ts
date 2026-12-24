@@ -6,10 +6,9 @@ const MIN_KEY_LENGTH = 8
 
 /**
  * Managed mode only: shown on `/welcome` instead of the loading page when the platform offers AI providers and the user's
- * profile is not complete: no email yet, and/or no personal key while no platform provider has a key of its own (a key
- * held by the platform is enough to start, see `SetupStateService.checkUserKeys`). Coday cannot start without them, so the
- * step is mandatory (no way to skip it). Each key typed is saved as a user-global provider of the same name (it overlays
- * the platform one); one key is enough, the ones left empty are not set.
+ * profile is not complete: no email yet, and/or no personal key for any of those providers. Coday cannot start without
+ * them, so the step is mandatory (no way to skip it). Each key typed is saved as a user-global provider of the same name
+ * (it overlays the platform one); one key is enough, the ones left empty are not set.
  */
 @Component({
   selector: 'app-user-keys-step',
