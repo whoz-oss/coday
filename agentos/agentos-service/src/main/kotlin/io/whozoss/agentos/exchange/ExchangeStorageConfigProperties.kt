@@ -17,6 +17,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * Override with environment variables (Spring Boot relaxed binding):
  * - AGENTOS_EXCHANGE_MOUNT_ROOT
  * - AGENTOS_EXCHANGE_ALLOWED_UPLOAD_EXTENSIONS (comma-separated)
+ * - AGENTOS_EXCHANGE_EXTRACT_MAX_ENTRIES
+ * - AGENTOS_EXCHANGE_EXTRACT_MAX_TOTAL_SIZE_BYTES
+ * - AGENTOS_EXCHANGE_EXTRACT_MAX_DEPTH
  */
 @ConfigurationProperties(prefix = "agentos.exchange")
 data class ExchangeStorageConfigProperties(
@@ -36,7 +39,7 @@ data class ExchangeStorageConfigProperties(
     val allowedUploadExtensions: Set<String> =
         setOf(
             "txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "xml", "html", "htm", "log",
-            "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp",
+            "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "zip",
             "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "odt", "ods",
             "js", "ts", "py", "java", "kt", "kts", "sh", "sql", "css", "scss", "ini", "toml", "properties",
         ),
@@ -47,4 +50,26 @@ data class ExchangeStorageConfigProperties(
      * read path. Overridable via `AGENTOS_EXCHANGE_READ_MAX_SIZE_BYTES`. Default 100 MB.
      */
     val readMaxSizeBytes: Long = 100L * 1024 * 1024,
+    /** Limits applied when a zip archive is extracted into a folder. */
+    val extract: ExchangeExtractProperties = ExchangeExtractProperties(),
+)
+
+/**
+ * Limits of an archive extraction, bound from `agentos.exchange.extract`. They protect the disk against a
+ * zip bomb: the archive's own declared sizes are never trusted, the bytes actually written are counted.
+ */
+data class ExchangeExtractProperties(
+    /** Most entries an archive may hold. Overridable via `AGENTOS_EXCHANGE_EXTRACT_MAX_ENTRIES`. Default 10000. */
+    val maxEntries: Int = 10_000,
+    /**
+     * Most bytes an extraction may write. Overridable via `AGENTOS_EXCHANGE_EXTRACT_MAX_TOTAL_SIZE_BYTES`.
+     * Default 500 MB.
+     */
+    val maxTotalSizeBytes: Long = 500L * 1024 * 1024,
+    /**
+     * Deepest folder nesting an extraction may create, counted in path segments. Overridable via
+     * `AGENTOS_EXCHANGE_EXTRACT_MAX_DEPTH`. Default 20, the depth the recursive manifest walks, so extracted
+     * files stay visible to it.
+     */
+    val maxDepth: Int = 20,
 )

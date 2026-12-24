@@ -53,13 +53,17 @@ internal class ExchangeScopeOperations(
         size: Int,
         sort: ExchangeDirectorySort,
         capability: ExchangeCapability,
+        archive: String? = null,
     ): ExchangeDirectoryListing {
         val pageSize = size.coerceIn(1, MAX_PAGE_SIZE)
         val safePage = page.coerceAtLeast(0)
         val (entries, total) =
             mapStorageErrors {
                 try {
-                    exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
+                    when {
+                        archive.isNullOrBlank() -> exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
+                        else -> exchangeStorageService.listArchiveDirectory(root, archive, path, safePage, pageSize, sort)
+                    }
                 } catch (e: NotDirectoryException) {
                     throw BadRequestException("Not a directory")
                 }
@@ -81,17 +85,47 @@ internal class ExchangeScopeOperations(
         capability: ExchangeCapability,
     ): ExchangeManifest = ExchangeManifest(exchangeStorageService.listManifest(root, scope), capability)
 
-    /** Read a file's text content under [root], mapping storage failures to HTTP statuses. */
+    /**
+     * Read a file's text content under [root], or, with [archive] (the path of a `.zip` file under [root]), that of
+     * the entry [path] of the archive, mapping storage failures to HTTP statuses.
+     */
     fun content(
         root: Path,
         path: String,
-    ): ExchangeFileContent = mapStorageErrors { exchangeStorageService.readContent(root, path) }
+        archive: String? = null,
+    ): ExchangeFileContent =
+        mapStorageErrors {
+            when {
+                archive.isNullOrBlank() -> exchangeStorageService.readContent(root, path)
+                else -> exchangeStorageService.readArchiveContent(root, archive, path)
+            }
+        }
 
-    /** Stream a file's raw bytes under [root] as an attachment download. */
+    /** Stream a file's raw bytes under [root], or those of an entry of the archive [archive], as an attachment download. */
     fun download(
         root: Path,
         path: String,
-    ): ResponseEntity<ByteArray> = downloadResponse(mapStorageErrors { exchangeStorageService.readBytes(root, path) }, path)
+        archive: String? = null,
+    ): ResponseEntity<ByteArray> =
+        downloadResponse(
+            mapStorageErrors {
+                when {
+                    archive.isNullOrBlank() -> exchangeStorageService.readBytes(root, path)
+                    else -> exchangeStorageService.readArchiveBytes(root, archive, path)
+                }
+            },
+            path,
+        )
+
+    /** Extract the zip archive [request] into a folder named after it, next to it (see [ExchangeStorageService.extractArchive]). */
+    fun extract(
+        root: Path,
+        request: ExchangeArchiveExtractRequest,
+        logTarget: String,
+    ): ExchangeDirectoryEntry {
+        logger.debug { "Extracting archive '${request.path}' in $logTarget" }
+        return mapStorageErrors { exchangeStorageService.extractArchive(root, request.path) }
+    }
 
     /**
      * Validate the upload against the extension allow-list, then create the file in the folder [directory]
@@ -187,6 +221,8 @@ internal class ExchangeScopeOperations(
      * - a missing target -> 404 [ResourceNotFoundException] ([NoSuchFileException]).
      * - a non-UTF-8 file read -> 400 [BadRequestException] ([CharacterCodingException]).
      * - a file above the read limit -> 422 [UnprocessableEntityException] ([ExchangeFileTooLargeException]).
+     * - an invalid, corrupt or unsafe zip archive -> 400 [BadRequestException] ([ExchangeArchiveException]).
+     * - an extraction above a configured limit -> 422 [UnprocessableEntityException] ([ExchangeExtractLimitException]).
      * - an invalid path (traversal, over-long segment, blank, illegal chars) -> 400 [BadRequestException]
      *   ([InvalidExchangePathException]).
      * - any other I/O failure -> 400 [BadRequestException] ([IOException]; generic message, since the
@@ -217,6 +253,12 @@ internal class ExchangeScopeOperations(
         } catch (e: ExchangeFileTooLargeException) {
             logger.warnSafe(e) { "Exchange file too large" }
             throw UnprocessableEntityException(e.message ?: "File is too large to read")
+        } catch (e: ExchangeExtractLimitException) {
+            logger.warnSafe(e) { "Exchange extraction limit exceeded" }
+            throw UnprocessableEntityException(e.message ?: "Archive exceeds the extraction limits")
+        } catch (e: ExchangeArchiveException) {
+            logger.warnSafe(e) { "Exchange archive error" }
+            throw BadRequestException(e.message ?: "Not a valid zip archive")
         } catch (e: IOException) {
             // Generic message on purpose: a raw FileSystemException carries the absolute server path.
             logger.warnSafe(e) { "Exchange I/O error" }

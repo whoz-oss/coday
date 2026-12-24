@@ -27,6 +27,19 @@ class ExchangeFileTooLargeException(message: String) : RuntimeException(message)
 class ExchangeEditConflictException(message: String) : RuntimeException(message)
 
 /**
+ * Thrown when a zip archive cannot be browsed or extracted: it is not a zip, it is corrupt, or an entry
+ * name is unsafe or conflicts with another. The message is safe to show (no server path). Callers map
+ * this to HTTP 400 Bad Request.
+ */
+class ExchangeArchiveException(message: String) : RuntimeException(message)
+
+/**
+ * Thrown when extracting an archive would exceed one of the `agentos.exchange.extract.*` limits (entries,
+ * written bytes, depth). Callers map this to HTTP 422 Unprocessable Entity.
+ */
+class ExchangeExtractLimitException(message: String) : RuntimeException(message)
+
+/**
  * Body of the `PUT .../files/content` endpoints: the full new text of an existing file.
  *
  * [etag] is the one returned when the content was read; when present, the write is refused if the
@@ -54,6 +67,14 @@ data class ExchangeFolderCreateRequest(
 data class ExchangeMoveRequest(
     val from: String,
     val to: String,
+)
+
+/**
+ * Body of the `POST .../files/extract` endpoints: the zip archive to extract, relative to the scope root.
+ * It is unpacked into a sibling folder named after it. Service-only, like [ExchangeMoveRequest].
+ */
+data class ExchangeArchiveExtractRequest(
+    val path: String,
 )
 
 /**
