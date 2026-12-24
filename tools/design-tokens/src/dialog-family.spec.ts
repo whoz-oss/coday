@@ -40,9 +40,9 @@ const withoutComments = (text: string): string =>
 
 const EXEMPT_MODAL: Readonly<Record<string, string>> = {
   'libs/agentos-ui/src/lib/components/case-shell/namespace-sections/namespace-sections.component.html':
-    'bottom sheet (panels family)',
+    'bottom sheet (panels family, WZ-36979)',
   'libs/agentos-ui/src/lib/components/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.html':
-    'drawer (panels family)',
+    'drawer (panels family, WZ-36979)',
 }
 
 // ── 2. The dialog surface and backdrop have one owner ───────────────────────────────────────────────────────────────

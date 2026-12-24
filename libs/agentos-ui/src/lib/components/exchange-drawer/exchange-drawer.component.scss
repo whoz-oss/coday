@@ -14,8 +14,8 @@
   min-height: 0;
   overflow: hidden;
   font-family: var(--font-body, sans-serif);
-  color: var(--color-text, #1d1d1f);
-  background: var(--color-bg, #f2f2f3);
+  color: var(--color-text);
+  background: var(--color-bg);
 }
 
 // Page mode (namespace settings Files): the lists and the viewer side by side, stacked on narrow screens.
@@ -42,9 +42,6 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
-  border-radius: var(--radius-md, 0);
-  background: var(--color-bg, #f2f2f3);
 }
 
 .exchange-drawer__pane--viewer > ds-empty-state {

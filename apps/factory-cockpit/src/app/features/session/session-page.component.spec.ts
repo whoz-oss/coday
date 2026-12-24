@@ -304,7 +304,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const routing = host.querySelector('section[aria-label="Conditional routing state"]')!
     const correction = host.querySelector('section[aria-label="Correction cycle"]')!
     for (const panel of [routing, correction]) {
-      expect(panel.classList.contains('sf-panel')).toBe(true)
+      expect(panel.classList.contains('ds-surface')).toBe(true)
       expect(panel.classList.contains('flow-panel')).toBe(true)
     }
     expect(routing.querySelector('p')?.classList.contains('sf-muted')).toBe(true)

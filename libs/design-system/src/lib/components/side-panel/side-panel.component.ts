@@ -9,6 +9,10 @@ import { IconButtonComponent } from '../icon-button/icon-button.component'
  * content brings its own padding. Slots: the default content is the body, an element with a `panelFooter`
  * attribute is the footer (no footer is rendered when nothing is projected).
  *
+ * A frame, not a panel engine: it adds no role, no focus trap and no initial focus. Whether it is persistent or modal
+ * is the business of the engine that holds it (ds-drawer). Headings: the title is an `h2`, the sections inside are
+ * `ds-panel-section` (`h3`).
+ *
  * The header reserves the room of the shell avatar through `--shell-avatar-gutter` (set by the shell, 0 when
  * absent), so the close button never sits under it.
  *

@@ -19,7 +19,7 @@
     <ds-notice icon="error" data-launch-targets-error="true">{{ message }}</ds-notice>
   }
 
-  <form class="sf-panel launch-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+  <form dsSurface class="launch-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
     <mat-form-field appearance="outline" class="field">
       <mat-label>Workflow</mat-label>
       <mat-select

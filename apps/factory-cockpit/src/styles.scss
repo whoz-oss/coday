@@ -16,7 +16,8 @@
  * ds.agentos-primitives, carried by <agentos-shell>; dsButton / dsIconButton: the global primitives above), `ds-*`
  * components. The Angular Material theme and its overrides
  * come from the shared adapter (libs/design-system/src/styles/_material-adapter.scss), included once in `html` below.
- * What remains here is what the cockpit alone needs: the `sf-*` utilities and the identity header of the user menu.
+ * What remains here is what the cockpit alone needs: the `sf-*` text utilities (mono, muted, id, workflow, spacer,
+ * ellipsis, spin) and the identity header of the user menu (WZ-36979).
  * Always var(--token) of the DS contract, never a color of its own.
  */
 
@@ -80,20 +81,6 @@ agentos-shell {
   .sf-workflow {
     font-family: var(--font-heading);
     color: var(--color-info-text);
-  }
-  .sf-overline {
-    margin: 0;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--color-text-secondary);
-  }
-  /* Card: page background, divider border, radius of the skin (ds.surface-card, without its hover and clipping). */
-  .sf-panel {
-    background: var(--color-bg);
-    border: 1px solid var(--color-divider);
-    border-radius: var(--radius-md, 0);
   }
   .sf-spacer {
     flex: 1 1 auto;

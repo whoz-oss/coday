@@ -6,10 +6,10 @@
 >
   @if (pageMode()) {
     <div class="exchange-drawer__split">
-      <div class="exchange-drawer__pane exchange-drawer__pane--list">
+      <div dsSurface class="exchange-drawer__pane exchange-drawer__pane--list">
         <ng-container [ngTemplateOutlet]="listsTpl" />
       </div>
-      <div class="exchange-drawer__pane exchange-drawer__pane--viewer">
+      <div dsSurface class="exchange-drawer__pane exchange-drawer__pane--viewer">
         @if (activeFile(); as ref) {
           <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
         } @else {

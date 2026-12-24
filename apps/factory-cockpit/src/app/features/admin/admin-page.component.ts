@@ -6,6 +6,7 @@ import {
   FormFieldComponent,
   NoticeComponent,
   SpinnerComponent,
+  SurfaceDirective,
 } from '@whoz-oss/design-system'
 import { FactoryApiError } from '../../core/factory-api.service'
 import { RunConcurrencyStateService } from '../../core/run-concurrency-state.service'
@@ -28,6 +29,7 @@ import { GitHubKeysPanelComponent } from './github-keys-panel/github-keys-panel.
     FormFieldComponent,
     NoticeComponent,
     SpinnerComponent,
+    SurfaceDirective,
     GitHubKeysPanelComponent,
   ],
   templateUrl: './admin-page.component.html',

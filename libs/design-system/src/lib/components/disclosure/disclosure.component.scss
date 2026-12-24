@@ -7,7 +7,7 @@
 
 .ds-disclosure--bordered {
   overflow: hidden;
-  border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-sm, 0);
 }
 
@@ -21,18 +21,18 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-text, #1d1f20);
+  color: var(--color-text);
   cursor: pointer;
   font-family: var(--font-body, sans-serif);
   font-size: t.$text-body;
   text-align: left;
 
   &:hover {
-    color: var(--color-accent-700, #416180);
+    color: var(--color-accent-700);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-accent, #5980a6);
+    outline: 2px solid var(--color-focus-ring);
     outline-offset: 2px;
   }
 }
@@ -41,8 +41,8 @@
   padding: 0.625rem 0.875rem;
 
   &:hover {
-    background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
-    color: var(--color-text, #1d1f20);
+    background: var(--color-state-hover);
+    color: var(--color-text);
   }
 }
 
@@ -61,7 +61,7 @@
 
 .ds-disclosure__chevron {
   flex-shrink: 0;
-  color: var(--color-text-secondary, #5c5c5f);
+  color: var(--color-text-secondary);
   font-size: 0.7rem;
   transition: transform 0.15s ease;
 }
@@ -79,5 +79,5 @@
 
 .ds-disclosure--bordered .ds-disclosure__body {
   padding: 0.75rem 0.875rem;
-  border-top: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  border-top: 1px solid var(--color-divider);
 }
