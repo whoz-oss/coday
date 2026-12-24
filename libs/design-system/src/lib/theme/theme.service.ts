@@ -34,9 +34,9 @@ export interface ThemeVariantDefinition {
  * table. The default variant is `DEFAULT_THEME_VARIANT`; the order here is only the display order.
  */
 export const THEME_VARIANT_DEFINITIONS = [
-  { id: 'whoz-oss', label: 'Whoz OSS', description: 'Bleu franc, Roboto, formes arrondies', modes: ['light', 'dark'] },
-  { id: 'industry', label: 'Industry', description: 'Bleu acier, Barlow', modes: ['light', 'dark'] },
-  { id: 'terminal', label: 'Terminal', description: 'Ambre CRT, JetBrains Mono', modes: ['light', 'dark'] },
+  { id: 'whoz-oss', label: 'Whoz OSS', description: 'Bright blue, Roboto, rounded shapes', modes: ['light', 'dark'] },
+  { id: 'industry', label: 'Industry', description: 'Steel blue, Barlow', modes: ['light', 'dark'] },
+  { id: 'terminal', label: 'Terminal', description: 'CRT amber, JetBrains Mono', modes: ['light', 'dark'] },
 ] as const satisfies readonly ThemeVariantDefinition[]
 
 export type ThemeVariant = (typeof THEME_VARIANT_DEFINITIONS)[number]['id']
@@ -138,7 +138,8 @@ const STORAGE_KEY_LEGACY = 'agentos.theme'
 
 /**
  * Skin (variant) and mode (light / dark / follow the OS) of the whole app. Persists the choice, reflects the resolved
- * theme on `<html data-theme>` and tracks the OS preference while in `system` mode.
+ * theme on `<html data-theme>`, mirrors the page background (`--color-bg`) into `<meta name="theme-color">` so the
+ * browser / PWA bar matches the skin, and tracks the OS preference while in `system` mode.
  *
  * The stored choice is never rewritten to fit a variant: a light-only variant renders light whatever the stored mode,
  * and the user's mode comes back as soon as they switch to a variant that supports it.
@@ -200,6 +201,18 @@ export class DsThemeService implements OnDestroy {
     const attr = themeAttribute(state.variant, effectiveMode)
     if (attr) document.documentElement.setAttribute('data-theme', attr)
     else document.documentElement.removeAttribute('data-theme')
+    this.syncThemeColor()
+  }
+
+  /**
+   * Mirrors the page background of the active skin into `<meta name="theme-color">`, when the page has one and the
+   * skin tokens are loaded (otherwise the meta keeps its initial value).
+   */
+  private syncThemeColor(): void {
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (!meta) return
+    const background = getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim()
+    if (background) meta.setAttribute('content', background)
   }
 
   private readStored(): ThemeState {

@@ -281,7 +281,88 @@ describe('DsThemeService', () => {
     })
   })
 
+  describe('theme-color meta', () => {
+    let background: string
+
+    const addMeta = (content: string): HTMLMetaElement => {
+      const meta = document.createElement('meta')
+      meta.name = 'theme-color'
+      meta.content = content
+      document.head.appendChild(meta)
+      return meta
+    }
+
+    beforeEach(() => {
+      background = '#123456'
+      // The skin tokens are not loaded in a unit test: the computed background of <html> is stubbed.
+      const realGetComputedStyle = window.getComputedStyle.bind(window)
+      jest.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudo?: string | null) => {
+        if (element !== document.documentElement) return realGetComputedStyle(element, pseudo)
+        return {
+          getPropertyValue: (name: string) => (name === '--color-bg' ? background : ''),
+        } as unknown as CSSStyleDeclaration
+      })
+    })
+
+    afterEach(() => {
+      document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove())
+    })
+
+    it('mirrors the page background of the skin into the meta at construction', () => {
+      const meta = addMeta('#182958')
+
+      new DsThemeService()
+
+      expect(meta.getAttribute('content')).toBe('#123456')
+    })
+
+    it('follows every skin and mode change', () => {
+      const meta = addMeta('#182958')
+      const service = new DsThemeService()
+
+      background = '#abcdef'
+      service.setTheme({ variant: 'terminal', mode: 'dark' })
+
+      expect(meta.getAttribute('content')).toBe('#abcdef')
+    })
+
+    it('follows the OS in system mode', () => {
+      const media = mockMatchMedia(false)
+      const meta = addMeta('#182958')
+      new DsThemeService()
+
+      background = '#0a0a0a'
+      media.setMatches(true)
+      systemListeners.forEach((listener) => listener())
+
+      expect(meta.getAttribute('content')).toBe('#0a0a0a')
+    })
+
+    it('does nothing, and does not throw, when the page has no theme-color meta', () => {
+      const service = new DsThemeService()
+
+      expect(() => service.setTheme({ variant: 'terminal', mode: 'dark' })).not.toThrow()
+      expect(document.head.querySelector('meta[name="theme-color"]')).toBeNull()
+    })
+
+    it('keeps the meta content when the skin tokens are not loaded (no background)', () => {
+      background = ''
+      const meta = addMeta('#182958')
+
+      new DsThemeService().setTheme({ variant: 'industry', mode: 'dark' })
+
+      expect(meta.getAttribute('content')).toBe('#182958')
+    })
+  })
+
   describe('table and helpers', () => {
+    it('has English skin descriptions', () => {
+      expect(THEME_VARIANT_DEFINITIONS.map((v) => v.description)).toEqual([
+        'Bright blue, Roboto, rounded shapes',
+        'Steel blue, Barlow',
+        'CRT amber, JetBrains Mono',
+      ])
+    })
     it('lists the three skins in display order, whoz-oss first, and the three modes', () => {
       expect(THEME_VARIANT_DEFINITIONS.map((v) => v.id)).toEqual(['whoz-oss', 'industry', 'terminal'])
       expect(THEME_VARIANTS).toEqual(['whoz-oss', 'industry', 'terminal'])
