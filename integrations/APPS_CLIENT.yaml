@@ -1,0 +1,6 @@
+name: APPS_CLIENT
+integrationType: FILE_ACCESS
+parameters:
+  rootPath: "{{NAMESPACE_CONFIG_PATH}}/apps/client"
+  readOnly: false
+  scopeGuidance: Paths are relative to apps/client/ (e.g. src/app/app.config.ts). Use DOCS_PLAN for plans.
