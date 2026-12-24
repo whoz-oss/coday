@@ -1,0 +1,60 @@
+# Miro boards through the REST API v2, from Miro's own OpenAPI document (miroapp/api-clients, OpenAPI 3.0.1).
+# Native catalogue integration (#2128): not bound to any agent yet; bind it per agent when needed.
+# Auth: MIRO_TOKEN auth setting (BEARER_TOKEN: a Miro access token, sent as `Authorization: Bearer <token>`).
+#   Get one by creating an app in Miro (Profile > Your apps), scopes boards:read + boards:write, installing it
+#   on the team and copying the access token. An OAUTH_CUSTOM setting (authorize https://miro.com/oauth/authorize,
+#   token https://api.miro.com/v1/oauth/token) can replace it later for per-user tokens, without touching this file.
+# Scope: boards and their items (sticky notes, texts, shapes, cards, frames, connectors, tags). Enterprise, SCIM,
+# legal hold, file upload (multipart) and experimental endpoints are left out on purpose.
+# Writes are enabled but no delete is exposed: a SIMPLE agent runs [WRITE] tools without confirmation, so restrict
+# them per agent with a tool allowlist when needed.
+name: MIRO
+integrationType: HTTP_API
+authSettingName: MIRO_TOKEN
+description: "Miro REST API v2 (list and read boards and their items; create and update boards, sticky notes, texts, shapes, cards, frames, connectors, tags; no delete)"
+parameters:
+  spec:
+    url: https://raw.githubusercontent.com/miroapp/api-clients/main/packages/generator/spec.json
+    refreshMinutes: 1440
+  baseUrl: https://api.miro.com
+  allowMutations: true
+  includeOperations:
+    # read
+    - get-boards
+    - get-specific-board
+    - get-board-members
+    - get-items
+    - get-specific-item
+    - get-items-within-frame
+    - get-connectors
+    - get-tags-from-board
+    - get-frame-item
+    - get-sticky-note-item
+    - get-text-item
+    - get-shape-item
+    - get-card-item
+    # write (no delete)
+    - create-board
+    - update-board
+    - create-items
+    - create-sticky-note-item
+    - update-sticky-note-item
+    - create-text-item
+    - update-text-item
+    - create-shape-item
+    - update-shape-item
+    - create-card-item
+    - update-card-item
+    - create-frame-item
+    - create-connector
+    - update-connector
+    - update-item-position-or-parent
+    - create-tag
+    - attach-tag-to-item
+  maxTools: 32
+  responseFormat: yaml
+  operations:
+    - operationId: get-items
+      ignorePaths: ["links", "data.links", "data.createdBy", "data.modifiedBy"]
+    - operationId: get-items-within-frame
+      ignorePaths: ["links", "data.links", "data.createdBy", "data.modifiedBy"]
