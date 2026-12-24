@@ -42,6 +42,8 @@
               <button
                 type="button"
                 class="shell-sidebar__ns-trigger"
+                aria-haspopup="dialog"
+                [attr.aria-expanded]="nsMenuOpen()"
                 [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
                 (click)="nsMenuToggled.emit()"
               >
@@ -87,7 +89,12 @@
                   (click)="nsMenuClosed.emit($event)"
                   (keyup.escape)="nsMenuClosed.emit($event)"
                 ></div>
-                <div class="shell-sidebar__ns-menu">
+                <div
+                  dsPopover
+                  aria-label="Namespaces"
+                  class="shell-sidebar__ns-menu"
+                  (dismissed)="nsMenuToggled.emit()"
+                >
                   <agentos-namespace-menu
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
@@ -96,7 +103,6 @@
                     (namespaceSelected)="namespaceSelected.emit($event)"
                     (projectSelected)="sharedProjectSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
-                    (closeRequested)="nsMenuToggled.emit()"
                   />
                 </div>
               }
@@ -389,6 +395,8 @@
       <button
         type="button"
         class="shell-sidebar__compact-ns-btn"
+        aria-haspopup="dialog"
+        [attr.aria-expanded]="compactNsMenuOpen()"
         [title]="selectedNamespace()?.name ?? 'Select namespace'"
         [class.shell-sidebar__compact-ns-btn--open]="compactNsMenuOpen()"
         (click)="onCompactNsBtnClick($event)"
@@ -405,9 +413,12 @@
           role="presentation"
         ></div>
         <div
+          dsPopover
+          aria-label="Namespaces"
           class="shell-sidebar__compact-ns-menu"
           [style.top.px]="compactNsMenuTop()"
           [style.left.px]="compactNsMenuLeft()"
+          (dismissed)="closeCompactNsMenu()"
         >
           <agentos-namespace-menu
             [namespaces]="namespaces()"
@@ -419,7 +430,6 @@
             (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
-            (closeRequested)="closeCompactNsMenu()"
           />
         </div>
       }

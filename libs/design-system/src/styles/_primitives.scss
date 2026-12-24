@@ -10,6 +10,9 @@
 ///   dsMenu            [dsMenu]                                 -> .ds-menu  (+ .ds-menu-item__meta, __check, .ds-menu-label; the Material menus share it through .ds-menu-panel)
 ///   dsMenuItem        button[dsMenuItem], a[dsMenuItem]        -> .ds-menu-item
 ///   dsMenuSeparator   [dsMenuSeparator]                        -> .ds-menu-separator
+///   dsPopover         [dsPopover]                              -> .ds-popover  (the menu surface, for a floating panel with a filter and lists)
+///   dsListButton      button[dsListButton], a[dsListButton]    -> .ds-list-button  (+ --current, __label, __hint; the menu item geometry)
+///   ds-option-list    (component, global look)                 -> .ds-option-list  (+ --columns, __item, __group, __label, __description, __muted, __icon, __check)
 ///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
 ///   dsSurface         [dsSurface]                              -> .ds-surface  (also the host of ds-card)
 ///
@@ -612,9 +615,16 @@ input[type='password'].ds-control {
   @include -menu-surface;
 }
 
+// A floating, non-modal panel (role=dialog) that holds a filter and lists of row buttons: the same surface as a menu.
+.ds-popover {
+  @include -menu-surface;
+}
+
 // The item colour is NOT in the shared mixin: a Material item takes its label colour from
 // `--mat-menu-item-label-text-color` (so the danger variant can change it), a dsMenuItem from `color` below.
-.ds-menu-item {
+// A dsListButton (a row action of a popover or a sheet) has the same geometry and states.
+.ds-menu-item,
+.ds-list-button {
   margin: 0;
   border: 0;
   background: transparent;
@@ -633,8 +643,9 @@ input[type='password'].ds-control {
     outline-offset: -2px;
   }
 
-  // A toggle that is on.
-  &[aria-checked='true'] {
+  // A toggle that is on, or the entry in use.
+  &[aria-checked='true'],
+  &.ds-list-button--current {
     background: var(--color-state-selected);
     color: var(--color-accent-700);
 
@@ -675,8 +686,29 @@ input[type='password'].ds-control {
   background: var(--color-divider);
 }
 
-// A group label (micro caps) inside a menu.
+// The text of a dsListButton (takes the room, ellipsised) and its trailing dimmed hint.
+.ds-list-button__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-list-button__hint {
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  font-size: t.$text-small;
+}
+
+// A group label (micro caps) inside a menu or a popover list.
 .ds-menu-label {
+  margin: 0;
   padding: 8px 10px 4px;
   color: var(--color-text-secondary);
 
@@ -719,6 +751,152 @@ input[type='password'].ds-control {
   .mat-mdc-menu-item .ds-menu-item__check {
     margin-left: auto;
     color: var(--color-accent);
+  }
+}
+
+// ── Option list (ds-option-list) ─────────────────────────────────────────────────────────────────────────────
+//
+// Global, not in the component stylesheet: a host's row template (dsOptionContent) is declared in the host component, so
+// the elements it renders carry the host's emulation attribute and an emulated rule of the list could not reach them.
+
+.ds-option-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: var(--ds-option-list-max-height, 320px);
+  overflow-y: auto;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+}
+
+.ds-option-list__group {
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-family: var(--font-body);
+  font-size: t.$text-micro;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+// A group that is not the first row: a divider above it.
+.ds-option-list__group--separated {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.ds-option-list__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: var(--ds-option-list-item-min-height, 36px);
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: t.$text-body;
+  color: var(--color-text);
+
+  &--active {
+    background: var(--color-bg-hover);
+  }
+
+  // The current choice: a subtle tint, with the checkmark. When it is also the active (hover, keyboard) row the tint
+  // deepens, so the user always sees where Enter will act.
+  &--selected {
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+}
+
+.ds-option-list__item--selected.ds-option-list__item--active {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.ds-option-list__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ds-option-list__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-option-list__description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: t.$text-small;
+  color: var(--color-text-secondary);
+}
+
+// A dimmed part of a label or a description (a parameter hint, a path).
+.ds-option-list__muted {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+
+// A leading glyph of a row.
+.ds-option-list__icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--color-text-secondary);
+}
+
+.ds-option-list__check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--color-accent);
+}
+
+// Two aligned columns: label (code font: what is typed, `/cmd` or `@name`), description, then the check.
+.ds-option-list--columns {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+
+  .ds-option-list__group {
+    grid-column: 1 / -1;
+  }
+
+  .ds-option-list__item {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: 24px;
+  }
+
+  .ds-option-list__text {
+    display: contents;
+  }
+
+  .ds-option-list__label {
+    display: flex;
+    grid-column: 1;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-code);
+    font-weight: 600;
+  }
+
+  .ds-option-list__description {
+    grid-column: 2;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  .ds-option-list__check {
+    grid-column: 3;
   }
 }
 

@@ -169,7 +169,7 @@ describe('CaseMembersComponent', () => {
       expect(rowOf(fixture, 'colleague@example.com').querySelector('ds-avatar')).not.toBeNull()
       const agentRow = rowOf(fixture, '@Architect')
       expect(agentRow.querySelector('ds-avatar')).toBeNull()
-      expect(agentRow.querySelector('.case-members__agent-avatar .material-symbols-outlined')?.textContent).toBe(
+      expect(agentRow.querySelector('.ds-member__avatar--agent .material-symbols-outlined')?.textContent).toBe(
         'smart_toy'
       )
     })
@@ -179,10 +179,10 @@ describe('CaseMembersComponent', () => {
       const fixture = render(false)
 
       const me = rowOf(fixture, 'me@example.com')
-      expect(me.querySelector('.case-members__you')?.textContent).toContain('(you)')
+      expect(me.querySelector('.ds-member__note')?.textContent).toContain('(you)')
       expect(me.querySelector('select')).toBeNull()
-      expect(me.querySelector('.case-members__member-remove')).toBeNull()
-      expect(rowOf(fixture, 'colleague@example.com').querySelector('.case-members__you')).toBeNull()
+      expect(me.querySelector('.ds-member__remove')).toBeNull()
+      expect(rowOf(fixture, 'colleague@example.com').querySelector('.ds-member__note')).toBeNull()
     })
 
     it('removes a person with a danger icon button', () => {
@@ -263,10 +263,10 @@ describe('CaseMembersComponent', () => {
 
       const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
       expect(rows).toHaveLength(2)
-      expect(rows[0]!.querySelector('.case-members__member-name')?.textContent).toBe('@Architect')
-      expect(rows[0]!.querySelector('.case-members__member-name')?.getAttribute('title')).toBe('@Architect')
-      expect(rows[0]!.querySelector('.case-members__member-email')).toBeNull()
-      expect(rows[0]!.querySelector('.case-members__member-remove')).not.toBeNull()
+      expect(rows[0]!.querySelector('.ds-member__name')?.textContent).toBe('@Architect')
+      expect(rows[0]!.querySelector('.ds-member__name')?.getAttribute('title')).toBe('@Architect')
+      expect(rows[0]!.querySelector('.ds-member__detail')).toBeNull()
+      expect(rows[0]!.querySelector('.ds-member__remove')).not.toBeNull()
       expect(agentsSection(fixture).textContent).toContain('listen silently and raise their hand')
       expect(agentsSection(fixture).textContent).not.toContain('No agents invited.')
     })
@@ -278,9 +278,9 @@ describe('CaseMembersComponent', () => {
       const fixture = render(false)
 
       const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
-      expect(rows[0]!.querySelector('.case-members__agent-warning')).toBeNull()
-      expect(rows[1]!.querySelector('.case-members__agent-warning')?.textContent).toContain('No description')
-      expect(rows[2]!.querySelector('.case-members__agent-warning')).not.toBeNull()
+      expect(rows[0]!.querySelector('.ds-member__detail')).toBeNull()
+      expect(rows[1]!.querySelector('.ds-member__detail')?.textContent).toContain('No description')
+      expect(rows[2]!.querySelector('.ds-member__detail')).not.toBeNull()
     })
 
     it('suggests the agents of the namespace by name or description, never the ones already invited', async () => {
@@ -310,7 +310,7 @@ describe('CaseMembersComponent', () => {
       invite(fixture, 'Architect')
       invite(fixture, 'Architect')
 
-      const names = Array.from(agentsSection(fixture).querySelectorAll('.case-members__member-name')).map(
+      const names = Array.from(agentsSection(fixture).querySelectorAll('.ds-member__name')).map(
         (name) => name.textContent
       )
       expect(names).toEqual(['@Architect'])
@@ -339,7 +339,7 @@ describe('CaseMembersComponent', () => {
         (
           Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
             .find((row) => row.textContent?.includes(name))!
-            .querySelector('.case-members__member-remove') as HTMLButtonElement
+            .querySelector('.ds-member__remove') as HTMLButtonElement
         ).click()
 
       remove('QA-Architect')
@@ -556,8 +556,8 @@ describe('CaseMembersComponent', () => {
       expect(guestsList(fixture).contains(row)).toBe(true)
       expect(guestsList(fixture).textContent).toContain('Guests')
       expect(row.querySelector('select')).toBeNull()
-      expect(row.querySelector('.case-members__member-role-badge')?.textContent).toContain('member')
-      expect(row.querySelector('.case-members__member-remove')).not.toBeNull()
+      expect(row.querySelector('.ds-member__role-label')?.textContent).toContain('member')
+      expect(row.querySelector('.ds-member__remove')).not.toBeNull()
       expect(fixture.nativeElement.textContent).toContain('Guests can read this conversation and its case files')
       expect(fixture.nativeElement.textContent).not.toContain('No guests.')
     })

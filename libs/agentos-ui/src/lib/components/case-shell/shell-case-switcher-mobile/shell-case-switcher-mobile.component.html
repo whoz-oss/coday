@@ -112,6 +112,8 @@
             <button
               class="mobile-drawer__ns-btn"
               type="button"
+              aria-haspopup="dialog"
+              [attr.aria-expanded]="nsMenuOpen()"
               [class.mobile-drawer__ns-btn--open]="nsMenuOpen()"
               (click)="nsMenuToggled.emit($event)"
             >
@@ -143,7 +145,7 @@
                 (click)="nsMenuClosed.emit($event)"
                 (keyup.escape)="nsMenuClosed.emit($event)"
               ></div>
-              <div class="mobile-drawer__ns-menu">
+              <div dsPopover aria-label="Namespaces" class="mobile-drawer__ns-menu" (dismissed)="closeNsMenu()">
                 <agentos-namespace-menu
                   [namespaces]="namespaces()"
                   [selectedId]="selectedNamespace()?.id ?? null"
@@ -154,7 +156,6 @@
                   (projectSelected)="sharedProjectSelected.emit($event)"
                   (starToggled)="namespaceStarToggled.emit($event)"
                   (configureRequested)="configureNamespaceRequested.emit()"
-                  (closeRequested)="closeNsMenu()"
                 />
               </div>
             }

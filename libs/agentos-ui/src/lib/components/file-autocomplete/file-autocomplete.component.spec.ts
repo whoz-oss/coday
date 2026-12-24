@@ -52,18 +52,20 @@ describe('FileAutocompleteComponent', () => {
 
   it('marks the first option active, and follows ArrowDown / ArrowUp within the list', () => {
     const { component, fixture, host } = render()
-    const selected = () =>
-      Array.from(host.querySelectorAll('[role="option"]')).map((option) => option.getAttribute('aria-selected'))
-    expect(selected()).toEqual(['true', 'false'])
+    const active = () =>
+      Array.from(host.querySelectorAll('[role="option"]')).map((option) =>
+        option.classList.contains('ds-option-list__item--active')
+      )
+    expect(active()).toEqual([true, false])
 
     component.navigate('ArrowDown')
     component.navigate('ArrowDown')
     fixture.detectChanges()
-    expect(selected()).toEqual(['false', 'true'])
+    expect(active()).toEqual([false, true])
 
     component.navigate('ArrowUp')
     fixture.detectChanges()
-    expect(selected()).toEqual(['true', 'false'])
+    expect(active()).toEqual([true, false])
   })
 
   it('emits the active file on Enter', () => {

@@ -1,14 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChildren,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, viewChild } from '@angular/core'
+import { OptionListComponent, OptionListItem } from '@whoz-oss/design-system'
 import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { EffortOption } from '../composer-autocomplete/effort-command'
 
@@ -20,18 +11,18 @@ let nextPickerId = 0
  *
  * Lists the effort levels, marks the one the case currently uses and emits the chosen option.
  * Keyboard navigation is delegated from the parent through `navigate(key)`, like the prompt
- * dropdown, whose look it shares.
+ * dropdown, whose look it shares (all are a `ds-option-list`).
  *
  * Accessibility: the list and each of its options carry an id derived from `idPrefix`, so that the element which
  * keeps the focus (the chip, or the composer textarea) can point at the active option with `aria-activedescendant`
  * (see `listboxId` and `activeOptionId`). `aria-selected` marks the level in use, not the active entry; the options
- * never take the focus, a mousedown on the list is cancelled.
+ * never take the focus, a mousedown on the list is cancelled (the list is not focusable).
  */
 @Component({
   selector: 'agentos-effort-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [OptionListComponent],
   templateUrl: './effort-autocomplete.component.html',
-  styleUrl: '../prompt-autocomplete/prompt-autocomplete.component.scss',
 })
 export class EffortAutocompleteComponent {
   /** Options matching what the user typed after /effort. */
@@ -49,7 +40,7 @@ export class EffortAutocompleteComponent {
   /** Emits when the user presses Escape — parent should close the dropdown. */
   readonly dismissed = output<void>()
 
-  protected readonly activeIndex = signal(0)
+  protected readonly activeIndex = signal<number | null>(0)
 
   /** Id of the list, for the `aria-controls` of the element that owns the picker. */
   readonly listboxId = computed(() => `${this.idPrefix()}-listbox`)
@@ -58,9 +49,22 @@ export class EffortAutocompleteComponent {
    * Id of the active option, for the `aria-activedescendant` of the element that owns the focus. Index-based on
    * purpose: it must not read `options`, a required input that a host may read this from before it is bound.
    */
-  readonly activeOptionId = computed(() => this.optionId(this.activeIndex()))
+  readonly activeOptionId = computed(() => `${this.idPrefix()}-option-${this.activeIndex() ?? 0}`)
 
-  private readonly itemRefs = viewChildren<ElementRef<HTMLLIElement>>('effortItem')
+  protected readonly rows = computed<OptionListItem<EffortOption>[]>(() =>
+    this.options().map((option) => ({
+      value: option,
+      label: `/effort ${option.label}`,
+      description: option.description + (option.effort === this.current() ? ' · current' : ''),
+    }))
+  )
+
+  /** The level in use: it gets the check and `aria-selected`. */
+  protected readonly currentChoice = computed(
+    () => this.options().find((option) => option.effort === this.current()) ?? null
+  )
+
+  private readonly list = viewChild.required<OptionListComponent<EffortOption>>(OptionListComponent)
 
   constructor() {
     // Start on the level the case uses, so Enter right after /effort keeps it instead of resetting it.
@@ -75,52 +79,7 @@ export class EffortAutocompleteComponent {
    * @param key ArrowUp | ArrowDown | Home | End | Enter | Escape
    */
   navigate(key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'Enter' | 'Escape'): void {
-    const list = this.options()
-    switch (key) {
-      case 'ArrowDown':
-        this.activeIndex.set(Math.min(this.activeIndex() + 1, list.length - 1))
-        this.scrollActiveIntoView()
-        break
-      case 'ArrowUp':
-        this.activeIndex.set(Math.max(this.activeIndex() - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Home':
-        this.activeIndex.set(0)
-        this.scrollActiveIntoView()
-        break
-      case 'End':
-        this.activeIndex.set(Math.max(list.length - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Enter': {
-        const option = list[this.activeIndex()]
-        if (option) this.selected.emit(option)
-        break
-      }
-      case 'Escape':
-        this.dismissed.emit()
-        break
-    }
-  }
-
-  protected onItemClick(option: EffortOption): void {
-    this.selected.emit(option)
-  }
-
-  protected optionId(index: number): string {
-    return `${this.idPrefix()}-option-${index}`
-  }
-
-  protected isActive(index: number): boolean {
-    return this.activeIndex() === index
-  }
-
-  protected isCurrent(option: EffortOption): boolean {
-    return option.effort === this.current()
-  }
-
-  private scrollActiveIntoView(): void {
-    this.itemRefs()[this.activeIndex()]?.nativeElement.scrollIntoView({ block: 'nearest' })
+    if (key === 'Escape') this.dismissed.emit()
+    else this.list().navigate(key)
   }
 }

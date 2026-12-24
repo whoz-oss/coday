@@ -28,7 +28,7 @@
   z-index: 20;
   animation: case-settings-picker-in 0.12s ease;
   // The shared list caps its height with this variable: never taller than half the viewport.
-  --autocomplete-max-height: min(400px, 50dvh);
+  --ds-option-list-max-height: min(400px, 50dvh);
 }
 
 // Dims the page behind the bottom sheet; mobile only.
@@ -139,9 +139,9 @@
     border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
     border-bottom: none;
     // The list takes the height of the sheet, minus the safe area, and scrolls inside.
-    --autocomplete-max-height: calc(70dvh - env(safe-area-inset-bottom));
+    --ds-option-list-max-height: calc(70dvh - env(safe-area-inset-bottom));
     // Rows comfortable to tap.
-    --autocomplete-item-min-height: 44px;
+    --ds-option-list-item-min-height: 44px;
     animation-name: case-settings-sheet-in;
   }
 

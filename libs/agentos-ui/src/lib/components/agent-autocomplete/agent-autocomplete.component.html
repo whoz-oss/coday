@@ -1,75 +1,20 @@
-<ul class="agent-autocomplete" role="listbox" aria-label="Mentions">
-  @if (grouped()) {
-    @if (agents().length > 0) {
-      <li class="agent-autocomplete__group-label" role="presentation">Agents</li>
-    }
-  }
-  @for (agent of agents(); track agent.id; let i = $index) {
-    <li
-      #agentItem
-      class="agent-autocomplete__item"
-      [class.agent-autocomplete__item--active]="isActive(i)"
-      role="option"
-      tabindex="-1"
-      [attr.aria-selected]="isActive(i)"
-      (click)="onItemClick(agent)"
-      (keydown.enter)="onItemClick(agent)"
-      (mouseenter)="activeIndex.set(i)"
-    >
-      <span class="agent-autocomplete__name">{{ '@' + agent.name }}</span>
-      @if (agent.description) {
-        <span class="agent-autocomplete__description">{{ agent.description }}</span>
-      }
-    </li>
-  }
-  @if (grouped()) {
-    <li
-      class="agent-autocomplete__group-label"
-      [class.agent-autocomplete__group-label--separated]="agents().length > 0"
-      role="presentation"
-    >
-      People
-    </li>
-  }
-  @if (everyone(); as recipients) {
-    <li
-      #agentItem
-      class="agent-autocomplete__item agent-autocomplete__item--everyone"
-      [class.agent-autocomplete__item--active]="isEveryoneActive()"
-      role="option"
-      tabindex="-1"
-      [attr.aria-selected]="isEveryoneActive()"
-      [attr.aria-label]="everyoneLabel()"
-      (click)="onEveryoneClick()"
-      (keydown.enter)="onEveryoneClick()"
-      (mouseenter)="activeIndex.set(agents().length)"
-    >
-      <span class="agent-autocomplete__name">{{ '@all' }}</span>
-      <span class="agent-autocomplete__description agent-autocomplete__description--everyone">
+<ds-option-list
+  layout="columns"
+  label="Mentions"
+  [focusable]="false"
+  [options]="rows()"
+  [(active)]="activeIndex"
+  (optionSelected)="onPicked($event)"
+>
+  <ng-template dsOptionContent let-option>
+    <span class="ds-option-list__label">{{ option.label }}</span>
+    @if (option.value.kind === 'everyone' && everyone(); as recipients) {
+      <span class="ds-option-list__description agent-autocomplete__everyone">
         All members ({{ recipients.people.length }})
         <ds-avatar-stack [people]="recipients.people" />
       </span>
-    </li>
-  }
-  @for (member of members(); track member.id; let i = $index) {
-    <li
-      #agentItem
-      class="agent-autocomplete__item"
-      [class.agent-autocomplete__item--active]="isMemberActive(i)"
-      role="option"
-      tabindex="-1"
-      [attr.aria-selected]="isMemberActive(i)"
-      (click)="onMemberClick(member)"
-      (keydown.enter)="onMemberClick(member)"
-      (mouseenter)="activeIndex.set(memberIndex(i))"
-    >
-      <span class="agent-autocomplete__name">{{ '@' + member.handle }}</span>
-      <span class="agent-autocomplete__description">
-        {{ member.label }}
-        @if (member.email && member.email !== member.label) {
-          · {{ member.email }}
-        }
-      </span>
-    </li>
-  }
-</ul>
+    } @else if (option.description) {
+      <span class="ds-option-list__description">{{ option.description }}</span>
+    }
+  </ng-template>
+</ds-option-list>

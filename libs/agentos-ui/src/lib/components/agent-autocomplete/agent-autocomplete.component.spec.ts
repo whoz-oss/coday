@@ -36,13 +36,18 @@ describe('AgentAutocompleteComponent', () => {
   const options = (host: HTMLElement): HTMLElement[] =>
     Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'))
   const headings = (host: HTMLElement): HTMLElement[] =>
-    Array.from(host.querySelectorAll<HTMLElement>('.agent-autocomplete__group-label'))
+    Array.from(host.querySelectorAll<HTMLElement>('.ds-option-list__group'))
   const names = (host: HTMLElement): string[] =>
-    options(host).map((option) => option.querySelector('.agent-autocomplete__name')!.textContent!.trim())
+    options(host).map((option) => option.querySelector('.ds-option-list__label')!.textContent!.trim())
+  /** The group headers and the option labels, in DOM order (an option is read by its label cell, not its whole text). */
+  const order = (host: HTMLElement): string[] =>
+    Array.from(host.querySelectorAll('li')).map((li) =>
+      (li.querySelector('.ds-option-list__label') ?? li).textContent!.trim()
+    )
   const active = (host: HTMLElement): string[] =>
     options(host)
-      .filter((option) => option.getAttribute('aria-selected') === 'true')
-      .map((option) => option.querySelector('.agent-autocomplete__name')!.textContent!.trim())
+      .filter((option) => option.classList.contains('ds-option-list__item--active'))
+      .map((option) => option.querySelector('.ds-option-list__label')!.textContent!.trim())
 
   beforeAll(() => {
     // jsdom has no layout: scrolling the active entry into view is a no-op there.
@@ -56,8 +61,8 @@ describe('AgentAutocompleteComponent', () => {
       const host = render([agent('Archay'), agent('Bob')], [person('alice')])
 
       expect(headings(host).map((heading) => heading.textContent!.trim())).toEqual(['Agents', 'People'])
-      expect(headings(host)[0]!.classList.contains('agent-autocomplete__group-label--separated')).toBe(false)
-      expect(headings(host)[1]!.classList.contains('agent-autocomplete__group-label--separated')).toBe(true)
+      expect(headings(host)[0]!.classList.contains('ds-option-list__group--separated')).toBe(false)
+      expect(headings(host)[1]!.classList.contains('ds-option-list__group--separated')).toBe(true)
       expect(names(host)).toEqual(['@Archay', '@Bob', '@alice'])
       for (const heading of headings(host)) expect(heading.getAttribute('role')).toBe('presentation')
     })
@@ -65,16 +70,14 @@ describe('AgentAutocompleteComponent', () => {
     it('lists the agents then the people, each group under its heading', () => {
       const host = render([agent('Archay')], [person('alice')])
 
-      const order = Array.from(host.querySelectorAll('li')).map((li) => li.textContent!.trim().split(/\s+/)[0])
-
-      expect(order).toEqual(['Agents', '@Archay', 'People', '@alice'])
+      expect(order(host)).toEqual(['Agents', '@Archay', 'People', '@alice'])
     })
 
     it('has no Agents heading, and no separator, when there is no agent', () => {
       const host = render([], [person('alice')])
 
       expect(headings(host).map((heading) => heading.textContent!.trim())).toEqual(['People'])
-      expect(headings(host)[0]!.classList.contains('agent-autocomplete__group-label--separated')).toBe(false)
+      expect(headings(host)[0]!.classList.contains('ds-option-list__group--separated')).toBe(false)
     })
 
     it('walks the agents then the people with the arrows, skipping the headings', () => {
@@ -164,9 +167,7 @@ describe('AgentAutocompleteComponent', () => {
     it('is the first option of the People group, never under Agents', () => {
       const host = render([agent('Archay')], [person('alice')], everyone(3))
 
-      const order = Array.from(host.querySelectorAll('li')).map((li) => li.textContent!.trim().split(/\s+/)[0])
-
-      expect(order).toEqual(['Agents', '@Archay', 'People', '@all', '@alice'])
+      expect(order(host)).toEqual(['Agents', '@Archay', 'People', '@all', '@alice'])
       expect(names(host)).toEqual(['@Archay', '@all', '@alice'])
     })
 
@@ -174,18 +175,18 @@ describe('AgentAutocompleteComponent', () => {
       const host = render([], [person('alice')], everyone(6))
       const row = options(host)[0]!
 
-      const description = row.querySelector('.agent-autocomplete__description')!
+      const description = row.querySelector('.ds-option-list__description')!
       expect(description.textContent).toContain('All members (6)')
       expect(description.querySelector('ds-avatar-stack')).not.toBeNull()
-      expect(row.children).toHaveLength(2)
+      expect(row.querySelector('.ds-option-list__text')!.children).toHaveLength(2)
     })
 
-    it('is an option with aria-selected and an accessible name listing the people', () => {
+    it('is an option with an accessible name listing the people, and none is chosen', () => {
       const host = render([], [person('alice')], everyone(6))
       const row = options(host)[0]!
 
       expect(row.getAttribute('role')).toBe('option')
-      expect(row.getAttribute('aria-selected')).toBe('true')
+      expect(row.getAttribute('aria-selected')).toBe('false')
       expect(row.getAttribute('aria-label')).toBe(
         'Mention all 6 members: Person 1, Person 2, Person 3, Person 4 and 2 others'
       )

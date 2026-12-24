@@ -9,6 +9,7 @@ import {
   MenuDirective,
   MenuItemDirective,
   MenuSeparatorDirective,
+  PopoverDirective,
   SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
@@ -51,6 +52,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     MenuDirective,
     MenuItemDirective,
     MenuSeparatorDirective,
+    PopoverDirective,
     SearchFieldComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
@@ -161,7 +163,7 @@ export class ShellCaseSwitcherMobileComponent {
   readonly configureNamespaceRequested = output<void>()
 
   /**
-   * Escape in the menu filter. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
+   * Escape in the namespace popover. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
    * propagation, which is harmless on a synthetic one.
    */
   protected closeNsMenu(): void {
