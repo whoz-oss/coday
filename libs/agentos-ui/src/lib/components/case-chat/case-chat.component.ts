@@ -3534,10 +3534,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Render markdown to sanitized SafeHtml synchronously.
-   * Called once per MessageEvent at SSE ingestion time.
+   * Called once per MessageEvent at SSE ingestion time. Long fenced code blocks are collapsed in the chat.
    */
   private renderMarkdown(text: string): SafeHtml {
-    return this.markdown.render(text)
+    return this.markdown.render(text, { collapseLongCode: true })
   }
 
   // ---------------------------------------------------------------------------
