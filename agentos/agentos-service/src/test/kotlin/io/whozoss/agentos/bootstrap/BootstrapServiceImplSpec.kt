@@ -53,6 +53,23 @@ class BootstrapServiceImplSpec : StringSpec({
         captured.captured.isAdmin shouldBe true
     }
 
+    "says who the first admin is: the configured id, else the JVM user, else admin (the one rule other components ask for)" {
+        service(configured = "selim", jvmUser = "os-user").adminExternalId() shouldBe "selim"
+        service(configured = " ", jvmUser = "os-user").adminExternalId() shouldBe "os-user"
+        service(configured = "", jvmUser = "").adminExternalId() shouldBe "admin"
+    }
+
+    "creates the user it names: adminExternalId() is the external id of what bootstrap creates" {
+        every { userService.count() } returns 0L
+        val captured = slot<User>()
+        every { userService.create(capture(captured)) } answers { firstArg() }
+        val bootstrap = service(configured = "", jvmUser = "os-user")
+
+        bootstrap.bootstrap()
+
+        captured.captured.externalId shouldBe bootstrap.adminExternalId()
+    }
+
     "derives email from externalId when it looks like an email" {
         every { userService.count() } returns 0L
         val captured = slot<User>()

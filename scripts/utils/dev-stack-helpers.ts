@@ -7,6 +7,7 @@
  */
 
 import * as path from 'path'
+import { additionalConfigLocation } from './dev-dataset-key'
 // Leaf module (imports only port-scheme.json): a relative import is the only way for this tooling project to share it,
 // hence the exception to the module boundaries rule.
 // eslint-disable-next-line @nx/enforce-module-boundaries
@@ -230,6 +231,8 @@ export interface ServiceCommandsInput {
   agentosJar: string
   factoryJar: string
   java: string
+  /** The dev dataset to load next to the AgentOS boot JAR; absent when it is off. */
+  dataset?: DevDatasetLaunch
 }
 
 export const WINDOWS = ['agentos', 'factory', 'server'] as const
@@ -237,13 +240,172 @@ export const WINDOWS = ['agentos', 'factory', 'server'] as const
 /**
  * argv of the build step of `up` (cwd: the repository). ONE Nx invocation builds what a stack runs: the AgentOS and
  * Factory JARs (target `build-first-run-jars`, only the `web` project has it) and the two front apps (target `build`,
- * which `client` and `factory-cockpit` have and `web` has not). `run-many` skips a project that lacks a target, so each
- * project only runs the targets it owns.
+ * which `client` and `factory-cockpit` have and `web` has not), and, when the dev dataset is on, its JAR (target
+ * `build-dev-dataset`, which `web` also has, as a noop that depends on the one of `agentos-service`: listing
+ * `agentos-service` itself would run its inferred `build`, tests included). `run-many` skips a project that lacks a
+ * target, so each project only runs the targets it owns.
  */
-export const buildCommand = (): string[] => [
-  ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build'],
+export const buildCommand = (dataset = true): string[] => [
+  ...['pnpm', 'nx', 'run-many', '-t', 'build-first-run-jars', 'build', ...(dataset ? [DEV_DATASET_TARGET] : [])],
   ...['-p', 'web', 'client', 'factory-cockpit'],
 ]
+
+/** The Nx target that builds the dev dataset JAR (see `agentos/agentos-service/project.json`). */
+export const DEV_DATASET_TARGET = 'build-dev-dataset'
+
+/** Name of the variable a caller sets to give the dev dataset its Requesty key. */
+export const REQUESTY_KEY_VARIABLE = 'CODAY_DEV_REQUESTY_API_KEY'
+
+/**
+ * The ONE rule that activates the dev dataset (#2292): on by default, off as soon as an option targets an existing
+ * database. The dataset only creates what is absent, but an existing database is someone's data: nothing is added to it.
+ * Today the only such option is `--agentos-data-dir`.
+ */
+export const datasetEnabled = (options: Pick<CliOptions, 'agentosDataDir'>): boolean =>
+  options.agentosDataDir === undefined
+
+/** The line `up` prints about the dataset: whether it is on and, when it is not, why. */
+export const datasetMessage = (options: Pick<CliOptions, 'agentosDataDir'>): string =>
+  datasetEnabled(options)
+    ? 'dev dataset: on (the Coday namespace on this repository, the requesty provider and its models)'
+    : 'dev dataset: off (--agentos-data-dir targets an existing database, nothing is added to it)'
+
+/**
+ * What `up` says once about the key, never the key itself, nor where it is. The dataset is create-only: the key is only
+ * used when the requesty provider does not exist yet, an existing provider keeps its own key.
+ */
+export const requestyKeyMessage = (keyIsSet: boolean): string =>
+  keyIsSet
+    ? `dev dataset: ${REQUESTY_KEY_VARIABLE} is set, it is used only if the requesty provider has to be created (an existing provider keeps its key); it travels in a private temporary file removed once AgentOS has read it`
+    : `dev dataset: ${REQUESTY_KEY_VARIABLE} is not set, the creation of the requesty provider and its models is skipped (an existing provider is left as it is)`
+
+/** The error `up` gives when the dataset failed: names the dataset, its reason and the log to read. */
+export const datasetFailureMessage = (reason: string, logPath: string): string =>
+  `dev dataset failed (${reason}): see the [DevDataset] lines of ${logPath}`
+
+/** The error `up` gives when AgentOS is UP but does not report the dataset it was asked to load. */
+export const datasetMissingMessage = (logPath: string): string =>
+  `dev dataset missing: the health of AgentOS is UP without a devDataset component, the dataset was not loaded: see ${logPath}`
+
+/** One answer of `GET /management/health`: whether its HTTP status is 2xx, and the raw body. */
+export interface HealthReading {
+  ok: boolean
+  body: string
+}
+
+/** What ONE reading of the health of AgentOS says. */
+export interface AgentosHealthVerdict {
+  /** `ready`: every condition holds. `waiting`: not yet, a later reading may change that. `failed`: it never will. */
+  state: 'ready' | 'waiting' | 'failed'
+  /** Set when `failed`: the error `up` reports. */
+  error?: string
+  /** Set when `waiting`: what is missing, for the timeout message. */
+  waitingFor?: string
+  /** The dataset component reports UP in this reading: the dataset has been applied. */
+  datasetApplied: boolean
+  /**
+   * Positive proof that AgentOS has bound its configuration (the key file included): the dataset component reports UP.
+   * Only then is the private key file removed early; otherwise it waits for the end of the launcher.
+   */
+  configRead: boolean
+}
+
+interface ParsedHealth {
+  status?: string
+  dataset?: { status?: string; reason: string }
+}
+
+function parseHealth(body: string): ParsedHealth | undefined {
+  try {
+    const json = JSON.parse(body) as {
+      status?: unknown
+      components?: { devDataset?: { status?: unknown; details?: { reason?: unknown } } | null }
+    } | null
+    if (json === null || typeof json !== 'object') return undefined
+    const dataset = json.components?.devDataset
+    return {
+      ...(typeof json.status === 'string' ? { status: json.status } : {}),
+      ...(dataset === undefined || dataset === null || typeof dataset !== 'object'
+        ? {}
+        : {
+            dataset: {
+              ...(typeof dataset.status === 'string' ? { status: dataset.status } : {}),
+              reason: typeof dataset.details?.reason === 'string' ? dataset.details.reason : 'no reason given',
+            },
+          }),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+const waiting = (
+  waitingFor: string,
+  flags: { datasetApplied?: boolean; configRead?: boolean } = {}
+): AgentosHealthVerdict => ({
+  state: 'waiting',
+  waitingFor,
+  datasetApplied: flags.datasetApplied ?? false,
+  configRead: flags.configRead ?? false,
+})
+
+/**
+ * Reads ONE answer of the health of AgentOS. Without the dataset, a 2xx is enough. With it, ALL of these must hold: the
+ * health is UP (2xx) and `components.devDataset` is UP. Then:
+ * - `devDataset` DOWN: `failed`, with its reason (it never comes back, waiting would only hide it);
+ * - `devDataset` OUT_OF_SERVICE (not applied yet): `waiting`;
+ * - no `devDataset` while the health is UP: `failed`, explicit (the dataset JAR was not loaded, or not this one);
+ * - no `devDataset` while the health is not UP, or a body that is not JSON: `waiting` (still starting).
+ * `reason` is the one of our own indicator (piece names, never a message).
+ */
+export function evaluateAgentosHealth(
+  reading: HealthReading,
+  datasetRequested: boolean,
+  agentosLog: string
+): AgentosHealthVerdict {
+  if (!datasetRequested) {
+    return reading.ok ? { state: 'ready', datasetApplied: false, configRead: false } : waiting('AgentOS health')
+  }
+  const health = parseHealth(reading.body)
+  if (health === undefined) return waiting('a readable AgentOS health')
+  const dataset = health.dataset
+  if (dataset === undefined) {
+    return reading.ok && health.status === 'UP'
+      ? { state: 'failed', error: datasetMissingMessage(agentosLog), datasetApplied: false, configRead: false }
+      : waiting(`AgentOS health ${health.status ?? 'unknown'}`)
+  }
+  switch (dataset.status) {
+    case 'DOWN':
+      return {
+        state: 'failed',
+        error: datasetFailureMessage(dataset.reason, agentosLog),
+        datasetApplied: false,
+        configRead: false,
+      }
+    case 'UP':
+      return reading.ok && health.status === 'UP'
+        ? { state: 'ready', datasetApplied: true, configRead: true }
+        : waiting(`AgentOS health ${health.status ?? 'unknown'}`, { datasetApplied: true, configRead: true })
+    case 'OUT_OF_SERVICE':
+      return waiting('the dev dataset (OUT_OF_SERVICE)')
+    default:
+      return waiting(`the dev dataset (${dataset.status ?? 'unknown'})`)
+  }
+}
+
+/** What a stack loads next to the AgentOS boot JAR when the dev dataset is on. */
+export interface DevDatasetLaunch {
+  /** The fixtures JAR (`loader.path` of the PropertiesLauncher). */
+  jar: string
+  /**
+   * The private file that holds the Requesty key of the caller for this startup (see `dev-dataset-key.ts`), absent when
+   * the caller has none. Only its PATH goes to the window: the key never appears in an argument or a variable of a command.
+   */
+  keyFile?: string
+}
+
+/** The PropertiesLauncher of Spring Boot 4: runs the boot JAR with extra JARs on its class path (`loader.path`). */
+const PROPERTIES_LAUNCHER = 'org.springframework.boot.loader.launch.PropertiesLauncher'
 
 export interface FrontDistPaths {
   /** Built Angular client, served by Express at `/`. */
@@ -281,7 +443,7 @@ export function missingFrontBuilds(repo: string, exists: (file: string) => boole
  * its static branch). No hot reload: after a front change, relaunch `up` with the same prefix.
  */
 export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
-  const { repo, base, layout, agentosJar, factoryJar, java } = input
+  const { repo, base, layout, agentosJar, factoryJar, java, dataset } = input
   const p = portsFor(base)
   const front = frontDistPaths(repo)
   return [
@@ -303,8 +465,15 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
         AGENTOS_PLUGINS_DIR: layout.agentosPlugins,
         AGENTOS_OAUTH_REDIRECT_URI: `http://localhost:${p.server}/oauth/callback`,
         FACTORY_URL: `http://127.0.0.1:${p.factory}`,
+        ...(dataset ? devDatasetEnv(repo, dataset) : {}),
       },
-      argv: [java, '-jar', agentosJar, `--server.port=${p.agentos}`, '--server.address=127.0.0.1'],
+      argv: [
+        ...(dataset
+          ? [java, `-Dloader.path=${dataset.jar}`, '-cp', agentosJar, PROPERTIES_LAUNCHER]
+          : [java, '-jar', agentosJar]),
+        `--server.port=${p.agentos}`,
+        '--server.address=127.0.0.1',
+      ],
     },
     {
       window: 'factory',
@@ -340,6 +509,24 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
       argv: ['pnpm', 'exec', 'tsx', 'apps/server/src/server.ts', '--configDir', layout.root],
     },
   ]
+}
+
+/**
+ * The settings of the dev dataset, as environment variables (relaxed binding of `agentos.dev-dataset.*`). The Requesty key
+ * is NOT one of them: the window command line is visible in `ps`, so the key travels in a file (0600) that Spring Boot
+ * reads as an additional config location.
+ *
+ * `spring.config.additional-location` and not `spring.config.import`: `application.yml` already sets `spring.config.import`
+ * (the optional `../.env`), and how a second value of that same property combines with it depends on Spring Boot's import
+ * rules, which is not worth depending on. An additional location is a source of its own and cannot interfere with it.
+ * (`SPRING_CONFIG_IMPORT` is what `agentos/docs/chat-bridge.md` uses for a developer's own file.)
+ */
+function devDatasetEnv(repo: string, dataset: DevDatasetLaunch): Record<string, string> {
+  return {
+    AGENTOS_DEV_DATASET_ENABLED: 'true',
+    AGENTOS_DEV_DATASET_REPO_PATH: repo,
+    ...(dataset.keyFile ? { SPRING_CONFIG_ADDITIONAL_LOCATION: additionalConfigLocation(dataset.keyFile) } : {}),
+  }
 }
 
 /** POSIX single-quoting: safe for any value, a quote included (`it's` -> `'it'\''s'`). */
@@ -439,6 +626,103 @@ export function readyChecks(base: number): ReadyCheck[] {
   ]
 }
 
+/** What `waitForReadiness` needs from the outside: every effect is injected, so the loop is testable without tmux. */
+export interface ReadinessDeps {
+  checks: ReadyCheck[]
+  /** True when `url` answers 2xx. */
+  isUp(url: string): Promise<boolean>
+  /** ONE request to the health of AgentOS; undefined when it does not answer. */
+  readHealth(url: string): Promise<HealthReading | undefined>
+  /** False when the window of the service is dead or gone. */
+  windowAlive(window: string): boolean
+  sleep(ms: number): Promise<void>
+  now(): number
+  log(message: string): void
+  /** Called once, the first time AgentOS shows it has read its configuration (the dataset component exists). */
+  onAgentosConfigRead?(): void
+}
+
+export interface ReadinessOptions {
+  timeoutSeconds: number
+  /** The dev dataset is part of what must be up. */
+  datasetRequested: boolean
+  /** The log named in the dataset errors. */
+  agentosLog: string
+}
+
+export interface ReadinessOutcome {
+  failedService?: string
+  error?: string
+  /** The dataset was SEEN applied (UP) by a reading, whatever failed afterwards. Never set when it was not requested. */
+  datasetApplied: boolean
+}
+
+/**
+ * Polls every 2 s until all checks answer 2xx. A check whose window is dead (crashed, kept by remain-on-exit) or gone fails
+ * at once, the first unready one on timeout; the error names the check, `failedService` is the window to read.
+ *
+ * AgentOS is read with ONE request per poll (`readHealth`), which decides readiness, the dataset failure and the dataset
+ * tracking alike (see `evaluateAgentosHealth`). `datasetApplied` stays true once seen, so the summary says the truth even
+ * when another service fails afterwards.
+ */
+export async function waitForReadiness(deps: ReadinessDeps, options: ReadinessOptions): Promise<ReadinessOutcome> {
+  const ready = new Set<string>()
+  const deadline = deps.now() + options.timeoutSeconds * 1000
+  let datasetApplied = false
+  let configRead = false
+  let agentosWaitingFor: string | undefined
+  const outcome = (rest: Omit<ReadinessOutcome, 'datasetApplied'> = {}): ReadinessOutcome => ({
+    ...rest,
+    datasetApplied,
+  })
+  for (;;) {
+    for (const check of deps.checks) {
+      if (ready.has(check.service)) continue
+      if (check.service === 'agentos') {
+        const reading = await deps.readHealth(check.url)
+        const verdict: AgentosHealthVerdict =
+          reading === undefined
+            ? waiting('AgentOS to answer')
+            : evaluateAgentosHealth(reading, options.datasetRequested, options.agentosLog)
+        if (options.datasetRequested && verdict.datasetApplied) datasetApplied = true
+        if (verdict.configRead && !configRead) {
+          configRead = true
+          deps.onAgentosConfigRead?.()
+        }
+        if (verdict.state === 'failed') {
+          return outcome({ failedService: check.window, ...(verdict.error ? { error: verdict.error } : {}) })
+        }
+        if (verdict.state === 'ready') {
+          ready.add(check.service)
+          deps.log(`${check.service} is up`)
+          continue
+        }
+        agentosWaitingFor = verdict.waitingFor
+      } else if (await deps.isUp(check.url)) {
+        ready.add(check.service)
+        deps.log(`${check.service} is up`)
+        continue
+      }
+      if (!deps.windowAlive(check.window)) {
+        return outcome({
+          failedService: check.window,
+          error: `${check.service}: ${check.window} exited before it was ready`,
+        })
+      }
+    }
+    if (ready.size === deps.checks.length) return outcome()
+    if (deps.now() >= deadline) {
+      const first = deps.checks.find((c) => !ready.has(c.service))!
+      const detail = first.service === 'agentos' && agentosWaitingFor ? `, waiting for ${agentosWaitingFor}` : ''
+      return outcome({
+        failedService: first.window,
+        error: `${first.service} not ready after ${options.timeoutSeconds}s (${first.url})${detail}`,
+      })
+    }
+    await deps.sleep(2000)
+  }
+}
+
 export interface ProcessEntry {
   pid: number
   ppid: number
@@ -500,6 +784,8 @@ export interface SummaryInput {
   /** The repository the stack runs. */
   repo: string
   layout: StackLayout
+  /** Whether the dev dataset is loaded in this stack. */
+  dataset: boolean
   /** Seconds, 0 = never expires. */
   ttlSeconds: number
   now: Date
@@ -532,6 +818,8 @@ export function summary(input: SummaryInput): Record<string, unknown> {
     repo,
     dataDir: layout.root,
     agentosData: layout.agentosData,
+    // Whether the dev dataset (Coday namespace, requesty provider and models) was loaded: off on an existing database.
+    dataset: input.dataset,
     logs: layout.logsDir,
     // Both services run in local mode: the caller is the OS user (see docs/dev-stack.md, Identity and environment).
     security: 'local',

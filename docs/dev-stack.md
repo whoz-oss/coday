@@ -30,7 +30,7 @@ pnpm dev:stack up --prefix <prefix> [--no-build] [--ttl 1h] [--fresh] [--agentos
 ```
 
 It builds the JARs and the two front apps (`--no-build` reuses what is already built, useful to restart; it fails
-clearly if a front build is missing), picks the first free port block,
+clearly if a front build or the dev dataset JAR is missing), picks the first free port block,
 starts the three services, waits until each answers (Express must also serve `/` and `/factory/`), prints ONE JSON line on stdout and exits; the stack keeps running.
 Progress goes to stderr (`[dev-stack] ...`). With a cold build it takes about 2 minutes, a few seconds with the Nx
 cache, then about 1 more minute for the services to start.
@@ -52,6 +52,57 @@ nothing listened.) After a change to the client or the cockpit, relaunch `up` wi
 over and the Nx cache keeps the build fast. Humans who need hot reload use the IntelliJ compound or `pnpm web:serve:dev`
 on block 4000.
 
+## The dev dataset
+
+A stack starts with what a developer needs to work on this repository, so a new stack is usable at once:
+
+- the namespace **Coday**, whose files are this clone (`configPath` = the repository root): its agents (`agents/`), its
+  integrations, skills and `ai-models/` come from the files. `Archay` is its default agent, and the user of the stack
+  administers it;
+- the platform AI provider **requesty** (OpenAI API, `https://router.eu.requesty.ai`) and its models `BIG`
+  (`policy/claude-sonnet`), `SMALL` and `default` (`policy/claude-haiku`);
+- the placeholder email `john.doe@example.com` on the user of the stack, when it has none: the welcome page asks for an
+  email as soon as the platform has a provider, and this is what lets a new stack skip that step. An email the user already
+  has is never replaced. It is nobody's address (`example.com` is reserved by RFC 2606), and it can show as the author of
+  the commits an agent of the stack makes on a host other than GitHub: set your own in the profile if that matters. The
+  welcome page asks for no personal key either, because the platform provider has the key of the dataset.
+
+The pieces are independent: one failing (or skipped, see below) does not prevent the others.
+
+**Ready means applied.** The dataset is part of the health of AgentOS (`/management/health`, component `devDataset`):
+`up` requires both the overall health and `components.devDataset` to report `UP`. A missing component on an otherwise healthy service or an invalid repository path fails startup. `"dataset": true` in the JSON means
+"applied", not "requested". If it failed, `up` stops waiting at once with `status: failed`, an error that names the dataset and
+its reason, and the log to read (`logs/agentos.log`, `[DevDataset]` lines).
+
+**Create-only.** It creates what is absent and never changes what exists, so what you changed in a stack that restarts on
+its data stays as you left it. Each piece logs one `[DevDataset] ...` line in `logs/agentos.log`. Two consequences: a piece
+you deleted comes back at the next start, and a changed key is not applied to the existing provider (edit the provider in
+the UI, or relaunch with `--fresh`).
+
+**The Requesty key.** The provider needs a key, which comes from the environment of the caller:
+`CODAY_DEV_REQUESTY_API_KEY`. `up` says once whether it is set and never prints it. Without it the provider and its models
+are not created (a `WARN` names the variable). An existing provider keeps its key even if the variable changes or is unset.
+
+**Use a development key only.** The launcher writes it to a temporary file (`0600`) in a private directory (`0700`)
+outside the checkout. Only the path reaches the tmux command (`SPRING_CONFIG_ADDITIONAL_LOCATION`). The launcher removes
+it when `devDataset` reports `UP`, on failure or timeout, and on normal exit, HUP, INT or TERM. A crash or SIGKILL can
+leave a file behind. Subsequent dataset launches check the same OS temporary directory for abandoned transports.
+`up` also removes the old `<stack root>/agentos/dev-dataset.properties` for the selected stack.
+
+**The key remains in plaintext in the stack’s Neo4j** once the provider is created (local encryption `NONE`). Neither
+stopping the stack nor deleting the temporary file revokes it. Use a dedicated, limited key.
+
+**When it is off.** The dataset is on by default; the only way to have none is `--agentos-data-dir`: an existing database is
+somebody's data and nothing is added to it. That is deliberate (one way to switch it off, no second option). `up` prints one
+line (`dev dataset: on` or `off`, and why).
+
+**How it is loaded.** The dataset is the test fixtures of `agentos-service`, a separate JAR
+(`agentos/agentos-service/build/libs/agentos-service-test-fixtures.jar`, built by the Nx target `build-dev-dataset`, part
+of `up`) that AgentOS loads next to its boot JAR (`java -Dloader.path=<fixtures> -cp <boot jar>
+org.springframework.boot.loader.launch.PropertiesLauncher`). It is never part of the boot JAR nor of the packaged
+coday-web: the Gradle task `checkBootJarHasNoDevDataset` opens the boot JAR after every `bootJar` (and in `check`) and fails
+the build if it finds the dataset in it.
+
 ## The JSON line
 
 ```
@@ -61,6 +112,7 @@ on block 4000.
   "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
   "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
   "agentosData": "<AgentOS database dir>",
+  "dataset": true | false,                           the dev dataset is applied (ready implies it, see above)
   "security": "local",
   "windows": ["agentos","factory","server"],
   "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,

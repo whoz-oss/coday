@@ -63,6 +63,14 @@
         "cwd": "agentos"
       },
       "dependsOn": ["assemble"]
+    },
+    "build-dev-dataset": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "./gradlew :agentos-service:testFixturesJar",
+        "cwd": "agentos"
+      }
     }
   },
   "tags": [
