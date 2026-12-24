@@ -14,6 +14,8 @@ import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.Project
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.time.Instant
@@ -55,7 +57,8 @@ class CaseToolServiceUnitSpec :
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
             val permissionService = mockk<PermissionService>()
-            val service = CaseToolService(caseRepository, caseEventService, permissionService)
+            val projectRepository = mockk<ProjectRepository>()
+            val service = CaseToolService(caseRepository, caseEventService, permissionService, projectRepository)
 
             init {
                 every { permissionService.hasPermission(any(), EntityType.CASE, any(), Action.READ) } returns canRead
@@ -147,7 +150,8 @@ class CaseToolServiceUnitSpec :
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
             val permissionService = mockk<PermissionService>()
-            val service = CaseToolService(caseRepository, caseEventService, permissionService)
+            val projectRepository = mockk<ProjectRepository>()
+            val service = CaseToolService(caseRepository, caseEventService, permissionService, projectRepository)
 
             init {
                 every { permissionService.hasPermission(any(), EntityType.CASE, any(), Action.READ) } answers {
@@ -329,5 +333,42 @@ class CaseToolServiceUnitSpec :
             card.children.shouldBeEmpty()
             card.childrenTotal shouldBe 0
             card.lastActivity shouldBe case.metadata.created
+        }
+
+        // -------------------------------------------------------------------------
+        // Project of a case
+        // -------------------------------------------------------------------------
+
+        "findCaseCard of a project case carries its project" {
+            val project = Project(namespaceId = namespaceId, name = "Alpha")
+            val case = treeCase().copy(projectId = project.id)
+            val f = CardFixture(listOf(case))
+            every { f.projectRepository.findByIds(any<Collection<UUID>>()) } returns listOf(project)
+
+            val card = f.service.findCaseCard(case.id, namespaceId, userId, null).shouldNotBeNull()
+
+            card.project shouldBe project
+        }
+
+        "findCaseCard of a namespace-level case has no project and never reads one" {
+            val case = treeCase()
+            val f = CardFixture(listOf(case))
+
+            val card = f.service.findCaseCard(case.id, namespaceId, userId, null).shouldNotBeNull()
+
+            card.project.shouldBeNull()
+            verify(exactly = 0) { f.projectRepository.findByIds(any<Collection<UUID>>()) }
+        }
+
+        "findCurrentCaseProject gives the project of the case, null at the namespace level or when the case is missing" {
+            val project = Project(namespaceId = namespaceId, name = "Alpha")
+            val inProject = treeCase().copy(projectId = project.id)
+            val atNamespace = treeCase()
+            val f = CardFixture(listOf(inProject, atNamespace))
+            every { f.projectRepository.findByIds(any<Collection<UUID>>()) } returns listOf(project)
+
+            f.service.findCurrentCaseProject(inProject.id) shouldBe project
+            f.service.findCurrentCaseProject(atNamespace.id).shouldBeNull()
+            f.service.findCurrentCaseProject(UUID.randomUUID()).shouldBeNull()
         }
     })

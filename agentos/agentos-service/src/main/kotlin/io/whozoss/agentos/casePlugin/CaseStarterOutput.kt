@@ -11,6 +11,7 @@ import java.util.UUID
  */
 data class CaseStarterOutput(
     val caseId: UUID,
+    val projectId: UUID? = null,
 ) {
     companion object {
         /** The `outputSchema` of both starter tools. */
@@ -20,7 +21,8 @@ data class CaseStarterOutput(
                 {
                   "type": "object",
                   "properties": {
-                    "caseId": { "type": "string", "format": "uuid", "description": "Id of the case that was started." }
+                    "caseId": { "type": "string", "format": "uuid", "description": "Id of the case that was started." },
+                    "projectId": { "type": ["string", "null"], "format": "uuid", "description": "Id of the project the case was created in, null at the namespace level." }
                   },
                   "required": ["caseId"]
                 }

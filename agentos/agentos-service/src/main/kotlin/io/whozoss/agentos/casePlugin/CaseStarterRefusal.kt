@@ -11,7 +11,7 @@ enum class CaseStarterRefusal {
      */
     START_DEPTH_EXCEEDED,
 
-    /** Only an ADMIN of the namespace (federation) can start a case for another user. */
+    /** Only an ADMIN of the namespace (federation) can start a case for another user; or the caller cannot create a case in the chosen destination. */
     FORBIDDEN,
 
     /** The target user does not exist. */
@@ -22,4 +22,10 @@ enum class CaseStarterRefusal {
 
     /** The agent is unknown, disabled or not deployed to the target user: the three look the same. */
     AGENT_NOT_AVAILABLE,
+
+    /**
+     * The requested project is unknown, removed, of another namespace, or not readable by the caller: the four look the
+     * same, so that the existence of a project is not leaked.
+     */
+    PROJECT_NOT_FOUND,
 }

@@ -19,6 +19,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
@@ -69,6 +70,10 @@ data class ContinuedCase(
  * A target namespace without any agent is not an error: the handoff message is stored and the runtime ends on the
  * usual "no default agent" warning.
  *
+ * **Projects.** A case of a project continued in its own namespace stays in that project, and the caller must be able to
+ * contribute to it ([ProjectAccessPolicy.canContribute]), else the continuation is refused. Continued in another
+ * namespace, the new case is a namespace-level case: a project never spans namespaces.
+ *
  * **Files.** On request ([continueCase] `includeFiles`) the files of the source case are copied to the new one, all or
  * nothing: never the Git workspace (`repo/`) nor reserved entries, never through a link, and within
  * [MAX_COPIED_BYTES] in total. Everything that can refuse the copy (access to the directory the source's files panel
@@ -91,6 +96,7 @@ class CaseContinuationService(
     private val exchangeCapabilityService: ExchangeCapabilityService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     private val clock: Clock,
+    private val projectAccessPolicy: ProjectAccessPolicy,
 ) {
     /**
      * Continues [sourceCaseId] in [targetNamespaceId] and returns the new case.
@@ -99,7 +105,8 @@ class CaseContinuationService(
      * @param includeFiles whether the files of the source case are copied to the new one; ignored by a replay
      * @throws ResourceNotFoundException the source or the target namespace does not exist
      * @throws AccessDeniedException the caller is a guest of the source, has no WRITE access to it, cannot read the
-     *   target namespace, or cannot read the case that owns the files of the source
+     *   target namespace, cannot create cases in the project of the source (continued in its own namespace), or cannot
+     *   read the case that owns the files of the source
      * @throws ConflictException [requestedCaseId] designates another case, or the files of the source are not
      *   available right now
      * @throws UnprocessableEntityException the files to copy exceed [MAX_COPIED_BYTES]
@@ -124,11 +131,16 @@ class CaseContinuationService(
         if (!permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, target.id.toString(), Action.READ)) {
             throw AccessDeniedException("No access to the namespace ${target.id}")
         }
+        // A project never spans namespaces: only a continuation in the source's own namespace keeps the project.
+        val projectId = source.projectId?.takeIf { target.id == source.namespaceId }
+        if (projectId != null && !projectAccessPolicy.canContribute(caller.id, projectId)) {
+            throw AccessDeniedException("No right to create a case in the project of this case")
+        }
 
         val replay = findContinuation(requestedCaseId, source, target, caller)
         return when {
             replay != null -> ContinuedCase(replay, created = false)
-            else -> createContinuation(source, target, requestedCaseId, includeFiles, caller)
+            else -> createContinuation(source, target, projectId, requestedCaseId, includeFiles, caller)
         }
     }
 
@@ -158,6 +170,7 @@ class CaseContinuationService(
     private fun createContinuation(
         source: Case,
         target: Namespace,
+        projectId: UUID?,
         requestedCaseId: UUID?,
         includeFiles: Boolean,
         caller: User,
@@ -177,7 +190,7 @@ class CaseContinuationService(
         // Every refusal about the files comes before the case exists.
         val filesPlan = if (includeFiles) planFiles(source, caller) else null
 
-        val continued = insert(source, target, requestedCaseId, caller)
+        val continued = insert(source, target, projectId, requestedCaseId, caller)
         return when {
             continued.created -> {
                 val copied = populate(continued.case, source, caller, transcriptSource, events, filesPlan, link)
@@ -274,6 +287,7 @@ class CaseContinuationService(
     private fun insert(
         source: Case,
         target: Namespace,
+        projectId: UUID?,
         requestedCaseId: UUID?,
         caller: User,
     ): ContinuedCase =
@@ -284,6 +298,7 @@ class CaseContinuationService(
                     namespaceId = target.id,
                     title = "$TITLE_PREFIX${source.title}".take(MAX_TITLE_LENGTH),
                     continuedFromCaseId = source.id,
+                    projectId = projectId,
                 )
             // No `runCostThreshold`: the service materialises the one of the target namespace.
             ContinuedCase(caseService.create(case, null), created = true)

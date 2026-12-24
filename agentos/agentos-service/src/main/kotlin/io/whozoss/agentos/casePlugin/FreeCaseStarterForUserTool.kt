@@ -45,6 +45,10 @@ class FreeCaseStarterForUserTool(
      * @param sessionContext Free key/value data the new case starts with, passed on as given to its first
      *   message. The calling case's own session context is never passed on; the context of the target user is
      *   added by the system and wins on a conflicting key.
+     * @param project Id or name of a project of the current namespace to create the case in. Omit to use the project of
+     *   the calling case (or the namespace level when it has none). Not blank. Both the caller and the user must be
+     *   able to contribute to it.
+     * @param namespaceLevel True to create the case at the namespace level, outside any project. Not with [project].
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class Input(
@@ -53,12 +57,14 @@ class FreeCaseStarterForUserTool(
         val userId: String,
         val title: String? = null,
         val sessionContext: Map<String, Any?>? = null,
+        val project: String? = null,
+        val namespaceLevel: Boolean? = null,
     )
 
     private val starter = CaseStarter(caseStarterService, allowedAgents, deniedAgents)
 
     override val name: String = buildToolName(configName)
-    override val version: String = "1.0.0"
+    override val version: String = "1.1.0"
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =
@@ -71,8 +77,10 @@ class FreeCaseStarterForUserTool(
                     "delegation, nothing waits for it and its result is never returned here. The prompt must be " +
                     "self-contained, the new case cannot see this conversation, and it does not inherit its " +
                     "context: pass in `sessionContext` only the part the agent needs. " +
-                    "The case runs in the current namespace, for the user given by userId, who must have access " +
-                    "to the namespace and to the agent. Only an administrator of the namespace can start a case " +
+                    "The case runs in the current namespace, in the project of the current case unless you pass " +
+                    "`project` (id or name of a project of the namespace) or `namespaceLevel` (true: outside any " +
+                    "project), for the user given by userId, who must have access " +
+                    "to the namespace, to that project and to the agent. Only an administrator of the namespace can start a case " +
                     "for a user other than the current one.",
             )
             if (allowedAgents != listOf("*")) {
@@ -97,6 +105,7 @@ class FreeCaseStarterForUserTool(
         val targetUserId =
             runCatching { UUID.fromString(input.userId) }.getOrNull()
                 ?: return ToolExecutionResult.error("userId must be a valid UUID.", errorType = "INVALID_INPUT")
+        CaseStarter.invalidDestination(input.project, input.namespaceLevel)?.let { return it }
         return starter.start(
             context = context,
             agentName = input.agentName,
@@ -104,6 +113,7 @@ class FreeCaseStarterForUserTool(
             title = input.title,
             sessionContext = input.sessionContext,
             targetUserId = targetUserId,
+            destination = CaseStarter.destinationOf(input.project, input.namespaceLevel),
         )
     }
 
@@ -139,6 +149,14 @@ class FreeCaseStarterForUserTool(
                   "type": "object",
                   "description": "Optional key/value data the new case starts with, passed on as given, for example what the prompt is about. Pass only what the agent needs: nothing of the current session context is carried over, and the user's own context (identity, language) is added by the system.",
                   "additionalProperties": true
+                },
+                "project": {
+                  "type": "string",
+                  "description": "Id or name of a project of the current namespace to create the case in. Omit to use the project of the current case (or the namespace level when it has none). The user must be able to contribute to it."
+                },
+                "namespaceLevel": {
+                  "type": "boolean",
+                  "description": "True to create the case at the namespace level, outside any project. Do not combine with project."
                 }
               },
               "required": ["agentName", "prompt", "userId"],

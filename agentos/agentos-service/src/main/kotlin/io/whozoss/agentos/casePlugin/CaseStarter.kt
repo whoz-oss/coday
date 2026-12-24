@@ -35,8 +35,8 @@ internal class CaseStarter(
         agentName.lowercase() !in deniedNames && allowedRegexes.any { it.matches(agentName) }
 
     /**
-     * Starts the case, for [targetUserId] or, when it is null, for the caller. The arguments have been validated
-     * by the tool that received them.
+     * Starts the case, for [targetUserId] or, when it is null, for the caller, in the place [destination] says. The
+     * arguments have been validated by the tool that received them.
      */
     fun start(
         context: ToolContext,
@@ -45,6 +45,7 @@ internal class CaseStarter(
         title: String?,
         sessionContext: Map<String, Any?>?,
         targetUserId: UUID?,
+        destination: CaseDestination,
     ): ToolExecutionResult {
         val callerId =
             context.userId
@@ -74,6 +75,7 @@ internal class CaseStarter(
                 targetUserId = targetUserId,
                 title = title,
                 sessionContext = sessionContext,
+                destination = destination,
             )
         return try {
             caseStarterService.start(request).toToolResult()
@@ -82,20 +84,60 @@ internal class CaseStarter(
         }
     }
 
-    private fun StartedCase.toToolResult(): ToolExecutionResult =
-        ToolExecutionResult.success(
-            "Case $caseId started for agent '$agentName'. " +
+    private fun StartedCase.toToolResult(): ToolExecutionResult {
+        val where =
+            when (projectId) {
+                null -> "at the namespace level"
+                else -> "in project '${projectName ?: projectId}'"
+            }
+        return ToolExecutionResult.success(
+            "Case $caseId started for agent '$agentName' $where. " +
                 "It runs in the background on its own; its result is not returned here.",
             metadata =
-                mapOf(
-                    "caseId" to caseId.toString(),
-                    "userId" to userId.toString(),
-                    "agentName" to agentName,
-                ),
-            structuredOutput = objectMapper.valueToTree(CaseStarterOutput(caseId = caseId)),
+                buildMap {
+                    put("caseId", caseId.toString())
+                    put("userId", userId.toString())
+                    put("agentName", agentName)
+                    projectId?.let { put("projectId", it.toString()) }
+                },
+            structuredOutput = objectMapper.valueToTree(CaseStarterOutput(caseId = caseId, projectId = projectId)),
         )
+    }
 
-    private companion object {
-        val objectMapper = jacksonObjectMapper()
+    companion object {
+        private val objectMapper = jacksonObjectMapper()
+
+        /**
+         * The `INVALID_INPUT` error result when the destination inputs of a starter tool are invalid: a blank [project],
+         * or a [project] together with `namespaceLevel` true. Null when they are valid.
+         */
+        fun invalidDestination(
+            project: String?,
+            namespaceLevel: Boolean?,
+        ): ToolExecutionResult? =
+            when {
+                project != null && project.isBlank() ->
+                    ToolExecutionResult.error(
+                        "project must not be blank: omit it or give the id or name of a project.",
+                        errorType = "INVALID_INPUT",
+                    )
+                project != null && namespaceLevel == true ->
+                    ToolExecutionResult.error(
+                        "project and namespaceLevel cannot be combined: choose one.",
+                        errorType = "INVALID_INPUT",
+                    )
+                else -> null
+            }
+
+        /** The destination of inputs that [invalidDestination] accepted; `namespaceLevel` false is the default. */
+        fun destinationOf(
+            project: String?,
+            namespaceLevel: Boolean?,
+        ): CaseDestination =
+            when {
+                project != null -> CaseDestination.Project(project.trim())
+                namespaceLevel == true -> CaseDestination.NamespaceLevel
+                else -> CaseDestination.SameAsCaller
+            }
     }
 }

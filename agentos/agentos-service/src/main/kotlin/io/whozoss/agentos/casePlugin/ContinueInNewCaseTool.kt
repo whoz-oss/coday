@@ -63,7 +63,7 @@ class ContinueInNewCaseTool(
     )
 
     override val name: String = buildToolName(configName)
-    override val version: String = "1.0.0"
+    override val version: String = "1.1.0"
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =
@@ -71,7 +71,8 @@ class ContinueInNewCaseTool(
             "(targetNamespace, id or name), as the 'Continue in a new case' menu does. The new case receives the " +
             "conversation as transcript.md (as persisted when you call: up to the user's request, not the end of " +
             "your current turn) and starts with a handoff message answered by the default agent of the target " +
-            "namespace; it cannot see this conversation otherwise. This case is not changed. Use it only when the " +
+            "namespace; it cannot see this conversation otherwise. A case of a project continued in this namespace stays " +
+            "in its project. This case is not changed. Use it only when the " +
             "user explicitly asks, or after you proposed it with QueryUser and the user accepted. Prefer " +
             "CompactContext when the same topic goes on in this case. Copy the files (includeFiles) only when the " +
             "user asks. Returns the reference agentos://case/<uuid> of the new case: give it to the user, who " +
@@ -124,7 +125,15 @@ class ContinueInNewCaseTool(
                     includeFiles = input?.includeFiles == true,
                     caller = caller,
                 )
-            success(continued.case.id, continued.case.title, continued.case.namespaceId, continued.copiedFiles, continued.created, readable)
+            success(
+                continued.case.id,
+                continued.case.title,
+                continued.case.namespaceId,
+                continued.case.projectId,
+                continued.copiedFiles,
+                continued.created,
+                readable,
+            )
         } catch (e: AccessDeniedException) {
             ToolExecutionResult.error(e.message ?: "Not allowed to continue this case there.", errorType = "FORBIDDEN")
         } catch (e: ResourceNotFoundException) {
@@ -213,6 +222,7 @@ class ContinueInNewCaseTool(
         newCaseId: UUID,
         title: String,
         namespaceId: UUID,
+        projectId: UUID?,
         copiedFiles: Int,
         created: Boolean,
         readable: List<Namespace>,
@@ -220,6 +230,7 @@ class ContinueInNewCaseTool(
         val reference = CaseReference.of(newCaseId)
         val namespaceName = readable.firstOrNull { it.id == namespaceId }?.name ?: namespaceId.toString()
         val lead = if (created) "Continued in a new case:" else "Already continued in"
+        val projectPart = projectId?.let { ", project $it" }.orEmpty()
         val rest =
             if (created) {
                 "$copiedFiles file(s) copied. The user opens it from this link; this case is unchanged."
@@ -227,7 +238,7 @@ class ContinueInNewCaseTool(
                 "Nothing was created by this call. The user opens it from this link; this case is unchanged."
             }
         return ToolExecutionResult.success(
-            output = "$lead $reference (\"$title\", namespace $namespaceName). $rest",
+            output = "$lead $reference (\"$title\", namespace $namespaceName$projectPart). $rest",
             structuredOutput =
                 objectMapper.createObjectNode().apply {
                     put("caseId", newCaseId.toString())
@@ -235,6 +246,7 @@ class ContinueInNewCaseTool(
                     put("title", title)
                     put("namespaceId", namespaceId.toString())
                     put("namespaceName", namespaceName)
+                    put("projectId", projectId?.toString())
                     put("copiedFiles", copiedFiles)
                     put("created", created)
                 },
@@ -284,6 +296,7 @@ class ContinueInNewCaseTool(
                     "title": { "type": "string" },
                     "namespaceId": { "type": "string", "format": "uuid" },
                     "namespaceName": { "type": "string" },
+                    "projectId": { "type": ["string", "null"], "format": "uuid", "description": "Project of the new case, null when it is at the namespace level." },
                     "copiedFiles": { "type": "integer", "description": "Number of files copied by this call." },
                     "created": { "type": "boolean", "description": "False when a replayed call found the case it created before." }
                   },

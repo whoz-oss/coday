@@ -25,7 +25,9 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
  * The agent is designated by **name**, not by id: names are unique per scope and are what an
  * `@mention` resolves, whereas an id is an internal value an LLM could only guess.
  *
- * The case runs in the **same namespace** and for the **same user** as the calling run. Who is calling, and from
+ * The case runs in the **same namespace** and for the **same user** as the calling run, in the project of the calling
+ * case unless [Input.project] or [Input.namespaceLevel] chooses another destination ([CaseDestination], whose rules
+ * [CaseStarterService] owns). Who is calling, and from
  * which case, comes from [ToolContext], never from the input: the calling case is [ToolContext.caseId], and a call
  * without one, such as a direct invocation through the API, is refused with `MISSING_CASE_CONTEXT`.
  * The calling case's session context is **not** inherited: [Input.sessionContext] is the only thing of the
@@ -60,6 +62,9 @@ class FreeCaseStarterTool(
      * @param sessionContext Free key/value data the new case starts with, passed on as given to its first
      *   message, for example what the prompt is about. The calling case's own session context is never passed
      *   on; the context of the user is added by the system and wins on a conflicting key.
+     * @param project Id or name of a project of the current namespace to create the case in. Omit to use the project of
+     *   the calling case (or the namespace level when it has none). Not blank.
+     * @param namespaceLevel True to create the case at the namespace level, outside any project. Not with [project].
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class Input(
@@ -67,12 +72,14 @@ class FreeCaseStarterTool(
         val prompt: String,
         val title: String? = null,
         val sessionContext: Map<String, Any?>? = null,
+        val project: String? = null,
+        val namespaceLevel: Boolean? = null,
     )
 
     private val starter = CaseStarter(caseStarterService, allowedAgents, deniedAgents)
 
     override val name: String = buildToolName(configName)
-    override val version: String = "1.0.0"
+    override val version: String = "1.1.0"
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =
@@ -85,7 +92,9 @@ class FreeCaseStarterTool(
                     "delegation, nothing waits for it and its result is never returned here. The prompt must be " +
                     "self-contained, the new case cannot see this conversation, and it does not inherit its " +
                     "context: pass in `sessionContext` only the part the agent needs. " +
-                    "The case runs for the current user, in the current namespace.",
+                    "The case runs for the current user, in the current namespace, in the project of the current " +
+                    "case unless you pass `project` (id or name of a project of the namespace) or `namespaceLevel` " +
+                    "(true: outside any project).",
             )
             if (allowedAgents != listOf("*")) {
                 append(" Agents that can be started: ${allowedAgents.joinToString(", ")}.")
@@ -108,14 +117,16 @@ class FreeCaseStarterTool(
                 ToolExecutionResult.error("Both agentName and prompt are required.", errorType = "MISSING_INPUT")
 
             else ->
-                starter.start(
-                    context = context,
-                    agentName = input.agentName,
-                    prompt = input.prompt,
-                    title = input.title,
-                    sessionContext = input.sessionContext,
-                    targetUserId = null,
-                )
+                CaseStarter.invalidDestination(input.project, input.namespaceLevel)
+                    ?: starter.start(
+                        context = context,
+                        agentName = input.agentName,
+                        prompt = input.prompt,
+                        title = input.title,
+                        sessionContext = input.sessionContext,
+                        targetUserId = null,
+                        destination = CaseStarter.destinationOf(input.project, input.namespaceLevel),
+                    )
         }
 
     companion object {
@@ -148,6 +159,14 @@ class FreeCaseStarterTool(
                   "type": "object",
                   "description": "Optional key/value data the new case starts with, passed on as given, for example what the prompt is about. Pass only what the agent needs: nothing of the current session context is carried over, and the user's own context (identity, language) is added by the system.",
                   "additionalProperties": true
+                },
+                "project": {
+                  "type": "string",
+                  "description": "Id or name of a project of the current namespace to create the case in. Omit to use the project of the current case (or the namespace level when it has none)."
+                },
+                "namespaceLevel": {
+                  "type": "boolean",
+                  "description": "True to create the case at the namespace level, outside any project. Do not combine with project."
                 }
               },
               "required": ["agentName", "prompt"],
