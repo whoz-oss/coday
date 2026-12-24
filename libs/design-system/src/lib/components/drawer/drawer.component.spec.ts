@@ -189,7 +189,6 @@ describe('DrawerComponent resize', () => {
 })
 
 @Component({
-  standalone: true,
   imports: [DrawerComponent],
   template: `
     <button id="opener" type="button">opener</button>
@@ -260,15 +259,36 @@ describe('DrawerComponent modes', () => {
     expect(document.activeElement).toBe(opener())
   })
 
+  it('moves the focus into a modal panel and gives it back to the opener when it closes', async () => {
+    const { fixture, host, sidenav, opener } = setup(true)
+    opener().focus()
+    host.open.set(true)
+    fixture.detectChanges()
+    await fixture.whenStable()
+    fixture.detectChanges()
+    expect(sidenav().contains(document.activeElement)).toBe(true)
+    host.open.set(false)
+    fixture.detectChanges()
+    await fixture.whenStable()
+    fixture.detectChanges()
+    expect(document.activeElement).toBe(opener())
+  })
+
   it.each([
     ['persistent', false],
     ['modal', true],
-  ])('closes a %s panel on Escape', (_name, mobile) => {
+  ])('closes a %s panel on Escape', async (_name, mobile) => {
     const { fixture, host, sidenav, inside } = setup(mobile)
     host.open.set(true)
     fixture.detectChanges()
     expect(sidenav().classList).toContain('mat-drawer-opened')
     escape(inside())
+    // Material toggles mat-drawer-opened itself (sidenav.mjs _setOpen), not through a host binding.
+    expect(sidenav().classList).not.toContain('mat-drawer-opened')
+    fixture.detectChanges()
+    await fixture.whenStable()
+    fixture.detectChanges()
+    expect(host.open()).toBe(false)
     expect(sidenav().classList).not.toContain('mat-drawer-opened')
   })
 

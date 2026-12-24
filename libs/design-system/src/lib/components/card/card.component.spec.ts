@@ -3,7 +3,6 @@ import { TestBed } from '@angular/core/testing'
 import { CardComponent } from './card.component'
 
 @Component({
-  standalone: true,
   imports: [CardComponent],
   template: `<ds-card [heading]="heading()"><p class="content">body</p></ds-card>`,
 })

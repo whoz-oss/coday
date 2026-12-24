@@ -103,7 +103,7 @@ describe('one surface, one drawer engine, no local copy', () => {
     expect(offenders).toEqual([])
   })
 
-  // ── 3: a hand-made surface (divider border + medium radius in one rule) is the primitive, or frozen ──
+  // ── 3: a hand-made surface (divider border + medium radius in one rule or one mixin body) is the primitive, or frozen ──
 
   const FROZEN = 'WZ-36979'
   const COCKPIT = 'apps/factory-cockpit/src/app/features'
@@ -153,19 +153,28 @@ describe('one surface, one drawer engine, no local copy', () => {
   const DIVIDER = /var\(--color-(divider|border)(?![\w-])/
   const MEDIUM_RADIUS = /var\(--radius-md(?![\w-])/
 
-  /** The SCSS files outside the design system that declare, in one rule, a divider border and the medium radius. */
+  /** The SCSS files outside the design system that declare, in one rule or one mixin body, a divider border and the medium radius. */
+  const isSurfaceBlock = (node: any): boolean => {
+    let border = false
+    let radius = false
+    node.each((child: any) => {
+      if (child.type !== 'decl') return
+      if (BORDER_PROP.test(child.prop) && DIVIDER.test(child.value)) border = true
+      if (child.prop === 'border-radius' && MEDIUM_RADIUS.test(child.value)) radius = true
+    })
+    return border && radius
+  }
+
   const handMadeSurfaceFiles = (): string[] =>
     SOURCES.filter((file) => file.endsWith('.scss') && !file.startsWith(DS_SRC)).filter((file) => {
       let found = false
-      postcssScss.parse(read(file)).walkRules((rule: any) => {
-        let border = false
-        let radius = false
-        rule.each((child: any) => {
-          if (child.type !== 'decl') return
-          if (BORDER_PROP.test(child.prop) && DIVIDER.test(child.value)) border = true
-          if (child.prop === 'border-radius' && MEDIUM_RADIUS.test(child.value)) radius = true
-        })
-        if (border && radius) found = true
+      const root = postcssScss.parse(read(file))
+      root.walkRules((rule: any) => {
+        if (isSurfaceBlock(rule)) found = true
+      })
+      // A mixin is an at-rule: its body declares the look of every element that includes it.
+      root.walkAtRules('mixin', (atRule: any) => {
+        if (isSurfaceBlock(atRule)) found = true
       })
       return found
     })

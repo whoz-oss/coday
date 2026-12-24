@@ -3,7 +3,6 @@ import { TestBed } from '@angular/core/testing'
 import { SurfaceDirective } from './surface.directive'
 
 @Component({
-  standalone: true,
   imports: [SurfaceDirective],
   template: `<section dsSurface class="x">content</section>`,
 })
