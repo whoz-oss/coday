@@ -815,7 +815,7 @@
     border: 0;
     border-left: 3px solid var(--color-accent-300, var(--color-divider));
     background: none;
-    color: var(--color-text-secondary, rgba(0, 0, 0, 0.6));
+    color: var(--color-text-secondary);
     font: inherit;
     font-size: 0.875rem;
     font-style: italic;
@@ -828,7 +828,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--color-accent, #0071e3);
+      outline: 2px solid var(--color-accent);
       outline-offset: 2px;
     }
   }

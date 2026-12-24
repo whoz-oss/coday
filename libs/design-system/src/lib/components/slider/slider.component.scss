@@ -72,7 +72,7 @@
   background: var(--color-accent);
   border: 2px solid var(--color-surface);
   box-sizing: border-box;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-sm);
   transition: left 0.12s ease;
 }
 

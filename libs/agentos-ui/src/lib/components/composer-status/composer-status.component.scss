@@ -14,7 +14,7 @@
   margin: 0 6px 8px;
   font-size: 13px;
   white-space: nowrap;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 
   // The state is cut only as a last resort: the hint gives way first.
   &__state {
@@ -25,11 +25,11 @@
     min-width: 0;
 
     &--error {
-      color: var(--color-error, #d13438);
+      color: var(--color-error);
     }
 
     &--warning {
-      color: var(--color-warning, #b45309);
+      color: var(--color-warning);
     }
 
     // Informative only: `@all` is about to notify many people.
@@ -57,7 +57,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--color-error, #d13438);
+    background: var(--color-error);
     animation: composer-status-pulse 1.2s ease-in-out infinite;
   }
 
@@ -69,7 +69,7 @@
     text-align: right;
     text-overflow: ellipsis;
     font-size: 12px;
-    color: var(--color-text-tertiary, var(--color-neutral-500, #8e8e93));
+    color: var(--color-text-tertiary);
   }
 
   // A `dsButton` (ghost): only its place in the line is local.

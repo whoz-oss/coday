@@ -25,7 +25,7 @@
   padding: 0.5rem 0.5rem 0.5rem 0.75rem;
   // "All at once": the user avatar of the shell sits over the top right corner, where the buttons are.
   padding-right: max(0.5rem, var(--shell-avatar-gutter, 0px));
-  border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  border-bottom: 1px solid var(--color-divider);
   flex-shrink: 0;
   // The formatting toolbar of an editable markdown file takes a row of its own under the buttons.
   flex-wrap: wrap;
@@ -60,7 +60,7 @@
 .exchange-content-viewer__link-error {
   flex: 1 0 100%;
   font-size: 0.75rem;
-  color: var(--color-error, #ff3b30);
+  color: var(--color-error);
 }
 
 .exchange-content-viewer__filename {
@@ -68,7 +68,7 @@
   min-width: 0;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -105,7 +105,7 @@
 .exchange-content-viewer__state {
   flex-shrink: 0;
   font-size: 0.75rem;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
 // The textarea of a plain text format, edited in place: it is the document, with no inner box. A mirror layer
@@ -139,7 +139,7 @@
   min-height: 0;
   resize: none;
   background: transparent;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
   outline: none;
 }
 
@@ -178,8 +178,8 @@
     width: 10px;
     height: 10px;
     margin-left: -5px;
-    background: var(--color-bg, #ffffff);
-    border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+    background: var(--color-bg);
+    border: 1px solid var(--color-divider);
     border-right: none;
     border-bottom: none;
     transform: rotate(45deg);
@@ -191,7 +191,7 @@
   &--above::before {
     top: auto;
     bottom: -6px;
-    border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+    border: 1px solid var(--color-divider);
     border-left: none;
     border-top: none;
   }
@@ -204,9 +204,9 @@
   gap: 0.5rem;
   padding: 0.25rem 0.25rem 0.25rem 0.75rem;
   font-size: 0.8125rem;
-  color: var(--color-text-secondary, #6e6e73);
-  background: var(--color-bg, #ffffff);
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-lg, 0);
   box-shadow: var(--shadow-lg);
 }
@@ -221,7 +221,7 @@
 
 // The composer inside the popover gets a subtle shadow of its own (the shared component keeps its chat look).
 .exchange-content-viewer__popover agentos-selection-composer {
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.14));
+  filter: drop-shadow(0 4px 10px var(--color-shadow));
 }
 
 .exchange-content-viewer__card {
@@ -232,13 +232,13 @@
   max-height: 60vh;
   overflow-y: auto;
   padding: 0.625rem 0.75rem;
-  background: var(--color-bg, #ffffff);
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
-  border-left: 3px solid var(--color-accent, var(--color-primary, #007aff));
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  border-left: 3px solid var(--color-accent);
   border-radius: var(--radius-lg, 0);
-  box-shadow: var(--shadow-lg, 0 4px 16px rgba(0, 0, 0, 0.18));
+  box-shadow: var(--shadow-lg);
   font-size: 0.8125rem;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .exchange-content-viewer__card-text {
@@ -255,7 +255,7 @@
 .exchange-content-viewer__card-note {
   margin: 0;
   font-size: 0.75rem;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-secondary);
 }
 
 .exchange-content-viewer__card-actions {
@@ -267,8 +267,8 @@
 .exchange-content-viewer__diff {
   margin: 0;
   padding: 0.5rem 0.625rem;
-  background: var(--color-surface, var(--color-bg, #ffffff));
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md, 0);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -277,14 +277,14 @@
 
 .exchange-content-viewer__del {
   text-decoration: line-through;
-  color: var(--color-error, #d95050);
-  background: color-mix(in srgb, var(--color-error, #d95050) 14%, var(--color-bg, #ffffff));
+  color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 14%, var(--color-bg));
 }
 
 .exchange-content-viewer__ins {
   text-decoration: none;
-  color: var(--color-success, #249349);
-  background: color-mix(in srgb, var(--color-success, #249349) 14%, var(--color-bg, #ffffff));
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 14%, var(--color-bg));
 }
 
 // The look of the card and empty-state actions is `dsButton`; `__secondary` and `__cta` are hooks.
@@ -293,9 +293,9 @@
   width: 100%;
   height: 100%;
   min-height: 320px;
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--color-divider);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--color-document-bg);
 }
 
 .exchange-content-viewer__center {
@@ -316,7 +316,7 @@
   cursor: zoom-in;
 
   &:focus-visible {
-    outline: 2px solid var(--color-primary, #007aff);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 }
@@ -325,7 +325,7 @@
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+  background: var(--color-bg-hover);
 }
 
 .exchange-content-viewer__pre {
@@ -335,13 +335,13 @@
   font-family: var(--font-code, ui-monospace, monospace);
   font-size: 0.75rem;
   line-height: 1.5;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
 }
 
 .exchange-content-viewer__markdown {
   font-size: 0.8125rem;
   line-height: 1.6;
-  color: var(--color-text, #1d1d1f);
+  color: var(--color-text);
   word-break: break-word;
 
   // Constrain media and code blocks so they never overflow the narrow drawer.

@@ -104,7 +104,7 @@ agentos-shell {
     to bottom,
     transparent,
     transparent 3px,
-    rgba(255, 255, 255, 0.025) 3px,
-    rgba(255, 255, 255, 0.025) 6px
+    color-mix(in srgb, var(--color-text) 2.5%, transparent) 3px,
+    color-mix(in srgb, var(--color-text) 2.5%, transparent) 6px
   );
 }

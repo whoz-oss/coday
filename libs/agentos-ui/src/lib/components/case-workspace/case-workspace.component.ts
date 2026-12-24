@@ -46,7 +46,7 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
     }
   }`,
   styles: [
-    '.workspace{padding:8px 16px;border-bottom:1px solid var(--color-border,#8884);font-size:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.actions p,.actions label{flex-basis:100%}summary{cursor:pointer}',
+    '.workspace{padding:8px 16px;border-bottom:1px solid var(--color-divider);font-size:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.actions p,.actions label{flex-basis:100%}summary{cursor:pointer}',
   ],
 })
 export class CaseWorkspaceComponent {

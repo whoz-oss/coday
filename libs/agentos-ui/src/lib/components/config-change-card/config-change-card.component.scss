@@ -8,8 +8,8 @@
   flex-direction: column;
   gap: 0.75rem;
   border-radius: 12px;
-  border: 1px solid var(--color-primary, #0071e3);
-  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-accent);
+  background: var(--color-surface);
   padding: 1rem;
 
   &__header {
@@ -28,22 +28,22 @@
   &__summary {
     margin: 0;
     font-size: 0.9rem;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
   }
 
   &__counts {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__counts-problem {
-    color: var(--color-error, #d70015);
+    color: var(--color-error);
   }
 
   &__title {
     font-weight: 600;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
   }
 
   &__meta,
@@ -51,13 +51,13 @@
   &__state {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
   }
 
   &__warning {
     margin: 0;
     font-size: 0.85rem;
-    color: var(--color-warning, #b25000);
+    color: var(--color-warning);
   }
 
   &__operations {
@@ -75,10 +75,10 @@
     gap: 0.3rem;
     padding: 0.5rem 0.75rem;
     border-radius: 8px;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--color-divider);
 
     &--highlight {
-      border-left: 3px solid var(--color-warning, #b25000);
+      border-left: 3px solid var(--color-warning);
     }
   }
 
@@ -98,7 +98,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--color-primary, #0071e3);
+      outline: 2px solid var(--color-accent);
       outline-offset: 2px;
       border-radius: 4px;
     }
@@ -119,7 +119,7 @@
     height: 0;
     border-top: 0.3rem solid transparent;
     border-bottom: 0.3rem solid transparent;
-    border-left: 0.4rem solid var(--color-text-secondary, #6e6e73);
+    border-left: 0.4rem solid var(--color-text-secondary);
     transition: transform 0.15s ease;
   }
 
@@ -134,21 +134,21 @@
   &__op-error {
     margin: 0;
     font-size: 0.8rem;
-    color: var(--color-error, #d70015);
+    color: var(--color-error);
   }
 
   &__op-title {
     font-size: 0.9rem;
     font-weight: 500;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
   }
 
   &__badge {
     font-size: 0.75rem;
     padding: 0.1rem 0.5rem;
     border-radius: 999px;
-    background: var(--color-surface-secondary, rgba(0, 0, 0, 0.06));
-    color: var(--color-text-secondary, #6e6e73);
+    background: var(--color-surface-secondary);
+    color: var(--color-text-secondary);
   }
 
   &__status {
@@ -163,7 +163,7 @@
     font-size: 0.75rem;
     white-space: pre-wrap;
     word-break: break-word;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
   }
 
   &__change {
@@ -175,7 +175,7 @@
 
   &__path {
     font-size: 0.8rem;
-    color: var(--color-text, #1d1d1f);
+    color: var(--color-text);
   }
 
   &__diff {
@@ -186,7 +186,7 @@
     list-style: none;
     max-height: 16rem;
     overflow: auto;
-    border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--color-divider);
     border-radius: 6px;
     font-family: var(--font-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
     font-size: 0.75rem;
@@ -197,33 +197,33 @@
     display: flex;
     gap: 0.5rem;
     padding: 0.1rem 0.5rem;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-secondary);
     white-space: pre-wrap;
     word-break: break-word;
 
     &--added {
-      background: color-mix(in srgb, var(--color-success, #249349) 14%, transparent);
-      color: var(--color-text, #1d1d1f);
+      background: color-mix(in srgb, var(--color-success) 14%, transparent);
+      color: var(--color-text);
 
       .config-change__sign {
-        color: var(--color-success, #249349);
+        color: var(--color-success);
       }
     }
 
     &--removed {
-      background: color-mix(in srgb, var(--color-error, #d70015) 14%, transparent);
-      color: var(--color-text, #1d1d1f);
+      background: color-mix(in srgb, var(--color-error) 14%, transparent);
+      color: var(--color-text);
 
       .config-change__sign {
-        color: var(--color-error, #d70015);
+        color: var(--color-error);
       }
     }
 
     &--gap {
       justify-content: center;
       font-style: italic;
-      border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.12));
-      border-bottom: 1px dashed var(--color-border, rgba(0, 0, 0, 0.12));
+      border-top: 1px dashed var(--color-divider);
+      border-bottom: 1px dashed var(--color-divider);
     }
   }
 

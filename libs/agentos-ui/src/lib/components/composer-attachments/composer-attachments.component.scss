@@ -22,11 +22,11 @@
     &--error {
       // The error line goes under the content.
       flex-wrap: wrap;
-      border-color: var(--color-error, #d13438);
+      border-color: var(--color-error);
     }
 
     &--uploaded {
-      border-color: var(--color-success, #2e7d32);
+      border-color: var(--color-success);
     }
   }
 
@@ -57,7 +57,7 @@
     cursor: zoom-in;
 
     &:focus-visible {
-      outline: 2px solid var(--color-accent, #0071e3);
+      outline: 2px solid var(--color-accent);
       outline-offset: 2px;
     }
   }
@@ -87,13 +87,13 @@
   &__error {
     flex-basis: 100%;
     font-size: 0.75rem;
-    color: var(--color-error, #d13438);
+    color: var(--color-error);
   }
 
   &__limit {
     margin: 0;
     font-size: 0.75rem;
-    color: var(--color-error, #d13438);
+    color: var(--color-error);
   }
 
   &__file-input {

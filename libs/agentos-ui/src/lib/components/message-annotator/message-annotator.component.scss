@@ -20,7 +20,7 @@
 
   // The comment field gets a subtle shadow of its own, as in the document viewer.
   agentos-selection-composer {
-    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.14));
+    filter: drop-shadow(0 4px 10px var(--color-shadow));
   }
 }
 
@@ -37,9 +37,9 @@
 .message-annotator__notice {
   margin: 0.25rem 0 0;
   padding: 0.375rem 0.625rem;
-  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-md, 12px);
-  background: var(--color-bg, #ffffff);
+  background: var(--color-bg);
   box-shadow: var(--shadow-sm);
   color: var(--color-text);
   font-size: 0.8125rem;

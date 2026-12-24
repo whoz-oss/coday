@@ -113,7 +113,7 @@
     position: fixed;
     inset: 0;
     z-index: 39;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--color-overlay);
   }
 
   .project-picker__popover {

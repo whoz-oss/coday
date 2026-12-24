@@ -49,6 +49,10 @@ const SURFACE_OWNERS = ['libs/design-system/src/styles/_material-adapter.scss']
 
 const EXEMPT_SURFACE: Readonly<Record<string, string>> = {
   'apps/client/src/app/welcome/welcome.component.scss': 'the Welcome card is a page card, not a dialog (DS 06)',
+  'libs/agentos-ui/src/lib/components/case-settings/case-settings.component.scss':
+    'mobile dim behind the non-modal composer settings sheet: the focus stays in the composer, not a dialog (DS 16)',
+  'libs/agentos-ui/src/lib/components/composer-project-picker/composer-project-picker.component.scss':
+    'mobile dim behind the non-modal project picker sheet: the focus stays in the composer, not a dialog (DS 16)',
 }
 
 /** The token definitions of a skin (colors.scss) and the contract documentation are not usages. */

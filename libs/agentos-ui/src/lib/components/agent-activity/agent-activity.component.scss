@@ -29,13 +29,13 @@
   max-width: 100%;
   padding: 0.75rem 1rem;
   font-size: 0.85rem;
-  color: var(--color-text-secondary, #555);
+  color: var(--color-text-secondary);
 
   &__pulse {
     flex: 0 0 auto;
     width: 8px;
     height: 8px;
-    background: var(--color-accent, #2563eb);
+    background: var(--color-accent);
     animation: agent-activity-pulse 1.4s ease-in-out infinite;
   }
 
@@ -52,7 +52,7 @@
     font-family: var(--font-heading, monospace);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
-    color: var(--color-text-tertiary, #888);
+    color: var(--color-text-tertiary);
   }
 
   // Read by screen readers only — see the comment on the element.

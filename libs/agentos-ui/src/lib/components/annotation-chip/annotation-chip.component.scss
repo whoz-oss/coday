@@ -38,7 +38,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--color-accent, #0071e3);
+      outline: 2px solid var(--color-accent);
       outline-offset: 2px;
       border-radius: var(--radius-sm, 4px);
     }

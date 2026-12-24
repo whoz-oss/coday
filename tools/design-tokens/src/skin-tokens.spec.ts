@@ -7,7 +7,7 @@ import { compile, Logger } from 'sass'
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 const COLORS = path.join(REPO_ROOT, 'apps/client/src/app/styles/colors.scss')
 
-/** Tokens that the two mixins of colors.scss (semantic-tokens, deprecated-aliases) must give to every skin x mode. */
+/** Tokens that the `semantic-tokens` mixin of colors.scss must give to every skin x mode. */
 const MIXIN_TOKENS = [
   '--status-running-color',
   '--status-running-text',
@@ -35,13 +35,10 @@ const MIXIN_TOKENS = [
   '--color-state-selected',
   '--color-text-disabled',
   '--opacity-disabled',
-  '--red',
-  '--red-deep',
-  '--red-bg',
-  '--color-primary',
-  '--color-primary-hover',
-  '--color-border',
 ]
+
+/** The deprecated aliases removed by WZ-36987: no skin x mode may declare them any more. */
+const REMOVED_ALIASES = ['--red', '--red-deep', '--red-bg', '--color-primary', '--color-primary-hover', '--color-border']
 
 /** Canonical tokens that each skin block (or the base block, same element) must define. */
 const CANONICAL_TOKENS = [
@@ -51,6 +48,7 @@ const CANONICAL_TOKENS = [
   '--color-accent',
   '--color-accent-hover',
   '--color-divider',
+  '--color-document-bg',
   '--color-text-on-accent',
   '--font-code',
 ]
@@ -100,7 +98,7 @@ interface Scope {
   selector: string
   /** Value of the three text-on-colour tokens declared by that very rule (plan 5.1 table). */
   textOn: { success: string; warning: string; error: string }
-  /** Only the base block (:root, Industry light) declares the two mixins; every skin block shares its element. */
+  /** Only the base block (:root, Industry light) declares the `semantic-tokens` mixin; every skin block shares its element. */
   ownMixins: boolean
   /** Documented exception: the text on the error fill is below 4.5:1 (large text and icons only), minimum 3:1. */
   errorBelowAA: boolean
@@ -269,11 +267,11 @@ describe('skin token resolution (colors.scss)', () => {
       expect(scopeTokens().has(token)).toBe(true)
     })
 
-    it('declares the deprecated --red as an alias of --color-error, never a literal', () => {
-      expect(scopeTokens().get('--red')).toBe('var(--color-error)')
+    it('declares none of the removed aliases', () => {
+      for (const alias of REMOVED_ALIASES) expect(scopeTokens().has(alias)).toBe(false)
     })
 
-    // Only the base block carries the mixins: every skin block is on the same element (the root).
+    // Only the base block carries the mixin: every skin block is on the same element (the root).
     if (scope.ownMixins) {
       it.each(MIXIN_TOKENS)('declares %s in its own rule', (token) => {
         expect(own().has(token)).toBe(true)

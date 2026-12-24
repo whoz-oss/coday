@@ -6,6 +6,7 @@ import * as path from 'node:path'
  * one theme writer and one Material theme, no `--sf-*` nor glass token comes back, the family guards exist, and the
  * language metadata (cockpit `lang`, skin descriptions) stays English. The family specs own their own rules (removed
  * copies, allow-lists); this one only locks what they do not.
+ * WZ-36987 (DS 16): the six deprecated colour aliases stay removed.
  */
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 
@@ -79,6 +80,16 @@ const GUARDS = [
   'icon-font',
 ]
 
+// ── 6. The deprecated colour aliases stay removed (WZ-36987) ─────────────────────────────────────────────────────────
+
+const REMOVED_ALIASES = ['red', 'red-deep', 'red-bg', 'color-primary', 'color-primary-hover', 'color-border']
+const ALIAS = REMOVED_ALIASES.join('|')
+/** A read `var(--x`, a declaration `--x:` or a quoted name `'--x'` (setProperty, [style.--x]); never `.card--red` nor `--color-border-light`. */
+const ALIAS_USE = new RegExp(
+  `var\\(\\s*--(?:${ALIAS})(?![\\w-])|(?:^|[\\s;{(])--(?:${ALIAS})\\s*:|['"\\[.]--(?:${ALIAS})(?![\\w-])`,
+  'm'
+)
+
 describe('the convergence of the design system (WZ-36890)', () => {
   describe('orphans', () => {
     it.each(DELETED_PATHS)('%s stays deleted', (deleted) => {
@@ -121,6 +132,12 @@ describe('the convergence of the design system (WZ-36890)', () => {
   describe('the guards of the families', () => {
     it.each(GUARDS)('%s has its spec', (guard) => {
       expect(exists(`tools/design-tokens/src/${guard}.spec.ts`)).toBe(true)
+    })
+  })
+
+  describe('no deprecated colour alias', () => {
+    it('reads or declares none of the six in any style, template or class of apps/ and libs/', () => {
+      expect(SHIPPED_SOURCES.filter((file) => ALIAS_USE.test(read(file)))).toEqual([])
     })
   })
 
