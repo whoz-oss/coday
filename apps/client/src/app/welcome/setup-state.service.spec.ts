@@ -494,6 +494,69 @@ describe('SetupStateService', () => {
       expect(state.loadingReady()).toBe(true)
     })
 
+    describe('when a platform provider has a key of its own (the list answers it masked)', () => {
+      const keyedPlatform = [
+        { id: 'p-requesty', name: 'requesty', apiType: 'OpenAI', apiKey: 'rqst****gQ8=' },
+        { id: 'p-anthropic', name: 'anthropic', apiType: 'Anthropic' },
+      ]
+
+      it('asks for nothing when the user has an email: no personal key is needed to start', async () => {
+        providers(keyedPlatform, [])
+        getMeUser.mockReturnValue(of(me))
+        api.getStatus.mockReturnValue(of(managed()))
+        await state.init()
+        await state.checkUserKeys()
+        expect(state.needsUserKeys()).toBe(false)
+        expect(state.userKeys()).toEqual([])
+        expect(state.needsEmail()).toBe(false)
+        expect(state.needsProfile()).toBe(false)
+        expect(state.loadingReady()).toBe(true)
+      })
+
+      it('asks only for the email when the profile has none', async () => {
+        providers(keyedPlatform, [])
+        getMeUser.mockReturnValue(of({ ...me, email: '' }))
+        api.getStatus.mockReturnValue(of(managed()))
+        await state.init()
+        await state.checkUserKeys()
+        expect(state.needsEmail()).toBe(true)
+        expect(state.needsUserKeys()).toBe(false)
+        expect(state.needsProfile()).toBe(true)
+        expect(state.loadingReady()).toBe(false)
+      })
+
+      it('needs a key on one provider only: the others without a key do not make the user type one', async () => {
+        providers([{ id: 'p-openai', name: 'openai', apiType: 'OpenAI' }, keyedPlatform[0]], [])
+        getMeUser.mockReturnValue(of(me))
+        api.getStatus.mockReturnValue(of(managed()))
+        await state.init()
+        await state.checkUserKeys()
+        expect(state.needsUserKeys()).toBe(false)
+      })
+    })
+
+    describe('when no platform provider has a key', () => {
+      it('keeps asking for a personal key, whatever the email', async () => {
+        providers(platformProviders, [])
+        getMeUser.mockReturnValue(of(me))
+        api.getStatus.mockReturnValue(of(managed()))
+        await state.init()
+        await state.checkUserKeys()
+        expect(state.needsUserKeys()).toBe(true)
+        expect(state.needsEmail()).toBe(false)
+        expect(state.needsProfile()).toBe(true)
+      })
+
+      it('treats an empty key like no key', async () => {
+        providers([{ id: 'p-openai', name: 'openai', apiType: 'OpenAI', apiKey: '' }], [])
+        getMeUser.mockReturnValue(of(me))
+        api.getStatus.mockReturnValue(of(managed()))
+        await state.init()
+        await state.checkUserKeys()
+        expect(state.needsUserKeys()).toBe(true)
+      })
+    })
+
     it('updates a keyless global provider of the user instead of creating a duplicate', async () => {
       providers(platformProviders, [{ id: 'u-2', name: 'openai', apiType: 'OpenAI' }])
       api.getStatus.mockReturnValue(of(managed()))
