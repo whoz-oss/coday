@@ -31,6 +31,9 @@ export type MemberAvatar =
  * border, a tint on hover only. The avatar is data (`avatar`), not projected content: a projected glyph would carry
  * the host's style attribute and the row could not size it.
  *
+ * The name span is written on one line (`prettier-ignore`): no whitespace node may sit between the label and the note, so
+ * that its text is the label exactly.
+ *
  * @example
  * <ds-member-row variant="flat" label="Ada Lovelace" note="(you)" roleLabel="admin" [removable]="false"
  *   [avatar]="{ kind: 'person', src: null, initials: 'AL', hue: 120 }" />
@@ -55,12 +58,8 @@ export type MemberAvatar =
         </span>
       }
       <div class="ds-member__info">
-        <span class="ds-member__name" [attr.title]="label()"
-          >{{ label() }}
-          @if (note()) {
-            <span class="ds-member__note">{{ note() }}</span>
-          }
-        </span>
+        <!-- prettier-ignore -->
+        <span class="ds-member__name" [attr.title]="label()">{{ label() }}@if (note()) {<span class="ds-member__note">{{ note() }}</span>}</span>
         @if (detail()) {
           <span class="ds-member__detail" [attr.title]="detailTitle() || null">{{ detail() }}</span>
         }

@@ -172,7 +172,7 @@ describe('MemberRowComponent', () => {
       fixture.detectChanges()
 
       expect(query('.ds-member__name')!.getAttribute('title')).toBe('Ada Lovelace')
-      expect(query('.ds-member__name')!.textContent).toContain('Ada Lovelace')
+      expect(query('.ds-member__name')!.textContent).toBe('Ada Lovelace(you)')
       expect(query('.ds-member__note')!.textContent?.trim()).toBe('(you)')
     })
 
@@ -180,6 +180,7 @@ describe('MemberRowComponent', () => {
       const { query } = setup()
 
       expect(query('.ds-member__note')).toBeNull()
+      expect(query('.ds-member__name')!.textContent).toBe('Ada Lovelace')
     })
 
     it('shows the detail line with its tooltip only when it has one', () => {

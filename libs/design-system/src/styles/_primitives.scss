@@ -12,7 +12,8 @@
 ///   dsMenuSeparator   [dsMenuSeparator]                        -> .ds-menu-separator
 ///   dsPopover         [dsPopover]                              -> .ds-popover  (the menu surface, for a floating panel with a filter and lists)
 ///   dsListButton      button[dsListButton], a[dsListButton]    -> .ds-list-button  (+ --current, __label, __hint; the menu item geometry)
-///   ds-option-list    (component, global look)                 -> .ds-option-list  (+ --columns, __item, __group, __label, __description, __muted, __icon, __check)///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
+///   ds-option-list    (component, global look)                 -> .ds-option-list  (+ --columns, __item, __group, __label, __description, __muted, __icon, __check)
+///   dsTable           table[dsTable]                           -> .ds-table (+ the .settings-table__* helpers)
 ///
 /// The host application includes this file ONCE, after the theme tokens are defined:
 ///

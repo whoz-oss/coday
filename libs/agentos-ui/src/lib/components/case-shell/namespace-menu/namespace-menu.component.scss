@@ -33,8 +33,6 @@
   }
 
   &__item-mark {
-    width: 18px;
-    height: 18px;
     flex: none;
     display: grid;
     place-items: center;
@@ -44,7 +42,6 @@
     color: var(--color-neutral-600);
     font-family: var(--font-heading);
     font-weight: 600;
-    font-size: 10px;
   }
 
   // The star is a `dsIconButton` (sm, pressed while favourite): the class is a hook.
@@ -53,4 +50,12 @@
   }
 
   // A `ds-empty-state`: the look comes from the primitive (`__empty` is a hook without a rule).
+}
+
+// The identity mark keeps its own frame over the glyph size of a list button (`.ds-list-button .material-symbols-outlined`,
+// two classes): this selector is more specific. Layout sizes only.
+.namespace-menu__item .namespace-menu__item-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
 }

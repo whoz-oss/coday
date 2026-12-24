@@ -428,6 +428,28 @@ describe('ShellSidebarComponent', () => {
       expect(host(ref).querySelector('.namespace-menu__item--config')).not.toBeNull()
       expect(host(ref).querySelector('.shell-sidebar__ns-gear')).toBeNull()
     })
+
+    it('closes the dropdown on Escape in the popover and prevents the key', () => {
+      const namespaces = [{ id: 'ns-1', name: 'whoz-sprint', favorite: true }] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+      expect(host(ref).querySelector('.shell-sidebar__compact-ns-menu')).not.toBeNull()
+
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      host(ref)
+        .querySelector('.shell-sidebar__compact-ns-menu input[type=search]')!
+        .dispatchEvent(escape)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(escape.defaultPrevented).toBe(true)
+      expect(host(ref).querySelector('.shell-sidebar__compact-ns-menu')).toBeNull()
+    })
   })
 
   describe('Namespace menu, compact rail, project-only', () => {
