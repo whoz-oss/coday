@@ -133,7 +133,7 @@
     }
 
     @if (form(); as current) {
-      <form class="key-form" (ngSubmit)="submit()" data-key-form>
+      <form dsSurface="muted" class="key-form" (ngSubmit)="submit()" data-key-form>
         <h3>{{ current.kind === 'create' ? 'Add a GitHub key' : 'Edit “' + (editedKey()?.name ?? '') + '”' }}</h3>
 
         <ds-form-field label="Name" controlId="github-key-name">

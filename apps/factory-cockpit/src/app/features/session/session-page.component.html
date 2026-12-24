@@ -271,7 +271,7 @@
     <div class="bottom">
       @if (selectedPhase(); as phase) {
         <section dsSurface class="phase" aria-labelledby="phase-title">
-          <header class="phase-head">
+          <header class="phase-head" dsSurfaceHeader>
             <h2 id="phase-title">{{ phase.name }}</h2>
             @if (phase.stepStatus === 'waiting_human') {
               <ds-status tone="waiting" size="sm" icon="person_alert">waiting for human</ds-status>
@@ -348,7 +348,7 @@
                   @if (sec.items?.length) {
                     <ul class="section-items">
                       @for (item of sec.items; track $index) {
-                        <li class="section-item">
+                        <li dsSurface="muted" class="section-item">
                           <span class="item-title">{{ item.title }}</span>
                           @if (item.status) {
                             <ds-tag variant="neutral">{{ item.status }}</ds-tag>

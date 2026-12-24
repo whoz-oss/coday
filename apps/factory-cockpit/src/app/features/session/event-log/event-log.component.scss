@@ -10,24 +10,8 @@
   overflow: hidden;
 }
 
+/* The header row is dsSurfaceHeader (divider, h2 and icon look); the count is local. */
 .log-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--color-divider);
-  mat-icon {
-    width: 18px;
-    height: 18px;
-    font-size: 18px;
-    color: var(--color-text-secondary);
-  }
-  h2 {
-    margin: 0;
-    font-family: var(--font-heading);
-    font-size: 15px;
-    font-weight: 600;
-  }
   .count {
     font-size: 13px;
     color: var(--color-text-secondary);

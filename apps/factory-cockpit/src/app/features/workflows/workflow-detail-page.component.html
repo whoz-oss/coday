@@ -77,7 +77,7 @@
       </div>
     }
     @if (state.editing()) {
-      <fieldset class="step-contract" [disabled]="state.saving()" aria-label="Workflow identity">
+      <fieldset dsSurface class="step-contract" [disabled]="state.saving()" aria-label="Workflow identity">
         <legend>Workflow identity</legend>
         <div class="save-fields">
           <ds-form-field label="Workflow type" controlId="wf-workflow-type">
@@ -107,7 +107,7 @@
           definition; choose the execution namespace explicitly at launch.
         </p>
       </fieldset>
-      <section class="step-contract" aria-label="Agent discovery">
+      <section dsSurface class="step-contract" aria-label="Agent discovery">
         <h2>Available agents</h2>
         <button
           dsButton
@@ -199,6 +199,7 @@
     </section>
     @if (state.selected(); as step) {
       <section
+        dsSurface
         class="step-contract"
         data-step-contract
         [attr.aria-label]="state.editing() ? 'Selected step editor' : 'Selected step preview'"
@@ -902,7 +903,7 @@
       </section>
     }
     @if (state.editing()) {
-      <section class="step-contract" aria-label="Save step changes">
+      <section dsSurface class="step-contract" aria-label="Save step changes">
         <h2>Save workflow definition</h2>
         <p>
           Existing definitions and active pinned runs are never edited. Save this composition as a new immutable
@@ -954,7 +955,11 @@
     }
     <details>
       <summary>Definition JSON (read-only reference)</summary>
-      <pre class="json-block" data-workflow-detail-json><code>{{ formatJson(authoredDefinition()) }}</code></pre>
+      <pre
+        dsSurface="muted"
+        class="json-block"
+        data-workflow-detail-json
+      ><code>{{ formatJson(authoredDefinition()) }}</code></pre>
     </details>
   }
 </div>

@@ -1,19 +1,10 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChild,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import {
   EmptyStateComponent,
   IconButtonDirective,
+  ModalPanelComponent,
   SegmentedComponent,
   SegmentedOption,
   SpinnerComponent,
@@ -74,7 +65,7 @@ export type NamespaceSectionAction =
  * open the new case page of the namespace.
  *
  * With `mobile` (the drawer of a phone, no hover) the header is one button that folds the section, the + and a ...
- * button are always visible, and the ... button opens a bottom sheet with the other actions (new case, favorite,
+ * button are always visible, and the ... button opens a bottom sheet (`ds-modal-panel`) with the other actions (new case, favorite,
  * configure, collapse).
  *
  * Presentational: it draws the sections it is given, in the order it is given, and reports every click as one
@@ -86,6 +77,7 @@ export type NamespaceSectionAction =
     CaseDrawerComponent,
     EmptyStateComponent,
     IconButtonDirective,
+    ModalPanelComponent,
     ProjectTreeComponent,
     SegmentedComponent,
     SpinnerComponent,
@@ -245,15 +237,6 @@ export class NamespaceSectionsComponent {
     const id = this.sheetNamespaceId()
     return id === null ? null : (this.sections().find((section) => section.namespace.id === id) ?? null)
   })
-
-  private readonly firstSheetItem = viewChild<ElementRef<HTMLElement>>('firstSheetItem')
-
-  constructor() {
-    // The sheet is modal: its first action takes the focus when it opens.
-    effect(() => {
-      this.firstSheetItem()?.nativeElement.focus()
-    })
-  }
 
   protected openSheet(section: NamespaceSectionView): void {
     this.sheetNamespaceId.set(section.namespace.id)

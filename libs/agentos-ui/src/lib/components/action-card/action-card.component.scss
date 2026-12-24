@@ -8,35 +8,23 @@
 }
 
 .ac {
-  @include ds.surface-card;
   // Column layout so the actions slot can be pinned to the bottom of a stretched card
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   height: 100%;
-  background: var(--color-bg);
-  border-color: var(--color-divider);
-  box-shadow: none;
-
-  &:hover {
-    border-color: var(--color-accent);
-    box-shadow: none;
-  }
 
   // Override: dropdown must not be clipped by the card
   overflow: visible;
 
+  // The look (surface, hover, focus ring) is dsSurface="interactive"; a button keeps only its layout here.
   &--clickable {
-    @include ds.button-reset;
-    @include ds.surface-card;
-    @include ds.surface-card-clickable;
-    background: var(--color-bg);
-    box-shadow: none;
     overflow: visible;
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
+    padding: 0;
     text-align: left;
 
     .ac__name {

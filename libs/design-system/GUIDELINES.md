@@ -157,6 +157,7 @@ Four roles, four primitives. A local menu or list look is never drawn: `tools/de
 
 - **Never mix them**: no button inside a `menuitem` or an `option`, no `role="menu"` written by hand, no universal list component.
 - **One look for both menu engines**: the Material panel and the in-place `.ds-menu` read the same mixins of `_primitives.scss` (surface, divider border, medium radius, large shadow, 4 px padding; items 36 px, 44 px with a coarse pointer, 14 px text). A group label is `.ds-menu-label`, a trailing state text `.ds-menu-item__meta`, a trailing check `.ds-menu-item__check`, the destructive item of a Material menu `data-variant="danger"`.
+- **A read-only identity header** at the top of a menu (avatar, name, secondary line) is `.ds-menu-header` (`__avatar`, `__text`, `__name`, `__detail`).
 - **A toggle in a menu** is `[checked]` on a `dsMenuItem` (`menuitemcheckbox` + `aria-checked`); a choice among several is `role="menuitemradio"` + `aria-checked` on a `mat-menu-item`. The trigger of an in-place menu has `aria-haspopup="menu"` and `aria-expanded`.
 - **A class kept on a `dsMenu` host is a layout rule** (position, inset, z-index, transform, min-width, max-height, overflow, margin), never a look.
 
@@ -176,7 +177,7 @@ The listboxes that are not on `ds-option-list` yet (the composer autocompletes) 
 
 ## Panels, cards and sections
 
-One primitive per responsibility. A local surface (border + radius + background) is never drawn: `tools/design-tokens/src/panel-family.spec.ts` fails on it and freezes the remainder (WZ-36979).
+One primitive per responsibility. A local surface (border + radius + background) is never drawn: `tools/design-tokens/src/panel-family.spec.ts` fails on it (exemptions with a reason only).
 
 | what | primitive | behaviour | heading |
 | --- | --- | --- | --- |
@@ -186,13 +187,19 @@ One primitive per responsibility. A local surface (border + radius + background)
 | the header of a settings page | `ds-section-header` | actions stack below 760 px | `h2` |
 | a padded block of a page | `ds-card` | none | optional `h3` |
 | the same box on a native element with its own layout | `dsSurface` | none | the element's own |
+| an inner block of a page block | `dsSurface="muted"` | none | the element's own |
+| a block that is a link or a button | `dsSurface="interactive"` | hover, focus ring | the element's own |
+| the header row of a surface panel | `dsSurfaceHeader` | none | `h2` |
 | a titled group of fields, no frame | `ds-group` | none | `h3` |
 | a block that opens and closes | `ds-disclosure` | `button aria-expanded`, state owned by the host | none |
 | a modal dialog | `ds-dialog` (see Dialogs) | modal | dialog title |
+| a modal panel from an edge (mobile navigation drawer, bottom sheet) | `ds-modal-panel` | modal: backdrop, focus in, trapped, restored, Escape / backdrop close; every key stops at the panel | the content's own |
 
 - **Persistent or modal is decided by the engine only**: a persistent panel is never `aria-modal` nor trapped, a modal panel always is. `ds-side-panel` and `ds-panel-section` add no role, no focus trap and no initial focus.
 - **Heading order**: page `h1` / `h2` -> card, group `h3`; panel `h2` -> section `h3`.
-- **A class kept on a `dsSurface` host or a `ds-card` is a layout rule** (padding, gap, display, overflow, grid, min-width, margin), never a look (background, border, radius, shadow).
+- **A class kept on a `dsSurface` / `dsSurfaceHeader` host or a `ds-card` is a layout rule** (padding, gap, display, overflow, grid, min-width, margin), never a look (background, border, radius, shadow).
+- **A status edge is `dsSurfaceEdge` + `--ds-surface-edge-color`; a status message is `ds-notice`.**
+- `ds-modal-panel` shares the focus mechanic of `ds-dialog` (tab stops, stack of open modals): only the last modal opened holds the focus, and a focus that lands in a CDK overlay (a Material menu opened from inside the panel) is left alone.
 - `ds-entity-card` and `ds-entity-list` are orphans (DS 15, WZ-36931): do not use them.
 
 ## Adding a New Component

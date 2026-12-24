@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { User } from '@whoz-oss/agentos-api-client'
-import { BlueprintDirective, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { BlueprintDirective, KebabMenuComponent, KebabMenuItem, SurfaceDirective } from '@whoz-oss/design-system'
 
 /**
  * UserItemComponent — presentational component for a single user card.
@@ -13,7 +13,7 @@ import { BlueprintDirective, KebabMenuComponent, KebabMenuItem } from '@whoz-oss
  */
 @Component({
   selector: 'agentos-user-item',
-  imports: [BlueprintDirective, KebabMenuComponent],
+  imports: [BlueprintDirective, KebabMenuComponent, SurfaceDirective],
   templateUrl: './user-item.component.html',
   styleUrl: './user-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

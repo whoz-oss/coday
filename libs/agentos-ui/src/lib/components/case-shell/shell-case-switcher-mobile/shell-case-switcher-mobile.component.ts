@@ -9,6 +9,7 @@ import {
   MenuDirective,
   MenuItemDirective,
   MenuSeparatorDirective,
+  ModalPanelComponent,
   SearchFieldComponent,
   SegmentedComponent,
   SegmentedOption,
@@ -28,7 +29,8 @@ import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 
 /**
- * ShellCaseSwitcherMobileComponent — full-screen overlay drawer for mobile.
+ * ShellCaseSwitcherMobileComponent — full-screen modal drawer for mobile, on `ds-modal-panel` (focus in, trapped,
+ * restored to the opener; Escape and the backdrop close).
  * Slides in from the left. Two modes:
  *
  * - Menu (default): the namespace picker and the notification bell (the shell's mobile top bar is gone while a case is
@@ -51,6 +53,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
     MenuDirective,
     MenuItemDirective,
     MenuSeparatorDirective,
+    ModalPanelComponent,
     SearchFieldComponent,
     SegmentedComponent,
     NamespaceMenuComponent,

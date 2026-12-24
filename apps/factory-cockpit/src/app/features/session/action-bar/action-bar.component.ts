@@ -6,6 +6,7 @@ import {
   FormFieldComponent,
   NoticeComponent,
   SurfaceDirective,
+  SurfaceHeaderDirective,
 } from '@whoz-oss/design-system'
 
 import {
@@ -98,6 +99,7 @@ export interface ContinueCostIntent {
     MatIconModule,
     NoticeComponent,
     SurfaceDirective,
+    SurfaceHeaderDirective,
     StepContextFormComponent,
   ],
   templateUrl: './action-bar.component.html',

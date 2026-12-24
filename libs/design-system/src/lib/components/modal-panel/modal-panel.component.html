@@ -1,0 +1,21 @@
+<div
+  class="ds-modal-panel__backdrop"
+  [class]="'ds-modal-panel__backdrop--' + side()"
+  tabindex="-1"
+  (click)="onBackdropClick($event)"
+  (keydown)="onKeydown($event)"
+>
+  <div
+    #panel
+    class="ds-modal-panel__panel"
+    [class]="'ds-modal-panel__panel--' + side()"
+    role="dialog"
+    aria-modal="true"
+    [attr.aria-label]="label()"
+    tabindex="-1"
+    (keydown.tab)="onTab($event)"
+    (keydown.shift.tab)="onTab($event)"
+  >
+    <ng-content />
+  </div>
+</div>

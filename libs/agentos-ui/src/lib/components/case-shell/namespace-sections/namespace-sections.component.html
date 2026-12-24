@@ -283,18 +283,14 @@
 
 <!-- Mobile: the actions of one namespace, in a bottom sheet. -->
 @if (mobile() && sheetFor(); as sheet) {
-  <button type="button" class="namespace-sections__sheet-backdrop" aria-label="Close" (click)="closeSheet()"></button>
-  <div
+  <ds-modal-panel
+    side="bottom"
     class="namespace-sections__sheet"
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-    [attr.aria-label]="sheet.namespace.name"
-    (keydown.escape)="closeSheet()"
+    [label]="sheet.namespace.name"
+    (dismissed)="closeSheet()"
   >
     <h2 class="namespace-sections__sheet-title">{{ sheet.namespace.name }}</h2>
     <button
-      #firstSheetItem
       type="button"
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'create', namespaceId: sheet.namespace.id })"
@@ -338,5 +334,5 @@
       }}</span>
       {{ sheet.expanded ? 'Collapse' : 'Expand' }}
     </button>
-  </div>
+  </ds-modal-panel>
 }

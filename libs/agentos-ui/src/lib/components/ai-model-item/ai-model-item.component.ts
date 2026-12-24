@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core'
 import { AiModel } from '@whoz-oss/agentos-api-client'
-import { BlueprintDirective, IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import {
+  BlueprintDirective,
+  IconButtonComponent,
+  KebabMenuComponent,
+  KebabMenuItem,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 
 /**
  * AiModelItemComponent — presentational component for a single AI model card.
@@ -12,7 +18,7 @@ import { BlueprintDirective, IconButtonComponent, KebabMenuComponent, KebabMenuI
  */
 @Component({
   selector: 'agentos-ai-model-item',
-  imports: [BlueprintDirective, KebabMenuComponent, IconButtonComponent],
+  imports: [BlueprintDirective, KebabMenuComponent, IconButtonComponent, SurfaceDirective],
   templateUrl: './ai-model-item.component.html',
   styleUrl: './ai-model-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

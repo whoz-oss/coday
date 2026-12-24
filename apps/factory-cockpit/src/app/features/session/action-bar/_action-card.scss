@@ -1,5 +1,6 @@
 /*
- * Shared look of an action card of the session page. Included by the action bar and by every component rendering such a
+ * Shared layout of an action card of the session page (the look is `dsSurface="muted"` on the element). Included by the
+ * action bar and by every component rendering such a
  * card (Angular view encapsulation keeps a parent's styles out of its children).
  */
 @mixin card {
@@ -10,9 +11,6 @@
     min-width: 240px;
     flex: 1 1 260px;
     padding: 12px 14px;
-    border-radius: var(--radius-md, 0);
-    border: 1px solid var(--color-divider);
-    background: var(--color-surface-muted);
   }
   .action-title {
     display: flex;

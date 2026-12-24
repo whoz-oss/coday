@@ -794,7 +794,7 @@ describe('NamespaceSectionsComponent', () => {
     }
     const row = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__row')!
     const moreBtn = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-section__more-btn')!
-    const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet')
+    const sheet = (el: HTMLElement) => el.querySelector<HTMLElement>('.namespace-sections__sheet [role="dialog"]')
     const sheetItems = (el: HTMLElement): string[] =>
       all(el, '.namespace-sections__sheet-item').map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
     const sheetItem = (el: HTMLElement, label: string): HTMLButtonElement =>
@@ -981,7 +981,7 @@ describe('NamespaceSectionsComponent', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
-      el.querySelector<HTMLButtonElement>('.namespace-sections__sheet-backdrop')!.click()
+      el.querySelector<HTMLElement>('.namespace-sections__sheet .ds-modal-panel__backdrop')!.click()
       fixture.detectChanges()
 
       expect(sheet(el)).toBeNull()
@@ -992,11 +992,31 @@ describe('NamespaceSectionsComponent', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
-      sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       fixture.detectChanges()
 
       expect(sheet(el)).toBeNull()
       expect(actions).toEqual([])
+    })
+
+    it('focuses the first item of the sheet when it opens, and gives the focus back to the ... button on close', async () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
+      document.body.appendChild(el)
+      try {
+        moreBtn(el).focus()
+        open(el)
+        await fixture.whenStable()
+        fixture.detectChanges()
+
+        expect(document.activeElement).toBe(sheetItem(el, 'New case in Alpha'))
+
+        sheet(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        fixture.detectChanges()
+
+        expect(document.activeElement).toBe(moreBtn(el))
+      } finally {
+        el.remove()
+      }
     })
 
     it('gives the embedded case list the mobile mode, and the desktop flavour does not', () => {

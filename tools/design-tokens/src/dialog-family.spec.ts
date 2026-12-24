@@ -4,6 +4,8 @@ import * as path from 'node:path'
 /**
  * WZ-36925 (DS 09): every modal dialog follows one contract (libs/design-system/GUIDELINES.md, "Dialogs"). The in-place
  * dialogs are drawn by `ds-dialog`; the Material dialogs keep Material as their engine and open with `dsDialogSize`.
+ * A modal panel sliding from an edge (mobile drawer, bottom sheet) is `ds-modal-panel`, which shares the focus mechanic of
+ * `ds-dialog` (WZ-36979).
  * No hand-made modal, no local backdrop or surface is left in `apps/` and `libs/`. `apps/desktop` (Electron static pages
  * with their own markup) is out of this family.
  */
@@ -28,6 +30,7 @@ const SOURCES = [...filesUnder('apps'), ...filesUnder('libs')]
 const read = (file: string): string => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
 
 const DIALOG_FOLDER = 'libs/design-system/src/lib/components/dialog/'
+const MODAL_PANEL_FOLDER = 'libs/design-system/src/lib/components/modal-panel/'
 
 /** Block comments (JSDoc examples) and line comments are not markup nor code. */
 const withoutComments = (text: string): string =>
@@ -36,14 +39,9 @@ const withoutComments = (text: string): string =>
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/^\s*\/\/.*$/gm, '')
 
-// ── 1. A modal is `ds-dialog`, or exempted with a reason ───────────────────────────────────────────────────────────────────
+// ── 1. A modal is `ds-dialog` or `ds-modal-panel`, or exempted with a reason ───────────────────────────────────────────────
 
-const EXEMPT_MODAL: Readonly<Record<string, string>> = {
-  'libs/agentos-ui/src/lib/components/case-shell/namespace-sections/namespace-sections.component.html':
-    'bottom sheet (panels family, WZ-36979)',
-  'libs/agentos-ui/src/lib/components/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.html':
-    'drawer (panels family, WZ-36979)',
-}
+const EXEMPT_MODAL: Readonly<Record<string, string>> = {}
 
 // ── 2. The dialog surface and backdrop have one owner ───────────────────────────────────────────────────────────────
 
@@ -97,20 +95,22 @@ describe('one dialog contract, no local copy', () => {
     }
   })
 
-  it('draws aria-modal only in ds-dialog, or in an exempted non-dialog panel', () => {
+  it('draws aria-modal only in ds-dialog and ds-modal-panel, or in an exempted non-dialog panel', () => {
     const offenders = SOURCES.filter(
       (file) =>
         !file.startsWith(DIALOG_FOLDER) &&
+        !file.startsWith(MODAL_PANEL_FOLDER) &&
         EXEMPT_MODAL[file] === undefined &&
         /aria-modal/.test(withoutComments(read(file)))
     )
     expect(offenders).toEqual([])
   })
 
-  it('draws no dialog backdrop or surface outside ds-dialog and the Material adapter', () => {
+  it('draws no dialog backdrop or surface outside ds-dialog, ds-modal-panel and the Material adapter', () => {
     const offenders = SOURCES.filter(
       (file) =>
         !file.startsWith(DIALOG_FOLDER) &&
+        !file.startsWith(MODAL_PANEL_FOLDER) &&
         !SURFACE_OWNERS.includes(file) &&
         EXEMPT_SURFACE[file] === undefined &&
         surfaceUsages(file)
@@ -138,9 +138,10 @@ describe('one dialog contract, no local copy', () => {
     expect(read('apps/client/src/styles.scss')).not.toContain('confirm-dialog-panel')
   })
 
-  it('ships the two reference primitives', () => {
+  it('ships the reference primitives', () => {
     const component = (file: string): string => read(`libs/design-system/src/lib/components/${file}`)
     expect(component('dialog/dialog.component.ts')).toContain("selector: 'ds-dialog'")
+    expect(component('modal-panel/modal-panel.component.ts')).toContain("selector: 'ds-modal-panel'")
     expect(component('confirm-dialog/confirm-dialog.component.ts')).toContain("selector: 'ds-confirm-dialog'")
     expect(component('confirm-dialog/confirm-dialog.component.html')).toContain('<ds-dialog')
   })

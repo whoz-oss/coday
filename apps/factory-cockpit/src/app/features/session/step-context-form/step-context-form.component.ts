@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import { MatIconModule } from '@angular/material/icon'
-import { ButtonDirective, ControlDirective, FormFieldComponent, NoticeComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  ControlDirective,
+  FormFieldComponent,
+  NoticeComponent,
+  SurfaceDirective,
+} from '@whoz-oss/design-system'
 
 import { StepFeedback } from '../../../core/step-command-feedback'
 
@@ -14,7 +20,7 @@ export const STEP_CONTEXT_MAX = 4000
  */
 @Component({
   selector: 'sf-step-context-form',
-  imports: [ButtonDirective, ControlDirective, FormFieldComponent, MatIconModule, NoticeComponent],
+  imports: [ButtonDirective, ControlDirective, FormFieldComponent, MatIconModule, NoticeComponent, SurfaceDirective],
   templateUrl: './step-context-form.component.html',
   styleUrl: './step-context-form.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
