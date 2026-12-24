@@ -540,8 +540,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Team chat is not something the user switches: it holds exactly while the case is shared with at least one other
-   * person. Messages are then shared without starting an agent, and the stream is the collaborative one, so that the
-   * others' messages arrive live even while the case is idle.
+   * person. Messages are then shared without starting an agent, and the others' messages arrive live on the stream
+   * even while the case is idle.
    */
   protected readonly teamChat = computed(() => this.memberCount() > 1)
 
@@ -550,8 +550,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * The case is a room as soon as it is shared with someone else OR has invited agents, a person alone with their
-   * agents included. A room is read on the collaborative stream (which carries the raised hands even while the case is
-   * idle), and its messages are plain messages to the room unless an agent is addressed: that is what lets the invited
+   * agents included. The stream of a room is the one of any case, and it carries the raised hands even while the case is
+   * idle; its messages are plain messages to the room unless an agent is addressed: that is what lets the invited
    * agents listen and raise their hand, where the legacy solo mode would send every message to the default agent.
    * Without invited agents and with nobody else, nothing changes: the case is the legacy solo conversation.
    */
@@ -937,7 +937,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Takes the number of people the case is shared with into account. Becoming (or ceasing to be) a team
-   * discussion changes what the stream subscribes to, so it is reopened; the draft and the timeline are kept.
+   * discussion changes the composer and the mentions, not the stream; the draft and the timeline are kept.
    */
   private applyMemberCount(count: number): void {
     const wasTeamChat = this.teamChat()
@@ -947,16 +947,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Reacts to the case becoming (or ceasing to be) a team discussion or a room. A change of what the stream
-   * subscribes to (collaborative or not) reopens it; the draft and the timeline are kept.
+   * Reacts to the case becoming (or ceasing to be) a team discussion or a room. The stream is never reopened for it;
+   * the draft and the timeline are kept.
    */
   private settleRoomChange(wasTeamChat: boolean, wasRoom: boolean): void {
     if (this.teamChat() === wasTeamChat && this.roomChat() === wasRoom) return
     this.selectedTeamAgent.set(null)
     this.autocomplete.effortSuggestions.set([])
     this.autocomplete.modelSuggestions.set([])
-    if (this.roomChat() !== wasRoom && (this.eventSource || this.streamUnavailable())) this.retryStream()
-    // Only the collaborative stream carries the hands: without a room there is none left to show.
+    // The stream is the same for a plain case and for a room: nothing to reopen. Without a room there is no hand left
+    // to show.
     if (!this.roomChat()) this.handRaises.set([])
   }
 
@@ -2121,9 +2121,277 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.caseProbe = null
   }
 
+  /**
+   * Takes one event of the case into the chat, whether it came live from the stream or from the history fetched by
+   * REST: the same path, so that an event seen twice is shown once and a history event updates the state the way a
+   * live one does (running indicator, status, markdown, files).
+   */
+  private ingestEvent(event: CaseEvent, fromHistory: boolean): void {
+    // A deletion is not an event of the timeline: it tells which events left the history. It is never kept, and
+    // never replayed (a history read later simply no longer carries the deleted events).
+    if (event.type === 'MessageDeletedEvent') {
+      this.removeEvents(event.deletedEventIds?.length ? event.deletedEventIds : [event.messageId])
+      return
+    }
+
+    // An event already in the timeline: seen live and again in the fetched history, or fetched again after a
+    // reconnection. The last event that tells whether the case runs restores the running indicator after a transport
+    // error; older ones must not undo it.
+    // This deliberately skips the terminal-close debounce the live branch applies: deciding on
+    // the LAST telling event already collapses a KILLED-then-IDLE burst, which is all
+    // that debounce is for. Timeline rows, file refreshes and streamed text stay deduplicated.
+    if (this.events().some((previous) => previous.id === event.id)) {
+      const running = runningAfter(event)
+      if (running !== null) {
+        const latest = this.events().findLast((previous) => runningAfter(previous) !== null)
+        if (latest?.id === event.id) this.isRunning.set(running)
+      }
+      return
+    }
+
+    // Pre-compute markdown HTML for MessageEvent before adding to signal.
+    if (event.type === 'MessageEvent') {
+      const msg = event as CaseMessageEvent
+      const text = this.bodyOf(msg)
+      if (!this.messageHtmlCache.has(event.id)) {
+        this.messageHtmlCache.set(event.id, this.renderMarkdown(text))
+      }
+      if (msg.actor.role === 'AGENT') {
+        this.caseState.notifyAgentMessageEvent(msg)
+      } else {
+        this.refreshFilesCarriedBy(msg)
+      }
+    }
+
+    const appendedLast = this.addToTimeline(event, fromHistory)
+    this.trackSelectionRequest(event)
+
+    // The server's own re-run message replaces the one on screen: nothing is pending any more, and the
+    // effective conversation takes it from here.
+    const rerunTarget = rerunTargetOf(event)
+    if (rerunTarget !== null && rerunTarget === this.pendingRerun()?.targetId) {
+      this.pendingRerun.set(null)
+    }
+
+    // A fetched event older than live ones already shown: it joins the timeline in its place, and only the
+    // state that follows the LATEST event of its kind may still change.
+    if (!appendedLast) {
+      this.settleOlderEvent(event)
+      return
+    }
+
+    if (event.type === 'TextChunkEvent') {
+      const chunk = (event as unknown as { chunk?: string }).chunk
+      if (chunk) {
+        this.streamingText.update((prev) => prev + chunk)
+      }
+      return
+    }
+
+    if (event.type === 'CaseUpdatedEvent') {
+      const updated = event as CaseUpdatedEvent
+      if (updated.title) {
+        this.caseState.updateCaseTitle(event.caseId, updated.title)
+      }
+      return
+    }
+
+    if (event.type === 'CaseStatusEvent') {
+      // Source of truth for running/terminal states.
+      // Backend statuses: PENDING | RUNNING | IDLE | KILLED | ERROR
+      const status = event.status as string
+      // _sseStatus is last-writer-wins: the final frame in a batch wins,
+      // so isTerminal (a computed from caseStatus) self-corrects automatically.
+      this._sseStatus.set(status)
+      // Sync the drawer list; usage refreshes separately on persisted AGENT messages.
+      this.caseState.updateCaseStatus(event.caseId, status)
+
+      // Non-terminal transitions apply immediately.
+      if (status !== 'KILLED' && status !== 'ERROR') {
+        // Cancel any pending terminal-close: a non-terminal frame supersedes it.
+        if (this.terminalCloseTimer !== null) {
+          clearTimeout(this.terminalCloseTimer)
+          this.terminalCloseTimer = null
+        }
+        // One table, two call sites: the dedup branch above decides from the same function,
+        // so a status added to it lands on both paths. An unrecognised status leaves isRunning
+        // as it stands rather than unlocking the composer on a case that may be mid-run.
+        const running = runningAfter(event)
+        if (running !== null) {
+          this.isRunning.set(running)
+        }
+        // End of turn: reset the streaming buffer. Keyed on IDLE rather than on "not running",
+        // so adding a status to the table never silently changes what clears the buffer.
+        if (status === 'IDLE') {
+          this.streamingText.set('')
+        }
+      } else {
+        // Terminal frame received. Debounce the irreversible close so a burst of
+        // status frames (e.g. KILLED then IDLE) collapses to the final value.
+        // See TERMINAL_CLOSE_DEBOUNCE_MS for the rationale.
+        if (this.terminalCloseTimer !== null) {
+          clearTimeout(this.terminalCloseTimer)
+        }
+        this.terminalCloseTimer = setTimeout(() => {
+          this.terminalCloseTimer = null
+          // Re-read derived state: if a later IDLE frame arrived, isTerminal is false.
+          if (this.isTerminal()) {
+            this.isRunning.set(false)
+            this.eventSource?.close()
+            this.eventSource = null
+          }
+        }, TERMINAL_CLOSE_DEBOUNCE_MS)
+      }
+      return
+    }
+
+    // A turn can change agent without the case changing status: a redirect, a command-queue
+    // drain, a question resumption. The next agent being selected, then starting, means the
+    // case still runs - see runningAfter, which mirrors the backend's own reader. Guarded on
+    // the terminal state so a mid-history frame on a killed case does not flash the
+    // indicator before the debounced close fires.
+    // No early return on purpose: this is a cross-cutting rule rather than a per-type branch,
+    // and the branches below must keep running for the types they handle.
+    if ((event.type === 'AgentRunningEvent' || event.type === 'AgentSelectedEvent') && !this.isTerminal()) {
+      this.isRunning.set(true)
+    }
+
+    // AgentFinishedEvent ends the turn. A handoff emits one too, for the agent handing over;
+    // the rule above restores the running state when the next agent is selected.
+    if (event.type === 'AgentFinishedEvent') {
+      this.isRunning.set(false)
+      // End-of-turn: reset streaming buffer.
+      this.streamingText.set('')
+      // Safety net: refresh both scopes at end-of-turn ONLY if a tool ran (covers a mutation the
+      // per-op regex may have missed); pure-conversation turns skip the manifest fetch.
+      if (this.anyToolResponseThisTurn) {
+        this.exchangeState.refreshManifest()
+      }
+      this.anyToolResponseThisTurn = false
+      return
+    }
+
+    if (event.type === 'ToolResponseEvent') {
+      this.anyToolResponseThisTurn = true
+      // The agent mutated the exchange filesystem → refresh the affected scope's drawer + badge live.
+      const mutatedScope = exchangeMutationScope((event as ToolResponseEvent).toolName)
+      if (mutatedScope === 'case') {
+        this.exchangeState.refreshCase()
+      } else if (mutatedScope === 'namespace') {
+        this.exchangeState.refreshNamespace()
+      } else if (mutatedScope === 'project') {
+        this.exchangeState.refreshProject()
+      } else if (mutatedScope === 'both') {
+        this.exchangeState.refreshManifest()
+      }
+      return
+    }
+
+    if (event.type === 'QuestionEvent') {
+      const qe = event as QuestionEvent
+      if (qe.questionType === QuestionEventQuestionTypeEnum.OAUTH_AUTHORIZE) {
+        // Delegate OAuth popup management to the service.
+        // The panel is shown via the timeline (question kind) and the service
+        // exposes pendingQuestion so the panel knows when to hide after popup opens.
+        this.oauthService.setPendingQuestion(qe)
+      }
+      return
+    }
+
+    // For other events: don't force isRunning=true.
+    // submit() sets isRunning=true, and we flip it back on AgentFinishedEvent.
+  }
+
+  /**
+   * Puts [event] in the timeline and tells whether it ended up last.
+   *
+   * A live event is appended: the stream delivers them in order. A fetched one can be older than live events that
+   * arrived before the answer (the stream is opened first, to leave no gap), so it goes after the last event that is
+   * not newer than it, by `timestamp`; ties and unreadable timestamps keep their arrival order. The list stays sorted
+   * without ever being sorted as a whole: the scan stops at once for the usual, in-order, case.
+   */
+  private addToTimeline(event: CaseEvent, fromHistory: boolean): boolean {
+    const current = this.events()
+    let index = current.length
+    const time = Date.parse(event.timestamp)
+    if (fromHistory && !Number.isNaN(time)) {
+      while (index > 0) {
+        const previous = Date.parse(current[index - 1]?.timestamp ?? '')
+        if (Number.isNaN(previous) || previous <= time) break
+        index--
+      }
+    }
+    const last = index === current.length
+    this.events.set(last ? [...current, event] : [...current.slice(0, index), event, ...current.slice(index)])
+    return last
+  }
+
+  /**
+   * What an event placed before others already on screen may still change: the state of the case follows its latest
+   * telling event, wherever it came from, and an older one never rewinds it.
+   */
+  private settleOlderEvent(event: CaseEvent): void {
+    const events = this.events()
+    const running = runningAfter(event)
+    if (running !== null && events.findLast((previous) => runningAfter(previous) !== null)?.id === event.id) {
+      this.isRunning.set(running)
+    }
+    if (
+      event.type === 'CaseStatusEvent' &&
+      events.findLast((previous) => previous.type === 'CaseStatusEvent')?.id === event.id
+    ) {
+      const status = event.status as string
+      this._sseStatus.set(status)
+      this.caseState.updateCaseStatus(event.caseId, status)
+    }
+  }
+
+  /** The history request in flight, dropped when the stream is replaced or asks again. */
+  private historyRequest: Subscription | null = null
+
+  private dropHistoryRequest(): void {
+    this.historyRequest?.unsubscribe()
+    this.historyRequest = null
+  }
+
+  /**
+   * Reads the history of the case by REST and merges it into the timeline through the same path as a live event.
+   * Called when [source] opens, the first time and after every native reconnection: the stream was opened BEFORE the
+   * fetch, so nothing that happens meanwhile is lost, and what is seen both ways is deduplicated by id.
+   *
+   * An answer for another case, or for a stream that was replaced, is ignored. A failure keeps the stream: the next
+   * open tries again, and the live events keep arriving.
+   */
+  private fetchHistory(source: EventSource): void {
+    this.dropHistoryRequest()
+    const caseIdAtRequest = this.caseId
+    this.historyRequest = this.http
+      .get<CaseEvent[]>(`${this.config.basePath}/api/case-events/by-parentId/${caseIdAtRequest}`)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (history) => {
+          if (this.eventSource !== source || this.caseId !== caseIdAtRequest) return
+          this.zone.run(() => {
+            for (const event of Array.isArray(history) ? history : []) {
+              try {
+                this.ingestEvent(event, true)
+              } catch (err) {
+                console.warn('[AgentOS SSE] failed to merge a history event', { eventId: event?.id, error: err })
+              }
+            }
+          })
+        },
+        error: (err: unknown) =>
+          console.warn('[AgentOS SSE] failed to fetch the history of case', caseIdAtRequest, err),
+      })
+  }
+
   private connectSse(): void {
-    const query = this.roomChat() ? '?includePreviousEvents=true&collaborative=true' : ''
-    const url = `${this.config.basePath}/api/cases/${this.caseId}/events${query}`
+    this.dropHistoryRequest()
+    // The history is read by REST (see fetchHistory): the stream carries live events only.
+    // `collaborative=true` stays for now: the server keeps an inactive case live, and sends presence and hand raises,
+    // only with it. Every stream of a case carries them, whatever the case is.
+    const url = `${this.config.basePath}/api/cases/${this.caseId}/events?includePreviousEvents=false&collaborative=true`
 
     this.eventSource = this.zone.runOutsideAngular(() => new EventSource(url))
     const source = this.eventSource
@@ -2137,173 +2405,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
       try {
         const event = JSON.parse(raw) as CaseEvent
-        this.zone.run(() => {
-          // A deletion is not an event of the timeline: it tells which events left the history. It is never kept, and
-          // never replayed (a stream opened later simply no longer carries the deleted events).
-          if (event.type === 'MessageDeletedEvent') {
-            this.removeEvents(event.deletedEventIds?.length ? event.deletedEventIds : [event.messageId])
-            return
-          }
-
-          // Reconnection replays persisted history. The last event that tells whether the case runs
-          // restores the running indicator after a transport error; older ones must not undo it.
-          // This deliberately skips the terminal-close debounce the live branch applies: deciding on
-          // the LAST telling event already collapses a replayed KILLED-then-IDLE burst, which is all
-          // that debounce is for. Timeline rows, file refreshes and streamed text stay deduplicated.
-          if (this.events().some((previous) => previous.id === event.id)) {
-            const running = runningAfter(event)
-            if (running !== null) {
-              const latest = this.events().findLast((previous) => runningAfter(previous) !== null)
-              if (latest?.id === event.id) this.isRunning.set(running)
-            }
-            return
-          }
-
-          // Pre-compute markdown HTML for MessageEvent before adding to signal.
-          if (event.type === 'MessageEvent') {
-            const msg = event as CaseMessageEvent
-            const text = this.bodyOf(msg)
-            if (!this.messageHtmlCache.has(event.id)) {
-              this.messageHtmlCache.set(event.id, this.renderMarkdown(text))
-            }
-            if (msg.actor.role === 'AGENT') {
-              this.caseState.notifyAgentMessageEvent(msg)
-            } else {
-              this.refreshFilesCarriedBy(msg)
-            }
-          }
-
-          this.events.update((prev) => [...prev, event])
-          this.trackSelectionRequest(event)
-
-          // The server's own re-run message replaces the one on screen: nothing is pending any more, and the
-          // effective conversation takes it from here.
-          const rerunTarget = rerunTargetOf(event)
-          if (rerunTarget !== null && rerunTarget === this.pendingRerun()?.targetId) {
-            this.pendingRerun.set(null)
-          }
-
-          if (event.type === 'TextChunkEvent') {
-            const chunk = (event as unknown as { chunk?: string }).chunk
-            if (chunk) {
-              this.streamingText.update((prev) => prev + chunk)
-            }
-            return
-          }
-
-          if (event.type === 'CaseUpdatedEvent') {
-            const updated = event as CaseUpdatedEvent
-            if (updated.title) {
-              this.caseState.updateCaseTitle(event.caseId, updated.title)
-            }
-            return
-          }
-
-          if (event.type === 'CaseStatusEvent') {
-            // Source of truth for running/terminal states.
-            // Backend statuses: PENDING | RUNNING | IDLE | KILLED | ERROR
-            const status = event.status as string
-            // _sseStatus is last-writer-wins: the final frame in a replay batch wins,
-            // so isTerminal (a computed from caseStatus) self-corrects automatically.
-            this._sseStatus.set(status)
-            // Sync the drawer list; usage refreshes separately on persisted AGENT messages.
-            this.caseState.updateCaseStatus(event.caseId, status)
-
-            // Non-terminal transitions apply immediately.
-            if (status !== 'KILLED' && status !== 'ERROR') {
-              // Cancel any pending terminal-close: a non-terminal frame supersedes it.
-              if (this.terminalCloseTimer !== null) {
-                clearTimeout(this.terminalCloseTimer)
-                this.terminalCloseTimer = null
-              }
-              // One table, two call sites: the dedup branch above decides from the same function,
-              // so a status added to it lands on both paths. An unrecognised status leaves isRunning
-              // as it stands rather than unlocking the composer on a case that may be mid-run.
-              const running = runningAfter(event)
-              if (running !== null) {
-                this.isRunning.set(running)
-              }
-              // End of turn: reset the streaming buffer. Keyed on IDLE rather than on "not running",
-              // so adding a status to the table never silently changes what clears the buffer.
-              if (status === 'IDLE') {
-                this.streamingText.set('')
-              }
-            } else {
-              // Terminal frame received. Debounce the irreversible close so a burst of
-              // replayed status frames (e.g. KILLED then IDLE) collapses to the final value.
-              // See TERMINAL_CLOSE_DEBOUNCE_MS for the rationale.
-              if (this.terminalCloseTimer !== null) {
-                clearTimeout(this.terminalCloseTimer)
-              }
-              this.terminalCloseTimer = setTimeout(() => {
-                this.terminalCloseTimer = null
-                // Re-read derived state: if a later IDLE frame arrived, isTerminal is false.
-                if (this.isTerminal()) {
-                  this.isRunning.set(false)
-                  this.eventSource?.close()
-                  this.eventSource = null
-                }
-              }, TERMINAL_CLOSE_DEBOUNCE_MS)
-            }
-            return
-          }
-
-          // A turn can change agent without the case changing status: a redirect, a command-queue
-          // drain, a question resumption. The next agent being selected, then starting, means the
-          // case still runs - see runningAfter, which mirrors the backend's own reader. Guarded on
-          // the terminal state so a mid-history frame replayed on a killed case does not flash the
-          // indicator before the debounced close fires.
-          // No early return on purpose: this is a cross-cutting rule rather than a per-type branch,
-          // and the branches below must keep running for the types they handle.
-          if ((event.type === 'AgentRunningEvent' || event.type === 'AgentSelectedEvent') && !this.isTerminal()) {
-            this.isRunning.set(true)
-          }
-
-          // AgentFinishedEvent ends the turn. A handoff emits one too, for the agent handing over;
-          // the rule above restores the running state when the next agent is selected.
-          if (event.type === 'AgentFinishedEvent') {
-            this.isRunning.set(false)
-            // End-of-turn: reset streaming buffer.
-            this.streamingText.set('')
-            // Safety net: refresh both scopes at end-of-turn ONLY if a tool ran (covers a mutation the
-            // per-op regex may have missed); pure-conversation turns skip the manifest fetch.
-            if (this.anyToolResponseThisTurn) {
-              this.exchangeState.refreshManifest()
-            }
-            this.anyToolResponseThisTurn = false
-            return
-          }
-
-          if (event.type === 'ToolResponseEvent') {
-            this.anyToolResponseThisTurn = true
-            // The agent mutated the exchange filesystem → refresh the affected scope's drawer + badge live.
-            const mutatedScope = exchangeMutationScope((event as ToolResponseEvent).toolName)
-            if (mutatedScope === 'case') {
-              this.exchangeState.refreshCase()
-            } else if (mutatedScope === 'namespace') {
-              this.exchangeState.refreshNamespace()
-            } else if (mutatedScope === 'project') {
-              this.exchangeState.refreshProject()
-            } else if (mutatedScope === 'both') {
-              this.exchangeState.refreshManifest()
-            }
-            return
-          }
-
-          if (event.type === 'QuestionEvent') {
-            const qe = event as QuestionEvent
-            if (qe.questionType === QuestionEventQuestionTypeEnum.OAUTH_AUTHORIZE) {
-              // Delegate OAuth popup management to the service.
-              // The panel is shown via the timeline (question kind) and the service
-              // exposes pendingQuestion so the panel knows when to hide after popup opens.
-              this.oauthService.setPendingQuestion(qe)
-            }
-            return
-          }
-
-          // For other events: don't force isRunning=true.
-          // submit() sets isRunning=true, and we flip it back on AgentFinishedEvent.
-        })
+        this.zone.run(() => this.ingestEvent(event, false))
       } catch (err) {
         console.warn('[AgentOS SSE] failed to parse event data', {
           sseEventName,
@@ -2341,7 +2443,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.eventSource.addEventListener(name, handler)
     }
 
-    // Who else has the case open: a frame of its own, not a case event, sent on the collaborative stream only.
+    // The history is fetched on every open, the first one and each native reconnection, to fill what the stream
+    // missed meanwhile.
+    this.eventSource.onopen = () => {
+      if (this.eventSource !== source) return
+      this.fetchHistory(source)
+    }
+
+    // Who else has the case open: a frame of its own, not a case event, sent on every stream of the case.
     // Each frame is the whole list, so the last one is the truth; what a closed stream left is forgotten below.
     this.eventSource.addEventListener('case-presence', (msg: Event) => {
       if (this.eventSource !== source) return
@@ -2354,7 +2463,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     })
 
     // The hands the invited agents have up: a frame of its own too, the whole list each time (empty = none up), sent
-    // on connect and whenever a hand goes up or down. The collaborative stream only.
+    // on connect and whenever a hand goes up or down.
     this.eventSource.addEventListener('case-hand-raises', (msg: Event) => {
       if (this.eventSource !== source) return
       try {
