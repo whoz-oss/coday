@@ -11,7 +11,10 @@ enum class CaseStarterRefusal {
      */
     START_DEPTH_EXCEEDED,
 
-    /** Only an ADMIN of the namespace (federation) can start a case for another user; or the caller cannot create a case in the chosen destination. */
+    /**
+     * Only an ADMIN of the namespace (federation) can start a case for another user. Also given when the caller cannot
+     * create a case in the chosen destination: a project they cannot contribute to, or the namespace level.
+     */
     FORBIDDEN,
 
     /** The target user does not exist. */

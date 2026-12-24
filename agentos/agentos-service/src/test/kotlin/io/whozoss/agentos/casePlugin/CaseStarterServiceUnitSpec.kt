@@ -105,7 +105,9 @@ class CaseStarterServiceUnitSpec :
                             it.namespaceId == firstArg<UUID>() && !it.metadata.removed && it.nameKey == Project.nameKeyOf(secondArg())
                         }
                     }
-                }            val caseService =
+                }
+
+            val caseService =
                 mockk<CaseService> {
                     every { findById(any(), any()) } answers {
                         cases[firstArg()]?.takeIf { secondArg<Boolean>() || !it.metadata.removed }

@@ -101,6 +101,9 @@ class CaseContinuationService(
     /**
      * Continues [sourceCaseId] in [targetNamespaceId] and returns the new case.
      *
+     * Every access check, the right to contribute to the project of the source included, runs before the replay lookup:
+     * a caller who lost a right is refused (403) even when they retry a continuation they had already made.
+     *
      * @param requestedCaseId id the new case must have, to make the call idempotent; random when null
      * @param includeFiles whether the files of the source case are copied to the new one; ignored by a replay
      * @throws ResourceNotFoundException the source or the target namespace does not exist
