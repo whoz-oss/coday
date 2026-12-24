@@ -74,7 +74,15 @@ class GitToolProvider(
                 ?: configuredDirectory(config, configName)?.let { directory ->
                     GitWorkspace({ GitWorkspaceContext.discover(directory, config, runner) }, runner, properties.cloneTimeout)
                 }
-        val access = GitForgeAccess(context?.credentialProvider, context?.userExternalId, gitHub)
+        val access =
+            GitForgeAccess(
+                context?.credentialProvider,
+                context?.userExternalId,
+                gitHub,
+                // The agent is known here only: the context of an execution carries none.
+                context?.agentName,
+                properties.agentCommitterEmailDomain,
+            )
         return workspace?.let { gitTools(configName ?: INTEGRATION_TYPE, it, access, gitHub) }.orEmpty()
     }
 
@@ -145,6 +153,7 @@ internal fun gitTools(
         GitCreateBranchTool(prefix, workspace),
         GitCommitTool(prefix, workspace, access),
         GitFetchTool(prefix, workspace, access),
+        GitMergeTool(prefix, workspace, access),
         GitPushTool(prefix, workspace, access),
         GitCreatePullRequestTool(prefix, workspace, access, gitHub),
     )

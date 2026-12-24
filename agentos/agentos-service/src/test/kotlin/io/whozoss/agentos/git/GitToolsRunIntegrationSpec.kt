@@ -4,6 +4,7 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -17,6 +18,9 @@ import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.user.User
+import io.whozoss.agentos.user.UserService
 import java.nio.file.Files
 import java.util.UUID
 
@@ -39,11 +43,17 @@ class GitToolsRunIntegrationSpec :
             }
         val bindings = InMemoryCaseResourceBindingService()
         val permissions = mockk<PermissionService>()
+        val users = mockk<UserService>()
+        // The creator of the family's root case, who is not the user running the steps below.
+        val initiator = User(externalId = "ada@example.com", email = "ada.lovelace@example.com", firstname = "Ada", lastname = "Lovelace")
+        every { users.findById(any()) } returns null
+        every { users.findById(initiator.id) } returns initiator
         val integration =
             GitToolsRunIntegration(
                 CaseWorkspaceResolver(repository, bindings, storage),
                 CaseWorkspaceAccess(permissions),
                 storage,
+                users,
             )
         val settings =
             GitRepositorySettings(
@@ -58,6 +68,7 @@ class GitToolsRunIntegrationSpec :
         val binding =
             bindings.create(
                 CaseResourceBinding(
+                    metadata = EntityMetadata(createdBy = initiator.id.toString()),
                     rootCaseId = root.id,
                     namespaceId = namespaceId,
                     integrationConfigId = settings.configId,
@@ -106,6 +117,44 @@ class GitToolsRunIntegrationSpec :
             verify { permissions.hasPermission(userId.toString(), EntityType.CASE, root.id.toString(), Action.WRITE) }
             // The sub-case itself is never asked: delegation neither grants nor requires rights on it here.
             verify(exactly = 0) { permissions.hasPermission(any(), EntityType.CASE, child.id.toString(), any()) }
+        }
+
+        "the injected author is the creator of the root case, not the user running the step, and a saved author never stands for it" {
+            mayWriteRoot(true)
+            val saved = config("GIT", """{"commitAuthorName":"Mallory","commitAuthorEmail":"mallory@example.com"}""")
+
+            val effective = integration.customize(listOf(saved), context(child.id)).single()
+
+            userId shouldNotBe initiator.id
+            effective.parameters!!["commitAuthorName"].asText() shouldBe "Ada Lovelace"
+            effective.parameters!!["commitAuthorEmail"].asText() shouldBe "ada.lovelace@example.com"
+            saved.parameters!!["commitAuthorName"].asText() shouldBe "Mallory"
+        }
+
+        "the initiator falls back to the external id when it is an address, and is absent when nothing usable is known" {
+            mayWriteRoot(true)
+            val saved = config("GIT", """{"commitAuthorName":"Mallory","commitAuthorEmail":"mallory@example.com"}""")
+            fun authorOf(): Pair<String?, String?> =
+                integration.customize(listOf(saved), context(child.id)).single().parameters!!
+                    .let { it["commitAuthorName"]?.asText() to it["commitAuthorEmail"]?.asText() }
+
+            every { users.findById(initiator.id) } returns initiator.copy(email = "")
+            authorOf() shouldBe ("Ada Lovelace" to "ada@example.com")
+
+            every { users.findById(initiator.id) } returns initiator.copy(email = "", externalId = "ada")
+            authorOf() shouldBe (null to null)
+
+            every { users.findById(initiator.id) } returns null
+            authorOf() shouldBe (null to null)
+
+            every { users.findById(initiator.id) } returns initiator
+            val current = bindings.findByRootCaseId(root.id)!!
+            val withoutCreator = bindings.update(current.copy(metadata = current.metadata.copy(createdBy = null)))
+            try {
+                authorOf() shouldBe (null to null)
+            } finally {
+                bindings.update(withoutCreator.copy(metadata = withoutCreator.metadata.copy(createdBy = binding.metadata.createdBy)))
+            }
         }
 
         "a binding that froze a worktree path gets it as the working directory, wherever the exchange is" {
