@@ -24,12 +24,12 @@ data class CheckpointKey(val caseId: String, val attemptId: String)
  * Per-`(caseId, attemptId)` event checkpoint: monotone `(timestamp, id)`
  * high-water mark plus a bounded rolling window of already-seen event ids.
  *
- * Deduplication semantics (per the frozen SSE contract):
- * - The server replays the **full** durable history on every connection, so a
- *   duplicate is any event whose `eventId` was already recorded, or that is
- *   covered by the high-water mark (fallback once an id has been evicted from
- *   the bounded window).
- * - A fresh/empty checkpoint means "full replay + eventId dedup" — never a
+ * Deduplication semantics:
+ * - The durable history is fetched by REST on every connection, and the live
+ *   stream may repeat part of it, so a duplicate is any event whose `eventId`
+ *   was already recorded, or that is covered by the high-water mark (fallback
+ *   once an id has been evicted from the bounded window).
+ * - A fresh/empty checkpoint means "full catch-up + eventId dedup" — never a
  *   verdict by silence.
  */
 class EventCheckpoint(
