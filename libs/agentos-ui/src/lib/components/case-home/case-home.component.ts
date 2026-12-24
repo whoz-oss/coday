@@ -36,6 +36,7 @@ import {
 } from 'rxjs'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  AddMessageRequest,
   AgentConfig,
   AiModel,
   AiProvider,
@@ -57,7 +58,13 @@ import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autoc
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { EffortOption, parseEffortCommand } from '../composer-autocomplete/effort-command'
-import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
+import {
+  findModelChoice,
+  ModelChoice,
+  modelChoices,
+  parseModelCommand,
+  sameModel,
+} from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { FileAutocompleteComponent } from '../file-autocomplete/file-autocomplete.component'
 import {
@@ -101,6 +108,12 @@ import { DefaultAgentStateService } from '../../services/default-agent-state.ser
 import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
+import {
+  ComposerSettings,
+  ComposerSettingsService,
+  MessageSettings,
+  toMessageSettings,
+} from '../../services/composer-settings.service'
 
 const GIT_INTEGRATION_TYPE = 'GIT'
 
@@ -172,6 +185,8 @@ export class CaseHomeComponent implements OnInit {
   private readonly aiModels = inject(AiModelStateService)
   private readonly defaultAgents = inject(DefaultAgentStateService)
   private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
+  /** Keeps the model and effort chosen for the first message, so the chat composer of the new case shows them. */
+  private readonly composerChoices = inject(ComposerSettingsService)
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly caseState = inject(CaseStateService)
@@ -364,6 +379,8 @@ export class CaseHomeComponent implements OnInit {
   /** The reasoning effort chosen for the new case, held here until it is created; null keeps the models' own. */
   protected readonly reasoningEffort = signal<ReasoningEffort | null>(null)
   private readonly modelNamespace = new Subject<string>()
+  /** The models of the namespace were read (and found): only then can a chosen model be checked against them. */
+  private readonly modelsLoaded = signal(false)
   /**
    * The model and the effort the first message will run with, as the server resolves them for the default agent
    * with what is chosen here (null while unknown). An `@mention` typed in the first message is not followed: the
@@ -372,8 +389,7 @@ export class CaseHomeComponent implements OnInit {
   protected readonly effectiveSettings = this.effectiveSettingsState.follow(
     computed(() => ({
       namespaceId: this.namespaceIdSignal(),
-      modelName: this.modelName(),
-      reasoningEffort: this.reasoningEffort(),
+      ...this.chosenSettings(),
     }))
   )
   /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
@@ -454,6 +470,7 @@ export class CaseHomeComponent implements OnInit {
         this.modelName.set(null)
         this.reasoningEffort.set(null)
         this.modelOptions.set([])
+        this.modelsLoaded.set(false)
         this.aiModelList.set([])
         this.modelProviders.set([])
         this.modelNamespace.next(newNs)
@@ -504,6 +521,7 @@ export class CaseHomeComponent implements OnInit {
             tap((models) => {
               this.aiModelList.set(models)
               this.modelOptions.set(chatModelOptions(models))
+              this.modelsLoaded.set(models.length > 0)
             }),
             // The providers only tell whether the effort applies: the list is usable before they are known.
             switchMap((models) => this.aiModels.listProvidersOf(models))
@@ -602,6 +620,8 @@ export class CaseHomeComponent implements OnInit {
     const projectId = this.targetProjectId()
     const creationContext = this.creationContext
     let caseId = ''
+    // What is chosen when the recording is sent is what the case chat keeps, like for a typed first message.
+    let chosen: ComposerSettings = { modelName: null, reasoningEffort: null }
     this.submitError.set('')
     void this.voice.start(
       async () => {
@@ -616,15 +636,19 @@ export class CaseHomeComponent implements OnInit {
         // Abandoned: the recorder was reset by the switch and ignores this.
         if (created === null) throw new Error('Voice message abandoned')
         caseId = created
+        chosen = this.chosenSettings()
         return created
       },
       {
+        // The choice made here travels with the recording, read when it is sent.
+        messageSettings: () => this.messageSettings(),
         onSending: () => this.isCreating.set(true),
         onSendFailed: () => {
           if (!this.abandoned(creationContext)) this.isCreating.set(false)
         },
         onSent: () => {
           if (this.abandoned(creationContext)) return
+          this.composerChoices.save(caseId, chosen)
           this.pendingCaseId.set(null)
           this.router.navigate(['/agentos/home'], {
             queryParams: this.caseQueryParams(namespaceId, caseId, projectId),
@@ -933,13 +957,13 @@ export class CaseHomeComponent implements OnInit {
         content = joinAttachmentMentions(content, joinMentionLines(mentions))
       }
 
-      // Step 3: send the first message before navigating.
-      await firstValueFrom(
-        this.caseApi.addMessageCase(caseId, {
-          content,
-        })
-      )
+      // Step 3: send the first message before navigating. The model and effort chosen here travel with it: they are
+      // not set on the case (#2142), and the case chat shows them from the choice kept below.
+      const firstBody: AddMessageRequest & MessageSettings = { content, ...this.messageSettings() }
+      const chosen = this.chosenSettings()
+      await firstValueFrom(this.caseApi.addMessageCase(caseId, firstBody))
       if (this.abandoned(creationContext)) return
+      this.composerChoices.save(caseId, chosen)
 
       // Step 4: navigate — no firstMessage in state, the message is already posted.
       this.attachments.reset()
@@ -981,9 +1005,7 @@ export class CaseHomeComponent implements OnInit {
         // When the box is offered for a top-level case, the creator's explicit choice is sent (true or false).
         // Nothing is sent otherwise: the backend rejects a worktree choice on a sub-case.
         ...(this.worktreeOffered() && !parentCaseId ? { worktree: this.worktree() } : {}),
-        // Only a chosen model or effort is sent: nothing keeps each agent on its own model and effort.
-        ...(this.modelName() ? { modelName: this.modelName() as string } : {}),
-        ...(this.reasoningEffort() ? { reasoningEffort: this.reasoningEffort() as ReasoningEffort } : {}),
+        // The model and effort chosen are not set on the case: they go with the first message.
         status: CaseStatusEnum.PENDING,
         favorite: false,
         removed: false,
@@ -1003,6 +1025,25 @@ export class CaseHomeComponent implements OnInit {
         })
       )
     }).pipe(map((caseId) => (this.abandoned(creationContext) ? null : caseId)))
+  }
+
+  /** What is chosen here for the first message, as the choice the case chat keeps. */
+  private chosenSettings(): ComposerSettings {
+    const model = this.modelName()
+    // A model that the picker does not list once the models are read is neither sent nor kept (#2142): the agent's own
+    // model applies, so that a stale name never stands in the way of the first message.
+    const listed = !model || !this.modelsLoaded() || this.isListedModel(model)
+    return { modelName: listed ? model : null, reasoningEffort: this.reasoningEffort() }
+  }
+
+  /** Whether the picker lists [model], matched the way the server does (case-insensitively). */
+  private isListedModel(model: string): boolean {
+    return this.modelChoiceList().some((entry) => entry.model !== null && sameModel(entry.model, model))
+  }
+
+  /** The choice as the fields of a message: only what was chosen. */
+  private messageSettings(): MessageSettings {
+    return toMessageSettings(this.chosenSettings())
   }
 
   /** What the creator is told when creating the case or sending the first message failed. */

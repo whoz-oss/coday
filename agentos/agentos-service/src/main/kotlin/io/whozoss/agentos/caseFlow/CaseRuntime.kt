@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Holds a pending command to be executed sequentially after the current agent turn. */
 private data class PendingCommand(
     val content: List<MessageContent>,
+    val choice: MessageChoice = MessageChoice.NONE,
 )
 
 /**
@@ -310,10 +311,14 @@ class CaseRuntime(
 
     /**
      * Enqueue a command for sequential execution after the current agent turn.
-     * Used when a prompt resolves to multiple commands.
+     * Used when a prompt resolves to multiple commands. The turn it starts keeps the [choice] of the message that
+     * produced the command.
      */
-    fun enqueueCommand(content: List<MessageContent>) {
-        commandQueue.add(PendingCommand(content))
+    fun enqueueCommand(
+        content: List<MessageContent>,
+        choice: MessageChoice = MessageChoice.NONE,
+    ) {
+        commandQueue.add(PendingCommand(content, choice))
     }
 
     /** Process-local ownership of an explicit turn, including blocking message persistence. */
@@ -457,6 +462,9 @@ class CaseRuntime(
      *
      * When [sessionContext] is non-null, it is embedded directly in the [MessageEvent]
      * as [io.whozoss.agentos.sdk.caseEvent.MessageEvent.sessionContext].
+     *
+     * [choice] is the model and effort the sender chose for the turn; it is stored on the message. An answer to a
+     * question carries none.
      */
     fun addUserMessage(
         actor: Actor,
@@ -464,6 +472,7 @@ class CaseRuntime(
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
         rerunOf: UUID? = null,
+        choice: MessageChoice = MessageChoice.NONE,
     ) {
         if (logger.isDebugEnabled) {
             userTurnStartedAtNanos.set(System.nanoTime())
@@ -509,6 +518,8 @@ class CaseRuntime(
                 content = content,
                 sessionContext = sessionContext,
                 rerunOf = rerunOf,
+                chosenModelName = choice.modelName,
+                chosenReasoningEffort = choice.reasoningEffort,
             ),
         )
         // The new message is already in the log: for a re-run, the conversation is cut before the replaced message,
@@ -520,11 +531,15 @@ class CaseRuntime(
     // Main execution loop
     // -------------------------------------------------------------------------
 
-    /** An explicit authorized selection bypasses legacy mention/default resolution. */
+    /**
+     * An explicit authorized selection bypasses legacy mention/default resolution. The [choice] of the sender is
+     * stored on the message.
+     */
     fun addAddressedMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>?, selection: AgentSelectedEvent,
-        owner: Admission? = null): Boolean {
+        owner: Admission? = null, choice: MessageChoice = MessageChoice.NONE): Boolean {
         eventLog.storeAndEmit(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
-            content = content, sessionContext = sessionContext))
+            content = content, sessionContext = sessionContext,
+            chosenModelName = choice.modelName, chosenReasoningEffort = choice.reasoningEffort))
         if (owner != null && !ownsAdmission(owner)) return false
         eventLog.storeAndEmit(selection.copy(timestamp = Instant.now()))
         return owner == null || ownsAdmission(owner)
@@ -777,7 +792,7 @@ class CaseRuntime(
                     val actor =
                         resolveLastUserActor(conversation())
                             ?: return CaseStatus.ERROR
-                    addUserMessage(actor, nextCommand.content)
+                    addUserMessage(actor, nextCommand.content, choice = nextCommand.choice)
                     iterationCount = 0
                 }
             }

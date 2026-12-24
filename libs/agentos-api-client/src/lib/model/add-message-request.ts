@@ -7,6 +7,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { ReasoningEffort } from './reasoning-effort'
 import { MessageAnnotationRequest } from './message-annotation-request'
 
 export interface AddMessageRequest {
@@ -15,6 +16,8 @@ export interface AddMessageRequest {
   answerToEventId?: string
   content: string
   mode?: AddMessageRequestModeEnum
+  modelName?: string
+  reasoningEffort?: ReasoningEffort
   rerunOf?: string
   sessionContext?: { [key: string]: any }
 }

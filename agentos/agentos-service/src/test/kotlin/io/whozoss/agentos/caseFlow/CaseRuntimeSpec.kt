@@ -1078,6 +1078,46 @@ class CaseRuntimeSpec : StringSpec() {
             runtime.statusFlow.value shouldBe CaseStatus.IDLE
         }
 
+        "the queued commands of a message keep its model and effort, a command without choice has none" {
+            val runtimeId = UUID.randomUUID()
+            val stored = mutableListOf<CaseEvent>()
+            lateinit var runtime: CaseRuntime
+            runtime = CaseRuntime(
+                id = runtimeId,
+                namespaceId = namespaceId,
+                caseCreatedAt = Instant.EPOCH,
+                updateStatusCallback = { _, _ -> },
+                storeEvent = { event -> stored.add(event); event },
+                selectAgent = { _, _ -> listOf(agentSelectedEvent(runtimeId, "agent")) },
+                isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                runAgent = { _, _, _, _, _ ->
+                    val finished =
+                        AgentFinishedEvent(
+                            namespaceId = namespaceId,
+                            caseId = runtimeId,
+                            agentId = UUID.nameUUIDFromBytes("agent".toByteArray()),
+                            agentName = "agent",
+                        )
+                    stored.add(finished)
+                    runtime.emitEvent(finished)
+                    runtime.pushEvents(listOf(finished))
+                },
+            )
+            val choice = MessageChoice("BIG", io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH)
+
+            runtime.addUserMessage(userActor, listOf(MessageContent.Text("command-1")), choice = choice)
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")), choice)
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-3")))
+            runtime.run()
+
+            stored.filterIsInstance<MessageEvent>().map { Triple(it.chosenModelName, it.chosenReasoningEffort, it.content) } shouldBe
+                listOf(
+                    Triple("BIG", io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH, listOf<MessageContent>(MessageContent.Text("command-1"))),
+                    Triple("BIG", io.whozoss.agentos.sdk.aiProvider.ReasoningEffort.HIGH, listOf<MessageContent>(MessageContent.Text("command-2"))),
+                    Triple(null, null, listOf<MessageContent>(MessageContent.Text("command-3"))),
+                )
+        }
+
         "command queue is cleared on kill" {
             val runtimeId = UUID.randomUUID()
             lateinit var runtime: CaseRuntime

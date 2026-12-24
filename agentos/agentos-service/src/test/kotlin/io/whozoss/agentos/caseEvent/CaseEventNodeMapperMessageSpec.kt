@@ -163,6 +163,30 @@ class CaseEventNodeMapperMessageSpec :
             (nodeMapper.toDomain(nodeMapper.fromDomain(original.copy(rerunOf = null))) as MessageEvent).rerunOf shouldBe null
         }
 
+        "MessageEvent chosen model and effort survive the round-trip and a soft delete, and are null by default" {
+            val original =
+                MessageEvent(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = userActor,
+                    content = listOf(MessageContent.Text("think harder")),
+                    chosenModelName = "BIG",
+                    chosenReasoningEffort = ReasoningEffort.XHIGH,
+                )
+
+            val node = nodeMapper.fromDomain(original)
+
+            (nodeMapper.toDomain(node) as MessageEvent).chosenModelName shouldBe "BIG"
+            (nodeMapper.toDomain(node) as MessageEvent).chosenReasoningEffort shouldBe ReasoningEffort.XHIGH
+            val removed = nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as MessageEvent
+            removed.chosenModelName shouldBe "BIG"
+            removed.chosenReasoningEffort shouldBe ReasoningEffort.XHIGH
+            val none = nodeMapper.toDomain(nodeMapper.fromDomain(original.copy(chosenModelName = null, chosenReasoningEffort = null))) as MessageEvent
+            none.chosenModelName shouldBe null
+            none.chosenReasoningEffort shouldBe null
+        }
+
         "MessageEvent with null sessionContext survives the round-trip" {
             val original =
                 MessageEvent(

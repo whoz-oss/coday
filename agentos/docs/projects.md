@@ -38,7 +38,8 @@ below the namespace: projects do not nest.
 | see that a **public** project exists (name, description) | yes | yes | yes | only the projects they are in | yes |
 | see that a **private** project exists | yes | yes | yes | only the projects they are in | no: not listed, not named anywhere |
 | read the cases of the project | yes | yes | yes | yes | no (404) |
-| write a case of the project (address an agent, rename, delete, share) | yes | yes | only a case they are direct ADMIN of | no | no |
+| address an agent of a case of the project | yes | yes | yes | no | no |
+| write a case of the project (rename, delete, share) | yes | yes | only a case they are direct ADMIN of | no | no |
 | create a case in the project | yes | yes | yes | no | no |
 | read the project files | yes | yes | yes | yes | no (404) |
 | write the project files, the memory included | yes | yes | yes | no (403) | no |
@@ -53,7 +54,7 @@ below the namespace: projects do not nest.
 A **guest** is computed, never stored: a project member who holds no relation on the namespace and is not a
 super-admin (`findGuests`). A guest is always MEMBER, never ADMIN (422). A guest has exactly the rights of a case guest
 (see [collaborative-case-chat.md](collaborative-case-chat.md#guests)), on every case of the project: they read it and
-post `HUMAN` messages, and never hold Case WRITE, so they never start an agent turn, answer an agent question, ask a
+post `HUMAN` messages, and never start an agent turn, answer an agent question, interrupt a run, ask a
 side question or upload.
 
 `ProjectAccessPolicy` is the one place that answers "may this user read, contribute to, or administer this project, and

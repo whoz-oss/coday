@@ -17,17 +17,18 @@ import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.exception.BadRequestException
-import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
@@ -48,64 +49,81 @@ class CaseServiceModelOverrideSpec :
     StringSpec({
         timeout = 15_000
 
-        "every run reads the case model, so a change applies from the next message" {
+        "a run uses the model of the message that triggers it, and a message without choice does not inherit another's" {
             val fixture = ModelOverrideFixture()
             try {
                 fixture.sendAndAwaitIdle()
-                fixture.service.setModel(fixture.caseId, "BIG")
-                fixture.sendAndAwaitIdle()
-                fixture.service.setModel(fixture.caseId, null)
+                fixture.sendAndAwaitIdle(modelName = "BIG")
                 fixture.sendAndAwaitIdle()
 
                 fixture.modelsSeenByRuns shouldBe listOf(null, "BIG", null)
+                fixture.storedCase().modelName shouldBe null
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setModel changes only the model and keeps a status changed since the caller's read" {
-            val fixture = ModelOverrideFixture()
+        "the model of the message wins over the case default, which serves a message without choice" {
+            val fixture = ModelOverrideFixture(caseModel = "SMALL")
             try {
-                fixture.forceStatus(CaseStatus.KILLED)
+                fixture.sendAndAwaitIdle()
+                fixture.sendAndAwaitIdle(modelName = "BIG")
+                fixture.sendAndAwaitIdle()
 
-                val updated = fixture.service.setModel(fixture.caseId, "BIG")
-
-                updated.modelName shouldBe "BIG"
-                updated.status shouldBe CaseStatus.KILLED
-                fixture.storedCase().status shouldBe CaseStatus.KILLED
-                fixture.storedCase().modelName shouldBe "BIG"
+                fixture.modelsSeenByRuns shouldBe listOf("SMALL", "BIG", "SMALL")
+                fixture.storedCase().modelName shouldBe "SMALL"
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setModel trims the name, and a blank name removes the override" {
+        "the model is stored trimmed on the message, a blank one is no choice" {
             val fixture = ModelOverrideFixture()
             try {
-                fixture.service.setModel(fixture.caseId, "  BIG  ").modelName shouldBe "BIG"
-                fixture.service.setModel(fixture.caseId, "   ").modelName shouldBe null
+                fixture.sendAndAwaitIdle(modelName = "  BIG  ")
+                fixture.sendAndAwaitIdle(modelName = "   ")
+
+                fixture.modelsSeenByRuns shouldBe listOf("BIG", null)
+                fixture.userMessages().map { it.chosenModelName } shouldBe listOf("BIG", null)
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setModel refuses a model that no alias or API name answers to, and keeps the current one" {
-            val fixture = ModelOverrideFixture()
+        "a model that no alias or API name answers to is accepted: stored as sent, carried to the run, never a 400" {
+            val fixture = ModelOverrideFixture(caseModel = "SMALL")
             try {
-                fixture.service.setModel(fixture.caseId, "BIG")
+                fixture.sendAndAwaitIdle(modelName = "nope")
+                fixture.sendAndAwaitIdle(modelName = "gone", mode = CaseMessageMode.AGENT, agentName = "model-agent")
 
-                shouldThrow<BadRequestException> { fixture.service.setModel(fixture.caseId, "nope") }
-
-                fixture.storedCase().modelName shouldBe "BIG"
+                // The service hands the name over; AgentModelResolver then falls back to the agent's own model.
+                fixture.userMessages().map { it.chosenModelName } shouldBe listOf("nope", "gone")
+                fixture.modelsSeenByRuns shouldBe listOf("nope", "gone")
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setModel rejects an unknown case" {
+        "a model comes only with a new message that starts a turn" {
             val fixture = ModelOverrideFixture()
             try {
-                shouldThrow<ResourceNotFoundException> { fixture.service.setModel(UUID.randomUUID(), "BIG") }
+                shouldThrow<BadRequestException> { fixture.postWithoutWaiting(modelName = "BIG", mode = CaseMessageMode.HUMAN) }
+                shouldThrow<BadRequestException> { fixture.postWithoutWaiting(modelName = "BIG", answerTo = UUID.randomUUID()) }
+                shouldThrow<BadRequestException> { fixture.postWithoutWaiting(modelName = "BIG", rerunOf = UUID.randomUUID()) }
+
+                fixture.userMessages() shouldBe emptyList()
+            } finally {
+                fixture.service.shutdown()
+            }
+        }
+
+        "an addressed message carries its model to the run" {
+            val fixture = ModelOverrideFixture(caseModel = "SMALL")
+            try {
+                fixture.sendAndAwaitIdle(modelName = "BIG", mode = CaseMessageMode.AGENT, agentName = "model-agent")
+
+                fixture.modelsSeenByRuns shouldBe listOf("BIG")
+                fixture.userMessages().map { it.chosenModelName } shouldBe listOf("BIG")
             } finally {
                 fixture.service.shutdown()
             }
@@ -125,7 +143,9 @@ class CaseServiceModelOverrideSpec :
     })
 
 /** Real [CaseServiceImpl] on in-memory stores; the agent only records the context it is built with. */
-private class ModelOverrideFixture {
+private class ModelOverrideFixture(
+    caseModel: String? = null,
+) {
     val namespaceId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
     private val agentName = "model-agent"
@@ -165,10 +185,12 @@ private class ModelOverrideFixture {
     private val user = User(metadata = EntityMetadata(id = userId), externalId = "model-user", email = "model@example.test")
     private val aiModels =
         mockk<AiModelService> {
-            // Only the BIG alias exists in the namespace.
+            // Only the BIG and SMALL aliases exist in the namespace.
             every { findAiModel(namespaceId, any()) } returns null
             every { findAiModel(namespaceId, "BIG") } returns
                 AiModel(aiProviderId = UUID.randomUUID(), apiModelName = "claude-big", alias = "BIG")
+            every { findAiModel(namespaceId, "SMALL") } returns
+                AiModel(aiProviderId = UUID.randomUUID(), apiModelName = "claude-small", alias = "SMALL")
         }
     val service =
         CaseServiceImpl(
@@ -202,17 +224,37 @@ private class ModelOverrideFixture {
             aiModelService = aiModels,
             caseListUpdateBroadcaster = mockk(relaxed = true),
         )
-    private val case = service.create(Case(namespaceId = namespaceId))
+    private val case = service.create(Case(namespaceId = namespaceId, modelName = caseModel))
     val caseId: UUID = case.id
 
     fun storedCase(): Case = checkNotNull(service.findById(caseId))
 
-    /** Write a status straight to the store, as a run ending between two reads would. */
-    fun forceStatus(status: CaseStatus) {
-        cases.save(storedCase().copy(status = status))
-    }
+    fun userMessages(): List<MessageEvent> =
+        events.findByParent(caseId).filterIsInstance<MessageEvent>().filter { it.actor.role == ActorRole.USER }
 
-    suspend fun sendAndAwaitIdle() =
+    /** Posts a message and does not wait for the run: for the requests that are refused. */
+    fun postWithoutWaiting(
+        modelName: String? = null,
+        mode: CaseMessageMode? = null,
+        agentName: String? = null,
+        answerTo: UUID? = null,
+        rerunOf: UUID? = null,
+    ) = service.addMessage(
+        caseId = caseId,
+        actor = Actor(userId.toString(), "Model User", ActorRole.USER),
+        content = listOf(MessageContent.Text("hello")),
+        answerToEventId = answerTo,
+        rerunOf = rerunOf,
+        mode = mode,
+        agentName = agentName,
+        modelName = modelName,
+    )
+
+    suspend fun sendAndAwaitIdle(
+        modelName: String? = null,
+        mode: CaseMessageMode? = null,
+        agentName: String? = null,
+    ) =
         coroutineScope {
             val runtime = service.getCaseRuntime(caseId)
             val idle =
@@ -223,9 +265,12 @@ private class ModelOverrideFixture {
                 }
             runtime.subscriptionCount.first { it >= 1 }
             service.addMessage(
-                caseId,
-                Actor(userId.toString(), "Model User", ActorRole.USER),
-                listOf(MessageContent.Text("hello")),
+                caseId = caseId,
+                actor = Actor(userId.toString(), "Model User", ActorRole.USER),
+                content = listOf(MessageContent.Text("hello")),
+                mode = mode,
+                agentName = agentName,
+                modelName = modelName,
             )
             val idleEvent = idle.await()
             // IDLE is published before run() lets go of the runtime: wait for the release before the next message.

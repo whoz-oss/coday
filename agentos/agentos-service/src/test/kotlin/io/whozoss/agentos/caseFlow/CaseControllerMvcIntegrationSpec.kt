@@ -538,127 +538,84 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(jsonPath("$.namespaceId").value(ns.id.toString()))
         }
 
-        "PUT /api/cases/{id}/reasoning-effort sets and clears the override, which PUT /api/cases/{id} keeps" {
+        "POST /api/cases keeps the case default model and effort, which PUT /api/cases/{id} never changes" {
             val ns = namespaceService.create(
                 Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-effort"),
             )
-            val createResponse = mockMvc.perform(
-                post("/api/cases")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "namespaceId": "${ns.id}", "title": "initial", "reasoningEffort": "LOW" }""")
-            )
-                .andExpect(status().isCreated)
-                .andExpect(jsonPath("$.reasoningEffort").value("LOW"))
-                .andReturn().response.contentAsString
-            val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
-
-            mockMvc.perform(
-                put("/api/cases/$caseId/reasoning-effort")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "reasoningEffort": "XHIGH" }""")
-            )
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.reasoningEffort").value("XHIGH"))
-
-            mockMvc.perform(
-                put("/api/cases/$caseId")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "id": "$caseId", "namespaceId": "${ns.id}", "title": "renamed" }""")
-            )
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.title").value("renamed"))
-                .andExpect(jsonPath("$.reasoningEffort").value("XHIGH"))
-
-            mockMvc.perform(
-                put("/api/cases/$caseId/reasoning-effort")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "reasoningEffort": null }""")
-            )
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.reasoningEffort").doesNotExist())
-        }
-
-        "PUT /api/cases/{id}/reasoning-effort with an unknown level returns 400" {
-            val ns = namespaceService.create(
-                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-effort-400"),
-            )
-            val createResponse = mockMvc.perform(
-                post("/api/cases")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "namespaceId": "${ns.id}" }""")
-            ).andExpect(status().isCreated).andReturn().response.contentAsString
-            val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
-
-            mockMvc.perform(
-                put("/api/cases/$caseId/reasoning-effort")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "reasoningEffort": "minimal" }""")
-            ).andExpect(status().isBadRequest)
-        }
-
-        "PUT /api/cases/{id}/model sets and clears the override, which PUT /api/cases/{id} keeps" {
-            val ns = namespaceService.create(
-                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-model"),
-            )
-            createModel(ns.id, "BIG")
             createModel(ns.id, "SMALL")
             val createResponse = mockMvc.perform(
                 post("/api/cases")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "namespaceId": "${ns.id}", "title": "initial", "modelName": "SMALL" }""")
+                    .content("""{ "namespaceId": "${ns.id}", "title": "initial", "reasoningEffort": "LOW", "modelName": "SMALL" }""")
             )
                 .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.reasoningEffort").value("LOW"))
                 .andExpect(jsonPath("$.modelName").value("SMALL"))
                 .andReturn().response.contentAsString
             val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
 
             mockMvc.perform(
-                put("/api/cases/$caseId/model")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "modelName": "BIG" }""")
-            )
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.modelName").value("BIG"))
-
-            mockMvc.perform(
                 put("/api/cases/$caseId")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "id": "$caseId", "namespaceId": "${ns.id}", "title": "renamed" }""")
+                    .content("""{ "id": "$caseId", "namespaceId": "${ns.id}", "title": "renamed", "reasoningEffort": "HIGH", "modelName": "BIG" }""")
             )
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.title").value("renamed"))
-                .andExpect(jsonPath("$.modelName").value("BIG"))
-
-            mockMvc.perform(
-                put("/api/cases/$caseId/model")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "modelName": null }""")
-            )
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.modelName").doesNotExist())
+                .andExpect(jsonPath("$.reasoningEffort").value("LOW"))
+                .andExpect(jsonPath("$.modelName").value("SMALL"))
         }
 
-        "PUT /api/cases/{id}/model with an unknown model returns 400 and keeps the current override" {
+        "the routes that set the model or the effort of a case are gone" {
+            val caseId = UUID.randomUUID()
+            listOf("model" to """{ "modelName": null }""", "reasoning-effort" to """{ "reasoningEffort": null }""").forEach { (route, body) ->
+                val status = mockMvc.perform(
+                    put("/api/cases/$caseId/$route").contentType(MediaType.APPLICATION_JSON).content(body),
+                ).andReturn().response.status
+                (status == 404 || status == 405) shouldBe true
+            }
+        }
+
+        "POST /api/cases/{id}/messages with a model or an effort on a HUMAN message returns 400 and stores nothing" {
             val ns = namespaceService.create(
-                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-model-400"),
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-message-choice-human"),
             )
             createModel(ns.id, "BIG")
-            val createResponse = mockMvc.perform(
-                post("/api/cases")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "namespaceId": "${ns.id}", "modelName": "BIG" }""")
-            ).andExpect(status().isCreated).andReturn().response.contentAsString
-            val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
+            val caseId = postCase(ns.id, "human choice")
 
+            listOf(""""modelName":"BIG"""", """"reasoningEffort":"HIGH"""").forEach { choice ->
+                mockMvc.perform(
+                    post("/api/cases/$caseId/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{"content":"hello","mode":"HUMAN",$choice}"""),
+                ).andExpect(status().isBadRequest)
+            }
+
+            caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>() shouldBe emptyList()
+        }
+
+        "POST /api/cases/{id}/messages accepts a model that does not resolve, and refuses an unknown effort" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-message-choice-unknown"),
+            )
+            createModel(ns.id, "BIG")
+            val caseId = postCase(ns.id, "unknown choice")
+
+            // An unknown effort is refused by the JSON binding, and nothing is stored.
             mockMvc.perform(
-                put("/api/cases/$caseId/model")
+                post("/api/cases/$caseId/messages")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "modelName": "no-such-model" }""")
+                    .content("""{"content":"hello","reasoningEffort":"minimal"}"""),
             ).andExpect(status().isBadRequest)
+            caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>() shouldBe emptyList()
 
-            mockMvc.perform(get("/api/cases/$caseId"))
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.modelName").value("BIG"))
+            // A model that no longer resolves never blocks a send: it is stored as sent, the run falls back.
+            mockMvc.perform(
+                post("/api/cases/$caseId/messages")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"content":"hello","modelName":"no-such-model"}"""),
+            ).andExpect(status().isOk)
+            caseEventService.findByParent(caseId).filterIsInstance<MessageEvent>()
+                .map { it.chosenModelName } shouldBe listOf("no-such-model")
         }
 
         "POST /api/cases with an unknown model returns 400" {
@@ -671,14 +628,6 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{ "namespaceId": "${ns.id}", "modelName": "no-such-model" }""")
             ).andExpect(status().isBadRequest)
-        }
-
-        "PUT /api/cases/{id}/model returns 404 when the case does not exist" {
-            mockMvc.perform(
-                put("/api/cases/${UUID.randomUUID()}/model")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{ "modelName": null }""")
-            ).andExpect(status().isNotFound)
         }
 
         "PUT /api/cases/{id} returns 404 when case does not exist" {

@@ -7,7 +7,9 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { ExchangeLocation } from './exchange-location'
 
-export interface CaseModelRequest {
-  modelName?: string
+export interface ExchangeFileMoveRequest {
+  source: ExchangeLocation
+  target: ExchangeLocation
 }

@@ -24,6 +24,7 @@ import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
@@ -229,6 +230,47 @@ class CaseServiceRerunSpec :
             }
         }
 
+        "a re-run keeps the model and the effort chosen for the message it replaces" {
+            val f = RerunFixture()
+            try {
+                f.send("one", modelName = "BIG", reasoningEffort = ReasoningEffort.HIGH)
+
+                f.send("one, edited", rerunOf = f.userMessages().single().id)
+
+                val rerun = f.userMessages().last()
+                rerun.rerunOf shouldBe f.userMessages().first().id
+                rerun.chosenModelName shouldBe "BIG"
+                rerun.chosenReasoningEffort shouldBe ReasoningEffort.HIGH
+            } finally {
+                f.service.shutdown()
+            }
+        }
+
+        "a re-run that comes with its own model or effort is refused, and nothing is stored" {
+            val f = RerunFixture()
+            try {
+                f.send("one")
+                val one = f.userMessages().single()
+
+                shouldThrow<BadRequestException> {
+                    f.service.addMessage(f.caseId, f.author, listOf(MessageContent.Text("x")), rerunOf = one.id, modelName = "BIG")
+                }
+                shouldThrow<BadRequestException> {
+                    f.service.addMessage(
+                        f.caseId,
+                        f.author,
+                        listOf(MessageContent.Text("x")),
+                        rerunOf = one.id,
+                        reasoningEffort = ReasoningEffort.LOW,
+                    )
+                }
+
+                f.userMessages().size shouldBe 1
+            } finally {
+                f.service.shutdown()
+            }
+        }
+
         "the text of a re-run cannot be empty" {
             val f = RerunFixture()
             try {
@@ -366,11 +408,15 @@ internal class RerunFixture {
     suspend fun send(
         text: String,
         rerunOf: UUID? = null,
-    ) = send(listOf(MessageContent.Text(text)), rerunOf)
+        modelName: String? = null,
+        reasoningEffort: ReasoningEffort? = null,
+    ) = send(listOf(MessageContent.Text(text)), rerunOf, modelName, reasoningEffort)
 
     suspend fun send(
         content: List<MessageContent>,
         rerunOf: UUID? = null,
+        modelName: String? = null,
+        reasoningEffort: ReasoningEffort? = null,
     ) = coroutineScope {
         val runtime = service.getCaseRuntime(caseId)
         val idle =
@@ -380,7 +426,14 @@ internal class RerunFixture {
                 }
             }
         runtime.subscriptionCount.first { it >= 1 }
-        service.addMessage(caseId, author, content, rerunOf = rerunOf)
+        service.addMessage(
+            caseId = caseId,
+            actor = author,
+            content = content,
+            rerunOf = rerunOf,
+            modelName = modelName,
+            reasoningEffort = reasoningEffort,
+        )
         idle.await()
         awaitIdleRelease()
     }

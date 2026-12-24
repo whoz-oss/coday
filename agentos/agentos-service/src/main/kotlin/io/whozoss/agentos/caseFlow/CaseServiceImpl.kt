@@ -338,21 +338,6 @@ class CaseServiceImpl(
         }
     }
 
-    override fun setReasoningEffort(
-        caseId: UUID,
-        reasoningEffort: ReasoningEffort?,
-    ): Case = edit(caseId) { it.copy(reasoningEffort = reasoningEffort) }
-
-    override fun setModel(
-        caseId: UUID,
-        modelName: String?,
-    ): Case {
-        val name = modelName?.trim()?.takeIf { it.isNotEmpty() }
-        val current = findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
-        requireKnownModel(current.namespaceId, name)
-        return edit(caseId) { it.copy(modelName = name) }
-    }
-
     override fun setInvitedAgents(
         caseId: UUID,
         agentNames: List<String>,
@@ -599,14 +584,17 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         mode: CaseMessageMode?,
         agentName: String?,
+        modelName: String?,
+        reasoningEffort: ReasoningEffort?,
     ) {
         val postedContext = stripReservedContextKeys(sessionContext)
-        validateMessageRequest(caseId, content, answerToEventId, rerunOf, mode, agentName)
+        val choice = MessageChoice(modelName?.trim()?.takeIf { it.isNotEmpty() }, reasoningEffort)
+        validateMessageRequest(caseId, content, answerToEventId, rerunOf, mode, agentName, choice)
         when (mode) {
             CaseMessageMode.AGENT ->
-                handleAddressedAgentMessage(caseId, actor, content, postedContext, requireNotNull(agentName))
+                handleAddressedAgentMessage(caseId, actor, content, postedContext, requireNotNull(agentName), choice)
             CaseMessageMode.HUMAN -> handleHumanDiscussionMessage(caseId, actor, content, postedContext)
-            null -> handleLegacyMessage(caseId, actor, content, answerToEventId, postedContext, rerunOf)
+            null -> handleLegacyMessage(caseId, actor, content, answerToEventId, postedContext, rerunOf, choice)
         }
     }
 
@@ -621,7 +609,10 @@ class CaseServiceImpl(
      * Refuses a message request that cannot be served, before anything is written. The checks that cost nothing come
      * first; the comments on passages, which read the conversation of the case, come last.
      *
-     * An AGENT message that passes is guaranteed to carry a non-blank [agentName].
+     * An AGENT message that passes is guaranteed to carry a non-blank [agentName]. A [choice] that passes is
+     * carried by a new message that starts a turn. Its model is not checked against the known models: a name that
+     * no longer resolves is stored as sent and the run falls back to the agent's own model, as it does for a case
+     * default that stopped resolving (see `AgentModelResolver`), so a stale choice never blocks a send.
      */
     private fun validateMessageRequest(
         caseId: UUID,
@@ -630,12 +621,15 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         mode: CaseMessageMode?,
         agentName: String?,
+        choice: MessageChoice,
     ) {
         val explicitAgent = mode == CaseMessageMode.AGENT
         val mentionedName = content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)
         when {
             rerunOf != null && answerToEventId != null ->
                 throw BadRequestException("A message cannot both answer a question and re-run a message")
+            !choice.isEmpty && (mode == CaseMessageMode.HUMAN || answerToEventId != null || rerunOf != null) ->
+                throw BadRequestException("Only a new message that starts an agent turn carries a model or an effort")
             !explicitAgent && agentName != null -> throw ResponseStatusException(
                 HttpStatus.BAD_REQUEST, "agentName requires AGENT mode")
             mode != null && answerToEventId != null -> throw ResponseStatusException(
@@ -659,6 +653,7 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         postedContext: Map<String, Any?>?,
         agentName: String,
+        choice: MessageChoice,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
         val case = getById(caseId)
@@ -669,7 +664,7 @@ class CaseServiceImpl(
         val target = shadowedAgentConfig(candidates)
             ?: throw ResponseStatusException(
                 HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-        val started = startAddressedTurn(caseId, case, actor, content, postedContext, target)
+        val started = startAddressedTurn(caseId, case, actor, content, postedContext, target, choice)
         // The agent is addressed by the first word; a person named further on is a mention.
         when {
             started -> mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
@@ -697,15 +692,21 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         postedContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        choice: MessageChoice,
     ) {
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
-        val postedContent =
-            when {
-                rerunOf != null -> contentForRerun(runtime, caseId, actor, content, rerunOf)
-                else -> content
-            }
-        postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf)
+        val rerun = rerunOf?.let { rerunContent(runtime, caseId, actor, content, it) }
+        postMessage(
+            runtime,
+            caseId,
+            actor,
+            rerun?.content ?: content,
+            answerToEventId,
+            postedContext,
+            rerunOf,
+            rerun?.choice ?: choice,
+        )
     }
 
     /**
@@ -718,6 +719,7 @@ class CaseServiceImpl(
      * failure on the way leaves it up for another try: the agent is not ignored, it is given the floor.
      *
      * Returns false when the turn was cancelled before it began (a Stop or a Kill landed in between): nothing started.
+     * The [choice] of the sender is stored on the message.
      */
     private fun startAddressedTurn(
         caseId: UUID,
@@ -726,6 +728,7 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         sessionContext: Map<String, Any?>?,
         target: io.whozoss.agentos.agentConfig.AgentConfig,
+        choice: MessageChoice = MessageChoice.NONE,
     ): Boolean {
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
@@ -745,7 +748,7 @@ class CaseServiceImpl(
             if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return false
             val ready = runtime.addAddressedMessage(actor, content, sessionContext,
                 AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
-                    agentId = target.id, agentName = target.name), owner)
+                    agentId = target.id, agentName = target.name), owner, choice)
             if (ready && activeRuntimes[caseId] === runtime) {
                 roomCoordinator.onFloorGiven(caseId, target.name)
                 launchRun(runtime, owner)
@@ -814,13 +817,14 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        choice: MessageChoice,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
         when (val outcome = resolvePromptCommands(runtime, content, userId)) {
             is PromptResolutionOutcome.Failed ->
-                handlePromptResolutionFailure(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.error)
+                handlePromptResolutionFailure(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, choice, outcome.error)
             is PromptResolutionOutcome.Resolved ->
-                startResolvedTurn(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.commands)
+                startResolvedTurn(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, choice, outcome.commands)
         }
     }
 
@@ -880,12 +884,13 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        choice: MessageChoice,
         error: PromptResolutionException,
     ) {
         // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
         // DEBUG. It reaches the case through the WarnEvent below.
         logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
-        runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
+        runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf, choice)
         runtime.emitEvent(
             storeEvent(
                 WarnEvent(
@@ -976,11 +981,12 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        choice: MessageChoice,
         commands: List<ResolvedCommand>,
     ) {
         val parts = buildTurnMessageParts(content, commands)
-        runtime.addUserMessage(actor, parts.first, answerToEventId, sessionContext, rerunOf)
-        parts.queued.forEach { runtime.enqueueCommand(it) }
+        runtime.addUserMessage(actor, parts.first, answerToEventId, sessionContext, rerunOf, choice)
+        parts.queued.forEach { runtime.enqueueCommand(it, choice) }
 
         // run() is self-guarding via an AtomicBoolean — launch unconditionally.
         launchRun(runtime)
@@ -999,8 +1005,14 @@ class CaseServiceImpl(
         }
     }
 
+    /** A re-run message: the [content] it posts, and the [choice] of the message it replaces. */
+    private data class RerunMessage(
+        val content: List<MessageContent>,
+        val choice: MessageChoice,
+    )
+
     /**
-     * Validates a re-run of the user message [rerunOf] and returns the content of the new message: the text
+     * Validates a re-run of the user message [rerunOf] and returns the new message: the text
      * [submitted] by the user in place of the text of the replaced message, whose other parts (audio, images,
      * comments on passages) are kept where they were.
      *
@@ -1009,14 +1021,16 @@ class CaseServiceImpl(
      *
      * An answer to a question is an [io.whozoss.agentos.sdk.caseEvent.AnswerEvent], not a message, so it
      * is refused by the same rule as any event that is not a user message.
+     *
+     * The new message keeps the model and the effort chosen for the message it replaces.
      */
-    private fun contentForRerun(
+    private fun rerunContent(
         runtime: CaseRuntime,
         caseId: UUID,
         actor: Actor,
         submitted: List<MessageContent>,
         rerunOf: UUID,
-    ): List<MessageContent> {
+    ): RerunMessage {
         val target =
             caseEventService.findById(rerunOf)?.takeIf { it.caseId == caseId } as? MessageEvent
         if (target == null || target.actor.role != ActorRole.USER) {
@@ -1050,7 +1064,10 @@ class CaseServiceImpl(
                     }
                 }
             }
-        return if (textPlaced) merged else newText + merged
+        return RerunMessage(
+            content = if (textPlaced) merged else newText + merged,
+            choice = MessageChoice(target.chosenModelName, target.chosenReasoningEffort),
+        )
     }
 
     // ======================================================
@@ -1259,8 +1276,11 @@ class CaseServiceImpl(
 
         logger.info { "Running agent: $agentName for case $caseId" }
         val usageAccumulator = if (usageConfig.enabled) UsageAccumulator() else null
-        // One read for the per-case overrides (reasoning effort, model), fresh at every agent run.
+        // One read for the case default (reasoning effort, model), fresh at every agent run.
         val storedCase = findById(caseId)
+        // The choice of the sender of the message that started the turn wins, field by field, over the case default.
+        val trigger =
+            events.filterIsInstance<MessageEvent>().lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
         val context =
             AgentExecutionContext(
                 namespaceId = runtime.namespaceId,
@@ -1274,9 +1294,9 @@ class CaseServiceImpl(
                     saved
                 },
                 usageAccumulator = usageAccumulator,
-                // Read at every agent run, so a change applies from the next run on, never during one.
-                reasoningEffort = storedCase?.reasoningEffort,
-                modelName = storedCase?.modelName,
+                // Read at every agent run, so a choice applies from the next run on, never during one.
+                reasoningEffort = trigger?.chosenReasoningEffort ?: storedCase?.reasoningEffort,
+                modelName = trigger?.chosenModelName ?: storedCase?.modelName,
                 projectId = storedCase?.projectId,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
