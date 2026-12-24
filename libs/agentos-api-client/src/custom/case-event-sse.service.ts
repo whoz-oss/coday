@@ -17,6 +17,9 @@ import { CaseEvent } from '../lib/model/case-event'
  * - SSE event name → stable "case-event" channel
  * - SSE event data → JSON-serialized CaseEvent subtype (polymorphic via `type`)
  *
+ * The stream carries live events only (no history replay, no query parameter): the history is read
+ * by REST, GET /api/case-events/by-parentId/{caseId}.
+ *
  * BREAKING protocol: clients must listen to "case-event" and discriminate payloads
  * through `data.type`; individual CaseEvent type names are no longer SSE channels.
  *
@@ -62,7 +65,8 @@ export class CaseEventSseService {
       source.onerror = () => {
         // Do not close or error the Observable here: EventSource reconnects by design.
         // A server-side saturation invalidation intentionally reaches this path so that
-        // the browser reconnects and receives the durable replay.
+        // the browser reconnects. The stream carries live events only: the consumer refetches the
+        // history by REST (GET /api/case-events/by-parentId/{caseId}) when the stream (re)opens.
       }
 
       return () => source.close()

@@ -1590,10 +1590,11 @@ paths:
       - config-change-controller
   /api/cases/{caseId}/events:
     get:
-      description: Every SSE frame uses the stable event name 'case-event'. Its JSON
-        CaseEvent payload carries the subtype in its 'type' discriminant. includePreviousEvents
-        defaults to true. collaborative=true keeps inactive cases subscribed without
-        running an agent.
+      description: "Every SSE frame uses the stable event name 'case-event'. Its JSON\
+        \ CaseEvent payload carries the subtype in its 'type' discriminant. The stream\
+        \ carries live events only (frames 'case-event', 'case-presence', 'case-hand-raises'):\
+        \ read the history with GET /api/case-events/by-parentId/{caseId}. The stream\
+        \ of a terminal case completes immediately."
       operationId: streamEventsCaseEventSse
       parameters:
       - in: path
@@ -1602,18 +1603,6 @@ paths:
         schema:
           type: string
           format: uuid
-      - in: query
-        name: includePreviousEvents
-        required: false
-        schema:
-          type: boolean
-          default: true
-      - in: query
-        name: collaborative
-        required: false
-        schema:
-          type: boolean
-          default: false
       responses:
         "200":
           content:
@@ -1933,7 +1922,7 @@ paths:
     get:
       description: "GET /api/cases/{caseId}/hand-raises: the invited agents that currently\
         \ have their hand up, oldest first. The same list is pushed on the `case-hand-raises`\
-        \ frame of the collaborative event stream."
+        \ frame of the event stream."
       operationId: listHandRaisesCaseAgentRoom
       parameters:
       - in: path
