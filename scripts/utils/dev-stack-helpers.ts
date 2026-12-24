@@ -290,6 +290,11 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
       // The agentos directory, like bootRun: the repository agents/, aimodel/ and aiprovider/ YAML load from it.
       cwd: path.join(repo, 'agentos'),
       env: {
+        // Local mode: every caller is the OS user (super-admin, personal namespace and Coday agent provisioned), no
+        // identity header or gateway token needed. Requires the loopback bind below. Never inherited, always explicit.
+        AGENTOS_SECURITY_MODE: 'local',
+        AGENTOS_ENCRYPTION_KEY: 'NONE',
+        AGENTOS_ENCRYPTION_SALT: 'NONE',
         SERVER_PORT: String(p.agentos),
         AGENTOS_PERSISTENCE_EMBEDDED_BOLT_PORT: String(p.bolt),
         SPRING_NEO4J_URI: `bolt://localhost:${p.bolt}`,
@@ -305,6 +310,7 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
       window: 'factory',
       cwd: path.join(repo, 'factory'),
       env: {
+        FACTORY_SECURITY_MODE: 'local',
         AGENTOS_URL: `http://127.0.0.1:${p.agentos}`,
         FACTORY_PERSISTENCE_DATA_DIR: layout.factoryData,
         FACTORY_PLUGINS_DIR: layout.factoryPlugins,
@@ -339,11 +345,43 @@ export function serviceCommands(input: ServiceCommandsInput): ServiceCommand[] {
 /** POSIX single-quoting: safe for any value, a quote included (`it's` -> `'it'\''s'`). */
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 
-/** One shell string for tmux: `cd '<cwd>' && env K='v' ... <quoted argv>`. */
-export function shellCommand(command: Pick<ServiceCommand, 'cwd' | 'env' | 'argv'>): string {
-  const env = Object.entries(command.env).map(([key, value]) => `${key}=${shellQuote(value)}`)
+/** Environment as `process.env` gives it: values may be undefined. */
+export type BaseEnvironment = Readonly<Record<string, string | undefined>>
+
+/**
+ * The only variables a stack inherits from the launcher: what a process needs to find its tools, its home and its
+ * locale, and the proxy settings. Everything else is dropped on purpose. A window command otherwise inherits the
+ * environment of the tmux server, i.e. of whoever started it first, which may be a running Coday AgentOS exporting
+ * `AGENTOS_SECURITY_MODE=auth`, a gateway token or an encryption key: the stack would then depend on a foreign process
+ * instead of on what the launcher decides.
+ */
+export const INHERITED_ENV_ALLOWLIST: readonly string[] = [
+  ...['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM'],
+  ...['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy'],
+]
+
+/**
+ * The complete environment of a command: the allowlisted variables of `baseEnv` that are set and non-empty, then the
+ * explicit `env` of the command, which wins.
+ */
+export function cleanEnvironment(baseEnv: BaseEnvironment, env: Record<string, string>): Record<string, string> {
+  const inherited = INHERITED_ENV_ALLOWLIST.flatMap((name) => {
+    const value = baseEnv[name]
+    return value === undefined || value === '' ? [] : [[name, value] as const]
+  })
+  return { ...Object.fromEntries(inherited), ...env }
+}
+
+/**
+ * One shell string for tmux: `cd '<cwd>' && env -i K='v' ... <quoted argv>`. `env -i` starts the command from an empty
+ * environment: it receives only the allowlisted variables of `baseEnv` (the launcher's `process.env`, see
+ * INHERITED_ENV_ALLOWLIST) and the explicit `command.env`.
+ */
+export function shellCommand(command: Pick<ServiceCommand, 'cwd' | 'env' | 'argv'>, baseEnv: BaseEnvironment): string {
+  const environment = cleanEnvironment(baseEnv, command.env)
+  const env = Object.entries(environment).map(([key, value]) => `${key}=${shellQuote(value)}`)
   const run = [...env, ...command.argv.map(shellQuote)].join(' ')
-  return `cd ${shellQuote(command.cwd)} && env ${run}`
+  return `cd ${shellQuote(command.cwd)} && env -i ${run}`
 }
 
 /**
@@ -351,10 +389,15 @@ export function shellCommand(command: Pick<ServiceCommand, 'cwd' | 'env' | 'argv
  * chained with tmux's own `;` separator (a separate argv element). Done in separate invocations, a command dying
  * in between would lose its window (remain-on-exit is off by default) and its output.
  */
-export function serviceWindowArgs(session: string, command: ServiceCommand, logPath: string): string[] {
+export function serviceWindowArgs(
+  session: string,
+  command: ServiceCommand,
+  logPath: string,
+  baseEnv: BaseEnvironment
+): string[] {
   const target = `${session}:${command.window}`
   return [
-    ...['new-window', '-d', '-t', `${session}:`, '-n', command.window, shellCommand(command)],
+    ...['new-window', '-d', '-t', `${session}:`, '-n', command.window, shellCommand(command, baseEnv)],
     ';',
     ...['set-option', '-w', '-t', target, 'remain-on-exit', 'on'],
     ';',
@@ -490,6 +533,8 @@ export function summary(input: SummaryInput): Record<string, unknown> {
     dataDir: layout.root,
     agentosData: layout.agentosData,
     logs: layout.logsDir,
+    // Both services run in local mode: the caller is the OS user (see docs/dev-stack.md, Identity and environment).
+    security: 'local',
     expiresAt: input.ttlSeconds > 0 ? new Date(input.now.getTime() + input.ttlSeconds * 1000).toISOString() : null,
     // `down`, not `tmux kill-session`: a bare kill-session leaves the JVMs and other detached descendants running.
     stop,

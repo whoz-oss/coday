@@ -9,11 +9,13 @@ import { candidateBases, PORT_BLOCK_SIZE, portsFor } from '../apps/server/src/li
 import {
   agentBlocks,
   buildCommand,
+  cleanEnvironment,
   DEFAULT_TTL_SECONDS,
   defaultPrefix,
   descendants,
   freshTargets,
   frontDistPaths,
+  INHERITED_ENV_ALLOWLIST,
   isStackSession,
   logFile,
   markerPort,
@@ -25,6 +27,7 @@ import {
   parseTmuxEnvironment,
   readyChecks,
   sanitisePrefix,
+  type ServiceCommand,
   serviceCommands,
   serviceWindowArgs,
   sessionName,
@@ -319,6 +322,9 @@ describe('serviceCommands', () => {
       '--server.address=127.0.0.1',
     ])
     expect(agentos.env).toEqual({
+      AGENTOS_SECURITY_MODE: 'local',
+      AGENTOS_ENCRYPTION_KEY: 'NONE',
+      AGENTOS_ENCRYPTION_SALT: 'NONE',
       SERVER_PORT: String(p.agentos),
       AGENTOS_PERSISTENCE_EMBEDDED_BOLT_PORT: String(p.bolt),
       SPRING_NEO4J_URI: `bolt://localhost:${p.bolt}`,
@@ -357,6 +363,7 @@ describe('serviceCommands', () => {
       '--server.address=127.0.0.1',
     ])
     expect(factory.env).toEqual({
+      FACTORY_SECURITY_MODE: 'local',
       AGENTOS_URL: `http://127.0.0.1:${p.agentos}`,
       FACTORY_PERSISTENCE_DATA_DIR: layout.factoryData,
       FACTORY_PLUGINS_DIR: layout.factoryPlugins,
@@ -390,11 +397,12 @@ describe('serviceCommands', () => {
 
 describe('serviceWindowArgs', () => {
   const command = { window: 'agentos', cwd: '/w', env: { A: 'b' }, argv: ['echo', 'hi'] }
+  const baseEnv = { PATH: '/bin' }
 
   it('chains new-window, remain-on-exit and pipe-pane in ONE tmux call, with `;` as separate elements', () => {
-    const args = serviceWindowArgs('dev-w', command, '/logs/agentos.log')
+    const args = serviceWindowArgs('dev-w', command, '/logs/agentos.log', baseEnv)
     expect(args).toEqual([
-      ...['new-window', '-d', '-t', 'dev-w:', '-n', 'agentos', shellCommand(command)],
+      ...['new-window', '-d', '-t', 'dev-w:', '-n', 'agentos', shellCommand(command, baseEnv)],
       ';',
       ...['set-option', '-w', '-t', 'dev-w:agentos', 'remain-on-exit', 'on'],
       ';',
@@ -404,7 +412,7 @@ describe('serviceWindowArgs', () => {
   })
 
   it('quotes a log path holding a space and a quote', () => {
-    const args = serviceWindowArgs('dev-w', command, "/my logs/it's.log")
+    const args = serviceWindowArgs('dev-w', command, "/my logs/it's.log", baseEnv)
     expect(args[args.length - 1]).toBe("cat >> '/my logs/it'\\''s.log'")
   })
 })
@@ -492,13 +500,16 @@ describe('shellQuote / shellCommand', () => {
     expect(shellQuote("it's")).toBe("'it'\\''s'")
   })
 
-  it('builds cd && env K=v argv with a path holding a space and a quote', () => {
-    const command = shellCommand({
-      cwd: "/my work/it's here",
-      env: { A: 'x y', B: "o'k" },
-      argv: ['echo', 'a b', "c'd"],
-    })
-    expect(command).toBe("cd '/my work/it'\\''s here' && env A='x y' B='o'\\''k' 'echo' 'a b' 'c'\\''d'")
+  it('builds cd && env -i K=v argv with a path holding a space and a quote', () => {
+    const command = shellCommand(
+      {
+        cwd: "/my work/it's here",
+        env: { A: 'x y', B: "o'k" },
+        argv: ['echo', 'a b', "c'd"],
+      },
+      {}
+    )
+    expect(command).toBe("cd '/my work/it'\\''s here' && env -i A='x y' B='o'\\''k' 'echo' 'a b' 'c'\\''d'")
   })
 
   it('is understood by a real shell: the values come back unchanged', () => {
@@ -508,12 +519,15 @@ describe('shellQuote / shellCommand', () => {
         'sh',
         [
           '-c',
-          shellCommand({
-            cwd: dir,
-            env: { V: "a 'b' $HOME" },
-            // pwd -P: tmpdir may sit behind a symlink (/var -> /private/var on macOS).
-            argv: ['sh', '-c', 'printf "%s|%s" "$V" "$(pwd -P)"'],
-          }),
+          shellCommand(
+            {
+              cwd: dir,
+              env: { V: "a 'b' $HOME" },
+              // pwd -P: tmpdir may sit behind a symlink (/var -> /private/var on macOS).
+              argv: ['sh', '-c', 'printf "%s|%s" "$V" "$(pwd -P)"'],
+            },
+            { PATH: process.env['PATH'] }
+          ),
         ],
         { encoding: 'utf8' }
       )
@@ -521,6 +535,84 @@ describe('shellQuote / shellCommand', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('starts from an empty environment: a real shell sees only the allowlist and the explicit env', () => {
+    const out = execFileSync(
+      'sh',
+      [
+        '-c',
+        shellCommand(
+          { cwd: os.tmpdir(), env: { X: '1' }, argv: ['sh', '-c', 'printf "%s|%s|%s" "$X" "$PATH" "${LEAK-unset}"'] },
+          { PATH: process.env['PATH'], LEAK: 'secret' }
+        ),
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(out).toBe(`1|${process.env['PATH']}|unset`)
+  })
+})
+
+describe('cleanEnvironment', () => {
+  const inherited = {
+    PATH: '/bin',
+    HOME: '/home/u',
+    AGENTOS_SECURITY_MODE: 'auth',
+    AGENTOS_ENCRYPTION_KEY: 'k',
+    AGENTOS_SECURITY_GATEWAY_TOKEN: 't',
+    FACTORY_SECURITY_MODE: 'auth',
+    SPRING_PROFILES_ACTIVE: 'x',
+  }
+
+  it('keeps the allowlisted variables of the base environment and drops every other one', () => {
+    expect(cleanEnvironment(inherited, {})).toEqual({ PATH: '/bin', HOME: '/home/u' })
+  })
+
+  it('does not let an inherited AGENTOS_SECURITY_MODE or AGENTOS_ENCRYPTION_KEY reach a command, PATH does', () => {
+    const command = { cwd: '/w', env: { A: 'b' }, argv: ['echo'] }
+    const line = shellCommand(command, inherited)
+    expect(line).toContain("PATH='/bin'")
+    expect(line).not.toMatch(/AGENTOS_SECURITY_MODE|AGENTOS_ENCRYPTION_KEY|GATEWAY_TOKEN|FACTORY_SECURITY_MODE|SPRING_/)
+    const input = {
+      repo: '/w',
+      base: agentBlocks()[0] as number,
+      layout: stackLayout('/w', 'p'),
+      agentosJar: '/a.jar',
+      factoryJar: '/f.jar',
+      java: '/java',
+    }
+    const all = serviceCommands(input)
+    for (const window of all) {
+      const env = cleanEnvironment(inherited, window.env)
+      expect(env['AGENTOS_SECURITY_GATEWAY_TOKEN']).toBeUndefined()
+      expect(env['SPRING_PROFILES_ACTIVE']).toBeUndefined()
+      expect(env['PATH']).toBe('/bin')
+    }
+    // The security of the services is the launcher's, whatever the caller exports.
+    const agentos = all[0] as ServiceCommand
+    expect(cleanEnvironment(inherited, agentos.env)).toMatchObject({
+      AGENTOS_SECURITY_MODE: 'local',
+      AGENTOS_ENCRYPTION_KEY: 'NONE',
+    })
+    expect(cleanEnvironment(inherited, (all[1] as ServiceCommand).env)['FACTORY_SECURITY_MODE']).toBe('local')
+  })
+
+  it('lets the explicit env win over the allowlist', () => {
+    expect(cleanEnvironment({ PATH: '/bin', HOME: '/home/u' }, { PATH: '/custom' })).toEqual({
+      PATH: '/custom',
+      HOME: '/home/u',
+    })
+  })
+
+  it('skips an unset or empty variable', () => {
+    expect(cleanEnvironment({ PATH: undefined, HOME: '' }, {})).toEqual({})
+  })
+
+  it('allowlists the proxy variables in both cases, and no secret-bearing prefix', () => {
+    expect(INHERITED_ENV_ALLOWLIST).toEqual(
+      expect.arrayContaining(['HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', 'PATH', 'HOME'])
+    )
+    expect(INHERITED_ENV_ALLOWLIST.some((name) => /^(AGENTOS|FACTORY|CODAY|SPRING)_/.test(name))).toBe(false)
   })
 })
 
@@ -576,6 +668,7 @@ describe('summary', () => {
       agentosData: layout.agentosData,
       logs: layout.logsDir,
       expiresAt: '2026-01-01T11:00:00.000Z',
+      security: 'local',
       stop: "pnpm dev:stack down --prefix 'p'",
     })
   })

@@ -61,6 +61,7 @@ on block 4000.
   "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
   "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
   "agentosData": "<AgentOS database dir>",
+  "security": "local",
   "windows": ["agentos","factory","server"],
   "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,
   "stop": "pnpm dev:stack down --prefix '<prefix>'" }
@@ -90,6 +91,24 @@ answers `{"status":"stopped"}`, or `{"status":"absent"}` when there is no such s
 
 A stack stops by itself after its **TTL: 1 hour by default** (`--ttl 90m`, `--ttl 0` for never), which is enough for a
 Playwright run. The TTL runs the same `down`.
+
+## Identity and environment
+
+A stack depends only on what the launcher decides, never on the process that started it.
+
+- **Clean environment.** Every service window runs `env -i`: the command starts from an empty environment and receives
+  only a short allowlist taken from the launcher (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`,
+  `LC_CTYPE`, `TERM`, the `HTTP(S)_PROXY` / `NO_PROXY` variables in both cases; `INHERITED_ENV_ALLOWLIST` in
+  `scripts/utils/dev-stack-helpers.ts`), then the variables the launcher sets itself, which win. Without it, a window
+  inherits the environment of the tmux server, i.e. of whoever started it first: a running Coday AgentOS exports
+  `AGENTOS_SECURITY_MODE=auth`, a gateway token and an encryption key, and a stack launched from it would silently run
+  in `auth` mode, with Express (managed profile, `AGENTOS_URL` set) sending no `X-External-User-Id`.
+- **Local mode.** AgentOS runs with `AGENTOS_SECURITY_MODE=local` and no encryption (`AGENTOS_ENCRYPTION_KEY=NONE`,
+  `AGENTOS_ENCRYPTION_SALT=NONE`), Factory with `FACTORY_SECURITY_MODE=local`; both bind 127.0.0.1. Every caller is the OS
+  user: the bootstrap creates it as super-admin and gets its personal namespace with the Coday agent, so the browser
+  user has a working namespace without any setup. The JSON reports `"security": "local"`.
+- A stack created before this change may hold a bootstrap admin of another identity, or data encrypted with a key that
+  is not `NONE`: relaunch it with `--fresh`.
 
 ## Known benign log lines
 

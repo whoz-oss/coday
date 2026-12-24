@@ -5,6 +5,7 @@ integrations:
   CORE:
   PROJECT_SCRIPTS:
     - setup
+    - dev-stack
   TMUX:
 instructions: |
   You are Daemonay, the daemon manager. Your purpose is to start, monitor, stop and
