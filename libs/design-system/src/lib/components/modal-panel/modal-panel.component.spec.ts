@@ -1,20 +1,29 @@
 import { Component, signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { DialogComponent } from '../dialog/dialog.component'
 import { DsModalPanelSide, ModalPanelComponent } from './modal-panel.component'
 
 @Component({
-  standalone: true,
-  imports: [ModalPanelComponent],
+  imports: [ModalPanelComponent, DialogComponent],
   template: `
     <button id="opener" type="button">Open</button>
     @if (open()) {
       <ds-modal-panel label="Panel" [side]="side()" (dismissed)="dismissed = dismissed + 1">
         <button id="a" type="button" (click)="nestedOpen.set(true)">A</button>
         <button id="b" type="button">B</button>
+        <button id="c" type="button" (click)="dialogOpen.set(true)">C</button>
         @if (nestedOpen()) {
-          <ds-modal-panel label="Nested" (dismissed)="nestedOpen.set(false)">
+          <ds-modal-panel label="Nested" (dismissed)="nestedOpen.set(false); nestedDismissed = nestedDismissed + 1">
             <button id="n1" type="button">N1</button>
           </ds-modal-panel>
+        }
+        @if (dialogOpen()) {
+          <ds-dialog heading="Confirm" (dismissed)="dialogOpen.set(false)">
+            <button id="d1" type="button">Cancel</button>
+            <ng-container ngProjectAs="[dsDialogActions]">
+              <button id="d2" type="button">Delete</button>
+            </ng-container>
+          </ds-dialog>
         }
       </ds-modal-panel>
     }
@@ -23,8 +32,10 @@ import { DsModalPanelSide, ModalPanelComponent } from './modal-panel.component'
 class HostComponent {
   readonly open = signal(true)
   readonly nestedOpen = signal(false)
+  readonly dialogOpen = signal(false)
   readonly side = signal<DsModalPanelSide>('start')
   dismissed = 0
+  nestedDismissed = 0
 }
 
 describe('ModalPanelComponent', () => {
@@ -180,5 +191,72 @@ describe('ModalPanelComponent', () => {
     host.nestedOpen.set(false)
     await settle()
     expect(document.activeElement).toBe(el('#a'))
+  })
+
+  it('dismisses only the nested panel on Escape typed in it', async () => {
+    await render()
+    el('#a').focus()
+    el('#a').click()
+    await settle()
+
+    press(el('#n1'), 'Escape')
+    await settle()
+
+    expect(host.nestedDismissed).toBe(1)
+    expect(host.dismissed).toBe(0)
+    expect(host.nestedOpen()).toBe(false)
+  })
+
+  describe('with a ds-dialog opened inside', () => {
+    async function openDialog(): Promise<void> {
+      await render()
+      // The opener of the dialog has the focus when it is created, like a button that was just pressed.
+      el('#c').focus()
+      el('#c').click()
+      await settle()
+    }
+
+    it('focuses the dialog, not the panel', async () => {
+      await openDialog()
+
+      expect(host.dialogOpen()).toBe(true)
+      expect(document.activeElement).toBe(el('#d1'))
+    })
+
+    it('closes the dialog only on Escape, the panel is not dismissed and stays rendered', async () => {
+      await openDialog()
+
+      press(el('#d1'), 'Escape')
+      await settle()
+
+      expect(host.dialogOpen()).toBe(false)
+      expect(host.dismissed).toBe(0)
+      expect(el('ds-modal-panel')).not.toBeNull()
+    })
+
+    it('leaves Tab and Shift+Tab to the dialog, which traps them over its own stops', async () => {
+      await openDialog()
+
+      const forward = press(el('#d1'), 'Tab')
+      expect(forward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(el('#d2'))
+
+      press(el('#d2'), 'Tab')
+      expect(document.activeElement).toBe(el('#d1'))
+
+      press(el('#d1'), 'Tab', { shiftKey: true })
+      expect(document.activeElement).toBe(el('#d2'))
+    })
+
+    it('gives the focus back to its opener in the panel, then Escape dismisses the panel', async () => {
+      await openDialog()
+
+      press(el('#d1'), 'Escape')
+      await settle()
+      expect(document.activeElement).toBe(el('#c'))
+
+      press(el('#c'), 'Escape')
+      expect(host.dismissed).toBe(1)
+    })
   })
 })

@@ -9,7 +9,7 @@ import {
   output,
   viewChild,
 } from '@angular/core'
-import { contain, pushModal, removeModal, tabStops, trapTab } from '../dialog/modal-focus'
+import { contain, isTopModal, pushModal, removeModal, tabStops, trapTab } from '../dialog/modal-focus'
 
 export type DsModalPanelSide = 'start' | 'bottom'
 
@@ -27,7 +27,8 @@ export type DsModalPanelSide = 'start' | 'bottom'
  * Material menu opened from inside the panel belongs to it). Shares the tab stops and the stack of open modals with
  * ds-dialog: only the last one opened holds the focus.
  *
- * Keyboard: every keydown stops at the panel (the page behind is inert); Escape emits `dismissed`. A menu or popover
+ * Keyboard: every keydown stops at the panel (the page behind is inert); Escape emits `dismissed` when this panel is the
+ * last modal opened (a ds-dialog opened inside it handles its own Escape and Tab). A menu or popover
  * inside (dsMenu, dsPopover) handles its own Escape first.
  *
  * A persistent side region is `ds-drawer`, never this.
@@ -79,7 +80,15 @@ export class ModalPanelComponent {
   protected onKeydown(event: KeyboardEvent): void {
     // The page behind is inert: no key leaves the panel.
     event.stopPropagation()
-    if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+    // Only the last modal opened dismisses: an Escape bubbling from a dialog nested in this panel is that dialog's.
+    if (
+      isTopModal(this) &&
+      event.key === 'Escape' &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
       event.preventDefault()
       this.dismissed.emit()
     }
@@ -93,7 +102,7 @@ export class ModalPanelComponent {
   }
 
   protected onTab(event: Event): void {
-    trapTab(event, this.panelRef()?.nativeElement)
+    trapTab(event, this.panelRef()?.nativeElement, this)
   }
 
   private focusInitial(): void {

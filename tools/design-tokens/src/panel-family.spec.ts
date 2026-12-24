@@ -129,7 +129,8 @@ describe('one surface, one drawer engine, no local copy', () => {
     [`${AGENTOS}/case-shell/case-shell.component.scss`]: TRIGGER,
     [`${AGENTOS}/case-shell/shell-sidebar/shell-sidebar.component.scss`]: TRIGGER,
     [`${AGENTOS}/case-shell/shell-topbar-mobile/shell-topbar-mobile.component.scss`]: TRIGGER,
-    [`${AGENTOS}/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.scss`]: TRIGGER,
+    [`${AGENTOS}/case-shell/shell-case-switcher-mobile/shell-case-switcher-mobile.component.scss`]:
+      'bordered trigger buttons and the namespace menu popover of the mobile drawer: buttons and menus families (dsPopover, WZ-36976)',
     [`${AGENTOS}/case-usage/case-usage.component.scss`]: POPOVER,
     [`${AGENTOS}/composer-project-picker/composer-project-picker.component.scss`]: POPOVER,
     [`${AGENTOS}/exchange-content-viewer/exchange-content-viewer.component.scss`]: CONTENT,
@@ -187,6 +188,7 @@ describe('one surface, one drawer engine, no local copy', () => {
 
   it('keeps on a dsSurface or dsSurfaceHeader class a layout rule only, never a look', () => {
     const byFolder = new Map<string, Set<string>>()
+    const tagsByFolder = new Map<string, Set<string>>()
     for (const file of SOURCES.filter((source) => !source.endsWith('.scss'))) {
       const text = read(file)
       if (!text.includes('dsSurface')) continue
@@ -196,12 +198,16 @@ describe('one surface, one drawer engine, no local copy', () => {
         const classes = byFolder.get(folder) ?? new Set<string>()
         for (const cls of classesOf(match[0])) classes.add(cls)
         byFolder.set(folder, classes)
+        const tags = tagsByFolder.get(folder) ?? new Set<string>()
+        tags.add(/^<([a-zA-Z][\w-]*)/.exec(match[0])?.[1] ?? '')
+        tagsByFolder.set(folder, tags)
       }
     }
     expect(byFolder.size).toBeGreaterThan(0)
 
     const violations: string[] = []
     for (const [folder, classes] of byFolder) {
+      const tags = tagsByFolder.get(folder) ?? new Set<string>()
       const scssFiles = fs
         .readdirSync(path.join(REPO_ROOT, folder))
         .filter((name) => name.endsWith('.scss'))
@@ -210,6 +216,15 @@ describe('one surface, one drawer engine, no local copy', () => {
         postcssScss.parse(read(file)).walkRules((rule: any) => {
           for (const selector of resolvedSelectors(rule)) {
             const subject = selector.split(/[\s>+~]+/).pop() ?? ''
+            // A bare type selector (`fieldset { border: 0 }`) is more specific than `.ds-surface` and defeats it.
+            // `fieldset:not(.ds-surface)` is not bare: it leaves the surfaces alone.
+            if (tags.has(subject)) {
+              rule.each((child: any) => {
+                if (child.type === 'decl' && LOOK.test(child.prop)) {
+                  violations.push(`${file}:${child.source?.start?.line} ${subject} reset beats dsSurface`)
+                }
+              })
+            }
             for (const cls of classes) {
               if (!new RegExp(`\\.${cls}(?![\\w-])`).test(subject)) continue
               rule.each((child: any) => {

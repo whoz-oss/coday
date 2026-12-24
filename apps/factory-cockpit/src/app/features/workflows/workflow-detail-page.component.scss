@@ -3,7 +3,8 @@
   min-width: 0;
 }
 
-fieldset {
+// Not a surface: a dsSurface fieldset (.step-contract) keeps the frame of the primitive, a bare type reset would beat it.
+fieldset:not(.ds-surface) {
   border: 0;
   padding: 0;
   margin: 0;
@@ -75,6 +76,7 @@ p {
 
 .step-contract {
   min-width: 0;
+  margin: 0;
   padding: 16px;
 }
 

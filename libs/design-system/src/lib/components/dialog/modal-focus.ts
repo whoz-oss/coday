@@ -65,10 +65,14 @@ export function tabStops(root: Element | null, panel: HTMLElement): HTMLElement[
 export const isStop = (stop: HTMLElement, active: Element | null): boolean =>
   stop === active || (isRadio(stop) && isRadio(active) && stop.name !== '' && stop.name === active.name)
 
-/** The browser never moves the focus on Tab here: the modal does, over its own tab stops, so nothing can leave. */
-export function trapTab(event: Event, panel: HTMLElement | undefined): void {
+/**
+ * The browser never moves the focus on Tab here: the modal does, over its own tab stops, so nothing can leave. Only the
+ * last modal opened handles the key: a dialog nested in a modal panel bubbles its Tab through the panel, which must
+ * neither prevent it nor move the focus.
+ */
+export function trapTab(event: Event, panel: HTMLElement | undefined, owner: object): void {
   const keyboardEvent = event as KeyboardEvent
-  if (!panel) return
+  if (!panel || !isTopModal(owner)) return
   keyboardEvent.preventDefault()
   const stops = tabStops(panel, panel)
   if (stops.length === 0) {

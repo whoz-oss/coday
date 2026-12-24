@@ -11,7 +11,7 @@ import {
   viewChild,
 } from '@angular/core'
 import { DS_DIALOG_WIDTHS, DsDialogSize } from './dialog-size'
-import { contain, pushModal, removeModal, tabStops, trapTab } from './modal-focus'
+import { contain, isTopModal, pushModal, removeModal, tabStops, trapTab } from './modal-focus'
 
 export type DsDialogRole = 'dialog' | 'alertdialog'
 
@@ -119,7 +119,8 @@ export class DialogComponent {
   }
 
   protected onEscape(): void {
-    this.dismissed.emit()
+    // Only the last modal opened reacts: an Escape typed in a modal opened above this one is not for this one.
+    if (isTopModal(this)) this.dismissed.emit()
   }
 
   protected onBackdropClick(event: MouseEvent): void {
@@ -131,7 +132,7 @@ export class DialogComponent {
 
   /** The browser never moves the focus on Tab here: the dialog does, over its own tab stops, so nothing can leave. */
   protected onTab(event: Event): void {
-    trapTab(event, this.panelRef()?.nativeElement)
+    trapTab(event, this.panelRef()?.nativeElement, this)
   }
 
   private focusInitial(): void {
