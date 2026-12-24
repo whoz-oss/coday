@@ -1,5 +1,9 @@
 # Optional namespace Git workspaces
 
+> In the vocabulary of [work-environments.md](work-environments.md), the worktrees described here are the environments
+> built by the recipe of the default runner, and the namespace root is its fixed environment. This page describes how
+> they work today; the move to that model comes step by step.
+
 ## Product contract
 
 Git is an optional namespace integration. With no `GIT_REPOSITORY` association, cases, file Exchanges and tool configuration retain their existing behavior. Associating a repository prepares an internal **bare repository** (Git objects and references, without a shared checkout) at `<mountRoot>/<namespaceId>/repository.git`, outside both Exchange roots. The Namespace Exchange holds shared documents only. The separate `autoWorktreeForRootCases` option defaults to false.
