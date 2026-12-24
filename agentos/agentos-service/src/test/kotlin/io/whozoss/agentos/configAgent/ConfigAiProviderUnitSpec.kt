@@ -32,7 +32,7 @@ class ConfigAiProviderUnitSpec :
             )
 
         val readService = mockk<ConfigReadService>()
-        val planner = ConfigPlanner(readService, mapper)
+        val planner = ConfigPlanner(readService, mapper, ConfigAgentDeploymentPolicy(ConfigAgentProperties()))
 
         val providerId = UUID.randomUUID()
         val provider =

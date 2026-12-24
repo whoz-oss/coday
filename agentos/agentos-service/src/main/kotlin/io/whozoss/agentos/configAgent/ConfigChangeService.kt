@@ -51,6 +51,7 @@ class ConfigChangeService(
     private val configChangeAnswer: ConfigChangeAnswer,
     private val configReadService: ConfigReadService,
     private val configWriter: ConfigWriter,
+    private val deploymentPolicy: ConfigAgentDeploymentPolicy,
     private val clock: Clock,
 ) {
     /**
@@ -250,6 +251,8 @@ class ConfigChangeService(
         secrets: Map<String, String>,
         createdIds: Map<String, UUID>,
     ): ConfigOperationResultDto {
+        // A plan frozen while agents could deploy is still refused here: the setting is enforced where the write happens.
+        deploymentPolicy.refusal(op, plan)?.let { return ConfigOperationResultDto(op.ref, ConfigResultStatus.DENIED, message = it) }
         // Set as soon as a CREATE succeeds, so a later failure (the deployment) still reports the entity.
         var createdId: UUID? = null
         return try {

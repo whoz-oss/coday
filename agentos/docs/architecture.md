@@ -166,7 +166,11 @@ Accepted limitations: a Maintainer cannot test an agent in a namespace they do n
 
 An agent is deployed directly on its namespace when an edge `(a:AgentConfig)-[:DEPLOYED_TO]->(n:Namespace)` exists. Resolution (`findDeployedByNamespaceIdAndUserId`) then offers the agent to every member of the namespace, whatever their user groups. An agent defined in a file of the namespace (`isFilesystemOnly`) is implicitly deployed and has no edge.
 
-Two entry points write the edge, both ending in `NamespaceService.deployAgents` / `undeployAgents`: the batch endpoints `POST /api/namespaces/{id}/deploy-agents` and `/undeploy-agents`, and the optional field `deployedOnNamespace` of `AgentConfigDto`, on `/api/agent-configs`. Rules of the field:
+Two entry points write the edge, both ending in `NamespaceService.deployAgents` / `undeployAgents`: the batch endpoints `POST /api/namespaces/{id}/deploy-agents` and `/undeploy-agents`, and the optional field `deployedOnNamespace` of `AgentConfigDto`, on `/api/agent-configs`.
+
+The config agent reaches these entry points, and the undeployment of `POST /{id}/disable`, only when `agentos.config-agent.allow-agent-deployment` is `true` (see `config-agent.md`); an admin's manual changes never read that setting.
+
+Rules of the field:
 
 - Read on every response for a namespace agent, `null` for a platform agent (which can be deployed on many namespaces, so a single value has no meaning).
 - Create: deploys only when `true` and `enabled` is `true`; absent or `false` does not deploy. Sending `true` needs Namespace WRITE even for a disabled agent, checked before the agent is created.

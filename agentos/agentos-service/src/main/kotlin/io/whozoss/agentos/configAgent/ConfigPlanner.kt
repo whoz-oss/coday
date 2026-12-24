@@ -26,11 +26,15 @@ import java.util.UUID
  *   credential field, a path through a list.
  *
  * Rights are checked at apply time by the REST layer, with the identity of the user who clicks.
+ *
+ * Validation also refuses what the platform does not let an agent do: deploying, undeploying or disabling an agent, unless
+ * `agentos.config-agent.allow-agent-deployment` is on (see [ConfigAgentDeploymentPolicy]).
  */
 @Service
 class ConfigPlanner(
     private val configReadService: ConfigReadService,
     private val objectMapper: ObjectMapper,
+    private val deploymentPolicy: ConfigAgentDeploymentPolicy,
 ) {
     fun plan(
         input: ProposeInput,
@@ -80,7 +84,9 @@ class ConfigPlanner(
                     planOperation(ref, op, planRefs, context, opErrors).also { errors += opErrors.map { "$ref: $it" } }
                 }.let(::withModelAffects)
         val order = orderOperations(planned.withIndex().toList())
+        val refusals = deploymentPolicy.refusals(planned, context)
         return when {
+            refusals.isNotEmpty() -> PlanningResult.Refused(refusals, errors)
             errors.isNotEmpty() -> PlanningResult.Invalid(errors)
             order == null -> PlanningResult.Invalid(listOf("operations: the {\"\$op\": ...} references form a cycle."))
             else -> PlanningResult.Planned(freeze(planned, order, summary, context))
@@ -648,14 +654,14 @@ class ConfigPlanner(
         operations.mapNotNull { op ->
             when {
                 op.kind == ConfigKind.AGENT && op.action == ConfigAction.CREATE && op.deployTo == ConfigDeployTarget.NONE -> {
-                    "${op.ref}: the new agent is not deployed, so members of the namespace will not see it."
+                    "${op.ref}: the new agent is not deployed, so members of the namespace will not see it${untilAdminDeploys()}."
                 }
 
                 op.kind == ConfigKind.AGENT &&
                     op.action == ConfigAction.ENABLE &&
                     op.target != null &&
                     op.target.id !in configReadService.deployedAgentIds(op.target.namespaceId ?: context.namespaceId) -> {
-                    "${op.ref}: '${op.target.name}' is not deployed on its namespace, so members will not see it."
+                    "${op.ref}: '${op.target.name}' is not deployed on its namespace, so members will not see it${untilAdminDeploys()}."
                 }
 
                 op.kind == ConfigKind.NAMESPACE && op.action == ConfigAction.CREATE && op.value?.hasNonNull("defaultAgentName") != true -> {
@@ -667,6 +673,9 @@ class ConfigPlanner(
                 }
             }
         }
+
+    /** Said when the agent cannot deploy: who will. Empty when the platform lets agents deploy. */
+    private fun untilAdminDeploys(): String = if (deploymentPolicy.allowed) "" else " until a namespace admin deploys it"
 
     /** Topological order of the `$op` dependencies, ties broken by a fixed rank then by plan order; null on a cycle. */
     private tailrec fun orderOperations(

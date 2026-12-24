@@ -10,6 +10,7 @@ import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.codayAgent.CodayAgentProperties
 import io.whozoss.agentos.searcherAgent.SearcherAgentProperties
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.configAgent.ConfigAgentProperties
 import io.whozoss.agentos.config.PersistenceConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
@@ -65,6 +66,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     UserGroupToolConfigProperties::class,
     SchedulerProperties::class,
     ChatBridgeProperties::class,
+    ConfigAgentProperties::class,
 )
 class AgentOSApplication
 
