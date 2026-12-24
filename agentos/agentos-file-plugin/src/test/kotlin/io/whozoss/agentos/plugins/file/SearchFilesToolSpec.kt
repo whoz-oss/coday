@@ -154,10 +154,10 @@ class SearchFilesToolSpec : StringSpec() {
             lines[SearchFilesTool.MAX_MATCHES - 1] shouldBe "b.txt:50:match 50"
             lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
                 listOf(
-                    "[truncated] 150 matching lines in 3 files; 1-100 are shown, call again with offset=100 for the " +
-                        "next ones. Files with lines after these:",
+                    "[truncated] 150 matching lines in 3 files; 1-100 are shown. Files with lines after these:",
                     "c.txt: 50 lines",
-                    "Or narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                    "Call again with offset=100 for the next ones, or narrow the search with path, fileTypes, " +
+                        "fileName or a more specific fileContent.",
                 )
         }
 
@@ -205,12 +205,12 @@ class SearchFilesToolSpec : StringSpec() {
             lines.take(SearchFilesTool.MAX_MATCHES).all { it.startsWith("a/Generated.kt:") } shouldBe true
             lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
                 listOf(
-                    "[truncated] 153 matching lines in 3 files; 1-100 are shown, call again with offset=100 for the " +
-                        "next ones. Files with lines after these:",
+                    "[truncated] 153 matching lines in 3 files; 1-100 are shown. Files with lines after these:",
                     "a/Generated.kt: 50 more lines",
                     "b.kt: 1 line",
                     "c.kt: 2 lines",
-                    "Or narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                    "Call again with offset=100 for the next ones, or narrow the search with path, fileTypes, " +
+                        "fileName or a more specific fileContent.",
                 )
         }
 
@@ -480,8 +480,9 @@ class SearchFilesToolSpec : StringSpec() {
             tempDir.resolve(".env.example").writeText("TOKEN=")
 
             it.execute(SearchFilesTool.Input(fileContent = "TOKEN"), ctx).output shouldBe
-                "No matching files found. Hidden files and directories and node_modules were not searched: pass a " +
-                "path inside them, or a fileName starting with \".\", to search them."
+                "No matching files found. Hidden files and directories, node_modules and git-ignored files were not " +
+                "searched: pass a path inside them to search them, or a fileName starting with \".\" " +
+                "for hidden files."
         }
 
         "without ripgrep, a file larger than the read limit is skipped" {
@@ -490,6 +491,34 @@ class SearchFilesToolSpec : StringSpec() {
 
             SearchFilesTool(tempDir, ripgrep = null, readMaxSizeBytes = 100)
                 .execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe "small.txt:1:needle"
+        }
+
+        bothSearches("the notice near the offset cap proposes no offset the tool would refuse") {
+            tempDir.resolve("many.txt").writeText((1..10_200).joinToString("\n") { "hit $it" })
+
+            val notice = it.execute(SearchFilesTool.Input(fileContent = "hit", offset = 9_950), ctx).output.lines().last()
+
+            notice shouldBe "Narrow the search with path, fileTypes, fileName or a more specific fileContent."
+        }
+
+        "when ripgrep runs out of time, the search times out instead of running the NIO search" {
+            tempDir.resolve("a.txt").writeText("needle")
+            val slow = Files.createTempFile("rg-slow", ".sh")
+            try {
+                slow.writeText("#!/bin/sh\nsleep 10\n")
+                slow.toFile().setExecutable(true)
+
+                val result =
+                    SearchFilesTool(tempDir, ripgrep = slow.toString(), ripgrepTimeoutSeconds = 1)
+                        .execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
+
+                // The NIO search would have found a.txt.
+                result.success shouldBe false
+                result.errorType shouldBe "TIMEOUT"
+                result.output shouldContain "narrow it"
+            } finally {
+                Files.deleteIfExists(slow)
+            }
         }
 
         "an offset past MAX_OFFSET is refused" {
