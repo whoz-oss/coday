@@ -49,8 +49,6 @@ const SURFACE_OWNERS = ['libs/design-system/src/styles/_material-adapter.scss']
 
 const EXEMPT_SURFACE: Readonly<Record<string, string>> = {
   'apps/client/src/app/welcome/welcome.component.scss': 'the Welcome card is a page card, not a dialog (DS 06)',
-  'libs/agentos-ui/src/lib/components/hello-agentos/hello-agentos.component.scss':
-    'the hello card is a page card, not a dialog',
 }
 
 /** The token definitions of a skin (colors.scss) and the contract documentation are not usages. */

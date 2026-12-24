@@ -58,8 +58,6 @@ const LIST_CONTROL = 'list control whose geometry is locked by a spec (menus and
 const EXEMPT: Readonly<Record<string, string>> = {
   // rows and disclosure toggles
   entry: ROW,
-  ac: 'clickable card (panels family)',
-  ac__name: CHIP,
   'case-chat__hand-body': ROW,
   'case-chat__tool-call-header': ROW,
   'case-chat__tool-group-header': ROW,
@@ -113,9 +111,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'mobile-drawer__avatar-btn': IDENTITY,
   'mobile-drawer__ns-btn': IDENTITY,
   'mobile-drawer__user-btn': IDENTITY,
-  'header__user-btn': IDENTITY,
-  header__brand: 'brand logo link (panels family)',
-  'header__admin-btn': IDENTITY,
   'user-trigger': IDENTITY,
   // backdrops
   'image-lightbox__backdrop': BACKDROP,

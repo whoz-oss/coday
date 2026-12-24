@@ -202,7 +202,6 @@ One primitive per responsibility. A local surface (border + radius + background)
 - **A class kept on a `dsSurface` / `dsSurfaceHeader` host or a `ds-card` is a layout rule** (padding, gap, display, overflow, grid, min-width, margin), never a look (background, border, radius, shadow).
 - **A status edge is `dsSurfaceEdge` + `--ds-surface-edge-color`; a status message is `ds-notice`.**
 - `ds-modal-panel` shares the focus mechanic of `ds-dialog` (tab stops, stack of open modals): only the last modal opened holds the focus, and a focus that lands in a CDK overlay (a Material menu opened from inside the panel) is left alone.
-- `ds-entity-card` and `ds-entity-list` are orphans (DS 15, WZ-36931): do not use them.
 
 ## Adding a New Component
 

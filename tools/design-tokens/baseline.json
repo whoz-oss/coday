@@ -24,24 +24,9 @@
       "count": 1
     }
   },
-  "libs/agentos-ui/src/lib/components/agent-config-item/agent-config-item.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 6
-    }
-  },
-  "libs/agentos-ui/src/lib/components/agentos-shell/agentos-shell.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 3
-    }
-  },
   "libs/agentos-ui/src/lib/components/annotation-chip/annotation-chip.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 1
-    }
-  },
-  "libs/agentos-ui/src/lib/components/backend-status/backend-status.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 3
     }
   },
   "libs/agentos-ui/src/lib/components/case-chat/case-chat.component.scss": {
@@ -192,19 +177,6 @@
       "count": 1
     }
   },
-  "libs/agentos-ui/src/lib/components/header/header.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 13
-    },
-    "design-tokens/no-literal-color": {
-      "count": 1
-    }
-  },
-  "libs/agentos-ui/src/lib/components/hello-agentos/hello-agentos.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 19
-    }
-  },
   "libs/agentos-ui/src/lib/components/list-footer/list-footer.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 7
@@ -243,16 +215,6 @@
       "count": 1
     }
   },
-  "libs/agentos-ui/src/lib/components/prompt-autocomplete/prompt-autocomplete.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 7
-    }
-  },
-  "libs/agentos-ui/src/lib/components/prompt-item/prompt-item.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 6
-    }
-  },
   "libs/agentos-ui/src/lib/components/question-panel/question-panel.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 22
@@ -261,16 +223,6 @@
   "libs/agentos-ui/src/lib/components/row-delete-action/row-delete-action.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 2
-    }
-  },
-  "libs/agentos-ui/src/lib/components/scheduled-prompt-item/scheduled-prompt-item.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 13
-    }
-  },
-  "libs/agentos-ui/src/lib/components/user-group-item/user-group-item.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 6
     }
   },
   "libs/agentos-ui/src/lib/components/voice-recorder/voice-recorder.component.scss": {
@@ -294,22 +246,6 @@
   "libs/design-system/src/lib/components/empty-state/empty-state.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 4
-    }
-  },
-  "libs/design-system/src/lib/components/entity-card/entity-card.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 12
-    },
-    "design-tokens/no-literal-color": {
-      "count": 1
-    }
-  },
-  "libs/design-system/src/lib/components/entity-list/entity-list.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 6
-    },
-    "design-tokens/no-literal-color": {
-      "count": 1
     }
   },
   "libs/design-system/src/lib/components/fieldset/fieldset.component.scss": {
@@ -365,21 +301,6 @@
       "count": 7
     }
   },
-  "libs/design-system/src/lib/components/theme-picker/theme-picker.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 8
-    }
-  },
-  "libs/design-system/src/styles/_badges.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 5
-    }
-  },
-  "libs/design-system/src/styles/_interactive.scss": {
-    "design-tokens/no-literal-color": {
-      "count": 3
-    }
-  },
   "libs/design-system/src/styles/_layout.scss": {
     "design-tokens/no-color-fallback": {
       "count": 26
@@ -388,19 +309,6 @@
   "libs/design-system/src/styles/_primitives.scss": {
     "design-tokens/no-color-fallback": {
       "count": 40
-    }
-  },
-  "libs/design-system/src/styles/_surfaces.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 14
-    },
-    "design-tokens/no-literal-color": {
-      "count": 2
-    }
-  },
-  "libs/design-system/src/styles/_typography.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 8
     }
   }
 }

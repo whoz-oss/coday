@@ -35,7 +35,8 @@
     <!-- use-credentials: a manifest is fetched without cookies by default, so an auth gateway (oauth2-proxy,
          Cloudflare Access) would redirect it to its login page, which fails on CORS. -->
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
-    <!-- Brand navy: keep equal to theme_color / background_color in public/manifest.json -->
+    <!-- Initial value (brand navy, = theme_color / background_color in public/manifest.json). DsThemeService replaces it
+         with the background of the active skin at runtime. -->
     <meta name="theme-color" content="#182958" />
 
     <!-- iOS PWA -->
