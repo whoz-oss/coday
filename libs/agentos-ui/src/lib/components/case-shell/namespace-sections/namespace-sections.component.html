@@ -296,15 +296,17 @@
     <button
       #firstSheetItem
       type="button"
+      dsListButton
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'create', namespaceId: sheet.namespace.id })"
     >
       <span class="material-symbols-outlined" aria-hidden="true">add</span>
-      New case in {{ sheet.namespace.name }}
+      <span class="ds-list-button__label">New case in {{ sheet.namespace.name }}</span>
     </button>
     @if (!sheet.namespace.personal) {
       <button
         type="button"
+        dsListButton
         class="namespace-sections__sheet-item"
         (click)="
           sheetAction({
@@ -317,26 +319,30 @@
         <span class="material-symbols-outlined" [class.ds-icon--filled]="sheet.namespace.favorite" aria-hidden="true"
           >star</span
         >
-        {{ sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites' }}
+        <span class="ds-list-button__label">{{
+          sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites'
+        }}</span>
       </button>
     }
     <button
       type="button"
+      dsListButton
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
     >
       <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-      Configure {{ sheet.namespace.name }}
+      <span class="ds-list-button__label">Configure {{ sheet.namespace.name }}</span>
     </button>
     <button
       type="button"
+      dsListButton
       class="namespace-sections__sheet-item"
       (click)="sheetAction({ kind: 'toggle', namespaceId: sheet.namespace.id })"
     >
       <span class="material-symbols-outlined" aria-hidden="true">{{
         sheet.expanded ? 'unfold_less' : 'unfold_more'
       }}</span>
-      {{ sheet.expanded ? 'Collapse' : 'Expand' }}
+      <span class="ds-list-button__label">{{ sheet.expanded ? 'Collapse' : 'Expand' }}</span>
     </button>
   </div>
 }

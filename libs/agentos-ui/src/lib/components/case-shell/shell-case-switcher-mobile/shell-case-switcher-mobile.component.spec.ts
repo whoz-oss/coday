@@ -121,7 +121,10 @@ describe('ShellCaseSwitcherMobileComponent', () => {
 
       const beta = namespace('ns-2', 'Beta')
       ;(menu.componentInstance as NamespaceMenuComponent).namespaceSelected.emit(beta)
-      ;(menu.componentInstance as NamespaceMenuComponent).closeRequested.emit()
+      // Escape anywhere in the popover (here, in the filter) asks the shell to close the menu.
+      root(fixture)
+        .querySelector('.mobile-drawer__ns-menu input[type=search]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
 
       expect(selected).toEqual([beta])
       expect(closed).toHaveLength(1)

@@ -104,7 +104,7 @@ describe('EffortAutocompleteComponent', () => {
       component.navigate('Home')
       fixture.detectChanges()
       expect(selected()).toEqual(expected)
-      expect(options()[0]!.classList).toContain('prompt-autocomplete__item--active')
+      expect(options()[0]!.classList).toContain('ds-option-list__item--active')
     })
 
     it('marks default as selected when no effort is chosen', () => {

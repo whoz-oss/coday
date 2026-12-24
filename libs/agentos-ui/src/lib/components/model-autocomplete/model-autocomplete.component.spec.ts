@@ -130,7 +130,7 @@ describe('ModelAutocompleteComponent', () => {
       component.navigate('Home')
       fixture.detectChanges()
       expect(selected()).toEqual(['false', 'false', 'true'])
-      expect(options()[0]!.classList).toContain('prompt-autocomplete__item--active')
+      expect(options()[0]!.classList).toContain('ds-option-list__item--active')
     })
 
     it('marks the way back to each agent as selected when no model is chosen', () => {

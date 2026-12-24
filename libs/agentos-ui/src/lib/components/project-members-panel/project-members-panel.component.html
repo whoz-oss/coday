@@ -7,43 +7,27 @@
         <ul class="project-members__list">
           @for (member of people(); track member.userId) {
             <li class="project-members__row">
-              <span class="project-members__avatar" [style.--participant-hue]="hue(member.userId)" aria-hidden="true">
-                <ds-avatar [src]="avatarOf(member.userId)" [initials]="initials(member.label)" />
-              </span>
-              <div class="project-members__info">
-                <span class="project-members__name"
-                  >{{ member.label }}
-                  @if (member.userId === currentUser()?.id) {
-                    <span class="project-members__you">(you)</span>
-                  }
-                </span>
-                @if (member.email && member.email !== member.label) {
-                  <span class="project-members__email">{{ member.email }}</span>
-                }
-              </div>
               @if (!canManage() || member.userId === currentUser()?.id) {
-                <span class="project-members__role">{{ member.role | lowercase }}</span>
+                <ds-member-row
+                  variant="flat"
+                  [label]="member.label"
+                  [note]="member.userId === currentUser()?.id ? '(you)' : ''"
+                  [detail]="member.email && member.email !== member.label ? member.email : ''"
+                  [avatar]="personAvatar(member.userId, member.label)"
+                  [roleLabel]="member.role | lowercase"
+                  [removable]="false"
+                />
               } @else {
-                <select
-                  dsControl
-                  class="ds-control--auto project-members__role-select"
+                <ds-member-row
+                  variant="flat"
+                  [label]="member.label"
+                  [detail]="member.email && member.email !== member.label ? member.email : ''"
+                  [avatar]="personAvatar(member.userId, member.label)"
                   [value]="member.role"
-                  [attr.aria-label]="'Role of ' + member.label"
-                  (change)="setMemberRole(member.userId, $event)"
-                >
-                  <option value="MEMBER">Member</option>
-                  <option value="ADMIN">Admin</option>
-                </select>
-                <button
-                  dsIconButton
-                  variant="danger"
-                  size="sm"
-                  class="project-members__remove"
-                  [label]="'Remove ' + member.label"
-                  (click)="removeMember(member.userId)"
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                </button>
+                  [options]="roleOptions"
+                  (valueChange)="setMemberRole(member.userId, $event)"
+                  (removed)="removeMember(member.userId)"
+                />
               }
             </li>
           }
@@ -71,28 +55,15 @@
         <ul class="project-members__list">
           @for (guest of guests(); track guest.userId) {
             <li class="project-members__row">
-              <span class="project-members__avatar" [style.--participant-hue]="hue(guest.userId)" aria-hidden="true">
-                <ds-avatar [src]="avatarOf(guest.userId)" [initials]="initials(guest.label)" />
-              </span>
-              <div class="project-members__info">
-                <span class="project-members__name">{{ guest.label }}</span>
-                @if (guest.email && guest.email !== guest.label) {
-                  <span class="project-members__email">{{ guest.email }}</span>
-                }
-              </div>
-              <span class="project-members__role">guest</span>
-              @if (canManage()) {
-                <button
-                  dsIconButton
-                  variant="danger"
-                  size="sm"
-                  class="project-members__remove"
-                  [label]="'Remove ' + guest.label"
-                  (click)="removeMember(guest.userId)"
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                </button>
-              }
+              <ds-member-row
+                variant="flat"
+                [label]="guest.label"
+                [detail]="guest.email && guest.email !== guest.label ? guest.email : ''"
+                [avatar]="personAvatar(guest.userId, guest.label)"
+                roleLabel="guest"
+                [removable]="canManage()"
+                (removed)="removeMember(guest.userId)"
+              />
             </li>
           }
         </ul>

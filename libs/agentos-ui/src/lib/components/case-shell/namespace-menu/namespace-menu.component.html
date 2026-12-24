@@ -9,49 +9,50 @@
       aria-label="Filter namespaces"
       [value]="query()"
       (input)="query.set($any($event.target).value)"
-      (keyup.escape)="closeRequested.emit()"
     />
   </ds-search-field>
 </div>
 
 @for (group of model().groups; track $index; let groupIndex = $index) {
   @if (groupIndex > 0) {
-    <div class="namespace-menu__separator" role="separator"></div>
+    <div dsMenuSeparator></div>
   }
-  @for (ns of group; track ns.id) {
-    <div class="namespace-menu__row">
-      <button
-        class="namespace-menu__item"
-        type="button"
-        [class.namespace-menu__item--active]="ns.id === selectedId()"
-        (click)="namespaceSelected.emit(ns)"
-      >
-        <span class="namespace-menu__item-mark">{{ initial(ns.name) }}</span>
-        <span class="namespace-menu__item-name">{{ ns.name }}</span>
-        @if (ns.id === selectedId()) {
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M20 6L9 17l-5-5"
-              stroke="var(--color-accent)"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        }
-      </button>
-      <button
-        dsIconButton
-        size="sm"
-        class="namespace-menu__star"
-        [pressed]="ns.favorite"
-        [label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-        (click)="onStarClick($event, ns)"
-      >
-        <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true">star</span>
-      </button>
-    </div>
-  }
+  <ul class="namespace-menu__list">
+    @for (ns of group; track ns.id) {
+      <li class="namespace-menu__row">
+        <button
+          dsListButton
+          class="namespace-menu__item"
+          [current]="ns.id === selectedId()"
+          (click)="namespaceSelected.emit(ns)"
+        >
+          <span class="namespace-menu__item-mark">{{ initial(ns.name) }}</span>
+          <span class="ds-list-button__label">{{ ns.name }}</span>
+          @if (ns.id === selectedId()) {
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M20 6L9 17l-5-5"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          }
+        </button>
+        <button
+          dsIconButton
+          size="sm"
+          class="namespace-menu__star"
+          [pressed]="ns.favorite"
+          [label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
+          (click)="onStarClick($event, ns)"
+        >
+          <span class="material-symbols-outlined" [class.ds-icon--filled]="ns.favorite" aria-hidden="true">star</span>
+        </button>
+      </li>
+    }
+  </ul>
 } @empty {
   @if (model().filtering) {
     <ds-empty-state compact heading="No namespace matches" class="namespace-menu__empty" />
@@ -59,39 +60,43 @@
 }
 
 @if (!model().filtering && model().hidden.length > 0) {
-  <button class="namespace-menu__more" type="button" aria-expanded="false" (click)="toggleShowAll($event)">
+  <button dsListButton class="namespace-menu__more" aria-expanded="false" (click)="toggleShowAll($event)">
     <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
     <span>Show {{ model().hidden.length }} more</span>
   </button>
 } @else if (!model().filtering && model().collapsible && showAll()) {
-  <button class="namespace-menu__more" type="button" aria-expanded="true" (click)="toggleShowAll($event)">
+  <button dsListButton class="namespace-menu__more" aria-expanded="true" (click)="toggleShowAll($event)">
     <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
     <span>Show less</span>
   </button>
 }
 
 @if (sharedProjects().length > 0 && !model().filtering) {
-  <div class="namespace-menu__separator" role="separator"></div>
-  <p class="namespace-menu__group-title">Shared projects</p>
-  @for (project of sharedProjects(); track project.id) {
-    <button
-      class="namespace-menu__item"
-      type="button"
-      [title]="project.namespaceName"
-      data-track="NamespaceMenu-sharedProject"
-      (click)="projectSelected.emit(project)"
-    >
-      <span class="namespace-menu__item-mark material-symbols-outlined" aria-hidden="true">folder</span>
-      <span class="namespace-menu__item-name">{{ project.name }}</span>
-      <span class="namespace-menu__item-hint">{{ project.namespaceName }}</span>
-    </button>
-  }
+  <div dsMenuSeparator></div>
+  <p class="ds-menu-label namespace-menu__group-title">Shared projects</p>
+  <ul class="namespace-menu__list">
+    @for (project of sharedProjects(); track project.id) {
+      <li>
+        <button
+          dsListButton
+          class="namespace-menu__item"
+          [title]="project.namespaceName"
+          data-track="NamespaceMenu-sharedProject"
+          (click)="projectSelected.emit(project)"
+        >
+          <span class="namespace-menu__item-mark material-symbols-outlined" aria-hidden="true">folder</span>
+          <span class="ds-list-button__label">{{ project.name }}</span>
+          <span class="ds-list-button__hint">{{ project.namespaceName }}</span>
+        </button>
+      </li>
+    }
+  </ul>
 }
 
 @if (showConfigureEntry() && selectedId()) {
-  <div class="namespace-menu__separator" role="separator"></div>
-  <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
-    <span class="material-symbols-outlined namespace-menu__config-icon" aria-hidden="true">settings</span>
-    <span class="namespace-menu__item-name">Configure {{ selectedName() }}</span>
+  <div dsMenuSeparator></div>
+  <button dsListButton class="namespace-menu__item namespace-menu__item--config" (click)="configureRequested.emit()">
+    <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+    <span class="ds-list-button__label">Configure {{ selectedName() }}</span>
   </button>
 }

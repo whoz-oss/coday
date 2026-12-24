@@ -351,12 +351,12 @@ describe('ShellSidebarComponent', () => {
       expect(counts).toEqual({ closed: 0, toggled: 0, selected: 1 })
     })
 
-    it('keeps Escape in the menu filter toggling the menu', () => {
+    it('closes the menu on Escape anywhere in the popover, once', () => {
       const ref = makeRef(true)
       const counts = spyOutputs(ref)
 
       query<HTMLInputElement>(ref, 'agentos-namespace-menu input[type=search]')!.dispatchEvent(
-        new KeyboardEvent('keyup', { key: 'Escape' })
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
       )
 
       expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })

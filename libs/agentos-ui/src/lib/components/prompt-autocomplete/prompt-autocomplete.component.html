@@ -1,25 +1,20 @@
-<ul class="prompt-autocomplete" role="listbox" aria-label="Slash commands">
-  @for (prompt of prompts(); track prompt.name; let i = $index) {
-    <li
-      #promptItem
-      class="prompt-autocomplete__item"
-      [class.prompt-autocomplete__item--active]="isActive(i)"
-      role="option"
-      tabindex="-1"
-      [attr.aria-selected]="isActive(i)"
-      (click)="onItemClick(prompt)"
-      (keydown.enter)="onItemClick(prompt)"
-      (mouseenter)="activeIndex.set(i)"
-    >
-      <span class="prompt-autocomplete__name">
-        /{{ prompt.name }}
-        @for (p of prompt.parameters; track p.name) {
-          <span class="prompt-autocomplete__param">{{ '{' }}{{ '{' }}{{ p.name }}{{ '}' }}{{ '}' }}</span>
-        }
-      </span>
-      @if (prompt.description) {
-        <span class="prompt-autocomplete__description">{{ prompt.description }}</span>
+<ds-option-list
+  layout="columns"
+  label="Slash commands"
+  [focusable]="false"
+  [options]="rows()"
+  [(active)]="activeIndex"
+  (optionSelected)="selected.emit($event)"
+>
+  <ng-template dsOptionContent let-option>
+    <span class="ds-option-list__label">
+      {{ option.label }}
+      @for (p of option.value.parameters; track p.name) {
+        <span class="ds-option-list__muted">{{ '{' }}{{ '{' }}{{ p.name }}{{ '}' }}{{ '}' }}</span>
       }
-    </li>
-  }
-</ul>
+    </span>
+    @if (option.description) {
+      <span class="ds-option-list__description">{{ option.description }}</span>
+    }
+  </ng-template>
+</ds-option-list>

@@ -1,22 +1,20 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChildren,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, viewChild } from '@angular/core'
 import { AgentConfig } from '@whoz-oss/agentos-api-client'
-import { AvatarStackComponent } from '@whoz-oss/design-system'
+import {
+  AvatarStackComponent,
+  OptionContentDirective,
+  OptionListComponent,
+  OptionListItem,
+} from '@whoz-oss/design-system'
 import {
   EVERYONE_MENTION,
   EveryoneMention,
   everyoneAriaLabel,
   MemberMention,
 } from '../composer-autocomplete/member-mention'
+
+/** What a row of the list stands for. */
+type Mention = { kind: 'agent'; agent: AgentConfig } | { kind: 'member'; member: MemberMention } | { kind: 'everyone' }
 
 /**
  * AgentAutocompleteComponent — presentational @-mention suggestion dropdown.
@@ -31,12 +29,16 @@ import {
  * Keyboard navigation (ArrowUp/Down/Enter/Escape) is delegated from the parent
  * via the `navigate(key)` method — the parent owns the textarea and intercepts keydown.
  *
+ * The list itself is a `ds-option-list` (not focusable: the textarea keeps the focus), so that the keyboard, the ids and
+ * the look are the ones of every listbox. No option is `aria-selected`: nothing is chosen yet, the active row is the
+ * highlighted one.
+ *
  * The component is purely presentational: no HTTP calls, no state management.
  */
 @Component({
   selector: 'agentos-agent-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AvatarStackComponent],
+  imports: [AvatarStackComponent, OptionListComponent, OptionContentDirective],
   templateUrl: './agent-autocomplete.component.html',
   styleUrl: './agent-autocomplete.component.scss',
 })
@@ -59,24 +61,51 @@ export class AgentAutocompleteComponent {
   /** Emits the person chosen by the user (click or Enter). */
   readonly memberSelected = output<MemberMention>()
 
-  /** True when agents and people are listed together, so that each group gets its heading. */
-  protected readonly grouped = computed(() => this.members().length > 0 || this.everyone() !== null)
+  /** Emits when the user presses Escape — parent should close the dropdown. */
+  readonly dismissed = output<void>()
 
-  /** The `@all` row sits between the agents and the people: it shifts the people by one place. */
-  private readonly everyoneOffset = computed(() => (this.everyone() ? 1 : 0))
+  /** True when agents and people are listed together, so that each group gets its heading. */
+  private readonly grouped = computed(() => this.members().length > 0 || this.everyone() !== null)
 
   /** Accessible name of the `@all` row: who it notifies. */
-  protected readonly everyoneLabel = computed(() => {
+  private readonly everyoneLabel = computed(() => {
     const everyone = this.everyone()
     return everyone ? everyoneAriaLabel(everyone.people) : ''
   })
 
-  /** Emits when the user presses Escape — parent should close the dropdown. */
-  readonly dismissed = output<void>()
+  /** The rows, in keyboard order: the agents, the `@all` row, then the people. */
+  protected readonly rows = computed<OptionListItem<Mention>[]>(() => {
+    const grouped = this.grouped()
+    const rows: OptionListItem<Mention>[] = this.agents().map(
+      (agent): OptionListItem<Mention> => ({
+        value: { kind: 'agent', agent },
+        label: '@' + agent.name,
+        description: agent.description || undefined,
+        group: grouped ? 'Agents' : undefined,
+      })
+    )
+    if (this.everyone()) {
+      rows.push({
+        value: { kind: 'everyone' },
+        label: '@all',
+        group: 'People',
+        ariaLabel: this.everyoneLabel(),
+      })
+    }
+    for (const member of this.members()) {
+      rows.push({
+        value: { kind: 'member', member },
+        label: '@' + member.handle,
+        description: member.label + (member.email && member.email !== member.label ? ' · ' + member.email : ''),
+        group: 'People',
+      })
+    }
+    return rows
+  })
 
-  protected readonly activeIndex = signal(0)
+  protected readonly activeIndex = signal<number | null>(0)
 
-  private readonly itemRefs = viewChildren<ElementRef<HTMLLIElement>>('agentItem')
+  private readonly list = viewChild.required<OptionListComponent<Mention>>(OptionListComponent)
 
   constructor() {
     // Reset selection index whenever the list changes.
@@ -93,66 +122,22 @@ export class AgentAutocompleteComponent {
    * @param key ArrowUp | ArrowDown | Enter | Escape
    */
   navigate(key: 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Escape'): void {
-    const count = this.agents().length + this.everyoneOffset() + this.members().length
-    switch (key) {
-      case 'ArrowDown':
-        this.activeIndex.set(Math.min(this.activeIndex() + 1, count - 1))
-        this.scrollActiveIntoView()
+    if (key === 'Escape') this.dismissed.emit()
+    else this.list().navigate(key)
+  }
+
+  protected onPicked(mention: Mention): void {
+    switch (mention.kind) {
+      case 'agent':
+        this.selected.emit(mention.agent)
         break
-      case 'ArrowUp':
-        this.activeIndex.set(Math.max(this.activeIndex() - 1, 0))
-        this.scrollActiveIntoView()
+      case 'member':
+        this.memberSelected.emit(mention.member)
         break
-      case 'Enter': {
-        const index = this.activeIndex()
-        const agent = this.agents()[index]
-        if (agent) {
-          this.selected.emit(agent)
-          break
-        }
-        const member = this.members()[index - this.agents().length - this.everyoneOffset()]
-        if (member) {
-          this.memberSelected.emit(member)
-        } else if (this.everyone() && index === this.agents().length) {
-          this.memberSelected.emit(EVERYONE_MENTION)
-        }
-        break
-      }
-      case 'Escape':
-        this.dismissed.emit()
+      case 'everyone':
+        this.memberSelected.emit(EVERYONE_MENTION)
         break
     }
-  }
-
-  protected onItemClick(agent: AgentConfig): void {
-    this.selected.emit(agent)
-  }
-
-  protected onMemberClick(member: MemberMention): void {
-    this.memberSelected.emit(member)
-  }
-
-  protected onEveryoneClick(): void {
-    this.memberSelected.emit(EVERYONE_MENTION)
-  }
-
-  protected isActive(index: number): boolean {
-    return this.activeIndex() === index
-  }
-
-  /** The `@all` row comes right after the agents in the keyboard order. */
-  protected isEveryoneActive(): boolean {
-    return this.activeIndex() === this.agents().length
-  }
-
-  /** The members come after the agents, and after the `@all` row when there is one, in the keyboard order. */
-  protected isMemberActive(index: number): boolean {
-    return this.activeIndex() === this.memberIndex(index)
-  }
-
-  /** Keyboard index of the member at [index] of the people. */
-  protected memberIndex(index: number): number {
-    return this.agents().length + this.everyoneOffset() + index
   }
 
   /**
@@ -161,9 +146,5 @@ export class AgentAutocompleteComponent {
    */
   completionFor(agent: AgentConfig): string {
     return `@${agent.name} `
-  }
-
-  private scrollActiveIntoView(): void {
-    this.itemRefs()[this.activeIndex()]?.nativeElement.scrollIntoView({ block: 'nearest' })
   }
 }

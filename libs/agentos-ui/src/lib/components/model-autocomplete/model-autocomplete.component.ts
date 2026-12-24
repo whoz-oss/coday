@@ -1,14 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  ElementRef,
-  input,
-  output,
-  signal,
-  viewChildren,
-} from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, viewChild } from '@angular/core'
+import { OptionListComponent, OptionListItem } from '@whoz-oss/design-system'
 import { ModelChoice, sameModel } from '../composer-autocomplete/model-command'
 
 /** Source of the default id prefixes: two pickers on the same page never share an id. */
@@ -19,18 +10,18 @@ let nextPickerId = 0
  *
  * Lists the models the case can use (and the way back to each agent's own model), marks the one the case
  * currently uses and emits the chosen entry. Keyboard navigation is delegated from the parent through
- * `navigate(key)`, like the prompt and effort dropdowns, whose look it shares.
+ * `navigate(key)`, like the prompt and effort dropdowns, whose look it shares (all are a `ds-option-list`).
  *
  * Accessibility: the list and each of its options carry an id derived from `idPrefix`, so that the element which
  * keeps the focus (the chip, or the composer textarea) can point at the active option with `aria-activedescendant`
  * (see `listboxId` and `activeOptionId`). `aria-selected` marks the model in use, not the active entry; the options
- * never take the focus, a mousedown on the list is cancelled.
+ * never take the focus, a mousedown on the list is cancelled (the list is not focusable).
  */
 @Component({
   selector: 'agentos-model-autocomplete',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [OptionListComponent],
   templateUrl: './model-autocomplete.component.html',
-  styleUrl: '../prompt-autocomplete/prompt-autocomplete.component.scss',
 })
 export class ModelAutocompleteComponent {
   /** Entries matching what the user typed after /model. */
@@ -48,7 +39,7 @@ export class ModelAutocompleteComponent {
   /** Emits when the user presses Escape — parent should close the dropdown. */
   readonly dismissed = output<void>()
 
-  protected readonly activeIndex = signal(0)
+  protected readonly activeIndex = signal<number | null>(0)
 
   /** Id of the list, for the `aria-controls` of the element that owns the picker. */
   readonly listboxId = computed(() => `${this.idPrefix()}-listbox`)
@@ -57,9 +48,24 @@ export class ModelAutocompleteComponent {
    * Id of the active option, for the `aria-activedescendant` of the element that owns the focus. Index-based on
    * purpose: it must not read `options`, a required input that a host may read this from before it is bound.
    */
-  readonly activeOptionId = computed(() => this.optionId(this.activeIndex()))
+  readonly activeOptionId = computed(() => `${this.idPrefix()}-option-${this.activeIndex() ?? 0}`)
 
-  private readonly itemRefs = viewChildren<ElementRef<HTMLLIElement>>('modelItem')
+  protected readonly rows = computed<OptionListItem<ModelChoice>[]>(() =>
+    this.options().map((option) => ({
+      value: option,
+      label: `/model ${option.label}`,
+      description:
+        (option.model === null ? option.description : option.description || 'AI model') +
+        (sameModel(option.model, this.current()) ? ' · current' : ''),
+    }))
+  )
+
+  /** The entry in use: it gets the check and `aria-selected`. */
+  protected readonly currentChoice = computed(
+    () => this.options().find((option) => sameModel(option.model, this.current())) ?? null
+  )
+
+  private readonly list = viewChild.required<OptionListComponent<ModelChoice>>(OptionListComponent)
 
   constructor() {
     // Start on the model the case uses, so Enter right after /model keeps it instead of resetting it.
@@ -75,52 +81,7 @@ export class ModelAutocompleteComponent {
    * @param key ArrowUp | ArrowDown | Home | End | Enter | Escape
    */
   navigate(key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'Enter' | 'Escape'): void {
-    const list = this.options()
-    switch (key) {
-      case 'ArrowDown':
-        this.activeIndex.set(Math.min(this.activeIndex() + 1, list.length - 1))
-        this.scrollActiveIntoView()
-        break
-      case 'ArrowUp':
-        this.activeIndex.set(Math.max(this.activeIndex() - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Home':
-        this.activeIndex.set(0)
-        this.scrollActiveIntoView()
-        break
-      case 'End':
-        this.activeIndex.set(Math.max(list.length - 1, 0))
-        this.scrollActiveIntoView()
-        break
-      case 'Enter': {
-        const option = list[this.activeIndex()]
-        if (option) this.selected.emit(option)
-        break
-      }
-      case 'Escape':
-        this.dismissed.emit()
-        break
-    }
-  }
-
-  protected onItemClick(option: ModelChoice): void {
-    this.selected.emit(option)
-  }
-
-  protected optionId(index: number): string {
-    return `${this.idPrefix()}-option-${index}`
-  }
-
-  protected isActive(index: number): boolean {
-    return this.activeIndex() === index
-  }
-
-  protected isCurrent(option: ModelChoice): boolean {
-    return sameModel(option.model, this.current())
-  }
-
-  private scrollActiveIntoView(): void {
-    this.itemRefs()[this.activeIndex()]?.nativeElement.scrollIntoView({ block: 'nearest' })
+    if (key === 'Escape') this.dismissed.emit()
+    else this.list().navigate(key)
   }
 }
