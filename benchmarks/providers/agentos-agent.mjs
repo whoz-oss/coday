@@ -14,7 +14,7 @@ import { AgentosClient, estimateCost, readSse } from './agentos-client.mjs'
  * Both figures are always available in the result metadata.
  *
  * Config: agent, namespace, url, headers, timeoutMs, deleteCase, titlePrefix, costSource, reasoningEffort
- * (case-level override of the models' effort: NONE, LOW, MEDIUM, HIGH, XHIGH, MAX), subscribeGraceMs.
+ * (case-level override of the models' effort: NONE, LOW, MEDIUM, HIGH, XHIGH, MAX).
  */
 export default class AgentosAgentProvider {
   constructor(options = {}) {
@@ -47,22 +47,19 @@ export default class AgentosAgentProvider {
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(new Error('timeout')), timeoutMs)
     try {
-      // AgentOS sends no bytes (not even headers) on a new case's stream until the first event or
-      // the 30 s keep-alive, so the stream is not awaited before posting. Persisted events are
-      // replayed whatever the subscription timing; only live text chunks (TTFT) need it early.
-      const streaming = fetch(`${this.client.url}/api/cases/${caseId}/events?includePreviousEvents=true`, {
+      // Open the stream without replay and wait for its response headers (AgentOS sends an `:open`
+      // comment at once) before posting: the subscription is then in place, so every event of the
+      // turn, text chunks (TTFT) included, is live. `collectTurn` only needs those.
+      const stream = await fetch(`${this.client.url}/api/cases/${caseId}/events?includePreviousEvents=false`, {
         headers: { ...this.client.headers, Accept: 'text/event-stream' },
         signal: abort.signal,
       })
-      streaming.catch(() => {})
-      await new Promise((resolve) => setTimeout(resolve, config.subscribeGraceMs ?? 300))
+      if (!stream.ok) throw new Error(`AgentOS event stream failed: ${stream.status}`)
 
       const content = config.agent ? `@${config.agent} ${prompt}` : prompt
       const startedAt = performance.now()
       await this.client.post(`/api/cases/${caseId}/messages`, { content })
 
-      const stream = await streaming
-      if (!stream.ok) throw new Error(`AgentOS event stream failed: ${stream.status}`)
       const run = await collectTurn(stream, startedAt)
       clearTimeout(timer)
       abort.abort()
