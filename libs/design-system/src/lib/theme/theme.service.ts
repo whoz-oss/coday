@@ -161,6 +161,11 @@ export class DsThemeService implements OnDestroy {
   constructor() {
     this.apply(this._theme())
     this.media?.addEventListener('change', this.onSystemChange)
+    // The skin tokens may not be applied yet (stylesheet still loading): read the background again once the page is
+    // fully loaded, so the browser bar does not keep the value of the base skin.
+    if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+      window.addEventListener('load', () => this.syncThemeColor(), { once: true })
+    }
   }
 
   ngOnDestroy(): void {

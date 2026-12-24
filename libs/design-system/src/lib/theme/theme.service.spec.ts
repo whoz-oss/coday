@@ -345,6 +345,28 @@ describe('DsThemeService', () => {
       expect(document.head.querySelector('meta[name="theme-color"]')).toBeNull()
     })
 
+    it('reads the background again when the page has finished loading', () => {
+      jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading')
+      background = ''
+      const meta = addMeta('#182958')
+      new DsThemeService()
+      expect(meta.getAttribute('content')).toBe('#182958')
+
+      background = '#654321'
+      window.dispatchEvent(new Event('load'))
+
+      expect(meta.getAttribute('content')).toBe('#654321')
+    })
+
+    it('does not wait for the load event when the page is already complete', () => {
+      jest.spyOn(document, 'readyState', 'get').mockReturnValue('complete')
+      const addListener = jest.spyOn(window, 'addEventListener')
+
+      new DsThemeService()
+
+      expect(addListener).not.toHaveBeenCalledWith('load', expect.any(Function), expect.anything())
+    })
+
     it('keeps the meta content when the skin tokens are not loaded (no background)', () => {
       background = ''
       const meta = addMeta('#182958')

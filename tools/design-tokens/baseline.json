@@ -24,11 +24,6 @@
       "count": 1
     }
   },
-  "libs/agentos-ui/src/lib/components/agentos-shell/agentos-shell.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 3
-    }
-  },
   "libs/agentos-ui/src/lib/components/annotation-chip/annotation-chip.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 1
@@ -218,11 +213,6 @@
   "libs/agentos-ui/src/lib/components/project-members-panel/project-members-panel.component.scss": {
     "design-tokens/no-color-fallback": {
       "count": 1
-    }
-  },
-  "libs/agentos-ui/src/lib/components/prompt-autocomplete/prompt-autocomplete.component.scss": {
-    "design-tokens/no-color-fallback": {
-      "count": 7
     }
   },
   "libs/agentos-ui/src/lib/components/question-panel/question-panel.component.scss": {
