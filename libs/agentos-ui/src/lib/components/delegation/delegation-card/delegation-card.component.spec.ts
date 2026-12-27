@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http'
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { Router } from '@angular/router'
 import { Configuration } from '@whoz-oss/agentos-api-client'
@@ -7,10 +9,14 @@ import { DelegationCardComponent } from './delegation-card.component'
 class MockEventSource {
   static instances: MockEventSource[] = []
   readonly close = jest.fn()
+  onopen: (() => void) | null = null
   private listener?: (message: { data: string }) => void
 
   constructor(readonly url: string) {
     MockEventSource.instances.push(this)
+  }
+  open(): void {
+    this.onopen?.()
   }
   addEventListener(_type: string, listener: (message: { data: string }) => void): void {
     this.listener = listener
@@ -43,6 +49,8 @@ describe('DelegationCardComponent', () => {
     TestBed.configureTestingModule({
       imports: [DelegationCardComponent],
       providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: Configuration, useValue: { basePath: '/backend' } },
       ],
@@ -52,6 +60,7 @@ describe('DelegationCardComponent', () => {
   })
 
   afterEach(() => {
+    TestBed.inject(HttpTestingController).verify()
     fixture.destroy()
     globalThis.EventSource = originalEventSource
   })
@@ -90,7 +99,7 @@ describe('DelegationCardComponent', () => {
 
     toggle()
     const source = MockEventSource.instances[0]!
-    expect(source.url).toBe('/backend/api/cases/c-1/events')
+    expect(source.url).toBe('/backend/api/cases/c-1/events?includePreviousEvents=false')
     expect(activity()).toHaveLength(1)
 
     // Changes unrelated to the stream identity must not reconnect it.
@@ -103,6 +112,76 @@ describe('DelegationCardComponent', () => {
 
     toggle()
     expect(MockEventSource.instances).toHaveLength(2)
+  })
+
+  it('shows what a blocked sub-case waits on from its history, without any live event', () => {
+    const http = TestBed.inject(HttpTestingController)
+    update()
+    toggle()
+    MockEventSource.instances[0]!.open()
+    http
+      .expectOne('/backend/api/case-events/by-parentId/c-1')
+      .flush([{ id: 'q', type: 'QuestionEvent', question: 'Which branch?' }])
+    fixture.detectChanges()
+
+    expect(line()?.textContent?.trim()).toBe('Question: Which branch?')
+    expect(line()?.classList.contains('delegation-card__last-event--waiting')).toBe(true)
+  })
+
+  it('fetches the sub-case history on every open and deduplicates it with live events', () => {
+    const http = TestBed.inject(HttpTestingController)
+    update()
+    toggle()
+    const source = MockEventSource.instances[0]!
+    http.expectNone('/backend/api/case-events/by-parentId/c-1')
+
+    // A live event arrives while the history request is in flight.
+    source.open()
+    const request = http.expectOne('/backend/api/case-events/by-parentId/c-1')
+    expect(request.request.method).toBe('GET')
+    const read = (id: string, filePath: string) => ({
+      id,
+      type: 'ToolRequestEvent',
+      toolName: 'FILES__readFile',
+      args: JSON.stringify({ filePath }),
+    })
+    source.emit(read('live', 'a.ts'))
+    request.flush([read('early', 'b.ts'), read('live', 'a.ts')])
+    fixture.detectChanges()
+
+    // The event shared by the stream and the history is counted once.
+    expect(line()?.textContent?.trim()).toBe('Reading b.ts')
+    expect(activity()).toHaveLength(2)
+
+    // A reconnection fetches again and only adds what is missing.
+    source.open()
+    http
+      .expectOne('/backend/api/case-events/by-parentId/c-1')
+      .flush([read('early', 'b.ts'), read('live', 'a.ts'), { id: 'text', type: 'TextChunkEvent', chunk: 'Hi' }])
+    fixture.detectChanges()
+    expect(line()?.textContent?.trim()).toBe('Writing the answer')
+    expect(activity()).toHaveLength(3)
+  })
+
+  it('keeps the stream when the history fetch fails, and cancels a pending fetch on disconnection', () => {
+    const http = TestBed.inject(HttpTestingController)
+    update()
+    toggle()
+    const source = MockEventSource.instances[0]!
+    source.open()
+    http
+      .expectOne('/backend/api/case-events/by-parentId/c-1')
+      .flush('down', { status: 500, statusText: 'Server Error' })
+    expect(source.close).not.toHaveBeenCalled()
+    source.emit({ id: 'q', type: 'QuestionEvent', question: 'Live?' })
+    fixture.detectChanges()
+    expect(line()?.textContent).toContain('Live?')
+
+    // Collapsing cancels the in-flight fetch: nothing comes back to the reset card.
+    source.open()
+    const pending = http.expectOne('/backend/api/case-events/by-parentId/c-1')
+    toggle()
+    expect(pending.cancelled).toBe(true)
   })
 
   it.each(['WAITING_USER', 'SUCCESS', 'ERROR', 'TIMEOUT', 'KILLED'] as const)(
@@ -143,7 +222,7 @@ describe('DelegationCardComponent', () => {
     update({ subCaseId: 'c-2' })
 
     expect(old.close).toHaveBeenCalledTimes(1)
-    expect(MockEventSource.instances[1]!.url).toBe('/backend/api/cases/c-2/events')
+    expect(MockEventSource.instances[1]!.url).toBe('/backend/api/cases/c-2/events?includePreviousEvents=false')
     old.emit({ id: 'late', type: 'QuestionEvent', question: 'Late question?' })
     fixture.detectChanges()
     expect(line()?.textContent?.trim()).toBe('Thinking')
