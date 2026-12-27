@@ -21,6 +21,10 @@ export interface AgentConfig {
    * Seconds each outgoing delegation waits without any activity from its sub-case, nested delegations included, before stopping it. Null or omitted inherits the server default; on PUT this clears an existing override.
    */
   delegationTimeoutSeconds?: number
+  /**
+   * Whether the agent is deployed directly on its namespace, which makes it available to every member of the namespace whatever their user groups. Read: null for a platform agent. Create: true deploys only an enabled agent; absent or false does not deploy. Update: true deploys, false undeploys, null keeps the current state; a save that leaves the agent disabled always undeploys. Changing it needs namespace ADMIN (403 otherwise).
+   */
+  deployedOnNamespace?: boolean
   description?: string
   enabled?: boolean
   /**

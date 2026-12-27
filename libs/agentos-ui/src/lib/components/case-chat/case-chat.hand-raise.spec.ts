@@ -127,7 +127,6 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
             updateCaseTitle: jest.fn(),
             updateCaseStatus: jest.fn(),
             notifyAgentMessageEvent: jest.fn(),
-            setReasoningEffort: jest.fn().mockReturnValue(of({})),
             agentMessageEvent$: new Subject<CaseMessageEvent>().asObservable(),
             refreshCaseThreshold: jest.fn(),
           },

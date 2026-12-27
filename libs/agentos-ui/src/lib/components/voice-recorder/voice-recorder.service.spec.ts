@@ -1,6 +1,7 @@
+import { provideHttpClient } from '@angular/common/http'
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { VoiceMessageControllerService } from '@whoz-oss/agentos-api-client'
-import { of, throwError } from 'rxjs'
+import { Configuration, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { VOICE_MEDIA_PORT, VoiceMediaPort } from './voice-media.port'
 import { VoiceRecorderHandlers, VoiceRecorderService } from './voice-recorder.service'
 import { MAX_RECORDING_MS, VOICE_ERRORS } from './voice-recorder.utils'
@@ -32,13 +33,36 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
+const VOICE_RESPONSE = { transcript: 'hello', path: 'voice-messages/v.webm' }
+
+/** The form of a request, as the server reads it. */
+const formOf = (req: TestRequest) => req.request.body as FormData
+
 describe('VoiceRecorderService', () => {
   let media: { [K in keyof VoiceMediaPort]: jest.Mock }
-  let api: { postVoiceMessage: jest.Mock }
+  let http: HttpTestingController
   let recorder: FakeRecorder
   let mic: ReturnType<typeof fakeStream>
   let service: VoiceRecorderService
-  let handlers: Required<VoiceRecorderHandlers> & { onSent: jest.Mock }
+  let handlers: Required<Omit<VoiceRecorderHandlers, 'messageSettings'>> & { onSent: jest.Mock }
+
+  const isVoicePost = (req: { method: string; url: string }) =>
+    req.method === 'POST' && req.url.endsWith('/voice-messages')
+  /** Waits for the post to be made, if it is, and answers it (a success unless told otherwise). */
+  const answer = async (respond: (req: TestRequest) => void = (req) => req.flush(VOICE_RESPONSE)) => {
+    await flush()
+    respond(http.expectOne(isVoicePost))
+  }
+  const refuse = (status: number) => (req: TestRequest) =>
+    status === 0
+      ? req.error(new ProgressEvent('error'))
+      : req.flush({ message: 'refused' }, { status, statusText: 'Refused' })
+  /** Stops the recording and answers its post. */
+  const send = async (respond?: (req: TestRequest) => void): Promise<boolean> => {
+    const sending = service.stopAndSend()
+    await answer(respond)
+    return sending
+  }
 
   beforeEach(() => {
     jest.useFakeTimers()
@@ -51,19 +75,22 @@ describe('VoiceRecorderService', () => {
         return recorder as unknown as MediaRecorder
       }),
     }
-    api = { postVoiceMessage: jest.fn().mockReturnValue(of({ transcript: 'hello', path: 'voice-messages/v.webm' })) }
     handlers = { onSending: jest.fn(), onSent: jest.fn(), onSendFailed: jest.fn() }
     TestBed.configureTestingModule({
       providers: [
         VoiceRecorderService,
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: Configuration, useValue: new Configuration({ basePath: '/agentos-api' }) },
         { provide: VOICE_MEDIA_PORT, useValue: media },
-        { provide: VoiceMessageControllerService, useValue: api },
       ],
     })
     service = TestBed.inject(VoiceRecorderService)
+    http = TestBed.inject(HttpTestingController)
   })
 
   afterEach(() => {
+    http.verify()
     jest.useRealTimers()
     TestBed.resetTestingModule()
   })
@@ -74,9 +101,12 @@ describe('VoiceRecorderService', () => {
       await service.start('c-1', handlers)
       expect(media.createRecorder).toHaveBeenCalledWith(mic.stream, 'audio/mp4')
 
-      await service.stopAndSend()
+      let file!: File
+      await send((req) => {
+        file = formOf(req).get('audio') as File
+        req.flush(VOICE_RESPONSE)
+      })
 
-      const file = api.postVoiceMessage.mock.calls[0]![1] as File
       expect(file.type).toBe('audio/mp4')
       expect(file.name).toBe('voice.m4a')
     })
@@ -178,43 +208,75 @@ describe('VoiceRecorderService', () => {
       await service.start('case-9', handlers)
       jest.advanceTimersByTime(4_000)
 
-      const sent = await service.stopAndSend()
+      let request!: TestRequest
+      const sent = await send((req) => {
+        request = req
+        req.flush(VOICE_RESPONSE)
+      })
 
       expect(sent).toBe(true)
       expect(recorder.stop).toHaveBeenCalled()
       expect(mic.track.stop).toHaveBeenCalled()
-      // (caseId, audio, answerToEventId [query], durationMs [query], answerToEventId2 [form], durationMs2 [form])
-      expect(api.postVoiceMessage).toHaveBeenCalledTimes(1)
-      const args = api.postVoiceMessage.mock.calls[0]!
-      expect(args[0]).toBe('case-9')
-      expect(args[1]).toBeInstanceOf(File)
-      expect(args[2]).toBeUndefined()
-      expect(args[3]).toBeUndefined()
-      expect(args[4]).toBeUndefined() // no answerToEventId
-      expect(args[5]).toBeGreaterThanOrEqual(4_000) // durationMs2, measured client side
+      expect(request.request.url).toBe('/agentos-api/api/cases/case-9/voice-messages')
+      expect(request.request.params.keys()).toEqual([])
+      const form = request.request.body as FormData
+      expect(form.get('audio')).toBeInstanceOf(File)
+      expect(Number(form.get('durationMs'))).toBeGreaterThanOrEqual(4_000)
+      expect(form.has('answerToEventId')).toBe(false)
       expect(service.state()).toBe('idle')
+    })
+
+    it('sends the model and the effort chosen in the composer, read when the recording is sent', async () => {
+      let chosen: { modelName?: string; reasoningEffort?: ReasoningEffort } = { modelName: 'SMALL' }
+      await service.start('c-1', { ...handlers, messageSettings: () => chosen })
+      // Chosen while recording: what counts is the choice at the moment of sending.
+      chosen = { modelName: 'BIG', reasoningEffort: ReasoningEffort.HIGH }
+
+      let form!: FormData
+      await send((req) => {
+        form = formOf(req)
+        req.flush(VOICE_RESPONSE)
+      })
+
+      expect(form.get('modelName')).toBe('BIG')
+      expect(form.get('reasoningEffort')).toBe('HIGH')
+    })
+
+    it('sends only the fields that were chosen', async () => {
+      await service.start('c-1', { ...handlers, messageSettings: () => ({ reasoningEffort: ReasoningEffort.LOW }) })
+
+      let form!: FormData
+      await send((req) => {
+        form = formOf(req)
+        req.flush(VOICE_RESPONSE)
+      })
+
+      expect(form.has('modelName')).toBe(false)
+      expect(form.get('reasoningEffort')).toBe('LOW')
+    })
+
+    it('sends no choice when the host gives none', async () => {
+      await service.start('c-1', handlers)
+
+      let form!: FormData
+      await send((req) => {
+        form = formOf(req)
+        req.flush(VOICE_RESPONSE)
+      })
+
+      expect(form.has('modelName')).toBe(false)
+      expect(form.has('reasoningEffort')).toBe(false)
     })
 
     it('tells the host before and after the post', async () => {
       await service.start('c-1', handlers)
-      await service.stopAndSend()
+      await send()
       expect(handlers.onSending).toHaveBeenCalledTimes(1)
       expect(handlers.onSent).toHaveBeenCalledTimes(1)
       expect(handlers.onSendFailed).not.toHaveBeenCalled()
     })
 
     it('shows the sending state while the post is in flight', async () => {
-      let respond!: (v: unknown) => void
-      api.postVoiceMessage.mockReturnValue(
-        new (jest.requireActual('rxjs').Observable)(
-          (subscriber: { next: (v: unknown) => void; complete: () => void }) => {
-            respond = (v) => {
-              subscriber.next(v)
-              subscriber.complete()
-            }
-          }
-        )
-      )
       await service.start('c-1', handlers)
 
       const sending = service.stopAndSend()
@@ -223,14 +285,14 @@ describe('VoiceRecorderService', () => {
       expect(service.state()).toBe('sending')
       expect(service.isActive()).toBe(true)
       expect(service.isBusy()).toBe(true)
-      respond({ transcript: 't', path: 'p' })
+      await answer()
       await sending
       expect(service.state()).toBe('idle')
     })
 
     it('does nothing when nothing is being recorded', async () => {
       expect(await service.stopAndSend()).toBe(false)
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
     })
 
     it('an empty recording is an error and posts nothing', async () => {
@@ -240,7 +302,7 @@ describe('VoiceRecorderService', () => {
       const sent = await service.stopAndSend()
 
       expect(sent).toBe(false)
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(service.error()).toBe(VOICE_ERRORS.empty)
       expect(handlers.onSendFailed).toHaveBeenCalled()
       expect(mic.track.stop).toHaveBeenCalled()
@@ -254,10 +316,9 @@ describe('VoiceRecorderService', () => {
       [0, VOICE_ERRORS.network],
       [500, VOICE_ERRORS.sendFailed],
     ])('maps an HTTP %s to a message and leaves the composer unchanged', async (status, message) => {
-      api.postVoiceMessage.mockReturnValue(throwError(() => ({ status })))
       await service.start('c-1', handlers)
 
-      const sent = await service.stopAndSend()
+      const sent = await send(refuse(status))
 
       expect(sent).toBe(false)
       expect(service.state()).toBe('error')
@@ -268,23 +329,13 @@ describe('VoiceRecorderService', () => {
     })
 
     it('a case switch while uploading does not touch the new case state', async () => {
-      let respond!: (v: unknown) => void
-      api.postVoiceMessage.mockReturnValue(
-        new (jest.requireActual('rxjs').Observable)(
-          (subscriber: { next: (v: unknown) => void; complete: () => void }) => {
-            respond = (v) => {
-              subscriber.next(v)
-              subscriber.complete()
-            }
-          }
-        )
-      )
       await service.start('c-1', handlers)
       const sending = service.stopAndSend()
       await flush()
+      const pending = http.expectOne(isVoicePost)
 
       service.reset() // reinitialise() on a case switch
-      respond({ transcript: 't', path: 'p' })
+      pending.flush(VOICE_RESPONSE)
       await sending
 
       expect(handlers.onSent).not.toHaveBeenCalled()
@@ -299,12 +350,15 @@ describe('VoiceRecorderService', () => {
       jest.advanceTimersByTime(2_000)
       expect(resolver).not.toHaveBeenCalled()
 
-      const sent = await service.stopAndSend()
+      let url = ''
+      const sent = await send((req) => {
+        url = req.request.url
+        req.flush(VOICE_RESPONSE)
+      })
 
       expect(sent).toBe(true)
       expect(resolver).toHaveBeenCalledTimes(1)
-      expect(api.postVoiceMessage).toHaveBeenCalledTimes(1)
-      expect(api.postVoiceMessage.mock.calls[0]![0]).toBe('case-new')
+      expect(url).toBe('/agentos-api/api/cases/case-new/voice-messages')
       expect(handlers.onSent).toHaveBeenCalledTimes(1)
     })
 
@@ -318,7 +372,7 @@ describe('VoiceRecorderService', () => {
       })
       await service.start(resolver, handlers)
 
-      await service.stopAndSend()
+      await send()
 
       expect(order).toEqual(['sending', 'mic-released', 'resolve'])
     })
@@ -330,7 +384,7 @@ describe('VoiceRecorderService', () => {
       const sent = await service.stopAndSend()
 
       expect(sent).toBe(false)
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(service.state()).toBe('error')
       expect(service.error()).toBe('Could not create the case.')
       expect(mic.track.stop).toHaveBeenCalled()
@@ -344,7 +398,7 @@ describe('VoiceRecorderService', () => {
       await service.stopAndSend()
 
       expect(service.error()).toBe(VOICE_ERRORS.sendFailed)
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
     })
 
     it('does not resolve the target of a recording that is cancelled', async () => {
@@ -354,7 +408,7 @@ describe('VoiceRecorderService', () => {
       service.cancel()
 
       expect(resolver).not.toHaveBeenCalled()
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(mic.track.stop).toHaveBeenCalled()
     })
 
@@ -380,7 +434,7 @@ describe('VoiceRecorderService', () => {
       const sent = await sending
 
       expect(sent).toBe(false)
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(handlers.onSent).not.toHaveBeenCalled()
       expect(service.state()).toBe('idle')
     })
@@ -393,7 +447,7 @@ describe('VoiceRecorderService', () => {
       await flush()
 
       expect(resolver).toHaveBeenCalledTimes(1)
-      expect(api.postVoiceMessage.mock.calls[0]![0]).toBe('case-new')
+      expect(http.expectOne(isVoicePost).request.url).toBe('/agentos-api/api/cases/case-new/voice-messages')
     })
   })
 
@@ -405,7 +459,7 @@ describe('VoiceRecorderService', () => {
 
       expect(mic.track.stop).toHaveBeenCalled()
       expect(recorder.stop).toHaveBeenCalled()
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(service.state()).toBe('idle')
       expect(service.elapsedMs()).toBe(0)
     })
@@ -430,9 +484,9 @@ describe('VoiceRecorderService', () => {
       await service.start('c-1', handlers)
 
       jest.advanceTimersByTime(MAX_RECORDING_MS + 1_000)
+      await answer()
       await flush()
 
-      expect(api.postVoiceMessage).toHaveBeenCalledTimes(1)
       expect(handlers.onSent).toHaveBeenCalledTimes(1)
       expect(mic.track.stop).toHaveBeenCalled()
       expect(service.state()).toBe('idle')
@@ -442,7 +496,7 @@ describe('VoiceRecorderService', () => {
       await service.start('c-1', handlers)
       jest.advanceTimersByTime(MAX_RECORDING_MS - 5_000)
       await flush()
-      expect(api.postVoiceMessage).not.toHaveBeenCalled()
+      http.expectNone(isVoicePost)
       expect(service.state()).toBe('recording')
     })
 
@@ -451,9 +505,7 @@ describe('VoiceRecorderService', () => {
       recorder.ondataavailable?.({ data: new Blob([new Uint8Array(25 * 1024 * 1024)]) })
 
       jest.advanceTimersByTime(500)
-      await flush()
-
-      expect(api.postVoiceMessage).toHaveBeenCalledTimes(1)
+      await answer()
     })
   })
 })

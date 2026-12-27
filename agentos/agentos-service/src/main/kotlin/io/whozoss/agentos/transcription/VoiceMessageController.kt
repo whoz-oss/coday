@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.media.SchemaProperty
 import io.swagger.v3.oas.annotations.parameters.RequestBody as SwaggerRequestBody
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.case.VoiceMessageCapabilityResponse
 import io.whozoss.agentos.sdk.api.case.VoiceMessageResponse
 import org.springframework.http.MediaType
@@ -21,6 +22,9 @@ import java.util.UUID
  * and posted to the case as one user message made of the audio and its transcript. The work is done by
  * [VoiceMessageService]; this class only declares the routes and the access check.
  *
+ * Like a text message that addresses an agent, a voice message starts an agent turn: it needs Case READ, and the
+ * service keeps the guests of the case out (they hold no READ on its namespace).
+ *
  * A standalone controller, and deliberately not part of `CaseApi`: adding an abstract method to an
  * interface that external consumers implement would break them at startup (same reasoning as the
  * additive endpoints of [io.whozoss.agentos.exchange.ExchangeController]).
@@ -34,7 +38,11 @@ class VoiceMessageController(
     @PreAuthorize("isAuthenticated()")
     fun capability(): VoiceMessageCapabilityResponse = VoiceMessageCapabilityResponse(available = voiceMessageService.isAvailable())
 
-    /** POST /api/cases/{caseId}/voice-messages: transcribe, store, post (see [VoiceMessageService.postVoiceMessage]). */
+    /**
+     * POST /api/cases/{caseId}/voice-messages: transcribe, store, post (see [VoiceMessageService.postVoiceMessage]).
+     * The optional [modelName] and [reasoningEffort] are the sender's choice for the turn the message starts, as on
+     * `POST /api/cases/{caseId}/messages`.
+     */
     @SwaggerRequestBody(
         content = [
             Content(
@@ -44,6 +52,8 @@ class VoiceMessageController(
                     SchemaProperty(name = "audio", schema = Schema(type = "string", format = "binary")),
                     SchemaProperty(name = "answerToEventId", schema = Schema(type = "string", format = "uuid")),
                     SchemaProperty(name = "durationMs", schema = Schema(type = "integer", format = "int64")),
+                    SchemaProperty(name = "modelName", schema = Schema(type = "string")),
+                    SchemaProperty(name = "reasoningEffort", schema = Schema(implementation = ReasoningEffort::class)),
                 ],
             ),
         ],
@@ -53,12 +63,22 @@ class VoiceMessageController(
         consumes = [MediaType.MULTIPART_FORM_DATA_VALUE],
         produces = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     fun postVoiceMessage(
         @PathVariable caseId: UUID,
         @RequestParam("audio") audio: MultipartFile,
         @RequestParam("answerToEventId", required = false) answerToEventId: UUID?,
         @RequestParam("durationMs", required = false) durationMs: Long?,
+        @RequestParam("modelName", required = false) modelName: String?,
+        @RequestParam("reasoningEffort", required = false) reasoningEffort: ReasoningEffort?,
     ): VoiceMessageResponse =
-        voiceMessageService.postVoiceMessage(caseId, audio.contentType, audio.bytes, answerToEventId, durationMs)
+        voiceMessageService.postVoiceMessage(
+            caseId,
+            audio.contentType,
+            audio.bytes,
+            answerToEventId,
+            durationMs,
+            modelName,
+            reasoningEffort,
+        )
 }

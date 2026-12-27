@@ -20,6 +20,8 @@ export * from './case-event-rest-controller.service'
 import { CaseEventRestControllerService } from './case-event-rest-controller.service'
 export * from './case-membership-controller.service'
 import { CaseMembershipControllerService } from './case-membership-controller.service'
+export * from './case-move-controller.service'
+import { CaseMoveControllerService } from './case-move-controller.service'
 export * from './case-side-question-controller.service'
 import { CaseSideQuestionControllerService } from './case-side-question-controller.service'
 export * from './case-workspace-controller.service'
@@ -34,6 +36,8 @@ export * from './effective-configuration-controller.service'
 import { EffectiveConfigurationControllerService } from './effective-configuration-controller.service'
 export * from './exchange-controller.service'
 import { ExchangeControllerService } from './exchange-controller.service'
+export * from './exchange-file-move-controller.service'
+import { ExchangeFileMoveControllerService } from './exchange-file-move-controller.service'
 export * from './feedback-controller.service'
 import { FeedbackControllerService } from './feedback-controller.service'
 export * from './filesystem-cache-controller.service'
@@ -64,6 +68,12 @@ export * from './o-auth-callback-controller.service'
 import { OAuthCallbackControllerService } from './o-auth-callback-controller.service'
 export * from './plugin-controller.service'
 import { PluginControllerService } from './plugin-controller.service'
+export * from './project-controller.service'
+import { ProjectControllerService } from './project-controller.service'
+export * from './project-exchange-controller.service'
+import { ProjectExchangeControllerService } from './project-exchange-controller.service'
+export * from './project-membership-controller.service'
+import { ProjectMembershipControllerService } from './project-membership-controller.service'
 export * from './prompt-controller.service'
 import { PromptControllerService } from './prompt-controller.service'
 export * from './run-cost-controller.service'
@@ -100,6 +110,7 @@ export const APIS = [
   CaseDebugExportControllerService,
   CaseEventRestControllerService,
   CaseMembershipControllerService,
+  CaseMoveControllerService,
   CaseSideQuestionControllerService,
   CaseWorkspaceControllerService,
   ConfigChangeControllerService,
@@ -107,6 +118,7 @@ export const APIS = [
   CumulativeUsageControllerService,
   EffectiveConfigurationControllerService,
   ExchangeControllerService,
+  ExchangeFileMoveControllerService,
   FeedbackControllerService,
   FilesystemCacheControllerService,
   GitWorkspacesConfigurationControllerService,
@@ -122,6 +134,9 @@ export const APIS = [
   NotificationsService,
   OAuthCallbackControllerService,
   PluginControllerService,
+  ProjectControllerService,
+  ProjectExchangeControllerService,
+  ProjectMembershipControllerService,
   PromptControllerService,
   RunCostControllerService,
   ScheduledPromptControllerService,

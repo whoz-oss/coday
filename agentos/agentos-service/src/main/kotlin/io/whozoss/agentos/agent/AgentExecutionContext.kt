@@ -31,12 +31,14 @@ import java.util.UUID
  *   [io.whozoss.agentos.chat.UsageTrackingChatModel] to record each provider request.
  *   The caller retrieves the totals at the end of the run and attaches them to [io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent].
  *   Null when usage tracking is not needed (e.g. definition resolution, tests).
- * @param reasoningEffort The case-level override of the reasoning effort ([io.whozoss.agentos.caseFlow.Case.reasoningEffort]),
- *   read at the start of the run. Null means each agent uses the effort of its model. Replaces the effort of
- *   the model whatever it has configured.
- * @param modelName The case-level override of the AI model ([io.whozoss.agentos.caseFlow.Case.modelName], an alias or
- *   an API model name), read at the start of the run. Null means each agent uses its own model. Replaces the model
- *   of the agent; when it no longer resolves, the agent's own model is used instead.
+ * @param reasoningEffort The reasoning effort in force for the run, read at the start of the run: the one chosen on
+ *   the message that started the turn ([io.whozoss.agentos.sdk.caseEvent.MessageEvent.chosenReasoningEffort]), else the
+ *   case default ([io.whozoss.agentos.caseFlow.Case.reasoningEffort]). Null means each agent uses the effort of its
+ *   model. Replaces the effort of the model whatever it has configured.
+ * @param modelName The AI model in force for the run (an alias or an API model name), read at the start of the run: the
+ *   one chosen on the message that started the turn ([io.whozoss.agentos.sdk.caseEvent.MessageEvent.chosenModelName]),
+ *   else the case default ([io.whozoss.agentos.caseFlow.Case.modelName]). Null means each agent uses its own model.
+ *   Replaces the model of the agent; when it no longer resolves, the agent's own model is used instead.
  * @param projectId The project the case belongs to ([io.whozoss.agentos.caseFlow.Case.projectId]), read at the start of
  *   the run. Null for a namespace-level case and outside a live case. It adds the project file scope to the run.
  */

@@ -7,8 +7,10 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
-import { ReasoningEffort } from './reasoning-effort'
 
-export interface CaseReasoningEffortRequest {
-  reasoningEffort?: ReasoningEffort
+export interface CaseMoveRequest {
+  /**
+   * Destination project of the case, or null for the namespace level.
+   */
+  targetProjectId?: string
 }

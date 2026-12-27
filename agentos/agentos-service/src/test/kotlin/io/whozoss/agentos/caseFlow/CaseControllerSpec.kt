@@ -17,7 +17,10 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.api.case.CaseDto
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
@@ -57,6 +60,7 @@ class CaseControllerSpec :
         val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
         val projectService = mockk<io.whozoss.agentos.project.ProjectService>()
         val projectAccessPolicy = mockk<io.whozoss.agentos.project.ProjectAccessPolicy>()
+        val caseGuestPolicy = mockk<CaseGuestPolicy>()
         val controller =
             CaseController(
                 caseService,
@@ -69,6 +73,7 @@ class CaseControllerSpec :
                 caseListUpdateBroadcaster,
                 projectService,
                 projectAccessPolicy,
+                caseGuestPolicy,
             )
 
         val callerId = UUID.randomUUID()
@@ -398,14 +403,80 @@ class CaseControllerSpec :
             verify(exactly = 1) { caseService.create(any(), any()) }
         }
 
-        "setModel delegates to the service and returns the updated case" {
+        "addMessage refuses a guest who addresses an agent, and stores nothing" {
             val id = UUID.randomUUID()
             every { userService.getCurrentUser() } returns caller
-            every { caseService.setModel(id, "BIG") } returns caseEntity(id = id).copy(modelName = "BIG")
+            every { caseGuestPolicy.isGuest(callerId, id) } returns true
 
-            controller.setModel(id, io.whozoss.agentos.sdk.api.case.CaseModelRequest("BIG")).modelName shouldBe "BIG"
+            shouldThrow<AccessDeniedException> {
+                controller.addMessage(
+                    id,
+                    AddMessageRequest(content = "hi", mode = CaseMessageMode.AGENT, agentName = "Archay"),
+                )
+            }
+            shouldThrow<AccessDeniedException> { controller.addMessage(id, AddMessageRequest(content = "hi")) }
 
-            verify(exactly = 1) { caseService.setModel(id, "BIG") }
+            verify(exactly = 0) { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        }
+
+        "addMessage lets a guest post a HUMAN message" {
+            val id = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } just Runs
+
+            controller.addMessage(id, AddMessageRequest(content = "hi", mode = CaseMessageMode.HUMAN))
+
+            verify(exactly = 0) { caseGuestPolicy.isGuest(any(), any()) }
+            verify(exactly = 1) {
+                caseService.addMessage(id, any(), any(), any(), any(), any(), CaseMessageMode.HUMAN, any(), any(), any())
+            }
+        }
+
+        "addMessage lets a non-guest member address an agent and forwards the model and the effort" {
+            val id = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseGuestPolicy.isGuest(callerId, id) } returns false
+            every { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } just Runs
+
+            controller.addMessage(
+                id,
+                AddMessageRequest(
+                    content = "hi",
+                    mode = CaseMessageMode.AGENT,
+                    agentName = "Archay",
+                    modelName = "BIG",
+                    reasoningEffort = ReasoningEffort.HIGH,
+                ),
+            )
+
+            verify(exactly = 1) {
+                caseService.addMessage(
+                    caseId = id,
+                    actor = any(),
+                    content = any(),
+                    answerToEventId = null,
+                    sessionContext = null,
+                    rerunOf = null,
+                    mode = CaseMessageMode.AGENT,
+                    agentName = "Archay",
+                    modelName = "BIG",
+                    reasoningEffort = ReasoningEffort.HIGH,
+                )
+            }
+        }
+
+        "interruptCase refuses a guest and lets a non-guest member stop the run" {
+            val id = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.interruptCase(id) } just Runs
+
+            every { caseGuestPolicy.isGuest(callerId, id) } returns true
+            shouldThrow<AccessDeniedException> { controller.interruptCase(id) }
+            verify(exactly = 0) { caseService.interruptCase(id) }
+
+            every { caseGuestPolicy.isGuest(callerId, id) } returns false
+            controller.interruptCase(id)
+            verify(exactly = 1) { caseService.interruptCase(id) }
         }
 
         "update keeps the model override: PUT /api/cases/{id} does not touch it" {

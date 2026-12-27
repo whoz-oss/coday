@@ -237,6 +237,8 @@ class CaseEventNodeMapper(
                     node.modifiedBy,
                     removed,
                     node.startsAgentTurn,
+                    node.chosenModelName,
+                    node.chosenReasoningEffort,
                 )
             }
 
@@ -522,6 +524,8 @@ class CaseEventNodeMapper(
             requestedReasoningEffort = n.requestedReasoningEffort?.let(ReasoningEffort::valueOf),
             rerunOf = n.rerunOf?.let { UUID.fromString(it) },
             startsAgentTurn = n.startsAgentTurn ?: true,
+            chosenModelName = n.chosenModelName,
+            chosenReasoningEffort = n.chosenReasoningEffort?.let(ReasoningEffort::valueOf),
         )
 
     private fun toDomain(n: ToolRequestEventNode) =
@@ -781,6 +785,8 @@ class CaseEventNodeMapper(
             requestedReasoningEffort = e.requestedReasoningEffort?.name,
             rerunOf = e.rerunOf?.toString(),
             startsAgentTurn = e.startsAgentTurn,
+            chosenModelName = e.chosenModelName,
+            chosenReasoningEffort = e.chosenReasoningEffort?.name,
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

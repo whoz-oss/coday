@@ -180,6 +180,10 @@ class MessageEventNode(
     removed: Boolean? = null,
     /** Null on historical nodes means legacy invocation. */
     val startsAgentTurn: Boolean? = null,
+    /** AI model the sender chose for the turn this USER message starts; null when none (see MessageEvent.chosenModelName). */
+    val chosenModelName: String? = null,
+    /** Enum name of the [io.whozoss.agentos.sdk.aiProvider.ReasoningEffort] the sender chose for the turn this message starts. */
+    val chosenReasoningEffort: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ToolRequestEvent")

@@ -19,9 +19,7 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.api.case.CaseApi
 import io.whozoss.agentos.sdk.api.case.CaseDto
-import io.whozoss.agentos.sdk.api.case.CaseModelRequest
 import io.whozoss.agentos.sdk.api.case.CaseMessageMode
-import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
@@ -80,6 +78,7 @@ class CaseController(
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     private val projectService: ProjectService,
     private val projectAccessPolicy: ProjectAccessPolicy,
+    private val caseGuestPolicy: CaseGuestPolicy,
 ) : CaseApi {
     @GetMapping("/{id}")
     @PreAuthorize("hasPermission(#id, 'Case', 'READ')")
@@ -279,9 +278,8 @@ class CaseController(
                     // creation is sticky. The enforcement mechanism raises the limit by writing
                     // a concrete value here when the user chooses to continue after a breach.
                     runCostThreshold = resource.runCostThreshold ?: existing.runCostThreshold,
-                    // reasoningEffort is not changed here: an absent field must not erase the
-                    // override, and null is a meaningful value. See setReasoningEffort.
-                    // modelName is not changed here for the same reason. See setModel.
+                    // modelName and reasoningEffort are not changed here: they are the case default set at
+                    // creation, and the choice of a turn travels with its message (AddMessageRequest).
                     // delegation is not changed here: it is set at creation only.
                     // summary and summaryMessageCount are not changed here either: they belong to
                     // CaseSummaryService, a client cannot overwrite them.
@@ -289,36 +287,6 @@ class CaseController(
                     // (CaseAgentRoomController), which validates the agents.
                 )
             }
-        return updated.withCallerMeta(userService.getCurrentUser().id.toString())
-    }
-
-    /**
-     * PUT /api/cases/{id}/reasoning-effort — set the case-level reasoning effort, or remove it with a
-     * null value. Same permission as renaming the case.
-     */
-    @PutMapping("/{id}/reasoning-effort", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Case', 'WRITE')")
-    override fun setReasoningEffort(
-        @PathVariable id: UUID,
-        @RequestBody request: CaseReasoningEffortRequest,
-    ): CaseDto {
-        val updated = caseService.setReasoningEffort(id, request.reasoningEffort)
-        logger.debug { "Case $id reasoning effort set to ${request.reasoningEffort}" }
-        return updated.withCallerMeta(userService.getCurrentUser().id.toString())
-    }
-
-    /**
-     * PUT /api/cases/{id}/model — set the case-level AI model override, or remove it with a null value. An unknown
-     * model name is refused with 400. Same permission as renaming the case.
-     */
-    @PutMapping("/{id}/model", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Case', 'WRITE')")
-    override fun setModel(
-        @PathVariable id: UUID,
-        @RequestBody request: CaseModelRequest,
-    ): CaseDto {
-        val updated = caseService.setModel(id, request.modelName)
-        logger.debug { "Case $id model set to ${request.modelName}" }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
     }
 
@@ -381,7 +349,10 @@ class CaseController(
      *
      * `HUMAN` (team discussion, no agent runs) needs Case READ, so that a case MEMBER, a guest included, can chat
      * with the people of the case. Every other body (legacy, `AGENT`, answer to a question, re-run) can start an
-     * agent turn and needs Case WRITE: refused with 403, and not hidden as a 404 since the caller can read the case.
+     * agent turn and needs Case READ and not to be a guest of the case (a user with no relation on the namespace):
+     * a guest is refused with 403, not hidden as a 404 since the caller can read the case. A non-guest MEMBER of
+     * the case can address an agent. The optional `modelName` and `reasoningEffort` are the sender's choice for
+     * the turn the message starts; the service validates them.
      */
     @PostMapping("/{caseId}/messages")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
@@ -390,11 +361,7 @@ class CaseController(
         @RequestBody request: AddMessageRequest,
     ) {
         val user = userService.getCurrentUser()
-        if (request.mode != CaseMessageMode.HUMAN &&
-            !permissionService.hasPermission(user.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE)
-        ) {
-            throw AccessDeniedException("Only a case admin can address an agent")
-        }
+        if (request.mode != CaseMessageMode.HUMAN) requireNotGuest(user.id, caseId)
         logger.debug { "Adding message to case: $caseId" }
         val displayName =
             listOfNotNull(user.firstname, user.lastname)
@@ -408,20 +375,36 @@ class CaseController(
             caseId = caseId,
             content = request.toMessageContent(),
             mode = request.mode,
+            modelName = request.modelName,
+            reasoningEffort = request.reasoningEffort,
             rerunOf = request.rerunOf,
             sessionContext = request.sessionContext,
         )
         logger.debug { "Message added to case: $caseId" }
     }
 
+    /**
+     * POST /api/cases/{caseId}/interrupt — interrupt the current agent turn. Case READ and not a guest: whoever can
+     * start a run can stop it.
+     */
     @PostMapping("/{caseId}/interrupt")
-    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     override fun interruptCase(
         @PathVariable caseId: UUID,
     ) {
+        requireNotGuest(userService.getCurrentUser().id, caseId)
         logger.debug { "Interrupting case: $caseId" }
         caseService.interruptCase(caseId)
         logger.debug { "Case interrupted: $caseId" }
+    }
+
+    private fun requireNotGuest(
+        userId: UUID,
+        caseId: UUID,
+    ) {
+        if (caseGuestPolicy.isGuest(userId, caseId)) {
+            throw AccessDeniedException("Guests of the case cannot address an agent")
+        }
     }
 
     @PostMapping("/{caseId}/kill")

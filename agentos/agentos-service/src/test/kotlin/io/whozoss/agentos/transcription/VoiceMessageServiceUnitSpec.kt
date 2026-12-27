@@ -24,6 +24,7 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.user.User
@@ -91,7 +92,9 @@ class VoiceMessageServiceUnitSpec :
                 bytes: ByteArray = byteArrayOf(1, 2, 3),
                 answerToEventId: UUID? = null,
                 durationMs: Long? = null,
-            ) = service.postVoiceMessage(case.id, contentType, bytes, answerToEventId, durationMs)
+                modelName: String? = null,
+                reasoningEffort: ReasoningEffort? = null,
+            ) = service.postVoiceMessage(case.id, contentType, bytes, answerToEventId, durationMs, modelName, reasoningEffort)
 
             /** Nothing was transcribed, stored or posted. */
             fun verifyNothingHappened() {
@@ -305,5 +308,26 @@ class VoiceMessageServiceUnitSpec :
             f.post()
 
             (contentSlot.captured.first() as MessageContent.Audio).durationMs shouldBe null
+        }
+
+        "the model and the effort chosen for the turn are passed to the message" {
+            val f = Fixture()
+
+            f.post(modelName = "BIG", reasoningEffort = ReasoningEffort.HIGH)
+
+            verify(exactly = 1) {
+                f.cases.addMessage(
+                    caseId = f.case.id,
+                    actor = any(),
+                    content = any(),
+                    answerToEventId = null,
+                    sessionContext = null,
+                    rerunOf = null,
+                    mode = null,
+                    agentName = null,
+                    modelName = "BIG",
+                    reasoningEffort = ReasoningEffort.HIGH,
+                )
+            }
         }
     })

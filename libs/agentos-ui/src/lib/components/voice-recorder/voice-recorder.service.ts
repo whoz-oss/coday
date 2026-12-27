@@ -1,6 +1,8 @@
+import { HttpClient } from '@angular/common/http'
 import { computed, inject, Injectable, OnDestroy, signal } from '@angular/core'
-import { VoiceMessageControllerService } from '@whoz-oss/agentos-api-client'
+import { Configuration } from '@whoz-oss/agentos-api-client'
 import { firstValueFrom } from 'rxjs'
+import { MessageSettings } from '../../services/composer-settings.service'
 import { VOICE_MEDIA_PORT } from './voice-media.port'
 import {
   mapMediaError,
@@ -37,6 +39,11 @@ export interface VoiceRecorderHandlers {
   onSent: () => void
   /** Nothing was posted (error): undo what [onSending] did. */
   onSendFailed?: () => void
+  /**
+   * The model and effort chosen in the composer, read when the recording is sent: they travel with the voice message
+   * like with a typed one (#2142). Absent or empty = the case default, else the agent's own.
+   */
+  messageSettings?: () => MessageSettings
 }
 
 /** MediaRecorder hands over data in chunks of this length, so the size can be watched while recording. */
@@ -69,7 +76,8 @@ function stopTracks(stream: MediaStream | null): void {
 @Injectable()
 export class VoiceRecorderService implements OnDestroy {
   private readonly media = inject(VOICE_MEDIA_PORT)
-  private readonly api = inject(VoiceMessageControllerService)
+  private readonly http = inject(HttpClient)
+  private readonly config = inject(Configuration)
 
   readonly state = signal<VoiceRecorderState>(VOICE_RECORDER_STATE.IDLE)
   readonly elapsedMs = signal(0)
@@ -194,9 +202,17 @@ export class VoiceRecorderService implements OnDestroy {
     // Cancelled or left while the case was being resolved: nothing is posted.
     if (generation !== this.generation) return false
     try {
-      // Positional arguments of the generated client: the query-string twins of the two form fields come
-      // first (left undefined), then the form fields Spring actually reads: answerToEventId and durationMs.
-      await firstValueFrom(this.api.postVoiceMessage(caseId, file, undefined, undefined, undefined, durationMs))
+      // The form is built here rather than through the generated client, whose positional signature changes with
+      // the fields of the endpoint: the fields are the ones the server reads (audio, durationMs, and the choice).
+      const form = new FormData()
+      form.append('audio', file)
+      form.append('durationMs', String(durationMs))
+      const { modelName, reasoningEffort } = handlers.messageSettings?.() ?? {}
+      if (modelName) form.append('modelName', modelName)
+      if (reasoningEffort) form.append('reasoningEffort', reasoningEffort)
+      await firstValueFrom(
+        this.http.post(`${this.config.basePath}/api/cases/${encodeURIComponent(caseId)}/voice-messages`, form)
+      )
     } catch (err) {
       if (generation === this.generation) {
         this.fail(mapPostError(err))

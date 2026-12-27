@@ -69,23 +69,27 @@ data class Case(
      */
     val runCostThreshold: Double? = null,
     /**
-     * Per-case override of the reasoning effort of the agents that run in this case.
+     * Case default of the reasoning effort of the agents that run in this case.
      *
      * **`null` means "use the effort of each agent's model"** ([io.whozoss.agentos.sdk.aiProvider.AiModel.reasoningEffort]).
-     * Read at the start of each agent run (each step of a message, redirects included), never during one.
-     * Replaces the effort of every agent's model, whatever it has configured; the provider's API type then
-     * decides what is sent (nothing for Anthropic and Gemini). Sub-cases do not inherit it.
+     * Set at creation and never changed afterwards. Used by a turn whose triggering message carries no effort of its
+     * own ([io.whozoss.agentos.sdk.caseEvent.MessageEvent.chosenReasoningEffort]), read at the start of each agent run
+     * (each step of a message, redirects included), never during one. Replaces the effort of every agent's model,
+     * whatever it has configured; the provider's API type then decides what is sent (nothing for Anthropic and
+     * Gemini). Sub-cases do not inherit it.
      */
     val reasoningEffort: ReasoningEffort? = null,
     /**
-     * Per-case override of the AI model of the agents that run in this case: an alias or an API model name,
+     * Case default of the AI model of the agents that run in this case: an alias or an API model name,
      * resolved like [io.whozoss.agentos.agentConfig.AgentConfig.modelName] (alias first, then API name).
      *
      * **`null` means "use the model of each agent"** ([io.whozoss.agentos.agentConfig.AgentConfig.modelName], else the
-     * namespace default). Read at the start of each agent run, never during one. Replaces the model of every agent
-     * that runs in the case; a name that no longer resolves falls back to the agent's own model. The reasoning effort
-     * of the case, when set, still applies on top of the chosen model. Sub-cases do not inherit it: a sub-case gets a
-     * model only when the delegating agent passes one explicitly.
+     * namespace default). Set at creation and never changed afterwards. Used by a turn whose triggering message
+     * carries no model of its own ([io.whozoss.agentos.sdk.caseEvent.MessageEvent.chosenModelName]), read at the start
+     * of each agent run, never during one. Replaces the model of every agent that runs in the case; a name that no
+     * longer resolves falls back to the agent's own model. The reasoning effort in force, when set, still applies on
+     * top of the chosen model. Sub-cases do not inherit it: a sub-case gets a model only when the delegating agent
+     * passes one explicitly.
      */
     val modelName: String? = null,
     /**

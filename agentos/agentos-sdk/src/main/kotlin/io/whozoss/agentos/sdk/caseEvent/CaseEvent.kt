@@ -257,6 +257,16 @@ data class MessageEvent(
     /** False for passive human discussion; legacy messages start an agent turn. */
     val startsAgentTurn: Boolean = true,
     /**
+     * AI model (alias or API model name) the sender chose for the agent turn this USER message starts; null when
+     * the sender made no choice and for every other message. It wins over the case default for that turn.
+     */
+    val chosenModelName: String? = null,
+    /**
+     * Reasoning effort the sender chose for the agent turn this USER message starts; null when the sender made no
+     * choice and for every other message. It wins over the case default for that turn.
+     */
+    val chosenReasoningEffort: ReasoningEffort? = null,
+    /**
      * Id of the user [MessageEvent] this message re-runs, null for a regular message.
      *
      * The history of a case is an append-only log: nothing is ever removed or edited. A USER message

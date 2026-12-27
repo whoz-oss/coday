@@ -14,6 +14,8 @@ import { HttpClient, HttpParams, HttpResponse, HttpEvent, HttpContext } from '@a
 import { Observable } from 'rxjs'
 
 // @ts-ignore
+import { ReasoningEffort } from '../model/reasoning-effort'
+// @ts-ignore
 import { VoiceMessageCapabilityResponse } from '../model/voice-message-capability-response'
 // @ts-ignore
 import { VoiceMessageResponse } from '../model/voice-message-response'
@@ -100,8 +102,12 @@ export class VoiceMessageControllerService extends BaseService {
    * @param audio
    * @param answerToEventId
    * @param durationMs
+   * @param modelName
+   * @param reasoningEffort
    * @param answerToEventId2
    * @param durationMs2
+   * @param modelName2
+   * @param reasoningEffort2
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
@@ -110,8 +116,12 @@ export class VoiceMessageControllerService extends BaseService {
     audio: Blob,
     answerToEventId?: string,
     durationMs?: number,
+    modelName?: string,
+    reasoningEffort?: ReasoningEffort,
     answerToEventId2?: string,
     durationMs2?: number,
+    modelName2?: string,
+    reasoningEffort2?: ReasoningEffort,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -121,8 +131,12 @@ export class VoiceMessageControllerService extends BaseService {
     audio: Blob,
     answerToEventId?: string,
     durationMs?: number,
+    modelName?: string,
+    reasoningEffort?: ReasoningEffort,
     answerToEventId2?: string,
     durationMs2?: number,
+    modelName2?: string,
+    reasoningEffort2?: ReasoningEffort,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -132,8 +146,12 @@ export class VoiceMessageControllerService extends BaseService {
     audio: Blob,
     answerToEventId?: string,
     durationMs?: number,
+    modelName?: string,
+    reasoningEffort?: ReasoningEffort,
     answerToEventId2?: string,
     durationMs2?: number,
+    modelName2?: string,
+    reasoningEffort2?: ReasoningEffort,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -143,8 +161,12 @@ export class VoiceMessageControllerService extends BaseService {
     audio: Blob,
     answerToEventId?: string,
     durationMs?: number,
+    modelName?: string,
+    reasoningEffort?: ReasoningEffort,
     answerToEventId2?: string,
     durationMs2?: number,
+    modelName2?: string,
+    reasoningEffort2?: ReasoningEffort,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -159,6 +181,8 @@ export class VoiceMessageControllerService extends BaseService {
     let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>answerToEventId, 'answerToEventId')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>durationMs, 'durationMs')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>modelName, 'modelName')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>reasoningEffort, 'reasoningEffort')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -198,6 +222,13 @@ export class VoiceMessageControllerService extends BaseService {
     }
     if (durationMs2 !== undefined) {
       localVarFormParams = (localVarFormParams.append('durationMs', <any>durationMs2) as any) || localVarFormParams
+    }
+    if (modelName2 !== undefined) {
+      localVarFormParams = (localVarFormParams.append('modelName', <any>modelName2) as any) || localVarFormParams
+    }
+    if (reasoningEffort2 !== undefined) {
+      localVarFormParams =
+        (localVarFormParams.append('reasoningEffort', <any>reasoningEffort2) as any) || localVarFormParams
     }
 
     let responseType_: 'text' | 'json' | 'blob' = 'json'

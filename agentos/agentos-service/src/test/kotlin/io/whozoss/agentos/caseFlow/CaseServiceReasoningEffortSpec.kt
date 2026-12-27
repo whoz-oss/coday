@@ -15,17 +15,19 @@ import io.whozoss.agentos.caseEvent.CaseEventServiceImpl
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
-import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
@@ -46,44 +48,61 @@ class CaseServiceReasoningEffortSpec :
     StringSpec({
         timeout = 15_000
 
-        "every run reads the case reasoning effort, so a change applies from the next message" {
+        "a run uses the effort of the message that triggers it, and a message without choice does not inherit another's" {
             val fixture = ReasoningEffortFixture()
             try {
                 fixture.sendAndAwaitIdle()
-                fixture.setCaseEffort(ReasoningEffort.HIGH)
-                fixture.sendAndAwaitIdle()
-                fixture.setCaseEffort(null)
+                fixture.sendAndAwaitIdle(effort = ReasoningEffort.HIGH)
                 fixture.sendAndAwaitIdle()
 
                 fixture.effortsSeenByRuns shouldBe listOf(null, ReasoningEffort.HIGH, null)
+                fixture.storedCase().reasoningEffort shouldBe null
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setReasoningEffort changes only the effort and keeps a status changed since the caller's read" {
-            val fixture = ReasoningEffortFixture()
+        "the effort of the message wins over the case default, which serves a message without choice" {
+            val fixture = ReasoningEffortFixture(caseEffort = ReasoningEffort.LOW)
             try {
-                val callerCopy = fixture.storedCase()
-                fixture.forceStatus(CaseStatus.KILLED)
+                fixture.sendAndAwaitIdle()
+                fixture.sendAndAwaitIdle(effort = ReasoningEffort.HIGH)
+                fixture.sendAndAwaitIdle()
 
-                val updated = fixture.service.setReasoningEffort(callerCopy.id, ReasoningEffort.HIGH)
-
-                updated.reasoningEffort shouldBe ReasoningEffort.HIGH
-                updated.status shouldBe CaseStatus.KILLED
-                fixture.storedCase().status shouldBe CaseStatus.KILLED
-                fixture.storedCase().reasoningEffort shouldBe ReasoningEffort.HIGH
+                fixture.effortsSeenByRuns shouldBe listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.LOW)
+                fixture.storedCase().reasoningEffort shouldBe ReasoningEffort.LOW
+                fixture.userMessages().map { it.chosenReasoningEffort } shouldBe listOf(null, ReasoningEffort.HIGH, null)
             } finally {
                 fixture.service.shutdown()
             }
         }
 
-        "setReasoningEffort rejects an unknown case" {
+        "an effort comes only with a new message that starts a turn" {
             val fixture = ReasoningEffortFixture()
             try {
-                shouldThrow<ResourceNotFoundException> {
-                    fixture.service.setReasoningEffort(UUID.randomUUID(), ReasoningEffort.LOW)
+                shouldThrow<BadRequestException> {
+                    fixture.postWithoutWaiting(effort = ReasoningEffort.HIGH, mode = CaseMessageMode.HUMAN)
                 }
+                shouldThrow<BadRequestException> {
+                    fixture.postWithoutWaiting(effort = ReasoningEffort.HIGH, answerTo = UUID.randomUUID())
+                }
+                shouldThrow<BadRequestException> {
+                    fixture.postWithoutWaiting(effort = ReasoningEffort.HIGH, rerunOf = UUID.randomUUID())
+                }
+
+                fixture.userMessages() shouldBe emptyList()
+            } finally {
+                fixture.service.shutdown()
+            }
+        }
+
+        "an addressed message carries its effort to the run" {
+            val fixture = ReasoningEffortFixture(caseEffort = ReasoningEffort.LOW)
+            try {
+                fixture.sendAndAwaitIdle(effort = ReasoningEffort.XHIGH, mode = CaseMessageMode.AGENT, agentName = "effort-agent")
+
+                fixture.effortsSeenByRuns shouldBe listOf(ReasoningEffort.XHIGH)
+                fixture.userMessages().map { it.chosenReasoningEffort } shouldBe listOf(ReasoningEffort.XHIGH)
             } finally {
                 fixture.service.shutdown()
             }
@@ -91,7 +110,9 @@ class CaseServiceReasoningEffortSpec :
     })
 
 /** Real [CaseServiceImpl] on in-memory stores; the agent only records the context it is built with. */
-private class ReasoningEffortFixture {
+private class ReasoningEffortFixture(
+    caseEffort: ReasoningEffort? = null,
+) {
     private val namespaceId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
     private val agentName = "effort-agent"
@@ -160,20 +181,34 @@ private class ReasoningEffortFixture {
             usageConfig = UsageConfigProperties(enabled = false),
             caseListUpdateBroadcaster = mockk(relaxed = true),
         )
-    private val case = service.create(Case(namespaceId = namespaceId))
-
-    fun setCaseEffort(effort: ReasoningEffort?) {
-        service.setReasoningEffort(case.id, effort)
-    }
+    private val case = service.create(Case(namespaceId = namespaceId, reasoningEffort = caseEffort))
 
     fun storedCase(): Case = checkNotNull(service.findById(case.id))
 
-    /** Write a status straight to the store, as a run ending between two reads would. */
-    fun forceStatus(status: CaseStatus) {
-        cases.save(storedCase().copy(status = status))
-    }
+    fun userMessages(): List<MessageEvent> =
+        events.findByParent(case.id).filterIsInstance<MessageEvent>().filter { it.actor.role == ActorRole.USER }
 
-    suspend fun sendAndAwaitIdle() =
+    /** Posts a message and does not wait for the run: for the requests that are refused. */
+    fun postWithoutWaiting(
+        effort: ReasoningEffort? = null,
+        mode: CaseMessageMode? = null,
+        answerTo: UUID? = null,
+        rerunOf: UUID? = null,
+    ) = service.addMessage(
+        caseId = case.id,
+        actor = Actor(userId.toString(), "Effort User", ActorRole.USER),
+        content = listOf(MessageContent.Text("hello")),
+        answerToEventId = answerTo,
+        rerunOf = rerunOf,
+        mode = mode,
+        reasoningEffort = effort,
+    )
+
+    suspend fun sendAndAwaitIdle(
+        effort: ReasoningEffort? = null,
+        mode: CaseMessageMode? = null,
+        agentName: String? = null,
+    ) =
         coroutineScope {
             val runtime = service.getCaseRuntime(case.id)
             val idle =
@@ -184,9 +219,12 @@ private class ReasoningEffortFixture {
                 }
             runtime.subscriptionCount.first { it >= 1 }
             service.addMessage(
-                case.id,
-                Actor(userId.toString(), "Effort User", ActorRole.USER),
-                listOf(MessageContent.Text("hello")),
+                caseId = case.id,
+                actor = Actor(userId.toString(), "Effort User", ActorRole.USER),
+                content = listOf(MessageContent.Text("hello")),
+                mode = mode,
+                agentName = agentName,
+                reasoningEffort = effort,
             )
             val idleEvent = idle.await()
             // IDLE is published before run() lets go of the runtime. A message sent in that window finds the run

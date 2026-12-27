@@ -110,7 +110,13 @@ import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autoc
 import { EffortOption, messageEffortLabel, parseEffortCommand } from '../composer-autocomplete/effort-command'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { CaseSettingsComponent } from '../case-settings/case-settings.component'
-import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
+import {
+  findModelChoice,
+  ModelChoice,
+  modelChoices,
+  parseModelCommand,
+  sameModel,
+} from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
@@ -136,6 +142,12 @@ import {
   ComposerToolbarComponent,
 } from '../composer-toolbar/composer-toolbar.component'
 import { ComposerDraftService } from '../../services/composer-draft.service'
+import {
+  ComposerSettings,
+  ComposerSettingsService,
+  MessageSettings,
+  toMessageSettings,
+} from '../../services/composer-settings.service'
 import {
   ExchangeFileRef,
   ExchangeOpenRequest,
@@ -358,6 +370,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly agentRoom = inject(CaseAgentRoomStateService)
   /** The reply typed and not sent, kept per case until it is sent (#1812). */
   private readonly drafts = inject(ComposerDraftService)
+  /** The model and effort chosen in the composer, kept per case: they travel with the messages (#2142). */
+  private readonly composerChoices = inject(ComposerSettingsService)
 
   /** Right-side file-exchange drawer open state + entry-point badge count. */
   protected readonly exchangeOpen = signal(false)
@@ -1111,6 +1125,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The chat models the case can be switched to, loaded once for the namespace (empty until then, or on failure). */
   private readonly availableModels = signal<ModelOption[]>([])
 
+  /**
+   * Whether the models of the namespace were read, so that a model of the composer can be checked against them. A read
+   * that failed or found nothing (the service reads a refused call as an empty list) is not "loaded": the choice is then
+   * left as it is, and the server, which falls back to the agent's own model, has the last word.
+   */
+  private readonly modelsLoaded = signal(false)
+
   /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
   private readonly availableAiModels = signal<AiModel[]>([])
   private readonly modelProviders = signal<AiProvider[]>([])
@@ -1314,6 +1335,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       })
     })
     this.autocomplete.init(this.namespaceId)
+    // A model of the stored choice that the picker no longer lists (deleted or renamed) is dropped for good, keeping the
+    // effort next to it: it would otherwise stay on every message with nothing to reset it (#2142).
+    effect(() => {
+      const choice = this.composerSettings()
+      if (!this.modelsLoaded() || !choice?.modelName || this.isListedModel(choice.modelName)) return
+      untracked(() => this.rememberChoice({ modelName: null, reasoningEffort: choice.reasoningEffort }))
+    })
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
       () => this.canChangeEffort(),
@@ -1852,6 +1880,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected startRecording(): void {
     if (!this.canRecord) return
     void this.voice.start(this.caseId, {
+      // The choice of the composer travels with the recording, read when it is sent.
+      messageSettings: () => this.messageSettings(),
       // The recording is uploaded and transcribed before the agent sees it: the case goes running like on a
       // normal send, so the activity indicator behaves the same.
       onSending: () => {
@@ -1995,6 +2025,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         tap((models) => {
           this.availableAiModels.set(models)
           this.availableModels.set(chatModelOptions(models))
+          this.modelsLoaded.set(models.length > 0)
         }),
         // The providers only tell whether the effort applies: the list is usable before they are known.
         switchMap((models) => this.aiModels.listProvidersOf(models)),
@@ -2564,24 +2595,54 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Whether the case-level effort and model can be changed now: they are saved through the loaded case list (a case
-   * opened through namespace access only is not in it), and a run reads them at its start. In a shared case they are
-   * the settings of the agent being addressed, so they can be changed only while the message addresses one.
+   * The choice of model and effort the user made in this composer, null while there is none. It belongs to the user,
+   * not to the case: it is sent with each message that starts an agent turn, and a run reads it from that message,
+   * so nobody else's turn is affected (#2142).
    */
-  private canChangeEffort(): boolean {
-    // Not while the agent runs: nothing but /btw is accepted then, and a run reads the effort at its start.
-    return (
-      !!this.activeCase() && !this.isTerminal() && !this.isRunning() && (!this.teamChat() || !!this.addressedAgent())
-    )
+  private readonly composerSettings = signal<ComposerSettings | null>(this.composerChoices.load(this.caseId))
+
+  /**
+   * The model the next message runs with when the user chose one, else the default of the case (set at its creation);
+   * null when the agent's own applies. A stored choice wins as a whole, so "default" picked on purpose stays default.
+   * A model that the picker no longer lists, once the models are loaded, is not offered nor sent: the agent's own
+   * model applies, so that a deleted or renamed model never stands in the way of a message.
+   */
+  protected readonly chosenModel = computed(() => {
+    const choice = this.composerSettings()
+    const model = choice ? choice.modelName : (this.activeCase()?.modelName ?? null)
+    return model === null || !this.modelsLoaded() || this.isListedModel(model) ? model : null
+  })
+
+  /** Whether the picker lists [model], matched the way the server does (case-insensitively). */
+  private isListedModel(model: string): boolean {
+    return this.modelChoiceList().some((entry) => entry.model !== null && sameModel(entry.model, model))
   }
 
-  /** In a shared case the model and effort chip waits for an agent to be addressed. */
-  protected readonly settingsAwaitAgent = computed(() => this.teamChat() && !this.addressedAgent())
+  /** The effort the next message runs with: the user's choice, else the default of the case, else null. */
+  protected readonly chosenEffort = computed(() => {
+    const choice = this.composerSettings()
+    return choice ? choice.reasoningEffort : (this.activeCase()?.reasoningEffort ?? null)
+  })
 
-  /** Why the model and effort chip is inert while it awaits an agent; null for a guest, who cannot address one. */
-  protected readonly settingsHint = computed(() =>
-    this.settingsAwaitAgent() && !this.isGuest() ? 'Address an agent with @ to change its model or effort' : null
-  )
+  /** The choice of the composer as the fields of a message: only what was chosen. */
+  private messageSettings(): MessageSettings {
+    return toMessageSettings({ modelName: this.chosenModel(), reasoningEffort: this.chosenEffort() })
+  }
+
+  /**
+   * Whether the model and effort can be chosen now: by any participant who can address an agent (not a guest), in a
+   * solo or a shared case, without addressing an agent first. Not while the agent runs: nothing but /btw is accepted
+   * then, and a run reads the choice at its start.
+   */
+  private canChangeEffort(): boolean {
+    return !!this.activeCase() && !this.isTerminal() && !this.isRunning() && !this.isGuest()
+  }
+
+  /** Keeps the choice for the next messages and for the next visit of the case; nothing is sent to the server now. */
+  private rememberChoice(choice: ComposerSettings): void {
+    this.composerSettings.set(choice)
+    this.composerChoices.save(this.caseId, choice)
+  }
 
   /** The agent of the last agent selection of the conversation, which a message without mention reaches in a solo case. */
   private readonly lastSelectedAgent = computed(
@@ -2602,18 +2663,18 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   )
 
   /**
-   * The model and the effort the next message will run with, as the server resolves them for that agent and the choices
-   * of the case; null while unknown, and where the chip is inert (a shared case waiting for an agent, a guest).
+   * The model and the effort the next message will run with, as the server resolves them for that agent and the choice
+   * of the composer (else the default of the case); null while unknown, and where the chip is inert (a guest).
    */
   protected readonly effectiveSettings = this.effectiveSettingsState.follow(
     computed(() => {
       const activeCase = this.activeCase()
-      if (!activeCase || this.settingsAwaitAgent() || this.isGuest()) return null
+      if (!activeCase || this.isGuest()) return null
       return {
         namespaceId: this.namespaceId,
         agentName: this.nextAgentName(),
-        modelName: activeCase.modelName ?? null,
-        reasoningEffort: activeCase.reasoningEffort ?? null,
+        modelName: this.chosenModel(),
+        reasoningEffort: this.chosenEffort(),
       }
     })
   )
@@ -2622,30 +2683,26 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.autocomplete.effortSuggestions.set([])
   }
 
-  /** Apply the level picked after /effort (or with the chip), and remove the command, only it, from the composer. */
+  /**
+   * Apply the level picked after /effort (or with the chip), and remove the command, only it, from the composer. The
+   * level is the choice of the composer for the next messages (null = each agent's own), not a setting of the case.
+   */
   protected onEffortSelected(option: EffortOption): void {
     this.autocomplete.effortSuggestions.set([])
     if (!this.canChangeEffort()) return
     this.removeSettingsCommand()
-    this.caseState
-      .setReasoningEffort(this.caseId, option.effort)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (err) => console.error('[CaseChat] Failed to set the reasoning effort', err),
-      })
+    this.rememberChoice({ modelName: this.chosenModel(), reasoningEffort: option.effort })
   }
 
-  /** Apply the model picked after /model (null = back to each agent's own), and remove the command from the composer. */
+  /**
+   * Apply the model picked after /model (null = back to each agent's own), and remove the command from the composer.
+   * Like the effort, it is the choice of the composer for the next messages, not a setting of the case.
+   */
   protected onModelSelected(choice: ModelChoice): void {
     this.autocomplete.modelSuggestions.set([])
     if (!this.canChangeEffort()) return
     this.removeSettingsCommand()
-    this.caseState
-      .setModel(this.caseId, choice.model)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (err) => console.error('[CaseChat] Failed to set the AI model', err),
-      })
+    this.rememberChoice({ modelName: choice.model, reasoningEffort: this.chosenEffort() })
   }
 
   /**
@@ -2695,6 +2752,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.rerunError.set(null)
     // The draft of the case on display: the one of the new case on a switch, the same one on a reopen.
     this.inputValue.set(this.drafts.load(this.caseId))
+    // Same for the model and effort chosen: they follow the case on display.
+    this.composerSettings.set(this.composerChoices.load(this.caseId))
     this.isRunning.set(false)
     // isTerminal is now computed; clearing _sseStatus is sufficient.
     this._sseStatus.set('')
@@ -2745,9 +2804,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
     // Anything else waits for the agent: the text stays in the composer.
     if (!this.canSend) return
-    // A typed "/effort <level>" is a command for the case, never a message for the agent. When the
+    // A typed "/effort <level>" is a command for the composer, never a message for the agent. When the
     // effort cannot be changed here, the text stays in the composer.
-    const effortCommand = this.teamChat() ? undefined : parseEffortCommand(content)
+    const effortCommand = parseEffortCommand(content)
     if (effortCommand !== undefined) {
       if (effortCommand) {
         this.onEffortSelected(effortCommand)
@@ -2757,7 +2816,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       }
       return
     }
-    // Same for "/model <name>": a command for the case, never a message for the agent. The name must be one of
+    // Same for "/model <name>": a command for the composer, never a message for the agent. The name must be one of
     // the models the picker lists; anything else reopens the picker.
     const modelName = parseModelCommand(content)
     if (modelName !== undefined) {
@@ -2958,7 +3017,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             ? { mode: AddMessageRequestModeEnum.AGENT, agentName }
             : { mode: AddMessageRequestModeEnum.HUMAN }
           : {}),
-      } satisfies AddMessageRequest & { userId: string })
+        // The model and effort of the composer start the agent turn with the message; a message for the people
+        // starts none, and the server refuses a choice on it.
+        ...(humanOnly ? {} : this.messageSettings()),
+      } satisfies AddMessageRequest & MessageSettings & { userId: string })
     ).then(
       () => true,
       (err) => {

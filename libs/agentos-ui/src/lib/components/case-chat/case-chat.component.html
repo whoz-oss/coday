@@ -854,10 +854,9 @@
             }
             @if (activeCase()) {
               <agentos-case-settings
-                [model]="activeCase()?.modelName ?? null"
-                [effort]="activeCase()?.reasoningEffort ?? null"
-                [disabled]="isTerminal() || settingsAwaitAgent()"
-                [disabledHint]="settingsHint()"
+                [model]="chosenModel()"
+                [effort]="chosenEffort()"
+                [disabled]="isTerminal() || isRunning() || isGuest()"
                 [effective]="effectiveSettings()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
