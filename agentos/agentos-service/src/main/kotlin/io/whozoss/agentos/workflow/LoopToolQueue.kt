@@ -70,7 +70,9 @@ class LoopToolQueue(
                     logger.warn {
                         "[LoopToolQueue] Case ${context.caseId} still waiting after ${waitedMs / 1000}s for " +
                             "${pending.size}/${calls.size} call(s): ${pending.values.joinToString { "${it.toolName}#${it.id}" }}. " +
-                            "Check that loop tool workers are enabled (agentos.loop.tools.worker-enabled) and that the " +
+                            "The calls may be waiting for a worker, all busy with the cases they started " +
+                            "(agentos.loop.tools.worker-count, started-case-watch-timeout-ms). Otherwise check that loop " +
+                            "tool workers are enabled (agentos.loop.tools.worker-enabled) and that the " +
                             "execution window (agentos.prompt.scheduler.windows) is open."
                     }
                     nextWarnAt += WAIT_WARN_INTERVAL_MS

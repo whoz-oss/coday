@@ -42,9 +42,12 @@ import java.util.UUID
  *    b. enqueue a `FreeCaseStarterForUser` call **as the triggering user**, naming the end-user as the target
  *       and handing the entity over as `sessionContext` (`activeContext`). The start checks that the agent is
  *       deployed to the end-user and resolves their own context (what the `UserContextProvider` returns, their preferred
- *       language); the loop does neither. Fire-and-forget: the tool returns the new case id at once. The new
- *       cases are top-level cases whose origin is the loop's own case. The ACT calls are enqueued as one batch, that
- *       workers can consume concurrently; cases already started keep running on their own if the loop is stopped.
+ *       language); the loop does neither. The tool still returns the new case id at once, but the worker that ran
+ *       it keeps its slot while the case it started runs its first turn
+ *       ([LoopToolExecutionProperties.startedCaseWatchTimeoutMs]), so the starts proceed at the pace of the workers
+ *       and the LLM is not hit by every case at once. The new cases are top-level cases whose origin is the loop's
+ *       own case. The ACT calls are enqueued as one batch, that workers consume concurrently; cases already started
+ *       keep running on their own if the loop is stopped.
  *
  * ## Who is authorized
  *

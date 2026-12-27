@@ -127,6 +127,15 @@ class FreeCaseStarterTool(
         /** Whether [toolName] is a `FreeCaseStarter` tool, whatever its integration config. */
         fun isFreeCaseStarterTool(toolName: String): Boolean = toolName == TOOL_NAME || toolName.endsWith("__$TOOL_NAME")
 
+        /**
+         * Whether [toolName] is a starter tool whose output is a [CaseStarterOutput]: `FreeCaseStarter` or
+         * `FreeCaseStarterForUser`, bare or after the `__` that follows its integration config name.
+         */
+        fun isCaseStarterTool(toolName: String): Boolean =
+            isFreeCaseStarterTool(toolName) ||
+                toolName == FreeCaseStarterForUserTool.TOOL_NAME ||
+                toolName.endsWith("__${FreeCaseStarterForUserTool.TOOL_NAME}")
+
         private val INPUT_SCHEMA =
             """
             {

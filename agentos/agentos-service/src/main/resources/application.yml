@@ -367,6 +367,9 @@ agentos:
       lease-ms: ${AGENTOS_LOOP_TOOLS_LEASE_MS:60000}
       # Maximum time to resolve and invoke a claimed tool, independent of lease renewal.
       execution-timeout-ms: ${AGENTOS_LOOP_TOOLS_EXECUTION_TIMEOUT_MS:120000}
+      # How long a worker that started a case keeps its slot while that case runs its first turn: the backpressure
+      # that bounds how many cases the loops run at once (about worker-count per instance). 0 disables the wait.
+      started-case-watch-timeout-ms: ${AGENTOS_LOOP_TOOLS_STARTED_CASE_WATCH_TIMEOUT_MS:300000}
   prompt:
     batch-translation:
       # Maximum number of prompts translated concurrently in a single batch-translate request.

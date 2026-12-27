@@ -1,5 +1,6 @@
 package io.whozoss.agentos.workflow
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentLoop
 import io.whozoss.agentos.agent.AgentService
@@ -7,6 +8,11 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.ClaimedLoopToolRequest
 import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.caseFlow.LaunchOutcome
+import io.whozoss.agentos.caseFlow.awaitLaunch
+import io.whozoss.agentos.casePlugin.CaseStarterOutput
+import io.whozoss.agentos.casePlugin.FreeCaseStarterTool
 import io.whozoss.agentos.delegation.SubCaseManager
 import io.whozoss.agentos.scheduledPrompt.ExecutionWindowService
 import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
@@ -36,8 +42,31 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
+import java.time.Duration
+import java.util.UUID
 import kotlin.time.measureTimedValue
 
+/**
+ * Workers that execute the tool calls of the AgentLoop runs, queued durably on the [LoopToolRequestRepository].
+ *
+ * A poller claims batches of requests and hands them to [LoopToolExecutionProperties.workerCount] workers. A worker
+ * slot is reserved **before** claiming, so a lease never expires while its request waits behind a long tool call,
+ * and it is released only when the worker has finished with the request. Each request is executed while its lease is
+ * renewed, and its result is persisted before anything else happens.
+ *
+ * ### Backpressure on the cases a loop starts
+ *
+ * The starter tools return at once with the id of the case they started, which then calls the LLM on its own. Left
+ * as is, a batch of 50 starts would put 50 cases on the LLM simultaneously. So once the result of a starter tool is
+ * persisted, the worker keeps its slot until the started case hands its first turn back, or until
+ * [LoopToolExecutionProperties.startedCaseWatchTimeoutMs] elapses (see [awaitLaunch]). The loop runner already has the
+ * result and does not wait for this. The slots then bound the cases the loops run at once, to about the worker count
+ * per instance: the started case runs in the instance whose worker started it.
+ *
+ * The trade-offs are those of any bounded pool. Held slots also delay the other loops' calls, such as their SEARCH,
+ * until a worker is free: the worker count is the knob. A started case that is itself a LOOP agent enqueues its calls
+ * on the same workers, and waits for slots held by the cases that wait for it; the watch timeout bounds that wait.
+ */
 @Component
 @ConditionalOnProperty(prefix = "agentos.loop.tools", name = ["worker-enabled"], matchIfMissing = true)
 class LoopToolExecutor(
@@ -49,6 +78,7 @@ class LoopToolExecutor(
     private val properties: LoopToolExecutionProperties,
     private val executionWindowService: ExecutionWindowService,
     private val schedulerProperties: SchedulerProperties,
+    private val caseService: CaseService,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val scope = CoroutineScope(dispatcher + SupervisorJob())
@@ -156,12 +186,60 @@ class LoopToolExecutor(
             }
             loopToolRequestRepository.complete(claim, LoopToolRequestRepository.uncertainResult())
         } else {
-            executeWithinLease(claim)
+            val result = executeWithinLease(claim)
+            // After the result is durable: the loop runner already sees the case id while the slot is still held here.
+            if (result != null) holdSlotWhileStartedCaseRuns(claim, result)
         }
     }
 
-    /** Runs the claimed tool while renewing its lease, and persists the result, or the timeout, before returning. */
-    private suspend fun executeWithinLease(claim: ClaimedLoopToolRequest): Unit = supervisorScope {
+    /**
+     * Keeps the worker, hence its slot, busy while the case that a starter tool just started runs its first turn.
+     * The tool returns at once, so without this wait every start of a batch would reach the LLM simultaneously.
+     * Does nothing for another tool, a failed result, or when [LoopToolExecutionProperties.startedCaseWatchTimeoutMs]
+     * is 0. Neither the lease nor the execution timeout apply: the request is complete, this is only backpressure.
+     * A failed watch is logged and never fails the request. Cancellation interrupts the wait.
+     */
+    private suspend fun holdSlotWhileStartedCaseRuns(
+        claim: ClaimedLoopToolRequest,
+        result: ToolExecutionResult,
+    ) {
+        if (properties.startedCaseWatchTimeoutMs <= 0 || !result.success) return
+        if (!FreeCaseStarterTool.isCaseStarterTool(claim.event.toolName)) return
+        val caseId = startedCaseId(result) ?: return
+        logger.info {
+            "[LoopToolExecutor] Request ${claim.event.id}: holding the worker slot while case $caseId runs its first turn " +
+                "(at most ${properties.startedCaseWatchTimeoutMs} ms)"
+        }
+        try {
+            val (outcome, elapsed) =
+                measureTimedValue {
+                    caseService.awaitLaunch(caseId, Duration.ofMillis(properties.startedCaseWatchTimeoutMs))
+                }
+            logger.info {
+                "[LoopToolExecutor] Request ${claim.event.id}: case $caseId " +
+                    when (outcome) {
+                        is LaunchOutcome.HandedBack -> "handed back with status ${outcome.status}"
+                        LaunchOutcome.StillRunning -> "still running, the worker slot is released"
+                    } + " after ${elapsed.inWholeMilliseconds} ms"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "[LoopToolExecutor] Request ${claim.event.id}: could not watch case $caseId, releasing the slot" }
+        }
+    }
+
+    /** The id of the started case, from the structured output of the tool ([CaseStarterOutput]); null if unreadable. */
+    private fun startedCaseId(result: ToolExecutionResult): UUID? =
+        result.structuredOutput
+            ?.let { runCatching { objectMapper.treeToValue(it, CaseStarterOutput::class.java) }.getOrNull() }
+            ?.caseId
+
+    /**
+     * Runs the claimed tool while renewing its lease, and persists the result, or the timeout, before returning.
+     * Returns the tool's result, or null when it timed out.
+     */
+    private suspend fun executeWithinLease(claim: ClaimedLoopToolRequest): ToolExecutionResult? = supervisorScope {
         // Resolve the live tool as the original user. Never serialize tool instances or credentials.
         val execution = async { resolveAndExecute(claim) }
         val leaseRenewalMs = properties.leaseMs / LEASE_RENEWALS_PER_LEASE
@@ -195,6 +273,7 @@ class LoopToolExecutor(
             // The result is durable now; the worker still owns its slot until invocation actually returns.
             loopToolRequestRepository.markTimedOut(claim, properties.executionTimeoutMs, elapsed.inWholeMilliseconds)
                 ?: logger.warn { "[LoopToolExecutor] Lost the lease of request ${claim.event.id}: its timeout was not recorded" }
+            null
         } else {
             logger.info {
                 "[LoopToolExecutor] Request ${claim.event.id} (${claim.event.toolName}, case ${claim.event.caseId}) " +
@@ -203,6 +282,7 @@ class LoopToolExecutor(
             }
             loopToolRequestRepository.complete(claim, result, elapsed.inWholeMilliseconds)
                 ?: logger.warn { "[LoopToolExecutor] Lost the lease of request ${claim.event.id}: its result was not recorded" }
+            result
         }
     }
 
@@ -269,5 +349,7 @@ class LoopToolExecutor(
     companion object : KLogging() {
         /** The lease is renewed this many times per lease duration, so one failed renewal does not lose the claim. */
         private const val LEASE_RENEWALS_PER_LEASE = 3
+
+        private val objectMapper = jacksonObjectMapper()
     }
 }

@@ -571,6 +571,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
         properties = properties,
         executionWindowService = executionWindow,
         schedulerProperties = schedulerProperties,
+        caseService = mockk(),
     )
 
     private fun timeoutProperties(): LoopToolExecutionProperties {

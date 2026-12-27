@@ -9,6 +9,8 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.caseFlow.LaunchOutcome
+import io.whozoss.agentos.caseFlow.awaitLaunch
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.permissions.EntityType
@@ -32,10 +34,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -436,7 +436,7 @@ class ScheduledPromptExecutor(
                                 runContext.preferredLanguage,
                             ).withFlowConfiguration(runContext.flowConfiguration)
                     val caseId = createAndInjectCase(userRun, runContext.copy(sessionContext = effectiveContext))
-                    awaitLaunch(userRun.id, caseId)
+                    awaitCaseLaunch(userRun.id, caseId)
                 }
             }
         } catch (e: CancellationException) {
@@ -576,68 +576,23 @@ class ScheduledPromptExecutor(
     // -------------------------------------------------------------------------
 
     /**
-     * Await the Case launch and close the UserRun based on the observed [CaseStatus].
-     * If no active runtime is found, the Case already reached a terminal status.
-     */
-    private suspend fun awaitLaunch(
-        userRunId: UUID,
-        caseId: UUID,
-    ) {
-        val runtime = caseService.findActiveRuntime(caseId)
-        when {
-            runtime == null -> closeUserRun(userRunId, caseService.findById(caseId)?.status, caseId)
-            else -> monitorLaunch(userRunId, caseId, runtime)
-        }
-    }
-
-    /**
-     * Await the Case launch and detect immediate failures.
-     *
-     * Collects [CaseRuntime.statusFlow] for up to [SchedulerProperties.launchTimeoutSeconds]
-     * seconds. This is a **health check**, not a completion wait:
+     * Await the Case launch with [awaitLaunch] for up to [SchedulerProperties.launchTimeoutSeconds] seconds, and close
+     * the UserRun based on what it saw:
      * - IDLE -> agent finished its turn quickly -> DONE
      * - Timeout (still RUNNING) -> Case is healthy but slow; monitoring released -> TIMEOUT
      * - ERROR/KILLED -> immediate crash -> FAILED
-     *
-     * ### StateFlow current-value guard
-     *
-     * [CaseRuntime.statusFlow] is a [kotlinx.coroutines.flow.StateFlow]. Calling `.first { predicate }`
-     * on a StateFlow always evaluates the **current value** first: if it satisfies the predicate,
-     * it is returned immediately without suspending.
-     *
-     * The status lifecycle in [CaseRuntime.run] is: `PENDING -> RUNNING -> IDLE/ERROR/KILLED`.
-     * `statusFlow` is initialised to `PENDING` at construction. The only status that can cause
-     * a false early return is **IDLE**: if a very fast turn completes before `monitorLaunch` is
-     * called, `statusFlow.value` is already `IDLE`, and `.first { it == IDLE || it.isTerminal() }`
-     * returns it immediately — which is actually the correct behaviour (the turn did finish).
+     * If no active runtime is found, the Case already reached a terminal status.
      */
-    private suspend fun monitorLaunch(
+    private suspend fun awaitCaseLaunch(
         userRunId: UUID,
         caseId: UUID,
-        runtime: CaseRuntime,
     ) {
-        val timeoutMs = Duration.ofSeconds(properties.launchTimeoutSeconds).toMillis()
-        val currentStatus = runtime.statusFlow.value
-
-        val observedStatus =
-            when {
-                currentStatus == CaseStatus.IDLE || currentStatus.isTerminal() -> {
-                    currentStatus
-                }
-
-                else -> {
-                    withTimeoutOrNull(timeoutMs) {
-                        runtime.statusFlow.first { it == CaseStatus.IDLE || it.isTerminal() }
-                    }
-                }
+        when (val outcome = caseService.awaitLaunch(caseId, Duration.ofSeconds(properties.launchTimeoutSeconds))) {
+            is LaunchOutcome.HandedBack -> {
+                closeUserRun(userRunId, outcome.status, caseId)
             }
 
-        when {
-            observedStatus != null -> {
-                closeUserRun(userRunId, observedStatus, caseId)
-            }
-
-            else -> {
+            LaunchOutcome.StillRunning -> {
                 userRunRepository.markTerminal(userRunId, UserRunStatus.TIMEOUT, Instant.now(clock))
                 logger.info {
                     "[Executor] UserRun=$userRunId timed out (caseId=$caseId still running) — monitoring released"

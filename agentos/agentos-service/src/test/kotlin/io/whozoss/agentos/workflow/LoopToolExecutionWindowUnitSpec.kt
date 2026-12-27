@@ -82,6 +82,7 @@ class LoopToolExecutionWindowUnitSpec : StringSpec({
                 properties = LoopToolExecutionProperties(workerCount = 1),
                 executionWindowService = ExecutionWindowService(scheduler, clock),
                 schedulerProperties = scheduler,
+                caseService = mockk(),
                 dispatcher = StandardTestDispatcher(testScheduler),
             )
             try {
