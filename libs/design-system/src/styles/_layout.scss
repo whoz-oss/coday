@@ -258,6 +258,8 @@
 // Fenced code block of rendered markdown; global like .ds-md-table. `pre` wraps instead of scrolling sideways.
 .ds-md-code {
   --ds-md-code-line: 1.375rem;
+  // Lines shown by a collapsed long block: the one tuning point of the preview height.
+  --ds-md-code-preview-lines: 12;
 
   display: flex;
   align-items: flex-start;
@@ -342,6 +344,49 @@ a.agentos-case-ref {
 
   .material-symbols-outlined {
     font-size: 1rem;
+  }
+}
+
+// A long block (collapsible, chat only): a preview of --ds-md-code-preview-lines lines with a fade, and a toggle bar
+// on its own row under the code. Expanded: no constraint. The mask fades whatever the background, in every skin.
+.ds-md-code--collapsible {
+  flex-wrap: wrap;
+
+  &:not(.ds-md-code--expanded) pre {
+    max-height: calc(var(--ds-md-code-preview-lines) * var(--ds-md-code-line));
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 3 * var(--ds-md-code-line)), transparent);
+    mask-image: linear-gradient(to bottom, currentColor calc(100% - 3 * var(--ds-md-code-line)), transparent);
+  }
+}
+
+.ds-md-code__toggle {
+  flex: 1 0 100%;
+  min-height: 2rem;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-top: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm, 0);
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: t.$text-body;
+  cursor: pointer;
+  user-select: none;
+
+  // Touch: an activatable area of at least 44px (the bar is already full width).
+  @media (pointer: coarse) {
+    min-height: 2.75rem;
+  }
+
+  &:hover {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
 }
 

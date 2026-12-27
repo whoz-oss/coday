@@ -4,6 +4,7 @@ import { By } from '@angular/platform-browser'
 import { Subject } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
+import { renderSanitizedMarkdown } from '../../services/markdown-renderer.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { DraftAnnotation } from './message-annotations'
 import { MessageAnnotatorComponent } from './message-annotator.component'
@@ -351,6 +352,23 @@ describe('MessageAnnotatorComponent', () => {
       expect(texts('agentos-annotation-active')).toEqual(['Second'])
       jest.advanceTimersByTime(1600)
       expect(registry.has('agentos-annotation-active')).toBe(false)
+    })
+
+    it('opens the collapsed code block that holds the passage before scrolling to it', () => {
+      const code = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')
+      const message = document.createElement('div')
+      message.setAttribute('data-message-id', 'm-4')
+      message.setAttribute('data-annotatable', '')
+      message.innerHTML = renderSanitizedMarkdown('```\n' + code + '\n```', { collapseLongCode: true })
+      list().appendChild(message)
+      const block = message.querySelector('.ds-md-code') as HTMLElement
+      expect(block.classList.contains('ds-md-code--expanded')).toBe(false)
+
+      annotator().reveal('m-4', 'line 25')
+
+      expect(block.classList.contains('ds-md-code--expanded')).toBe(true)
+      expect(message.querySelector('.ds-md-code__toggle')?.getAttribute('aria-expanded')).toBe('true')
+      expect(scrolled).toHaveBeenCalledTimes(1)
     })
 
     it('still scrolls to the message when the passage is no longer found in it', () => {
