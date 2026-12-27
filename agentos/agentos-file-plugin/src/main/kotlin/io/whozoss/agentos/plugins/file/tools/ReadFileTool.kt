@@ -45,7 +45,7 @@ class ReadFileTool(
         /** Lines of one call, the usual default window of coding agents' read tools. */
         const val MAX_LINES = 2000
 
-        /** Characters of one call, the budget of [ReadDocumentTool] and [ReadSpreadsheetTool]. */
+        /** Characters of one call: the default budget of [ReadDocumentTool], but fixed, where readDocument's is set. */
         const val MAX_OUTPUT_CHARS = 100_000
 
         /** Characters kept of one line among several: a minified line would otherwise fill the whole budget. */

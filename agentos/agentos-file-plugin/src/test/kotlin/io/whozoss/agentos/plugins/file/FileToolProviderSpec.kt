@@ -207,7 +207,8 @@ class FileToolProviderSpec : StringSpec() {
             tempDir.resolve("bundle.js").writeText("x".repeat(2 * 1024 * 1024) + "needle")
             val search = { limitMb: Int ->
                 val config =
-                    jacksonObjectMapper().readTree("""{"rootPath": "${tempDir.pathString}", "readMaxSizeMb": $limitMb}""")
+                    jacksonObjectMapper()
+                        .readTree("""{"rootPath": "${tempDir.pathString}", "readMaxSizeMb": $limitMb}""")
                 FileToolProvider().provideTools(config, "TEST").first { it.name.contains("searchFiles") }
             }
 
