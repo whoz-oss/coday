@@ -8,7 +8,7 @@ describe('MarkdownRendererService code blocks', () => {
   let writeText: jest.Mock
   let host: HTMLElement
 
-  function mount(markdown: string, options?: { copyButton?: boolean }): HTMLElement {
+  function mount(markdown: string, options?: { copyButton?: boolean; highlightCode?: boolean }): HTMLElement {
     const html = service.render(markdown, options) as SafeHtml & { changingThisBreaksApplicationSecurity: string }
     host.innerHTML = html.changingThisBreaksApplicationSecurity
     return host
@@ -78,6 +78,89 @@ describe('MarkdownRendererService code blocks', () => {
     await click(el.querySelector('pre') as HTMLElement)
     await click(document.body)
     expect(writeText).not.toHaveBeenCalled()
+  })
+
+  describe('syntax highlighting', () => {
+    const SQL = 'SELECT u.name\nFROM users u\nWHERE u.active = 1\nGROUP BY u.name\nORDER BY u.name'
+
+    function html(markdown: string, options?: { highlightCode?: boolean }): string {
+      const safe = service.render(markdown, options) as SafeHtml & { changingThisBreaksApplicationSecurity: string }
+      return safe.changingThisBreaksApplicationSecurity
+    }
+
+    it('highlights a declared language inside the usual wrapper, block and copy button', () => {
+      const el = mount('```ts\nconst a = 1\n```', { highlightCode: true })
+      const code = el.querySelector('.ds-md-code > pre.agentos-chat-code-block > code.language-ts')
+
+      expect(code?.querySelector('span.hljs-keyword')).not.toBeNull()
+      expect(el.querySelector('.ds-md-code > pre + button.ds-md-code__copy')).not.toBeNull()
+    })
+
+    it('highlights a block without language when the detection is confident, and says which', () => {
+      const el = mount(`\`\`\`\n${SQL}\n\`\`\``, { highlightCode: true })
+
+      expect(el.querySelector('code.language-sql span[class^="hljs"]')).not.toBeNull()
+    })
+
+    it('keeps a short block without language plain', () => {
+      const el = mount('```\nSELECT 1\n```', { highlightCode: true })
+
+      expect(el.querySelector('span[class^="hljs"]')).toBeNull()
+      expect(el.querySelector('code')?.hasAttribute('class')).toBe(false)
+    })
+
+    it.each(['text', 'plaintext', 'txt', 'foobar'])('keeps a %s block exactly as without highlighting', (lang) => {
+      const markdown = `\`\`\`${lang}\nconst a = 1\n\`\`\``
+
+      expect(html(markdown, { highlightCode: true })).toBe(html(markdown))
+      expect(mount(markdown, { highlightCode: true }).querySelector('span[class^="hljs"]')).toBeNull()
+    })
+
+    it('does not change the text of the block', () => {
+      for (const markdown of ['```ts\nconst a = "x" // note\n```', `\`\`\`\n${SQL}\n\`\`\``]) {
+        const plain = mount(markdown).querySelector('pre')?.textContent
+        const highlighted = mount(markdown, { highlightCode: true }).querySelector('pre')?.textContent
+
+        expect(highlighted).toBe(plain)
+      }
+    })
+
+    it('copies the exact original code of a highlighted block', async () => {
+      const el = mount('```ts\nconst a = 1\n  return a\n```', { highlightCode: true })
+
+      await click(el.querySelector('.ds-md-code__copy .material-symbols-outlined') as HTMLElement)
+
+      expect(writeText).toHaveBeenCalledWith('const a = 1\n  return a')
+    })
+
+    it('renders byte-identical markup when the option is off or absent', () => {
+      const markdown = '```ts\nconst a = 1\n```\n\n```\nplain\n```'
+
+      expect(html(markdown, { highlightCode: false })).toBe(html(markdown))
+      expect(html(markdown)).not.toContain('hljs')
+    })
+
+    it('honours the option per call, with or without the copy button', () => {
+      const block = '```ts\nconst a = 1\n```'
+
+      expect(mount(block, { highlightCode: true, copyButton: false }).querySelector('.hljs-keyword')).not.toBeNull()
+      expect(mount(block, { highlightCode: true, copyButton: false }).querySelector('button')).toBeNull()
+      expect(mount(block).querySelector('.hljs-keyword')).toBeNull()
+      expect(mount(block, { highlightCode: true }).querySelector('.hljs-keyword')).not.toBeNull()
+    })
+
+    it('escapes HTML characters of the code: they stay text', () => {
+      const el = mount('```html\n<div>&amp;</div>\n```', { highlightCode: true })
+
+      expect(el.querySelector('code')?.textContent).toBe('<div>&amp;</div>\n')
+      expect(el.querySelector('code div')).toBeNull()
+    })
+
+    it('leaves inline code alone', () => {
+      const el = mount('use `const a = 1` here', { highlightCode: true })
+
+      expect(el.querySelector('code')?.innerHTML).toBe('const a = 1')
+    })
   })
 
   describe('case references', () => {

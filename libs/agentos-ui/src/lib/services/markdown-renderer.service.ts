@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify'
 import { Marked, Renderer, TokenizerExtension } from 'marked'
 import { COPY_FEEDBACK_MS, copyText } from './clipboard.utils'
 import { CASE_REFERENCE_SOURCE, caseLink, caseReference, parseCaseReference } from './case-reference.utils'
+import { highlightCode } from './code-highlight'
 
 const CODE_CLASS = 'ds-md-code'
 const COPY_BUTTON_CLASS = 'ds-md-code__copy'
@@ -49,6 +50,8 @@ const markdown = new Marked({ extensions: [caseReferenceExtension] })
 export interface MarkdownRenderOptions {
   /** Offer a copy button on fenced code blocks (default true). */
   copyButton?: boolean
+  /** Syntax highlight fenced code blocks (default false). */
+  highlightCode?: boolean
 }
 
 function isExternal(href: string): boolean {
@@ -60,14 +63,23 @@ function isExternal(href: string): boolean {
   }
 }
 
-function buildRenderer(copyButton: boolean): Renderer {
+function buildRenderer(copyButton: boolean, highlight: boolean): Renderer {
   const renderer = new Renderer()
   const link = renderer.link.bind(renderer)
   const code = renderer.code.bind(renderer)
+  // highlight.js escapes the source itself, so its output goes through marked's own markup as already escaped.
+  const innerCode: Renderer['code'] = highlight
+    ? (token) => {
+        const highlighted = highlightCode(token.text, token.lang)
+        return highlighted
+          ? code({ ...token, text: highlighted.html, lang: highlighted.language, escaped: true })
+          : code(token)
+      }
+    : code
   const table = renderer.table.bind(renderer)
   renderer.code = (token): string =>
     `<div class="${CODE_CLASS}">` +
-    code(token).replace('<pre>', '<pre class="agentos-chat-code-block">') +
+    innerCode(token).replace('<pre>', '<pre class="agentos-chat-code-block">') +
     (copyButton
       ? `<button type="button" aria-label="Copy code" class="${COPY_BUTTON_CLASS}">` +
         '<span class="material-symbols-outlined" aria-hidden="true">content_copy</span></button>'
@@ -97,8 +109,11 @@ function buildRenderer(copyButton: boolean): Renderer {
   return renderer
 }
 
-// Two fixed renderers keep rendering stateless.
-const renderers = { withCopy: buildRenderer(true), withoutCopy: buildRenderer(false) }
+// Four fixed renderers (copy button x highlighting) keep rendering stateless.
+const renderers = {
+  plain: { withCopy: buildRenderer(true, false), withoutCopy: buildRenderer(false, false) },
+  highlighted: { withCopy: buildRenderer(true, true), withoutCopy: buildRenderer(false, true) },
+}
 
 function onCopyClick(event: Event): void {
   const button = (event.target as Element | null)?.closest?.<HTMLElement>(`.${COPY_BUTTON_CLASS}`)
@@ -130,10 +145,14 @@ function ensureCopyListener(): void {
  * THE sanitized Markdown pipeline (marked, then DOMPurify) as an HTML string, shared by the chat messages, the
  * delegation outcomes and the editor of the exchange viewer (which needs the markup itself, not a trusted value).
  */
-export function renderSanitizedMarkdown(text: string, { copyButton = true }: MarkdownRenderOptions = {}): string {
+export function renderSanitizedMarkdown(
+  text: string,
+  { copyButton = true, highlightCode: highlight = false }: MarkdownRenderOptions = {}
+): string {
   if (!text) return ''
   if (copyButton) ensureCopyListener()
-  const renderer = copyButton ? renderers.withCopy : renderers.withoutCopy
+  const family = highlight ? renderers.highlighted : renderers.plain
+  const renderer = copyButton ? family.withCopy : family.withoutCopy
   const html = markdown.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
   return DOMPurify.sanitize(html, {
     ADD_TAGS: ['span'],

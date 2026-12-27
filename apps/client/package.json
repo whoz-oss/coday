@@ -15,6 +15,7 @@
     "@angular/router": "catalog:",
     "date-fns": "catalog:",
     "dompurify": "catalog:",
+    "highlight.js": "catalog:",
     "marked": "catalog:",
     "rxjs": "catalog:",
     "tslib": "catalog:",

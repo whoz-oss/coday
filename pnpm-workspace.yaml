@@ -17,6 +17,7 @@ catalog:
   dompurify: '3.3.1'
   express: '5.1.0'
   glob: '11.1.0'
+  highlight.js: '11.11.1'
   marked: '16.4.0'
   rxjs: '7.8.2'
   tslib: '2.8.1'
