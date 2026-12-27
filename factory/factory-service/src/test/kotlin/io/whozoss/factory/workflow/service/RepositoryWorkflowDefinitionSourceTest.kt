@@ -86,15 +86,73 @@ class RepositoryWorkflowDefinitionSourceTest {
     }
 
     @Test
-    fun `a file whose location differs from its declared identity is rejected`() {
+    fun `the identity comes from the content, not from the file location`() {
         write("factory/workflows/wf-a/1.0.0.json", definitionJson("wf-b"))
         write("factory/workflows/wf-c/1.0.0.json", definitionJson("wf-c", "2.0.0"))
 
         val result = source.load(configDir.toString())
 
-        assertThat(result.files).isEmpty()
-        assertThat(result.diagnostics.map { it.code }).containsOnly("WORKFLOW_FILE_PATH_MISMATCH")
-        assertThat(result.diagnostics).hasSize(2)
+        assertThat(result.diagnostics).isEmpty()
+        assertThat(result.files.map { it.record.workflowType to it.record.version })
+            .containsExactlyInAnyOrder("wf-b" to "1.0.0", "wf-c" to "2.0.0")
+    }
+
+    @Test
+    fun `the recommended layout loads the latest file and the older versions`() {
+        write("factory/workflows/wf-repo.json", definitionJson(version = "2.0.0"))
+        write("factory/workflows/wf-repo/1.0.0.json", definitionJson(version = "1.0.0"))
+        write("factory/workflows/wf-repo/1.1.0.json", definitionJson(version = "1.1.0"))
+
+        val result = source.load(configDir.toString())
+
+        assertThat(result.diagnostics).isEmpty()
+        assertThat(result.files.map { it.relativePath }).containsExactly(
+            "factory/workflows/wf-repo.json",
+            "factory/workflows/wf-repo/1.0.0.json",
+            "factory/workflows/wf-repo/1.1.0.json",
+        )
+        assertThat(result.files.map { it.record.version }).containsExactly("2.0.0", "1.0.0", "1.1.0")
+    }
+
+    @Test
+    fun `any file name is accepted`() {
+        write("factory/workflows/anything.json", definitionJson("wf-one"))
+        write("factory/workflows/x/latest.json", definitionJson("wf-two"))
+
+        val result = source.load(configDir.toString())
+
+        assertThat(result.diagnostics).isEmpty()
+        assertThat(result.files.map { it.relativePath })
+            .containsExactly("factory/workflows/anything.json", "factory/workflows/x/latest.json")
+    }
+
+    @Test
+    fun `the same identity with equal content in two files uses the first path without diagnostic`() {
+        write("factory/workflows/wf-repo.json", definitionJson())
+        write("factory/workflows/wf-repo/1.0.0.json", definitionJson())
+
+        val result = source.load(configDir.toString())
+
+        assertThat(result.diagnostics).isEmpty()
+        assertThat(result.files.single().relativePath).isEqualTo("factory/workflows/wf-repo.json")
+    }
+
+    @Test
+    fun `the same identity with different content uses none of the files and is diagnosed once`() {
+        write("factory/workflows/wf-repo.json", definitionJson(title = "First"))
+        write("factory/workflows/wf-repo/1.0.0.json", definitionJson(title = "Second"))
+        write("factory/workflows/wf-other/1.0.0.json", definitionJson("wf-other"))
+
+        val result = source.load(configDir.toString())
+
+        assertThat(result.files.map { it.record.workflowType }).containsExactly("wf-other")
+        val diagnostic = result.diagnostics.single()
+        assertThat(diagnostic.code).isEqualTo("WORKFLOW_FILE_DUPLICATE_IDENTITY")
+        assertThat(diagnostic.path).isEqualTo("factory/workflows/wf-repo.json")
+        assertThat(diagnostic.message)
+            .contains("factory/workflows/wf-repo.json")
+            .contains("factory/workflows/wf-repo/1.0.0.json")
+            .doesNotContain(configDir.toString())
     }
 
     @Test
@@ -143,17 +201,30 @@ class RepositoryWorkflowDefinitionSourceTest {
     }
 
     @Test
-    fun `deeper levels and other files are ignored`() {
-        write("factory/workflows/wf-repo/1.0.0.json", definitionJson())
-        write("factory/workflows/wf-repo/nested/2.0.0.json", definitionJson("wf-repo", "2.0.0"))
-        write("factory/workflows/wf-repo/README.md", "notes")
-        write("factory/workflows/wf-repo/latest.json", definitionJson())
-        write("factory/workflows/loose.json", definitionJson())
+    fun `non json files are ignored and the depth bound is explicit`() {
+        write("factory/workflows/README.md", "notes")
+        write("factory/workflows/wf-repo/notes.txt", "notes")
+        write("factory/workflows/a/b/x.json", definitionJson("wf-deep"))
+        write("factory/workflows/a/b/c/x.json", definitionJson("wf-too-deep"))
 
         val result = source.load(configDir.toString())
 
-        assertThat(result.files.map { it.relativePath }).containsExactly("factory/workflows/wf-repo/1.0.0.json")
-        assertThat(result.diagnostics).isEmpty()
+        assertThat(result.files.map { it.relativePath }).containsExactly("factory/workflows/a/b/x.json")
+        val diagnostic = result.diagnostics.single()
+        assertThat(diagnostic.code).isEqualTo("WORKFLOW_FILE_TOO_DEEP")
+        assertThat(diagnostic.path).isEqualTo("factory/workflows/a/b/c")
+    }
+
+    @Test
+    fun `a json file with an unexpected name is never skipped silently`() {
+        write("factory/workflows/loose.json", "{ broken")
+
+        val result = source.load(configDir.toString())
+
+        assertThat(result.files).isEmpty()
+        val diagnostic = result.diagnostics.single()
+        assertThat(diagnostic.code).isEqualTo("WORKFLOW_FILE_INVALID_JSON")
+        assertThat(diagnostic.path).isEqualTo("factory/workflows/loose.json")
     }
 
     @Test

@@ -6,22 +6,31 @@ organization registry and can launch them, without any manual registration.
 ## Convention
 
 ```
-<configDir>/factory/workflows/<workflowType>/<version>.json
+<configDir>/factory/workflows/<workflowType>.json                # latest version
+<configDir>/factory/workflows/<workflowType>/<version>.json       # older versions
 ```
 
 `<configDir>` is the `configPath` of the AgentOS namespace of the destination: the directory that contains `agents/`,
 `skills/`, ... (when `configPath` points to a file such as `coday.yaml`, its parent directory is used).
 
-- Coday: `factory/workflows/<workflowType>/<version>.json` (the repository root is the config directory).
-- Whoz / sprint: `coday/factory/workflows/<workflowType>/<version>.json`.
+- Coday: `factory/workflows/<workflowType>.json` (the repository root is the config directory).
+- Whoz / sprint: `coday/factory/workflows/<workflowType>.json`.
 
 The file is the canonical definition, exactly the `definition` field returned by
-`GET /api/factory/workflow-definitions/{workflowType}/{version}`. Its `workflowType` and `version` must equal the
-directory and file names, otherwise the file is rejected (`WORKFLOW_FILE_PATH_MISMATCH`). Only these two levels are read.
+`GET /api/factory/workflow-definitions/{workflowType}/{version}`. Its identity is its content (`workflowType` and
+`version`), never its path. Every `*.json` file under `factory/workflows/` is read, whatever its name, up to 3 levels
+deep (`factory/workflows/a/b/x.json`); the layout above is the recommended one. Files that are not JSON (like this
+README) are ignored. No JSON file is skipped silently: it either loads or is reported in the diagnostics below.
+
+Two files can declare the same `workflowType` and `version`: with identical content (same canonical hash) it is not an
+error and one of them is used (the first in path order); with different content none of them is used
+(`WORKFLOW_FILE_DUPLICATE_IDENTITY`).
 
 ## Immutability
 
-A published version is never edited: a change is a new version, therefore a new file.
+A published version is never edited in place, neither in `<workflowType>/<version>.json` nor in `<workflowType>.json`
+without a new `version`: a change is a new version. To publish it, first copy `<workflowType>.json` unchanged to
+`<workflowType>/<current version>.json`, then edit `<workflowType>.json` with the new `version` and the changes.
 
 ## How the catalog merges the two sources
 
@@ -53,7 +62,8 @@ A file that cannot be used is never executed, not even partially, and is reporte
 | --- | --- |
 | `WORKFLOW_FILE_INVALID_JSON` | The file is not valid JSON. |
 | `WORKFLOW_FILE_INVALID_DEFINITION` | The definition is invalid (validator code and JSON path in the message). |
-| `WORKFLOW_FILE_PATH_MISMATCH` | The location does not match the declared type/version. |
+| `WORKFLOW_FILE_DUPLICATE_IDENTITY` | The same `workflowType@version` is declared by several files with different content; none of them is used. Identical content is not an error. |
+| `WORKFLOW_FILE_TOO_DEEP` | A folder is nested deeper than 3 levels under `factory/workflows`; its content is not read. |
 | `WORKFLOW_FILE_UNREADABLE` | The file could not be read. |
 | `WORKFLOW_FILE_TOO_LARGE` | The file exceeds 512 KiB (or more than 500 files). |
 | `WORKFLOW_FILE_OUTSIDE_ROOT` | The file resolves (symlink) outside `factory/workflows`. |
@@ -64,7 +74,8 @@ An absent `factory/workflows` folder is normal and is not reported.
 ## Sharing a registry workflow in a repository
 
 1. Read the registry copy with `FACTORY_AUTHORING__get_definition`.
-2. Write its `definition` object, unchanged, to `<configDir>/factory/workflows/<workflowType>/<version>.json`.
+2. Write its `definition` object, unchanged, to `<configDir>/factory/workflows/<workflowType>.json` for a first version of
+   the type. For a new version of an existing type, follow the two steps of [Immutability](#immutability).
 3. Validate it with `FACTORY_AUTHORING__validate_definition`: the returned `definitionHash` must equal the registry one.
 4. Open a pull request, merge it, then update the checkout of the namespace `configPath`.
 
@@ -73,7 +84,7 @@ An absent `factory/workflows` folder is normal and is not reported.
 - `coday-ticket-delivery/1.0.0.json`: the default Coday delivery flow, adopted from the registry definition
   `ticket-delivery@2.3.0` (only `workflowType`, `version` and `title` differ). Its code step `github-pr-checks` needs
   the GitHub key assigned to the workstream of the run (Factory Admin page).
-- `coday-ticket-delivery/1.1.0.json`: same flow as 1.0.0 (1.0.0 stays pinned by existing runs and is never edited), plus
+- `coday-ticket-delivery.json` (latest, version 1.1.0): same flow as 1.0.0 (1.0.0 stays pinned by existing runs and is never edited), plus
   the merge-conflict replay: when `github-pr-checks` confirms a merge conflict of the pull request with its base branch,
   the failure is routed by `fail.return` to the architect, who merges the base branch into the work branch (the merge
   commit is the only commit allowed besides the plan). A missing required approval does not return: the step keeps

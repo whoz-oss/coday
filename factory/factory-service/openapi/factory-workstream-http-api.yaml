@@ -51,7 +51,7 @@ paths:
         are preserved; paused or archived mappings are refused. Request shape, field types, pin pairing/format
         and Idempotency-Key are validated before initialization. Definition selection and pin matching remain
         enforced when creating the run. The definition may come from the registry or from the destination
-        repository files (factory/workflows/<type>/<version>.json); a repository definition is copied into the
+        repository files (the *.json files under factory/workflows/, identity from content); a repository definition is copied into the
         registry when the run is launched, which pins it. Initialization and run creation are not atomic: an unknown
         registered workflow type or stale canonical hash can leave an active mapping but no run.
         The run is not attributed to an AgentOS case. Reuse the same

@@ -12,9 +12,13 @@ import org.springframework.stereotype.Component
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
-/** A valid workflow definition read from a repository file, with its location relative to the config directory. */
+/**
+ * A valid workflow definition read from a repository file, with its location relative to the config directory.
+ * The identity (`workflowType` + `version`) of [record] comes from the file content, never from [relativePath].
+ */
 data class RepositoryWorkflowFile(val record: WorkflowDefinitionRecord, val relativePath: String)
 
 /** Why a repository file (or the repository itself) could not be used. [path] is relative, never absolute. */
@@ -29,7 +33,8 @@ data class RepositoryWorkflowFiles(
 object RepositoryWorkflowDiagnosticCodes {
     const val INVALID_JSON = "WORKFLOW_FILE_INVALID_JSON"
     const val INVALID_DEFINITION = "WORKFLOW_FILE_INVALID_DEFINITION"
-    const val PATH_MISMATCH = "WORKFLOW_FILE_PATH_MISMATCH"
+    const val DUPLICATE_IDENTITY = "WORKFLOW_FILE_DUPLICATE_IDENTITY"
+    const val TOO_DEEP = "WORKFLOW_FILE_TOO_DEEP"
     const val UNREADABLE = "WORKFLOW_FILE_UNREADABLE"
     const val TOO_LARGE = "WORKFLOW_FILE_TOO_LARGE"
     const val OUTSIDE_ROOT = "WORKFLOW_FILE_OUTSIDE_ROOT"
@@ -37,12 +42,18 @@ object RepositoryWorkflowDiagnosticCodes {
 }
 
 /**
- * Reads the workflow definitions committed in a repository, under
- * `<configDir>/factory/workflows/<workflowType>/<version>.json`, where `<configDir>` is the AgentOS namespace
- * `configPath` (or the directory holding it when it points to a file such as `coday.yaml`).
+ * Reads the workflow definitions committed in a repository: every `*.json` file under
+ * `<configDir>/factory/workflows/`, up to [MAX_DEPTH] levels below it, whatever its name. `<configDir>` is the AgentOS
+ * namespace `configPath` (or the directory holding it when it points to a file such as `coday.yaml`). The recommended
+ * layout is the latest version in `<workflowType>.json` and older ones in `<workflowType>/<version>.json`, but only the
+ * content counts: the identity (`workflowType` + `version`) is the one the file declares.
  *
  * Every file goes through the canonical [WorkflowDefinitionValidator] and hash, exactly like a registered definition.
- * A file that cannot be used is excluded entirely and reported as a diagnostic: it is never partially used.
+ * A file that cannot be used is excluded entirely and reported as a diagnostic: it is never partially used, and no
+ * JSON file is skipped silently. Non-JSON files are ignored. A folder at the depth bound, whose content would not be
+ * read, is reported as [RepositoryWorkflowDiagnosticCodes.TOO_DEEP].
+ * Two files declaring the same identity are accepted when their canonical hashes are equal (the first path is used);
+ * when they differ, none of them is used and one [RepositoryWorkflowDiagnosticCodes.DUPLICATE_IDENTITY] is reported.
  * Nothing is cached, so updating the checkout is visible on the next call. The registry is never touched here.
  */
 @Component
@@ -90,35 +101,72 @@ class RepositoryWorkflowDefinitionSource(
         if (!Files.isDirectory(root)) return
         val rootReal = root.toRealPath()
 
+        // Sorted by display path: `x.json` sorts before `x/...` ('.' < '/'), so the layout's latest file comes first.
+        val entries = Files.walk(root, MAX_DEPTH).use { stream ->
+            stream.iterator().asSequence()
+                .filter { it != root }
+                .map { it to root.relativize(it) }
+                .map { (path, rel) -> Triple(path, rel, "$WORKFLOWS_FOLDER/" + rel.joinToString("/")) }
+                .sortedBy { it.third }
+                .toList()
+        }
+
+        val candidates = mutableListOf<RepositoryWorkflowFile>()
         var seen = 0
-        for (typeDir in sortedChildren(root, directories = true)) {
-            val type = typeDir.fileName.toString()
-            if (!TYPE_PATTERN.matches(type)) continue
-            for (file in sortedChildren(typeDir, directories = false)) {
-                val name = file.fileName.toString()
-                if (!name.endsWith(JSON_SUFFIX)) continue
-                val version = name.removeSuffix(JSON_SUFFIX)
-                if (!VERSION_PATTERN.matches(version)) continue
-                val relativePath = "$WORKFLOWS_FOLDER/$type/$name"
-                if (++seen > MAX_FILES) {
+        for ((path, rel, relativePath) in entries) {
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                if (rel.nameCount == MAX_DEPTH) {
                     diagnostics += RepositoryWorkflowDiagnostic(
-                        null,
-                        RepositoryWorkflowDiagnosticCodes.TOO_LARGE,
-                        "More than $MAX_FILES workflow files: the extra ones are ignored.",
+                        relativePath,
+                        RepositoryWorkflowDiagnosticCodes.TOO_DEEP,
+                        "Folders nested deeper than $MAX_DEPTH levels are not read.",
                     )
-                    return
                 }
-                readOne(file, rootReal, relativePath, type, version, files, diagnostics)
+                continue
+            }
+            if (!path.fileName.toString().endsWith(JSON_SUFFIX)) continue
+            if (++seen > MAX_FILES) {
+                diagnostics += RepositoryWorkflowDiagnostic(
+                    null,
+                    RepositoryWorkflowDiagnosticCodes.TOO_LARGE,
+                    "More than $MAX_FILES workflow files: the extra ones are ignored.",
+                )
+                break
+            }
+            readOne(path, rootReal, relativePath, candidates, diagnostics)
+        }
+        files += withoutDuplicateIdentities(candidates, diagnostics)
+    }
+
+    /**
+     * One file per identity: equal content keeps the first path, different content keeps none and is diagnosed once.
+     * [candidates] come in path order, which is preserved.
+     */
+    private fun withoutDuplicateIdentities(
+        candidates: List<RepositoryWorkflowFile>,
+        diagnostics: MutableList<RepositoryWorkflowDiagnostic>,
+    ): List<RepositoryWorkflowFile> {
+        val kept = mutableListOf<RepositoryWorkflowFile>()
+        candidates.groupBy { it.record.workflowType to it.record.version }.forEach { (identity, group) ->
+            if (group.map { it.record.definitionHash }.distinct().size == 1) {
+                kept += group.first()
+            } else {
+                val paths = group.joinToString(", ") { it.relativePath }
+                diagnostics += RepositoryWorkflowDiagnostic(
+                    group.first().relativePath,
+                    RepositoryWorkflowDiagnosticCodes.DUPLICATE_IDENTITY,
+                    "${identity.first}@${identity.second} is declared by several files with different content: $paths. " +
+                        "None of them is used.",
+                )
             }
         }
+        return kept.sortedBy { it.relativePath }
     }
 
     private fun readOne(
         file: Path,
         rootReal: Path,
         relativePath: String,
-        type: String,
-        version: String,
         files: MutableList<RepositoryWorkflowFile>,
         diagnostics: MutableList<RepositoryWorkflowDiagnostic>,
     ) {
@@ -158,12 +206,6 @@ class RepositoryWorkflowDefinitionSource(
         }
         val declaredType = valid.definition["workflowType"] as String
         val declaredVersion = valid.definition["version"] as String
-        if (declaredType != type || declaredVersion != version) {
-            return reject(
-                RepositoryWorkflowDiagnosticCodes.PATH_MISMATCH,
-                "The file location does not match its declared workflowType/version ($declaredType@$declaredVersion).",
-            )
-        }
         files += RepositoryWorkflowFile(
             WorkflowDefinitionRecord(
                 workflowType = declaredType,
@@ -176,21 +218,13 @@ class RepositoryWorkflowDefinitionSource(
         )
     }
 
-    /** Direct children of [dir], sorted by name, regular entries only (symlinks are followed and checked later). */
-    private fun sortedChildren(dir: Path, directories: Boolean): List<Path> =
-        Files.list(dir).use { stream ->
-            stream.iterator().asSequence()
-                .filter { if (directories) Files.isDirectory(it) else !Files.isDirectory(it) }
-                .sortedBy { it.fileName.toString() }
-                .toList()
-        }
-
     private companion object {
         const val WORKFLOWS_FOLDER = "factory/workflows"
         const val JSON_SUFFIX = ".json"
+
+        /** Levels read below the workflows folder: `root/x.json` is 1, `root/a/x.json` is 2, `root/a/b/x.json` is 3. */
+        const val MAX_DEPTH = 3
         const val MAX_FILES = 500
         const val MAX_FILE_BYTES = 512L * 1024
-        val TYPE_PATTERN = Regex("^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})$")
-        val VERSION_PATTERN = Regex("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$")
     }
 }

@@ -7,7 +7,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * The shipped Coday default workflow (`factory/workflows/coday-ticket-delivery/<version>.json`) is valid and usable.
+ * The shipped Coday default workflow is valid and usable: the latest version in `factory/workflows/coday-ticket-delivery.json`,
+ * older ones in `factory/workflows/coday-ticket-delivery/<version>.json`.
  * 1.0.0 stays pinned by existing runs and is never edited; 1.1.0 adds the merge-conflict replay of the architect.
  */
 class CodayTicketDeliveryDefinitionTest {
@@ -18,7 +19,17 @@ class CodayTicketDeliveryDefinitionTest {
         generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve(relative(versions.first()))) }
 
-    private fun relative(version: String) = Path.of("factory", "workflows", "coday-ticket-delivery", "$version.json")
+    private fun relative(version: String): Path =
+        if (version == LATEST) {
+            Path.of("factory", "workflows", "coday-ticket-delivery.json")
+        } else {
+            Path.of("factory", "workflows", "coday-ticket-delivery", "$version.json")
+        }
+
+    private companion object {
+        /** The version held by `coday-ticket-delivery.json`; older ones live in the `coday-ticket-delivery` folder. */
+        const val LATEST = "1.1.0"
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun raw(version: String): Map<String, Any?> =

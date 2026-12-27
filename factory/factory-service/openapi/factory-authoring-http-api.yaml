@@ -16,7 +16,7 @@ paths:
       summary: List the definitions of the authenticated organization registry and of the destination repository files (no execution).
       description: >-
         Without namespaceId: global view (registry + files of every namespace visible to the caller). With namespaceId:
-        registry + the files of that namespace only (factory/workflows/<type>/<version>.json under its configPath).
+        registry + the files of that namespace only (the *.json files under factory/workflows/ of its configPath, identity from content).
         Factory never writes a repository file.
       parameters:
         - name: includeDeprecated
