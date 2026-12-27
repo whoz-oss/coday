@@ -22,9 +22,9 @@ AGENT requires one exact deployed agent name accessible to the authenticated sen
 
 ## Live team subscriptions
 
-Open `/api/cases/{caseId}/events?includePreviousEvents=true&collaborative=true`.
+Open `/api/cases/{caseId}/events`. There is no flag and no query parameter.
 
-The collaborative opt-in restores/keeps a runtime for an inactive persisted case without executing an agent. Otherwise a reader who connected before the first team message, or after a server restart, would only receive history followed by stream closure. The default remains legacy inactive-case replay behavior. SSE channel stays `case-event`, with CaseEvent subtype in `data.type`.
+Every stream of a case that is not terminal is live: it rehydrates the runtime of an inactive persisted case without executing an agent, so that a reader who connected before the first team message, or after a server restart, still receives the messages that follow. The stream carries live events only, and each stream also carries the `case-presence` and `case-hand-raises` frames. The history is read by REST (`GET /api/case-events/by-parentId/{caseId}`), and refetched when the stream (re)opens, which is also what a client does after the server closed the stream on a saturated live buffer. A terminal case (KILLED or ERROR) has no live stream: it answers the open frame and completes at once, without a runtime lookup, presence or hand raises (to be revisited). SSE channel stays `case-event`, with CaseEvent subtype in `data.type`.
 
 ## Persistence and permissions
 
@@ -42,4 +42,4 @@ An agent can invite a guest with the `ShareCase` tool of the `CASE` integration.
 
 ## Compatibility limits
 
-Collaboration is request/SSE opt-in rather than a persistent case-wide flag. A legacy client can still explicitly use its historical auto-agent path on the same case. Multi-server cross-process SSE distribution is not added; the existing runtime/event architecture remains process-local. Agent invocation does not expand `/prompt` aliases in explicit AGENT mode; use the legacy path for prompt workflows.
+Collaboration is not a request flag nor a persistent case-wide flag: every event stream of a non-terminal case is live, with presence and hand raises. A legacy client can still explicitly use its historical auto-agent path on the same case. Multi-server cross-process SSE distribution is not added; the existing runtime/event architecture remains process-local. Agent invocation does not expand `/prompt` aliases in explicit AGENT mode; use the legacy path for prompt workflows.

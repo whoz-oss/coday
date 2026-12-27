@@ -10,7 +10,7 @@
 /* tslint:disable:no-unused-variable member-ordering */
 
 import { Inject, Injectable, Optional } from '@angular/core'
-import { HttpClient, HttpParams, HttpResponse, HttpEvent, HttpContext } from '@angular/common/http'
+import { HttpClient, HttpResponse, HttpEvent, HttpContext } from '@angular/common/http'
 import { Observable } from 'rxjs'
 
 // @ts-ignore
@@ -178,41 +178,31 @@ export class SseService extends BaseService {
 
   /**
    * Stream case events via SSE
-   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. includePreviousEvents defaults to true. collaborative&#x3D;true keeps inactive cases subscribed without running an agent.
+   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. The stream carries live events only (frames \&#39;case-event\&#39;, \&#39;case-presence\&#39;, \&#39;case-hand-raises\&#39;): read the history with GET /api/case-events/by-parentId/{caseId}. The stream of a terminal case completes immediately.
    * @param caseId
-   * @param includePreviousEvents
-   * @param collaborative
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public streamEventsCaseEventSse(
     caseId: string,
-    includePreviousEvents?: boolean,
-    collaborative?: boolean,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
   ): Observable<any>
   public streamEventsCaseEventSse(
     caseId: string,
-    includePreviousEvents?: boolean,
-    collaborative?: boolean,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpResponse<any>>
   public streamEventsCaseEventSse(
     caseId: string,
-    includePreviousEvents?: boolean,
-    collaborative?: boolean,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpEvent<any>>
   public streamEventsCaseEventSse(
     caseId: string,
-    includePreviousEvents?: boolean,
-    collaborative?: boolean,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
@@ -220,14 +210,6 @@ export class SseService extends BaseService {
     if (caseId === null || caseId === undefined) {
       throw new Error('Required parameter caseId was null or undefined when calling streamEventsCaseEventSse.')
     }
-
-    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
-    localVarQueryParameters = this.addToHttpParams(
-      localVarQueryParameters,
-      <any>includePreviousEvents,
-      'includePreviousEvents'
-    )
-    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>collaborative, 'collaborative')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -256,7 +238,6 @@ export class SseService extends BaseService {
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<any>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
-      params: localVarQueryParameters,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,
