@@ -12,22 +12,30 @@ import kotlin.concurrent.thread
 /**
  * Robust SSE observer of a single AgentOS case.
  *
- * Implements the observation protocol frozen in `app_docs/agentos-sse-contract.md`:
- * - Opens `GET /api/cases/{caseId}/events?includePreviousEvents=true` with the
+ * Observation protocol:
+ * - Opens `GET /api/cases/{caseId}/events?includePreviousEvents=false` with the
  *   trusted `X-External-User-Id` header, streaming over the JDK [HttpClient]
- *   (servlet stack — no WebFlux).
- * - Every (re)connection replays the full durable history (the server honours
- *   no cursor), so deduplication is client-side by `eventId` through an
- *   [EventCheckpoint] `(timestamp, lastEventId)` high-water mark.
+ *   (servlet stack — no WebFlux). The stream is **live-only**: it carries no
+ *   history.
+ * - The durable history comes from a REST catch-up (`reconcile` callback) run on
+ *   **every** connection, the first one included. The stream is opened first
+ *   and the catch-up runs as soon as the server accepted it (2xx), while a
+ *   reader thread already buffers the incoming lines: an event emitted after the
+ *   accepted connection is therefore either in the catch-up snapshot or in the
+ *   buffered frames, never in neither, and the frames are only processed once the
+ *   catch-up is done. Both sources go through the same per-event path.
+ * - Deduplication is client-side by `eventId` through an [EventCheckpoint]
+ *   `(timestamp, lastEventId)` high-water mark, so an event present in both the
+ *   catch-up and the stream is processed once. A failed catch-up (exception or
+ *   null) is tolerated: the observation goes on with the stream.
  * - Strict caseId filtering: any frame whose decoded `caseId` differs from
  *   the observed case is ignored (defensive — the endpoint is per-case but
  *   the adapter does not trust it).
  * - Transient events (`ThinkingEvent`, `TextChunkEvent`, `CaseUpdatedEvent`)
  *   are display-only: they slide the active observation deadline while the case
  *   is actively running, then are dropped before any verdict/checkpoint logic.
- * - Reconnection uses bounded exponential backoff; on **every** reconnection
- *   a REST catch-up (`reconcile` callback) runs first so no durable event is
- *   missed while the stream was down.
+ * - Reconnection uses bounded exponential backoff; the catch-up of the new
+ *   connection recovers every durable event missed while the stream was down.
  * - Heartbeat-stall detection: a stream that delivers no frame and no
  *   `:keep-alive` within [stallTimeoutMs] is treated as dropped.
  * - A verdict is **never** derived from silence: when the reconnection budget
@@ -65,9 +73,11 @@ class AgentOsSseClient(
      *
      * @param timeoutMs active-execution budget; paused while a human answer is pending.
      * @param checkpoint per-`(caseId, attemptId)` dedup/high-water state; a
-     *   fresh instance means "full replay + eventId dedup".
-     * @param reconcile REST catch-up invoked on every reconnection (before
-     *   re-opening the stream). Default: no reconciler.
+     *   fresh instance means "full catch-up + eventId dedup".
+     * @param reconcile REST catch-up of the durable events, invoked on every
+     *   connection (the first included) once the stream is accepted, before its
+     *   frames are processed. Events already seen are skipped by `eventId`.
+     *   Default: no reconciler (live stream only).
      * @param onEvent sink invoked exactly once per processed (non-duplicate,
      *   non-transient, case-matching) event — useful for tests and auditing.
      * @param abandoned polled at every loop turn and at most every [ABANDON_POLL_MS] while the stream is idle;
@@ -153,7 +163,7 @@ class AgentOsSseClient(
             is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current)
             else -> observationTimeout(caseId)
         }
-        // Seed from the warm checkpoint (fresh start ⇒ empty ⇒ full replay + dedup).
+        // Seed from the warm checkpoint (fresh start ⇒ empty ⇒ full catch-up + dedup).
         val observed = checkpoint.events().toMutableList()
         fun evaluateVerdict(): AgentOsExecutionVerdict? {
             val verdict = VerdictDeriver.derive(observed, context) ?: return null
@@ -165,31 +175,32 @@ class AgentOsSseClient(
                 else -> if (phase is HumanWaitPhase.WaitingForResume) null else verdict
             }
         }
+        // REST catch-up of the durable events, run by streamOnce once a connection is accepted. A failure never
+        // ends the observation: the stream goes on.
+        fun catchUp(): StreamOutcome? {
+            val result: ReconcileResult? = try {
+                reconcile(caseId)
+            } catch (_: Exception) {
+                null
+            }
+            if (result == null) return null
+            for (event in result.events) {
+                if (event.caseId != caseId || event.isTransient()) continue
+                if (checkpoint.record(event)) {
+                    recordActivity()
+                    observed.add(event)
+                    onEvent(event)
+                    applyLifecycleEvent(event)
+                    if (event.type == CaseEventView.ANSWER_EVENT) onAnswerObserved(event)
+                }
+            }
+            return evaluateVerdict()?.let(StreamOutcome::Verdict)
+        }
         observed.forEach(::applyLifecycleEvent)
         var connectedOnce = false
         while (true) {
             if (abandoned()) return abandonedObservation(caseId)
             if (connectedOnce) {
-                // Every reconnection starts with a REST catch-up so no durable
-                // event is missed while the stream was down.
-                val catchUp = try {
-                    reconcile(caseId)
-                } catch (_: Exception) {
-                    null
-                }
-                if (catchUp != null) {
-                    for (event in catchUp.events) {
-                        if (event.caseId != caseId || event.isTransient()) continue
-                        if (checkpoint.record(event)) {
-                            recordActivity()
-                            observed.add(event)
-                            onEvent(event)
-                            applyLifecycleEvent(event)
-                            if (event.type == CaseEventView.ANSWER_EVENT) onAnswerObserved(event)
-                        }
-                    }
-                    evaluateVerdict()?.let { return it }
-                }
                 if (now() >= currentDeadline()) return timeoutVerdict()
                 if (reconnects >= maxReconnects) {
                     if (phase is HumanWaitPhase.WaitingHuman) {
@@ -222,7 +233,7 @@ class AgentOsSseClient(
                 val outcome = streamOnce(
                     caseId, externalUserId, checkpoint,
                     ::currentDeadline, ::recordActivity, observed, onEvent, onAnswerObserved, ::applyLifecycleEvent, ::evaluateVerdict,
-                    abandoned,
+                    ::catchUp, abandoned,
                 )
             ) {
                 is StreamOutcome.Verdict -> return outcome.verdict
@@ -294,10 +305,11 @@ class AgentOsSseClient(
         onAnswerObserved: (CaseEventView) -> Unit,
         onLifecycleEvent: (CaseEventView) -> Unit,
         evaluateVerdict: () -> AgentOsExecutionVerdict?,
+        catchUp: () -> StreamOutcome?,
         abandoned: () -> Boolean,
     ): StreamOutcome {
         val requestBuilder = HttpRequest.newBuilder()
-            .uri(URI.create("${baseUrl.trimEnd('/')}/api/cases/$caseId/events?includePreviousEvents=true"))
+            .uri(URI.create("${baseUrl.trimEnd('/')}/api/cases/$caseId/events?includePreviousEvents=false"))
             .header("Accept", "text/event-stream")
             .GET()
         if (!externalUserId.isNullOrBlank()) requestBuilder.header("X-External-User-Id", externalUserId)
@@ -336,6 +348,9 @@ class AgentOsSseClient(
             }
         }
         try {
+            // The stream is accepted and already buffered by the reader: run the REST catch-up now. What the
+            // stream delivered meanwhile waits in the queue and is processed afterwards (dedup by checkpoint).
+            catchUp()?.let { return it }
             val parser = SseFrameParser()
             // Time already waited with no signal at all. The original single wait of min(stall window, remaining
             // budget) is kept as is, only cut into slices so that an abandonment is polled during it.

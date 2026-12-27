@@ -3,6 +3,7 @@ package io.whozoss.factory.adapter.agentos
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -12,8 +13,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * Each connection to `/api/cases/{caseId}/events` dequeues one [Script]: a
  * list of raw SSE lines (with optional inter-line delays) written to the
  * stream, after which the connection closes — unless [Script.holdAfterMs]
- * keeps it open (stall/heartbeat scenarios). When no script is enqueued the
- * connection replays nothing and closes immediately (a "dead" case).
+ * keeps it open (stall/heartbeat scenarios). Like the real AgentOS, the stream
+ * is live-only (no replay) and starts with an `:open` comment flushed right
+ * after the headers. When no script is enqueued the connection carries nothing
+ * and closes immediately (a "dead" case). The requested URIs are recorded in
+ * [requestedUris].
  */
 class FakeAgentOsSseServer : AutoCloseable {
 
@@ -26,6 +30,7 @@ class FakeAgentOsSseServer : AutoCloseable {
 
     private val scripts = ConcurrentLinkedQueue<Script>()
     val connectionCount = AtomicInteger(0)
+    val requestedUris = CopyOnWriteArrayList<String>()
 
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -35,6 +40,7 @@ class FakeAgentOsSseServer : AutoCloseable {
     init {
         server.createContext("/api/cases/") { exchange ->
             connectionCount.incrementAndGet()
+            requestedUris.add(exchange.requestURI.toString())
             if (!exchange.requestURI.path.endsWith("/events")) {
                 exchange.sendResponseHeaders(404, -1)
                 exchange.close()
@@ -45,6 +51,8 @@ class FakeAgentOsSseServer : AutoCloseable {
             exchange.sendResponseHeaders(200, 0) // chunked streaming
             try {
                 exchange.responseBody.use { out ->
+                    out.write(":open\n\n".toByteArray(Charsets.UTF_8))
+                    out.flush()
                     for (frame in script.frames) {
                         out.write((frame.line + "\n").toByteArray(Charsets.UTF_8))
                         out.flush()
