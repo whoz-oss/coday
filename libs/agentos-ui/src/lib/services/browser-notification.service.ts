@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common'
 import { Injectable, NgZone, inject, signal } from '@angular/core'
 import { MatSnackBar } from '@angular/material/snack-bar'
 import { CompanionNavigationService } from './companion-navigation.service'
@@ -18,6 +19,8 @@ const STORAGE_KEY = 'agentos.notifications.enabled'
  * - Persists the user's on/off choice in `localStorage` (this device, this browser).
  * - If browser permission is already `'granted'` and the user hasn't explicitly disabled it,
  *   defaults to enabled (`true`).
+ * - Skips the pop-up while the tab is visible and focused (the user already sees the inbox); shows it when the tab is
+ *   hidden, the window is behind another app, or minimized.
  * - Clicking a notification navigates to and focuses the tab owning the root case via
  *   `CompanionNavigationService`.
  * - Tracks active `Notification` instances by notification id so they are automatically closed
@@ -28,6 +31,7 @@ export class BrowserNotificationService {
   private readonly zone = inject(NgZone)
   private readonly snackBar = inject(MatSnackBar)
   private readonly companionNav = inject(CompanionNavigationService)
+  private readonly document = inject(DOCUMENT)
 
   private readonly activeNotifications = new Map<string, Notification>()
 
@@ -87,6 +91,9 @@ export class BrowserNotificationService {
   notify(rootCaseId: string, namespaceId: string, caseTitle: string, n: CompanionNotification): void {
     if (!this.isSupported() || !this.enabled() || Notification.permission !== 'granted') return
 
+    // Nothing is stored for a skipped alert, so a later notify() for the same id is not blocked by the check below
+    if (this.isUserLookingAtApp()) return
+
     // Avoid duplicate notifications for the same notification id
     if (this.activeNotifications.has(n.id)) return
 
@@ -140,6 +147,11 @@ export class BrowserNotificationService {
     for (const id of notifIds) {
       this.close(id)
     }
+  }
+
+  /** The user is looking at Coday: the inbox already shows the notification, an OS pop-up would only interrupt. */
+  private isUserLookingAtApp(): boolean {
+    return this.document.visibilityState === 'visible' && this.document.hasFocus()
   }
 
   private closeAll(): void {

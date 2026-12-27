@@ -13,6 +13,9 @@ describe('BrowserNotificationService', () => {
   let open: jest.Mock
   let permission: NotificationPermission
   let originalNotification: unknown
+  /** Page state seen by the service; the default is "the user is away", so a pop-up is allowed. */
+  let visibility: DocumentVisibilityState
+  let focused: boolean
 
   const card = (id: string, overrides: Partial<CompanionNotification> = {}): CompanionNotification =>
     ({
@@ -73,7 +76,18 @@ describe('BrowserNotificationService', () => {
     localStorage.removeItem(STORAGE_KEY)
   })
 
-  afterEach(() => TestBed.resetTestingModule())
+  beforeEach(() => {
+    visibility = 'hidden'
+    focused = false
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+    jest.spyOn(document, 'hasFocus').mockImplementation(() => focused)
+  })
+
+  afterEach(() => {
+    TestBed.resetTestingModule()
+    delete (document as unknown as Record<string, unknown>)['visibilityState']
+    jest.restoreAllMocks()
+  })
 
   it('shows one pop-up, tagged with the notification id, when the toggle is on and the permission granted', () => {
     const service = configure('granted')
@@ -83,6 +97,50 @@ describe('BrowserNotificationService', () => {
     expect(created).toHaveLength(1)
     expect(created[0]?.title).toBe('Main Case')
     expect(created[0]?.options.tag).toBe('n-1')
+  })
+
+  it('shows no pop-up while the tab is visible and focused: the user already sees the inbox', () => {
+    const service = configure('granted')
+    visibility = 'visible'
+    focused = true
+
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-1'))
+
+    expect(created).toEqual([])
+  })
+
+  it('shows a pop-up when the tab is hidden, or the window minimized', () => {
+    const service = configure('granted')
+    visibility = 'hidden'
+    focused = false
+
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-1'))
+
+    expect(created).toHaveLength(1)
+  })
+
+  it('shows a pop-up when the tab is visible but the window is not focused (behind another app)', () => {
+    const service = configure('granted')
+    visibility = 'visible'
+    focused = false
+
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-1'))
+
+    expect(created).toHaveLength(1)
+  })
+
+  it('does not let a skipped pop-up block the same notification once the user has left', () => {
+    const service = configure('granted')
+    visibility = 'visible'
+    focused = true
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-1'))
+    expect(created).toEqual([])
+
+    visibility = 'hidden'
+    focused = false
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-1'))
+
+    expect(created).toHaveLength(1)
   })
 
   it('shows a second pop-up for the same notification id only once', () => {
