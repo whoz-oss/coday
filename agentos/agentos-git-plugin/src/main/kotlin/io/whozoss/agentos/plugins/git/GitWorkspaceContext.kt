@@ -22,6 +22,8 @@ internal data class GitWorkspaceContext(
     val commonGitDir: Path,
     val repositoryUrl: String,
     val mainBranch: String,
+    /** Who the commits are authored as: the injected run initiator in a workspace, the running user otherwise. */
+    val initiator: CommitAuthor = CommitAuthor.RunningUser,
 ) {
     companion object {
         /** Main branch of a configured repository whose integration names none. */
@@ -32,7 +34,14 @@ internal data class GitWorkspaceContext(
             INJECTED_KEYS.mapNotNull { text(config, it) }
                 .takeIf { it.size == INJECTED_KEYS.size }
                 ?.let { (workingDirectory, gitDir, commonGitDir, repositoryUrl, mainBranch) ->
-                    GitWorkspaceContext(Path.of(workingDirectory), Path.of(gitDir), Path.of(commonGitDir), repositoryUrl, mainBranch)
+                    GitWorkspaceContext(
+                        Path.of(workingDirectory),
+                        Path.of(gitDir),
+                        Path.of(commonGitDir),
+                        repositoryUrl,
+                        mainBranch,
+                        CommitAuthor.Initiator(GitForgeAccess.identityOrNull(text(config, GitToolParameters.COMMIT_AUTHOR_NAME), text(config, GitToolParameters.COMMIT_AUTHOR_EMAIL))),
+                    )
                 }
 
         /** The repository root a configuration names outside a workspace, or null when it names none. */
@@ -82,7 +91,10 @@ internal data class GitWorkspaceContext(
             key: String,
         ): String? = config?.get(key)?.takeIf { it.isTextual }?.asText()?.takeIf { it.isNotBlank() }
 
-        /** Every value a case Git workspace injects, in constructor order. */
+        /**
+         * Every value a case Git workspace injects, in constructor order. The author keys are not among them:
+         * they are optional, an unresolved initiator being a refusal to commit rather than a missing workspace.
+         */
         private val INJECTED_KEYS = listOf(
             GitToolParameters.WORKING_DIRECTORY,
             GitToolParameters.GIT_DIR,

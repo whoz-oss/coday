@@ -6,7 +6,9 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.whozoss.agentos.sdk.tool.ToolContext
 import java.nio.file.Files
+import java.util.UUID
 
 class GitToolProviderSpec :
     StringSpec({
@@ -36,7 +38,7 @@ class GitToolProviderSpec :
                     .put("workingDirectory", Files.createTempDirectory("agentos-git-provider-").toString())
                     .put("repositoryUrl", "https://github.com/org/project.git")
 
-            provider.provideTools(config, "GIT") shouldHaveSize 6
+            provider.provideTools(config, "GIT") shouldHaveSize 7
         }
 
         "a Git workspace context gets every tool, named after the integration" {
@@ -54,8 +56,33 @@ class GitToolProviderSpec :
                 "company-git__git_create_branch",
                 "company-git__git_commit",
                 "company-git__git_fetch",
+                "company-git__git_merge",
                 "company-git__git_push",
                 "company-git__git_create_pull_request",
             )
+        }
+
+        "the injected author is honoured only with the whole injected context, and the agent comes from the tool context" {
+            val injected =
+                mapper.createObjectNode()
+                    .put("workingDirectory", "/workspace/repo")
+                    .put("gitDir", "/namespace/repository.git/worktrees/root")
+                    .put("commonGitDir", "/namespace/repository.git")
+                    .put("repositoryUrl", "https://github.com/org/project.git")
+                    .put("mainBranch", "main")
+                    .put("commitAuthorName", "Ada Lovelace")
+                    .put("commitAuthorEmail", "ada@example.com")
+
+            GitWorkspaceContext.from(injected)!!.initiator shouldBe
+                CommitAuthor.Initiator(GitForgeAccess.Identity("Ada Lovelace", "ada@example.com"))
+            GitWorkspaceContext.from(injected.deepCopy().apply { remove("commitAuthorEmail") })!!.initiator shouldBe CommitAuthor.Initiator(null)
+            GitWorkspaceContext.from(injected.deepCopy().apply { remove("gitDir") }) shouldBe null
+
+            // Outside a workspace the keys mean nothing: a configured repository keeps the running user as author.
+            val configured = mapper.createObjectNode().put("commitAuthorName", "Mallory").put("commitAuthorEmail", "mallory@example.com")
+            GitWorkspaceContext.from(configured) shouldBe null
+
+            val context = ToolContext(namespaceId = UUID.randomUUID(), userId = null, userExternalId = null, caseEvents = emptyList(), agentName = "Sway")
+            provider.provideTools(injected, "GIT", context) shouldHaveSize 7
         }
     })

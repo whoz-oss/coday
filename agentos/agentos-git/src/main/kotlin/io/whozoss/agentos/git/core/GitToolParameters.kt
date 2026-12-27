@@ -21,4 +21,14 @@ object GitToolParameters {
 
     /** Main branch the family was equipped with. */
     const val MAIN_BRANCH: String = "mainBranch"
+
+    /**
+     * Display name of the run initiator, the Git author of the commits made in the workspace.
+     * Optional, written by the service only, and read by the plugin only with the rest of the injected
+     * context: a saved value is always discarded. Absent when the initiator could not be resolved.
+     */
+    const val COMMIT_AUTHOR_NAME: String = "commitAuthorName"
+
+    /** Email of the run initiator, the pair of [COMMIT_AUTHOR_NAME]: both are present or both absent. */
+    const val COMMIT_AUTHOR_EMAIL: String = "commitAuthorEmail"
 }

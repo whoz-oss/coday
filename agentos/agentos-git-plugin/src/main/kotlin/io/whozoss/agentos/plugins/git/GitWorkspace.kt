@@ -8,6 +8,9 @@ import io.whozoss.agentos.git.core.GitOutputFormat
 import io.whozoss.agentos.git.core.GitPushLease
 import io.whozoss.agentos.git.core.GitRefNames
 import io.whozoss.agentos.git.core.GitRefs
+import io.whozoss.agentos.git.core.GitVersion
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 
 /**
@@ -34,6 +37,9 @@ internal class GitWorkspace(
     val mainBranch: String get() = context.mainBranch
 
     val repositoryUrl: String get() = context.repositoryUrl
+
+    /** Who the commits of this workspace are authored as: see [CommitAuthor]. */
+    val commitAuthor: CommitAuthor get() = context.initiator
 
     /**
      * The checked-out branch, or null on a detached HEAD. Read as a full ref: `--short` answers
@@ -80,30 +86,198 @@ internal class GitWorkspace(
     /**
      * Stage [paths] (every change when empty) and commit them. Returns the new commit. With paths,
      * only they are committed: what someone else staged in a shared worktree stays staged for them.
+     *
+     * The commit is recorded with [author] and [committer], pinned for this invocation only. While a
+     * merge is in progress the commit concludes it: every change is committed, never a selection, and only
+     * once every conflict was resolved by editing the files.
      */
-    fun commit(message: String, paths: List<String>, author: GitForgeAccess.Identity): String {
+    fun commit(
+        message: String,
+        paths: List<String>,
+        author: GitForgeAccess.Identity,
+        committer: GitForgeAccess.Identity,
+    ): String {
+        requireAttributionSupport()
         guard()
+        val merging = mergeInProgress()
+        if (merging) requireMergeConcludable(paths)
         val only = if (paths.isEmpty()) emptyList() else listOf("--") + paths
         successful(runner.run(local("add", "--all", "--", *paths.ifEmpty { listOf(".") }.toTypedArray())), "stage the changes")
-        val staged = runner.run(local("diff", "--cached", "--quiet", "--ignore-submodules=dirty", *only.toTypedArray()))
-        if (staged is GitCommandResult.Completed && staged.exitCode == 0) throw GitToolException("Nothing to commit")
-        if (staged !is GitCommandResult.Completed || staged.exitCode != 1) {
-            throw GitToolException("Cannot inspect the staged changes: ${describe(staged)}")
-        }
+        // A merge commit may have the tree of its first parent: it is a commit all the same.
+        if (!merging) requireStagedChanges(only)
         successful(
             runner.run(
-                local(
-                    "-c", "user.name=${author.name}",
-                    "-c", "user.email=${author.email}",
-                    // A repository setting could otherwise run its signing program.
-                    "-c", "commit.gpgsign=false",
-                    "commit", "--quiet", "--no-verify", "-m", message, *only.toTypedArray(),
-                ),
+                local(*identityOptions(author, committer), "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", message, *only.toTypedArray()),
             ),
             "commit",
         )
         return head() ?: throw GitToolException("The commit did not produce a HEAD")
     }
+
+    private fun requireStagedChanges(only: List<String>) {
+        val staged = runner.run(local("diff", "--cached", "--quiet", "--ignore-submodules=dirty", *only.toTypedArray()))
+        when {
+            staged is GitCommandResult.Completed && staged.exitCode == 0 -> throw GitToolException("Nothing to commit")
+            staged !is GitCommandResult.Completed || staged.exitCode != 1 ->
+                throw GitToolException("Cannot inspect the staged changes: ${describe(staged)}")
+        }
+    }
+
+    /**
+     * Merge the remote-tracking `origin/<branch>`, last fetched, into the current branch. Refused with local
+     * changes, and when the repository configures a custom merge driver, which would run a program.
+     * Signatures are neither verified nor made: no program named by the repository configuration runs.
+     * A merge that cannot complete is left in progress for the agent to resolve and conclude with [commit],
+     * or to give up with [abortMerge].
+     */
+    fun merge(
+        branch: String,
+        message: String?,
+        author: GitForgeAccess.Identity,
+        committer: GitForgeAccess.Identity,
+    ): MergeOutcome {
+        requireBranchName(branch)
+        requireAttributionSupport()
+        guard()
+        runner.assertNoMergeDrivers(context.gitDir)
+        requireReadyToMerge(branch)
+        val messageOptions = message?.let { listOf("-m", it) }.orEmpty()
+        val result =
+            runner.run(
+                local(
+                    *identityOptions(author, committer),
+                    "merge", "--quiet", "--no-verify", "--no-verify-signatures", "--no-gpg-sign", "--no-edit",
+                    *messageOptions.toTypedArray(), GitRefs.remoteTracking(branch),
+                ),
+            )
+        return mergeOutcome(branch, result)
+    }
+
+    private fun requireReadyToMerge(branch: String) {
+        when {
+            mergeInProgress() -> throw GitToolException("A merge is already in progress: conclude it with the commit tool or abort it")
+            status().isNotEmpty() -> throw GitToolException("The worktree has local changes: commit them before you merge")
+            trackedCommit(branch) == null -> throw GitToolException("Fetch '$branch' first: origin/$branch was never fetched")
+        }
+    }
+
+    private fun mergeOutcome(
+        branch: String,
+        result: GitCommandResult,
+    ): MergeOutcome {
+        val conflicts = if (result is GitCommandResult.Completed && result.exitCode == 1) unmergedPaths() else emptyList()
+        return when {
+            result is GitCommandResult.Completed && result.successful && !result.truncated ->
+                MergeOutcome.Merged(head() ?: throw GitToolException("The merge did not produce a HEAD"))
+            conflicts.isNotEmpty() -> MergeOutcome.Conflicts(conflicts)
+            else -> throw GitToolException("Could not merge '$branch': ${describe(result)}")
+        }
+    }
+
+    /** Give up the merge in progress and restore the branch and the files as they were before it. */
+    fun abortMerge() {
+        guard()
+        if (!mergeInProgress()) throw GitToolException("No merge is in progress")
+        successful(runner.run(local("merge", "--abort")), "abort the merge")
+    }
+
+    private fun mergeInProgress(): Boolean = commitOf("MERGE_HEAD") != null
+
+    /**
+     * Whether a merge in progress may be concluded by committing. Nothing is staged before this answers.
+     * Refused: a selection of paths; a conflict the tools cannot resolve by editing a file (a file deleted on
+     * one side, a mode conflict, a submodule, a binary file); a file still carrying both conflict markers.
+     */
+    private fun requireMergeConcludable(paths: List<String>) {
+        val entriesByPath = unmergedEntries().groupBy { it.path }
+        val (editable, unresolvable) = entriesByPath.entries.partition { (path, entries) -> isEditable(entries, workingFile(path)) }
+        val unresolved = editable.map { it.key }.filter { hasConflictMarkers(workingFile(it)) }
+        when {
+            paths.isNotEmpty() -> throw GitToolException("A merge is in progress: commit every change, without paths, to conclude it")
+            unresolvable.isNotEmpty() ->
+                throw GitToolException(
+                    "These conflicts cannot be resolved with the Git tools: ${unresolvable.joinToString(", ") { it.key }}. " +
+                        "Abort the merge with git_merge abort: true",
+                )
+            unresolved.isNotEmpty() ->
+                throw GitToolException("Conflicts remain in: ${unresolved.joinToString(", ")}. Resolve them before you conclude the merge")
+        }
+    }
+
+    private fun workingFile(path: String): Path = context.workingDirectory.resolve(path)
+
+    /** A conflict an agent resolves by editing the file: both sides kept the file, with the same mode, as text. */
+    private fun isEditable(
+        entries: List<UnmergedEntry>,
+        file: Path,
+    ): Boolean {
+        val ours = entries.firstOrNull { it.stage == STAGE_OURS }
+        val theirs = entries.firstOrNull { it.stage == STAGE_THEIRS }
+        return ours != null && theirs != null && ours.mode == theirs.mode && ours.mode != GITLINK_MODE && !isBinary(file)
+    }
+
+    /** Git's own heuristic: a NUL byte in the first 8000 bytes. A missing file is not binary. */
+    private fun isBinary(file: Path): Boolean =
+        runCatching { Files.isRegularFile(file) && Files.newInputStream(file).use { it.readNBytes(BINARY_SNIFF_BYTES) }.contains(0.toByte()) }
+            .getOrDefault(false)
+
+    /** Both of Git's conflict markers at the start of a line: one alone is more likely legitimate content. */
+    private fun hasConflictMarkers(file: Path): Boolean =
+        runCatching {
+            Files.isRegularFile(file) &&
+                Files.readAllLines(file, Charsets.ISO_8859_1).let { lines ->
+                    lines.any { it.startsWith("<<<<<<< ") } && lines.any { it.startsWith(">>>>>>> ") }
+                }
+        }.getOrDefault(false)
+
+    /** One index entry of a path Git could not merge by itself. */
+    private data class UnmergedEntry(val mode: String, val stage: Int, val path: String)
+
+    /** `ls-files -u -z` prints `<mode> <object> <stage>\t<path>\0` for each stage of each unmerged path. */
+    private fun unmergedEntries(): List<UnmergedEntry> =
+        successful(runner.run(local("ls-files", "--unmerged", "-z")), "list the conflicts")
+            .split(GitOutputFormat.NUL).filter { it.isNotEmpty() }
+            .map { entry ->
+                val (mode, _, stage) = entry.substringBefore('\t').split(' ')
+                UnmergedEntry(mode, stage.toInt(), entry.substringAfter('\t'))
+            }
+
+    private fun unmergedPaths(): List<String> = unmergedEntries().map { it.path }.distinct()
+
+    /**
+     * Attribution relies on `author.*` and `committer.*` configuration, which Git reads from 2.22. An older
+     * binary would ignore them and record the agent as the author, so it is refused before anything happens.
+     */
+    private fun requireAttributionSupport() {
+        val version = runner.version()
+        if (version == null || version < MIN_ATTRIBUTION_GIT) {
+            throw GitToolException(
+                "Cannot attribute the commit: Git $MIN_ATTRIBUTION_GIT or later is required (found ${version ?: "an unreadable version"})",
+            )
+        }
+    }
+
+    /**
+     * The identities of a commit, as `-c` options before the subcommand. They outrank every repository and
+     * worktree setting, `author.*` and `committer.*` included, which an agent may have written in the
+     * shared configuration, and nothing is written to any configuration file: concurrent runs sharing the
+     * repository cannot affect each other. The environment is cleared by the runner, so `GIT_AUTHOR_*`
+     * cannot interfere either.
+     */
+    private fun identityOptions(
+        author: GitForgeAccess.Identity,
+        committer: GitForgeAccess.Identity,
+    ): Array<String> =
+        arrayOf(
+            "-c", "author.name=${author.name}",
+            "-c", "author.email=${author.email}",
+            "-c", "committer.name=${committer.name}",
+            "-c", "committer.email=${committer.email}",
+            "-c", "user.name=${committer.name}",
+            "-c", "user.email=${committer.email}",
+            // Never sign: the signing program would be named by the repository configuration.
+            "-c", "commit.gpgsign=false",
+        )
 
     fun fetch(branch: String, token: GitCredentials.UsernamePassword): String {
         requireBranchName(branch)
@@ -180,5 +354,23 @@ internal class GitWorkspace(
     internal companion object {
         /** Longest Git explanation returned to the agent. */
         const val MAX_MESSAGE = 1_000
+
+        /** Oldest Git that reads `author.*` and `committer.*` from configuration. */
+        val MIN_ATTRIBUTION_GIT = GitVersion(2, 22)
+
+        private const val STAGE_OURS = 2
+        private const val STAGE_THEIRS = 3
+
+        /** The index mode of a submodule. */
+        private const val GITLINK_MODE = "160000"
+
+        private const val BINARY_SNIFF_BYTES = 8_000
     }
+}
+
+/** How a merge ended: concluded, or left in progress with the paths the agent must resolve. */
+internal sealed interface MergeOutcome {
+    data class Merged(val head: String) : MergeOutcome
+
+    data class Conflicts(val paths: List<String>) : MergeOutcome
 }
