@@ -1,6 +1,6 @@
 import { ApplicationRef, ComponentRef } from '@angular/core'
 import { fakeAsync, flush, TestBed, tick } from '@angular/core/testing'
-import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
+import { EffectiveSettings, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { of } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
@@ -199,7 +199,7 @@ describe('CaseSettingsComponent', () => {
 
     function renderEffective(
       inputs: Parameters<typeof render>[0] = {},
-      effective: typeof EFFECTIVE | { effortApplies: boolean } | null = EFFECTIVE
+      effective: EffectiveSettings | null = EFFECTIVE
     ): Rendered {
       const rendered = render(inputs)
       rendered.ref.setInput('effective', effective)
@@ -247,6 +247,112 @@ describe('CaseSettingsComponent', () => {
 
       expect(chipText(host)).toBe('default · agent default')
       expect(chip(host).title).toContain('Reasoning effort and AI model of this case')
+    })
+
+    describe('the inherited effort in the popover', () => {
+      const MEDIUM: EffectiveSettings = { ...EFFECTIVE, reasoningEffort: ReasoningEffort.MEDIUM }
+      const level = (host: HTMLElement): string | undefined =>
+        host.querySelector('.model-effort__level')?.textContent?.trim()
+      const reset = (host: HTMLElement): HTMLButtonElement =>
+        host.querySelector<HTMLButtonElement>('agentos-model-effort-popover ds-icon-button button')!
+
+      it('shows the effective level on the header and the slider while the case has none', () => {
+        const rendered = renderEffective({}, MEDIUM)
+
+        openByClick(rendered)
+
+        expect(level(rendered.host)).toBe('medium')
+        expect(slider(rendered.host).getAttribute('aria-valuenow')).toBe('2')
+        expect(reset(rendered.host).disabled).toBe(true)
+      })
+
+      it('saves nothing when the popover opens, closes or is destroyed', () => {
+        const rendered = renderEffective({}, MEDIUM)
+
+        openByClick(rendered)
+        chip(rendered.host).click()
+        rendered.settle()
+        expect(popover(rendered.host)).toBeNull()
+        openByClick(rendered)
+        TestBed.resetTestingModule()
+
+        expect(rendered.efforts).toEqual([])
+      })
+
+      it('shows the level of the case, never the inherited one, when the case chose one', () => {
+        const rendered = renderEffective({ effort: ReasoningEffort.HIGH }, MEDIUM)
+
+        openByClick(rendered)
+
+        expect(level(rendered.host)).toBe('high')
+        expect(slider(rendered.host).getAttribute('aria-valuenow')).toBe('3')
+      })
+
+      it('shows no inherited level when the effort does not apply to the model', () => {
+        const rendered = renderEffective({}, { ...MEDIUM, effortApplies: false })
+
+        openByClick(rendered)
+
+        expect(slider(rendered.host).getAttribute('aria-disabled')).toBe('true')
+        expect(slider(rendered.host).hasAttribute('aria-valuenow')).toBe(false)
+        expect(level(rendered.host)).toBe('default')
+      })
+
+      it('shows no inherited level when the chosen model takes no effort, whatever the effective says', () => {
+        const rendered = renderEffective({ model: 'BIG', choices: CHOICES_WITH_PROVIDERS }, MEDIUM)
+
+        openByClick(rendered)
+
+        expect(slider(rendered.host).getAttribute('aria-disabled')).toBe('true')
+        expect(slider(rendered.host).hasAttribute('aria-valuenow')).toBe(false)
+      })
+
+      it('keeps the default display when the effective level is unknown (auto)', () => {
+        const rendered = renderEffective({}, EFFECTIVE)
+
+        openByClick(rendered)
+
+        expect(level(rendered.host)).toBe('default')
+        expect(slider(rendered.host).hasAttribute('aria-valuenow')).toBe(false)
+      })
+
+      it('keeps the default display while nothing is resolved', () => {
+        const rendered = renderEffective({}, null)
+
+        openByClick(rendered)
+
+        expect(level(rendered.host)).toBe('default')
+        expect(slider(rendered.host).hasAttribute('aria-valuenow')).toBe(false)
+      })
+
+      it('moves from the inherited level with the keyboard, and saves the result once it rests', fakeAsync(() => {
+        const rendered = renderEffective({}, MEDIUM)
+        openByClick(rendered)
+
+        keydown(slider(rendered.host), 'ArrowRight')
+        rendered.settle()
+        expect(rendered.efforts).toEqual([])
+        tick(EFFORT_COMMIT_DELAY_MS)
+
+        expect(rendered.efforts.map((o) => o.effort)).toEqual([ReasoningEffort.HIGH])
+      }))
+
+      it('shows the inherited level again once an explicit level is reset', () => {
+        const rendered = renderEffective({ effort: ReasoningEffort.LOW }, MEDIUM)
+        openByClick(rendered)
+        expect(level(rendered.host)).toBe('low')
+
+        reset(rendered.host).click()
+        rendered.settle()
+        expect(rendered.efforts.map((o) => o.effort)).toEqual([null])
+
+        rendered.ref.setInput('effort', null)
+        rendered.settle()
+
+        expect(level(rendered.host)).toBe('medium')
+        expect(slider(rendered.host).getAttribute('aria-valuenow')).toBe('2')
+        expect(reset(rendered.host).disabled).toBe(true)
+      })
     })
   })
 

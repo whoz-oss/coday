@@ -15,6 +15,7 @@ const CHOICES = modelChoices([
 interface Inputs {
   model?: string | null
   effort?: ReasoningEffort | null
+  displayedEffort?: ReasoningEffort | null
   recent?: string[]
   effortDisabled?: boolean
   models?: typeof CHOICES
@@ -27,6 +28,7 @@ describe('ModelEffortPopoverComponent', () => {
     fixture.componentRef.setInput('models', inputs.models ?? CHOICES)
     fixture.componentRef.setInput('model', inputs.model ?? null)
     fixture.componentRef.setInput('effort', inputs.effort ?? null)
+    if (inputs.displayedEffort !== undefined) fixture.componentRef.setInput('displayedEffort', inputs.displayedEffort)
     fixture.componentRef.setInput('recent', inputs.recent ?? [])
     fixture.componentRef.setInput('effortDisabled', inputs.effortDisabled ?? false)
     const efforts: (ReasoningEffort | null)[] = []
@@ -363,6 +365,49 @@ describe('ModelEffortPopoverComponent', () => {
       expect(unset.reset().disabled).toBe(true)
       unset.reset().click()
       expect(unset.efforts).toEqual([])
+    })
+
+    describe('displayed effort (inherited)', () => {
+      const key = (name: string) => new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })
+
+      it('shows the displayed level on the header and the slider while the case has none, and emits nothing', () => {
+        const { host, slider, reset, efforts } = render({ effort: null, displayedEffort: ReasoningEffort.MEDIUM })
+
+        expect(host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('medium')
+        expect(slider().getAttribute('aria-valuenow')).toBe('2')
+        expect(slider().getAttribute('aria-valuetext')).toBe('medium')
+        expect(host.querySelectorAll('.ds-slider__thumb')).toHaveLength(1)
+        expect(reset().disabled).toBe(true)
+        expect(efforts).toEqual([])
+      })
+
+      it('starts the keyboard from the displayed level', () => {
+        const up = render({ effort: null, displayedEffort: ReasoningEffort.MEDIUM })
+        up.slider().dispatchEvent(key('ArrowRight'))
+        up.fixture.detectChanges()
+        expect(up.efforts).toEqual([ReasoningEffort.HIGH])
+        TestBed.resetTestingModule()
+
+        const down = render({ effort: null, displayedEffort: ReasoningEffort.MEDIUM })
+        down.slider().dispatchEvent(key('ArrowLeft'))
+        down.fixture.detectChanges()
+        expect(down.efforts).toEqual([ReasoningEffort.LOW])
+      })
+
+      it('shows the case effort, with the reset enabled, when it is the displayed one', () => {
+        const { host, slider, reset } = render({ effort: ReasoningEffort.HIGH, displayedEffort: ReasoningEffort.HIGH })
+
+        expect(host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('high')
+        expect(slider().getAttribute('aria-valuenow')).toBe('3')
+        expect(reset().disabled).toBe(false)
+      })
+
+      it('keeps the current display (default, empty slider) when the displayed level is null', () => {
+        const { host, slider } = render({ effort: null, displayedEffort: null })
+
+        expect(host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('default')
+        expect(slider().hasAttribute('aria-valuenow')).toBe(false)
+      })
     })
 
     it('greys out the slider, skips it for Tab and disables the reset when the effort does not apply', () => {
