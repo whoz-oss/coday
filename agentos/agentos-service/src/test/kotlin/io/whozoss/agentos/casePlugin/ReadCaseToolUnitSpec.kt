@@ -38,7 +38,9 @@ class ReadCaseToolUnitSpec : StringSpec({
         content = listOf(MessageContent.Text(text)),
     )
 
-    fun loaderReturning(events: List<CaseEvent>?) = { _: UUID, _: UUID -> events }
+    /** A loader that finds [events], or that finds nothing when they are null. */
+    fun loaderReturning(events: List<CaseEvent>?): (UUID, UUID) -> CaseLookup<List<CaseEvent>> =
+        { _: UUID, _: UUID -> events?.let { CaseLookup.Found(it) } ?: CaseLookup.NotFound }
 
     // -------------------------------------------------------------------------
     // Invalid input
@@ -71,7 +73,7 @@ class ReadCaseToolUnitSpec : StringSpec({
     // Not found
     // -------------------------------------------------------------------------
 
-    "returns NOT_FOUND error when caseEventsLoader returns null" {
+    "returns NOT_FOUND error when caseEventsLoader finds nothing" {
         val tool = ReadCaseTool(
             configName = null,
             includesTechnicalEvents = true,
@@ -80,6 +82,36 @@ class ReadCaseToolUnitSpec : StringSpec({
         val result = tool.execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
         result.success shouldBe false
         result.errorType shouldBe "NOT_FOUND"
+    }
+
+    // -------------------------------------------------------------------------
+    // Audience of the current case
+    // -------------------------------------------------------------------------
+
+    "an audience refusal is its own error, says what happened, and names nobody" {
+        val tool = ReadCaseTool(
+            configName = null,
+            includesTechnicalEvents = true,
+            caseEventsLoader = { _, _ -> CaseLookup.AudienceRefused },
+        )
+
+        val result = tool.execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
+
+        result.success shouldBe false
+        result.errorType shouldBe "AUDIENCE_RESTRICTED"
+        result.output shouldContain "some people of this case cannot see the case you asked to read"
+        result.output shouldContain "agentos://case/$targetCaseId"
+        result.output shouldNotContain "Alice"
+    }
+
+    "the refusal of the audience is not the NOT_FOUND of a case that cannot be read" {
+        val refused = ReadCaseTool(null, true) { _, _ -> CaseLookup.AudienceRefused }
+            .execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
+        val missing = ReadCaseTool(null, true, loaderReturning(null))
+            .execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
+
+        refused.errorType shouldBe "AUDIENCE_RESTRICTED"
+        missing.errorType shouldBe "NOT_FOUND"
     }
 
     // -------------------------------------------------------------------------
@@ -120,7 +152,7 @@ class ReadCaseToolUnitSpec : StringSpec({
             includesTechnicalEvents = true,
             caseEventsLoader = { _, ns ->
                 capturedNamespaceId = ns
-                emptyList()
+                CaseLookup.Found(emptyList())
             },
         )
         tool.execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
@@ -139,7 +171,7 @@ class ReadCaseToolUnitSpec : StringSpec({
                 includesTechnicalEvents = true,
                 caseEventsLoader = { id, _ ->
                     capturedCaseId = id
-                    emptyList()
+                    CaseLookup.Found(emptyList())
                 },
             )
 
@@ -172,7 +204,7 @@ class ReadCaseToolUnitSpec : StringSpec({
             includesTechnicalEvents = true,
             caseEventsLoader = { id, _ ->
                 capturedCaseId = id
-                emptyList()
+                CaseLookup.Found(emptyList())
             },
         )
         tool.execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)

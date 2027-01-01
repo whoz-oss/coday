@@ -3,6 +3,8 @@ package io.whozoss.agentos.casePlugin
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseAudience
+import io.whozoss.agentos.caseFlow.CaseDestination
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -46,9 +48,11 @@ data class CaseCard(
  *   either (the permission service is fail-closed), so it is refused here too
  * - the case must exist
  * - namespace isolation: it must belong to the caller's namespace
+ * - the audience of the current case: every reader of the current case must also read it ([CaseAudience])
  *
- * Returning null signals NOT_FOUND or access-denied to the calling tool, which maps both to the same error,
- * so that it does not leak whether a case exists or is merely inaccessible. Checking the permission first also
+ * The answer is a [CaseLookup]: [CaseLookup.NotFound] for the first four, which the calling tool maps to one error, so
+ * that it does not leak whether a case exists or is merely inaccessible, and [CaseLookup.AudienceRefused] for the last,
+ * which is only given to a caller who may read the case and names nobody. Checking the permission first also
  * means a caller without rights triggers no read of the case at all.
  *
  * One consequence: the permission is consulted for a case of another namespace too, since the namespace is
@@ -75,63 +79,87 @@ class CaseToolService(
     private val caseRepository: CaseRepository,
     private val caseEventService: CaseEventService,
     private val permissionService: PermissionService,
+    private val caseAudience: CaseAudience,
 ) {
     /**
-     * Returns the ordered events of [caseId], or null when:
-     * - [userId] is null (anonymous call)
-     * - the caller lacks Case READ (which includes a case that does not exist)
-     * - the case does not exist
-     * - the case belongs to a namespace other than [namespaceId]
+     * The ordered events of [caseId], or the reason they are not given:
+     * - [CaseLookup.NotFound] when [userId] is null (anonymous call), the caller lacks Case READ (which includes a
+     *   case that does not exist), the case does not exist, or it belongs to a namespace other than [namespaceId]
+     * - [CaseLookup.AudienceRefused] when the caller may read the case but not everybody who reads [currentCaseId] can:
+     *   its content would reach them there (see [CaseAudience])
      *
-     * The checks run in that order, and the repository is only read once the caller holds Case READ.
+     * The checks run in that order, and the repository is only read once the caller holds Case READ. Without a
+     * [currentCaseId] (a tool run outside a case) nobody else reads what is returned and the audience is not checked.
      */
     fun findCaseEvents(
         caseId: UUID,
         namespaceId: UUID,
         userId: UUID?,
-    ): List<CaseEvent>? =
-        readableCase(caseId, namespaceId, userId)?.let { caseEventService.findByParent(caseId).effectiveConversation() }
+        currentCaseId: UUID?,
+    ): CaseLookup<List<CaseEvent>> =
+        when (val case = readableCase(caseId, namespaceId, userId)) {
+            null -> CaseLookup.NotFound
+            else ->
+                when {
+                    !caseAudience.destinationOfCaseId(currentCaseId).accepts(case) -> CaseLookup.AudienceRefused
+                    else -> CaseLookup.Found(caseEventService.findByParent(caseId).effectiveConversation())
+                }
+        }
 
     /**
-     * The card of [caseId], or null when the case is not readable: same gate, in the same order, as
-     * [findCaseEvents] (anonymous, Case READ, existence, namespace), so a missing case, a case of another namespace and
-     * a case the caller cannot read are indistinguishable.
+     * The card of [caseId], or the reason it is not given: same gate, in the same order, as [findCaseEvents]
+     * (anonymous, Case READ, existence, namespace, then the audience of [currentCaseId]), so a missing case, a case of
+     * another namespace and a case the caller cannot read are indistinguishable ([CaseLookup.NotFound]).
      *
-     * The parent and the root are given only when the caller can read them (the chain is walked at most
-     * [MAX_HOPS] levels up, a cycle stops it), and the sub-cases only when readable too: what the caller cannot read
-     * is neither shown nor counted. The sub-cases are the active ones ([CaseRepository.findActiveByParentCaseId]).
-     *
-     * @param currentCaseId The case the calling agent runs in, to flag it.
+     * The parent and the root are given only when the caller can read them and their content may be brought into the
+     * current case (the chain is walked at most [MAX_HOPS] levels up, a cycle stops it), and the sub-cases only when
+     * those two hold too: what the caller cannot read, or what the audience refuses, is neither shown nor counted. The
+     * sub-cases are the active ones ([CaseRepository.findActiveByParentCaseId]).
      */
     fun findCaseCard(
         caseId: UUID,
         namespaceId: UUID,
         userId: UUID?,
         currentCaseId: UUID?,
-    ): CaseCard? =
-        readableCase(caseId, namespaceId, userId)?.let { case ->
-            val chain = collectAncestors(case.parentCaseId, setOf(case.id), emptyList())
-            val parent = chain.firstOrNull()?.takeIf { isReadable(it, namespaceId, userId) }
-            val root = chain.lastOrNull()?.takeIf { it.id != parent?.id && isReadable(it, namespaceId, userId) }
-            val children =
-                caseRepository
-                    .findActiveByParentCaseId(case.id)
-                    .filter { isReadable(it, namespaceId, userId) }
-            val lastMessages = caseEventService.findLastMessageTimestamps(listOf(case.id) + children.map { it.id })
-            val entries =
-                children
-                    .map { CaseEntry(it, lastMessages[it.id] ?: it.metadata.created) }
-                    .sortedWith(compareByDescending<CaseEntry> { it.lastMessageAt }.thenByDescending { it.case.metadata.created })
-            CaseCard(
-                case = case,
-                lastActivity = lastMessages[case.id] ?: case.metadata.created,
-                parent = parent,
-                root = root,
-                children = entries.take(MAX_CHILDREN),
-                childrenTotal = entries.size,
-                isCurrent = case.id == currentCaseId,
-            )
+    ): CaseLookup<CaseCard> =
+        when (val case = readableCase(caseId, namespaceId, userId)) {
+            null -> CaseLookup.NotFound
+            else -> {
+                val destination = caseAudience.destinationOfCaseId(currentCaseId)
+                when {
+                    !destination.accepts(case) -> CaseLookup.AudienceRefused
+                    else -> CaseLookup.Found(cardOf(case, namespaceId, userId, currentCaseId, destination))
+                }
+            }
         }
+
+    private fun cardOf(
+        case: Case,
+        namespaceId: UUID,
+        userId: UUID?,
+        currentCaseId: UUID?,
+        destination: CaseDestination,
+    ): CaseCard {
+        fun shown(candidate: Case) = isReadable(candidate, namespaceId, userId) && destination.accepts(candidate)
+        val chain = collectAncestors(case.parentCaseId, setOf(case.id), emptyList())
+        val parent = chain.firstOrNull()?.takeIf { shown(it) }
+        val root = chain.lastOrNull()?.takeIf { it.id != parent?.id && shown(it) }
+        val children = caseRepository.findActiveByParentCaseId(case.id).filter { shown(it) }
+        val lastMessages = caseEventService.findLastMessageTimestamps(listOf(case.id) + children.map { it.id })
+        val entries =
+            children
+                .map { CaseEntry(it, lastMessages[it.id] ?: it.metadata.created) }
+                .sortedWith(compareByDescending<CaseEntry> { it.lastMessageAt }.thenByDescending { it.case.metadata.created })
+        return CaseCard(
+            case = case,
+            lastActivity = lastMessages[case.id] ?: case.metadata.created,
+            parent = parent,
+            root = root,
+            children = entries.take(MAX_CHILDREN),
+            childrenTotal = entries.size,
+            isCurrent = case.id == currentCaseId,
+        )
+    }
 
     /**
      * [caseId] when [userId] holds Case READ on it, it exists and it belongs to [namespaceId]; null otherwise. The

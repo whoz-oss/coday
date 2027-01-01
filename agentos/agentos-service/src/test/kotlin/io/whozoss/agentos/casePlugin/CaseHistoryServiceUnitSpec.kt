@@ -17,6 +17,8 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseEventServiceImpl
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseAudience
+import io.whozoss.agentos.caseFlow.CaseDestination
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.InMemoryCaseRepository
 import io.whozoss.agentos.sdk.actor.Actor
@@ -456,5 +458,103 @@ class CaseHistoryServiceUnitSpec :
             service.listCases(userId, namespaceId, current.id, everything, null, 50).cases.map { it.case.id } shouldBe
                 emptyList()
             cases.findByProject(projectId).contains(sibling) shouldBe true
+        }
+
+        // -------------------------------------------------------------------------
+        // Audience of the current case
+        // -------------------------------------------------------------------------
+
+        /** An audience that accepts only the sources listed in [accepted], whatever is the current case. */
+        fun audienceAccepting(vararg accepted: UUID): CaseAudience =
+            mockk<CaseAudience>().also { audience ->
+                every { audience.destinationOfCaseId(any()) } returns
+                    object : CaseDestination {
+                        override fun accepts(source: Case) = source.id in accepted
+                    }
+            }
+
+        "a search leaves out the cases the audience refuses, and says so" {
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val shared = case(title = "shared").also { cases.save(it) }
+            val private = case(title = "private needle").also { cases.save(it) }
+            events.create(message(shared.id, t0, "a needle here"))
+            events.create(message(private.id, t0, "a needle there"))
+            val service = CaseHistoryService(cases, events, caseAudience = audienceAccepting(shared.id))
+
+            val result = service.searchCases(userId, namespaceId, UUID.randomUUID(), everything, "needle", 10)
+
+            result.cases.map { it.root.case.id } shouldBe listOf(shared.id)
+            result.totalCasesMatched shouldBe 1
+            result.audienceRestricted shouldBe true
+        }
+
+        "a refused case is not even searched: its messages are never looked for" {
+            val refused = case(title = "refused")
+            val accepted = case(title = "accepted")
+            val caseRepository = mockk<CaseRepository>()
+            val caseEventService = mockk<CaseEventService>()
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(refused, accepted)
+            every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
+            val searched = slot<Collection<UUID>>()
+            every { caseEventService.searchMessages(capture(searched), any(), any()) } returns emptyList()
+            val service = CaseHistoryService(caseRepository, caseEventService, caseAudience = audienceAccepting(accepted.id))
+
+            service.searchCases(userId, namespaceId, UUID.randomUUID(), everything, "needle", 10)
+
+            searched.captured.toSet() shouldBe setOf(accepted.id)
+        }
+
+        "a search is not marked as restricted when the audience refuses nothing" {
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val shared = case(title = "shared").also { cases.save(it) }
+            events.create(message(shared.id, t0, "a needle here"))
+            val service = CaseHistoryService(cases, events, caseAudience = audienceAccepting(shared.id))
+
+            val result = service.searchCases(userId, namespaceId, UUID.randomUUID(), everything, "needle", 10)
+
+            result.cases.map { it.root.case.id } shouldBe listOf(shared.id)
+            result.audienceRestricted shouldBe false
+        }
+
+        "a sub-case the audience refuses is left out of its tree, whose root stays searchable" {
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val root = case(title = "root").also { cases.save(it) }
+            val child = case(title = "child", parent = root.id).also { cases.save(it) }
+            events.create(message(root.id, t0, "needle in the root"))
+            events.create(message(child.id, t0.plusSeconds(1), "needle in the child"))
+            val service = CaseHistoryService(cases, events, caseAudience = audienceAccepting(root.id))
+
+            val result = service.searchCases(userId, namespaceId, UUID.randomUUID(), everything, "needle", 10)
+
+            result.cases.single().hits.map { it.caseId } shouldBe listOf(root.id)
+            result.audienceRestricted shouldBe true
+        }
+
+        "a refused root takes its whole tree with it: its title and summary are shown nowhere" {
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val root = case(title = "secret needle").also { cases.save(it) }
+            val child = case(title = "child", parent = root.id).also { cases.save(it) }
+            events.create(message(child.id, t0, "a needle in the child"))
+            val service = CaseHistoryService(cases, events, caseAudience = audienceAccepting(child.id))
+
+            val result = service.searchCases(userId, namespaceId, UUID.randomUUID(), everything, "needle", 10)
+
+            result.cases shouldBe emptyList()
+            result.audienceRestricted shouldBe true
+        }
+
+        "listing is not narrowed by the audience: titles and summaries only" {
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val a = case(title = "a").also { cases.save(it) }
+            val b = case(title = "b").also { cases.save(it) }
+            val service = CaseHistoryService(cases, events, caseAudience = audienceAccepting())
+
+            service.listCases(userId, namespaceId, UUID.randomUUID(), everything, null, 50).cases.map { it.case.id }.toSet() shouldBe
+                setOf(a.id, b.id)
         }
     })

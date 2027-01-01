@@ -612,7 +612,10 @@ class CaseServiceImpl(
 
     /**
      * handRaise marks the message that gives the floor to an agent, which only yieldFloorToAgent writes: whatever
-     * a client sends under that key is dropped, so that no message can pass for a granted floor.
+     * a caller sends under that key is dropped, so that no message can pass for a granted floor. It holds for every
+     * caller of this method, whatever they are. What a web client may post, and the identity of its user, are decided
+     * before this point, by the controller ([MessageSessionContext]): the scheduler, the chat bridge and the case
+     * starter build their own context and must reach the runtime unchanged.
      */
     private fun stripReservedContextKeys(sessionContext: Map<String, Any?>?): Map<String, Any?>? =
         sessionContext?.minus(SessionContextKeys.HAND_RAISE)?.takeIf { it.isNotEmpty() }

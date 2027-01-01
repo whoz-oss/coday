@@ -20,7 +20,7 @@ class CaseToolPluginUnitSpec :
     StringSpec({
 
         val namespaceId: UUID = UUID.randomUUID()
-        val noopLoader: (UUID, UUID, UUID?) -> List<CaseEvent>? = { _, _, _ -> emptyList() }
+        val noopLoader: (UUID, UUID, UUID?, UUID?) -> CaseLookup<List<CaseEvent>> = { _, _, _, _ -> CaseLookup.Found(emptyList()) }
         val starterService = mockk<CaseStarterService>()
         val sharingService = mockk<CaseSharingService>()
         val historyService = mockk<CaseHistoryService>()
@@ -30,7 +30,7 @@ class CaseToolPluginUnitSpec :
         val mapper = jacksonObjectMapper()
 
         fun plugin(
-            loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader,
+            loader: (UUID, UUID, UUID?, UUID?) -> CaseLookup<List<CaseEvent>> = noopLoader,
             forUserEnabled: Boolean = true,
         ) = CaseToolPlugin(
             loader,
@@ -238,7 +238,7 @@ class CaseToolPluginUnitSpec :
         "tool returns NOT_FOUND when loader returns null due to permission denial" {
             // The loader returns null when the user lacks READ on the target case.
             // ReadCaseTool must not leak whether the case exists or is just inaccessible.
-            val unauthorisedLoader: (UUID, UUID, UUID?) -> List<CaseEvent>? = { _, _, _ -> null }
+            val unauthorisedLoader: (UUID, UUID, UUID?, UUID?) -> CaseLookup<List<CaseEvent>> = { _, _, _, _ -> CaseLookup.NotFound }
             val contextWithUser = runContext()
             val tools = plugin(unauthorisedLoader).provideTools(config = null, context = contextWithUser)
 
@@ -251,7 +251,7 @@ class CaseToolPluginUnitSpec :
         "tool returns NOT_FOUND for cross-namespace or anonymous case (loader returns null)" {
             // The loader returns null for namespace mismatch, permission denial, or null userId.
             // Same observable behaviour in all cases — no information leak.
-            val rejectingLoader: (UUID, UUID, UUID?) -> List<CaseEvent>? = { _, _, _ -> null }
+            val rejectingLoader: (UUID, UUID, UUID?, UUID?) -> CaseLookup<List<CaseEvent>> = { _, _, _, _ -> CaseLookup.NotFound }
             val tools = plugin(rejectingLoader).provideTools(config = null, context = context())
 
             val result =
@@ -268,9 +268,9 @@ class CaseToolPluginUnitSpec :
             val ctx = runContext()
             var seenUser: UUID? = null
             val tools =
-                plugin(loader = { _, _, userId ->
+                plugin(loader = { _, _, userId, _ ->
                     seenUser = userId
-                    emptyList()
+                    CaseLookup.Found(emptyList())
                 }).provideTools(config = null, context = ctx)
 
             tools.readCase().execute(ReadCaseTool.Input(caseId = UUID.randomUUID().toString()), ctx)

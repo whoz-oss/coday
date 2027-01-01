@@ -14,9 +14,10 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
  * is then read with `ReadCase`.
  *
  * Who is asking and in which namespace comes from the [ToolContext], never from what the LLM sent. The rules (Case
- * READ first, namespace isolation, what of the parent and the sub-cases is readable) are owned by
- * [CaseToolService.findCaseCard]; the tool validates its input and formats the result. A missing case, a case of
- * another namespace and a case the user cannot read give the same `NOT_FOUND`.
+ * READ first, namespace isolation, the audience of the current case, what of the parent and the sub-cases is readable)
+ * are owned by [CaseToolService.findCaseCard]; the tool validates its input and formats the result. A missing case, a
+ * case of another namespace and a case the user cannot read give the same `NOT_FOUND`. A case some readers of the
+ * current case cannot see gives its own refusal, which names nobody.
  *
  * @param configName The integration config name, used as tool-name prefix.
  * @param caseToolService Owns the permission and namespace rules.
@@ -75,15 +76,22 @@ class GetCaseTool(
 
             else -> {
                 when (val card = caseToolService.findCaseCard(caseId, context.namespaceId, userId, context.caseId)) {
-                    null -> {
+                    is CaseLookup.NotFound -> {
                         ToolExecutionResult.error(
                             "Case ${CaseReference.of(caseId)} not found or is not accessible in this namespace",
                             errorType = "NOT_FOUND",
                         )
                     }
 
-                    else -> {
-                        ToolExecutionResult.success(format(card), structuredOutput = structured(card))
+                    is CaseLookup.AudienceRefused -> {
+                        ToolExecutionResult.error(
+                            "Case ${CaseReference.of(caseId)} cannot be shown from this case: $AUDIENCE_REFUSED_TEXT",
+                            errorType = "AUDIENCE_RESTRICTED",
+                        )
+                    }
+
+                    is CaseLookup.Found -> {
+                        ToolExecutionResult.success(format(card.value), structuredOutput = structured(card.value))
                     }
                 }
             }

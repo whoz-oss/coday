@@ -15,7 +15,7 @@ import java.util.UUID
  *
  * @property ids List of entity UUIDs to fetch.
  * @property withRemoved When `true`, soft-deleted entities are included in the result.
- *   Defaults to `false`.
+ *   Defaults to `false`. `POST /api/cases/by-ids` ignores it: a deleted case is never returned there.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class GetByIdsRequest(

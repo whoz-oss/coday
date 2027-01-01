@@ -95,7 +95,7 @@ class SearchCasesTool(
             result.cases.isEmpty() ->
                 "No match for '$query' (period: ${period.describe()}). The search is literal (no synonyms, accents or " +
                     "plurals): try another wording, a synonym, another language, or a wider period." +
-                    rowsCappedNotice(result)
+                    rowsCappedNotice(result) + audienceNotice(result)
             else -> {
                 val blocks = result.cases.joinToString("\n\n") { block(it) }
                 val more = result.totalCasesMatched - result.cases.size
@@ -103,6 +103,7 @@ class SearchCasesTool(
                     listOfNotNull(
                         "$more more cases matched and are not shown: narrow the period or use a more precise query.".takeIf { more > 0 },
                         rowsCappedNotice(result).trim().takeIf { it.isNotEmpty() },
+                        audienceNotice(result).trim().takeIf { it.isNotEmpty() },
                         "Read a passage with ${ReadCaseTool.TOOL_NAME}(caseId=<case of the hit>, aroundEventId=<event>).",
                     )
                 "Found '$query' in ${result.totalCasesMatched} cases (period: ${period.describe()}), most recent hit first. " +
@@ -114,6 +115,13 @@ class SearchCasesTool(
         when {
             result.rowsCapped ->
                 " The search stopped at the ${CaseHistoryService.MAX_ROWS} most recent matching messages: narrow the period."
+            else -> ""
+        }
+
+    /** Says that some cases were left out, without saying which: see [AUDIENCE_NOT_SEARCHED_TEXT]. */
+    private fun audienceNotice(result: SearchResult): String =
+        when {
+            result.audienceRestricted -> " Some cases were not searched: $AUDIENCE_NOT_SEARCHED_TEXT."
             else -> ""
         }
 
