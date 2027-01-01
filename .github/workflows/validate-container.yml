@@ -1,0 +1,54 @@
+name: Validate the AgentOS container image
+
+# Builds the AgentOS service image and runs agentos/scripts/verify-container.sh against it: the container must become
+# healthy, run as user 10001 and refuse to start without a gateway token. The build compiles every plugin, so it takes
+# several minutes: the workflow only runs when an input of the image changes, and is separate from validate.yml for
+# that reason. It does not run on draft pull requests; mark the pull request ready, or start it by hand.
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    branches:
+      - master
+      - 'hotfix/*'
+      - 'workstream/**'
+    paths:
+      - 'agentos/agentos-service/Dockerfile'
+      - 'agentos/.dockerignore'
+      - 'agentos/docker-compose.yml'
+      - 'agentos/scripts/verify-container.sh'
+      - 'agentos/gradle/libs.versions.toml'
+      - 'agentos/settings.gradle.kts'
+      - 'agentos/build.gradle.kts'
+      - 'agentos/agentos-service/src/main/resources/application.yml'
+      - 'agentos/agentos-service/src/main/resources/application-docker.yml'
+      - '.github/workflows/validate-container.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-container-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: agentos
+
+      - name: Build the image and verify it
+        run: bash agentos/scripts/verify-container.sh
+
+      - name: Container log on failure
+        if: failure()
+        run: docker ps --all --filter 'name=agentos-verify' --format '{{.Names}} {{.Status}}' || true

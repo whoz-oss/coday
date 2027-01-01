@@ -117,11 +117,12 @@ spring:
 
 ## Docker
 
-```dockerfile
-FROM eclipse-temurin:17-jre-alpine
-COPY build/libs/agentos-*.jar app.jar
-EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+The service image is built from `agentos-service/Dockerfile` (build context: this `agentos/` directory) and runs as
+user `10001`, on port `8124`, with the default plugins in `/app/plugins`. It starts in `auth` mode only and needs
+`AGENTOS_SECURITY_GATEWAY_TOKEN`. Running, health, backup and restore: [docs/operations.md](docs/operations.md).
+
+```bash
+docker build -f agentos-service/Dockerfile -t agentos-service:latest .
 ```
 
 ## Whoz Integration

@@ -91,9 +91,13 @@ case $COMMAND in
     
     docker-run)
         print_info "Running AgentOS in Docker..."
-        docker run -p 8080:8080 \
-            -v "$(pwd)/plugins:/app/plugins:ro" \
-            -v "$(pwd)/logs:/app/logs" \
+        # The image starts in auth mode only: AGENTOS_SECURITY_GATEWAY_TOKEN (32+ characters) must be in the
+        # environment of this script. Published on loopback: the identity headers are those of the gateway.
+        docker run -p 127.0.0.1:8124:8124 \
+            -e AGENTOS_SECURITY_GATEWAY_TOKEN \
+            -e AGENTOS_ENCRYPTION_KEY="${AGENTOS_ENCRYPTION_KEY:-NONE}" \
+            -e AGENTOS_ENCRYPTION_SALT="${AGENTOS_ENCRYPTION_SALT:-NONE}" \
+            -v agentos-data:/app/data \
             agentos-service:latest
         ;;
     
@@ -114,7 +118,7 @@ case $COMMAND in
     
     health)
         print_info "Checking service health..."
-        curl -s http://localhost:8080/actuator/health | jq '.' || \
+        curl -s http://localhost:8124/management/health | jq '.' || \
             print_error "Service is not running or health check failed"
         ;;
     
