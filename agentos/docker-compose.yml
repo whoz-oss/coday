@@ -1,26 +1,28 @@
-version: '3.8'
-
 services:
   agentos-service:
     build:
+      # The whole agentos/ tree: the Gradle build includes every module (see agentos-service/Dockerfile).
       context: .
       dockerfile: agentos-service/Dockerfile
     image: agentos-service:latest
     container_name: agentos-service
     ports:
-      - "8080:8080"
+      # Loopback only: in `auth` mode AgentOS trusts the identity headers of its gateway, so it is meant to be
+      # reached through that gateway. Publish on another address deliberately, not by default.
+      - "127.0.0.1:8124:8124"
     environment:
       # Spring Boot configuration
       - SPRING_PROFILES_ACTIVE=docker
-      - SERVER_PORT=8080
 
       # Security: a container listens on every interface, so AgentOS only starts in auth mode, reading
       # identity headers from the gateway that sends this shared token (at least 32 characters).
       - AGENTOS_SECURITY_MODE=auth
       - AGENTOS_SECURITY_GATEWAY_TOKEN=${AGENTOS_SECURITY_GATEWAY_TOKEN:?set a random gateway token of 32+ characters}
 
-      # PF4J configuration
-      - AGENTOS_PLUGINS_DIR=/app/plugins
+      # Encryption of stored secrets: a random key (at least 32 characters, `openssl rand -base64 32`) and a hex salt
+      # (`openssl rand -hex 16`). Set both to NONE to store secrets in clear text, for a trial only.
+      - AGENTOS_ENCRYPTION_KEY=${AGENTOS_ENCRYPTION_KEY:?set a random key of 32+ characters, or NONE for a trial}
+      - AGENTOS_ENCRYPTION_SALT=${AGENTOS_ENCRYPTION_SALT:?set a hex salt of 16+ characters, or NONE for a trial}
 
       # JVM options
       - JAVA_OPTS=-Xmx512m -Xms256m -XX:+UseG1GC
@@ -32,26 +34,18 @@ services:
       # Logging
       - LOGGING_LEVEL_ROOT=INFO
       - LOGGING_LEVEL_IO_WHOZOSS_AGENTOS=INFO
-      - LOGGING_LEVEL_IO_WHOZOSS_FACTORY=DEBUG
 
     volumes:
-      # Keep managed Git repositories and case worktrees across container restarts.
+      # The graph database (/app/data/database) and the Exchange (/app/data/exchange): keep them across container
+      # restarts, and back them up together (see docs/operations.md).
       - agentos-data:/app/data
-      # Mount plugins directory for hot-reload
-      - ./plugins:/app/plugins:ro
-
-      # Optional: Mount logs directory
-      - ./logs:/app/logs
+      # The default plugins are in the image (/app/plugins). To add plugins, build an image FROM this one that copies
+      # their JARs there: a bind mount on /app/plugins would hide the default ones.
 
     networks:
       - agentos-network
 
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+    # The health check is the one of the image (/management/health on port 8124).
 
     restart: unless-stopped
 
@@ -65,12 +59,14 @@ services:
           cpus: '0.5'
           memory: 512M
 
+  # Standalone Neo4j server, only used when AgentOS runs with AGENTOS_PERSISTENCE_MODE=neo4j (the default is the
+  # embedded database, stored in the agentos-data volume). Published on loopback only.
   neo4j:
     image: neo4j:5.26-community
     container_name: agentos-neo4j
     ports:
-      - "7474:7474"   # Browser UI
-      - "7687:7687"   # Bolt protocol
+      - "127.0.0.1:7474:7474"   # Browser UI
+      - "127.0.0.1:7687:7687"   # Bolt protocol
     environment:
       - NEO4J_AUTH=neo4j/agentos-dev
       - NEO4J_PLUGINS=["apoc"]
@@ -93,7 +89,5 @@ networks:
 
 volumes:
   agentos-data:
-  plugins-data:
-  logs-data:
   neo4j-data:
   neo4j-logs:

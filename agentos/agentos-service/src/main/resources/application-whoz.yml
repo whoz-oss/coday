@@ -10,6 +10,14 @@ agentos:
     # This instance runs agent loop workflows, which start cases for other users: enable it here.
     # See agentos.case-plugin.for-user-enabled in application.yml for the security rationale.
     for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:true}
+  usage:
+    # LLM usage accounting and the run-cost guard, stated here so that the hosted profile does not depend on the
+    # shared default of application.yml. The environment variable stays the way to switch the feature off.
+    enabled: ${AGENTOS_USAGE_ENABLED:true}
+  limits:
+    # Amount a run may spend before it asks for a confirmation, in the currency unit of the model prices. Stated
+    # here for the same reason as usage.enabled. Only applies while usage tracking is on.
+    run-cost-threshold: ${AGENTOS_LIMITS_RUN_COST_THRESHOLD:2}
 server:
   # Reached by the platform through its gateway: listen on every interface unless told otherwise.
   address: ${AGENTOS_SERVER_ADDRESS:0.0.0.0}

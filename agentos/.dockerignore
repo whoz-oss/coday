@@ -28,6 +28,11 @@ docs/
 .github/
 project.json
 
+# Local environment files and secrets never belong to an image layer
+.env
+.env.*
+!.env.example
+
 # Logs
 *.log
 logs/
