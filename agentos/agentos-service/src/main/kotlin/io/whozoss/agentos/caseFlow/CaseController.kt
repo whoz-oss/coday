@@ -80,6 +80,11 @@ class CaseController(
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     private val projectService: ProjectService,
     private val projectAccessPolicy: ProjectAccessPolicy,
+    /**
+     * Builds the session context of a message typed by a client ([MessageSessionContext]). Optional, like the other
+     * late additions: a controller built without it still drops every key a client may not post, and adds no identity.
+     */
+    private val messageSessionContext: MessageSessionContext? = null,
 ) : CaseApi {
     @GetMapping("/{id}")
     @PreAuthorize("hasPermission(#id, 'Case', 'READ')")
@@ -88,14 +93,25 @@ class CaseController(
         @PathVariable id: UUID,
     ): CaseDto = caseService.getById(id).withCallerMeta(userService.getCurrentUser().id.toString())
 
+    /**
+     * POST /api/cases/by-ids — the cases among the given ids that the caller may read.
+     *
+     * The read permission is checked for the whole set in one batch query, before any case is loaded, and an id that
+     * is unknown, deleted or not readable is simply absent from the answer: the three cannot be told apart. Deleted
+     * cases are never returned, whatever [SdkGetByIdsRequest.withRemoved] says: the field stays in the request for
+     * compatibility and is ignored here.
+     */
     @PostMapping("/by-ids", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("isAuthenticated()")
     override fun getByIds(
         @RequestBody request: SdkGetByIdsRequest,
-    ): List<CaseDto> =
-        caseService
-            .findByIds(request.ids, request.withRemoved)
-            .withCallerMeta(userService.getCurrentUser().id.toString())
+    ): List<CaseDto> {
+        val userId = userService.getCurrentUser().id.toString()
+        val readable = permissionService.readableIds(userId, EntityType.CASE, request.ids.map { it.toString() })
+        return caseService
+            .findByIds(request.ids.filter { it.toString() in readable }, withRemoved = false)
+            .withCallerMeta(userId)
+    }
 
     /**
      * GET /api/cases/by-parentId/{parentId} — list cases in a namespace.
@@ -409,10 +425,27 @@ class CaseController(
             content = request.toMessageContent(),
             mode = request.mode,
             rerunOf = request.rerunOf,
-            sessionContext = request.sessionContext,
+            sessionContext = sessionContextOf(request.sessionContext, user, caseId),
         )
         logger.debug { "Message added to case: $caseId" }
     }
+
+    /**
+     * What the session context of a message typed by a client becomes: only the keys an instance allows a client to post,
+     * and the identity of the sender written by the server, never taken from the request ([MessageSessionContext]).
+     * A case that cannot be read here is left to the service, which answers it.
+     */
+    private fun sessionContextOf(
+        posted: Map<String, Any?>?,
+        user: io.whozoss.agentos.user.User,
+        caseId: UUID,
+    ): Map<String, Any?>? =
+        when (val builder = messageSessionContext) {
+            null -> acceptClientContext(posted, SessionContextKeys.DEFAULT_CLIENT_KEYS).takeIf { it.isNotEmpty() }
+            else ->
+                caseService.findById(caseId)?.let { builder.forUserMessage(posted, user, it.namespaceId) }
+                    ?: acceptClientContext(posted, SessionContextKeys.DEFAULT_CLIENT_KEYS).takeIf { it.isNotEmpty() }
+        }
 
     @PostMapping("/{caseId}/interrupt")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")

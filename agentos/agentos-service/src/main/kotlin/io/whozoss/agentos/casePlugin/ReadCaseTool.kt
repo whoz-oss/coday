@@ -12,8 +12,10 @@ import java.util.UUID
  *
  * The LLM passes a [Input.caseId] string: the case reference `agentos://case/<uuid>`, a bare UUID, or a link with
  * `case=<uuid>` (see [CaseReference.parse]). The tool delegates to [caseEventsLoader]
- * which enforces namespace isolation — it returns null when the case does not exist or
- * belongs to a different namespace.
+ * which enforces namespace isolation and the audience rule: it answers [CaseLookup.NotFound] when the case does not
+ * exist, belongs to a different namespace or may not be read by the caller, and [CaseLookup.AudienceRefused] when
+ * the caller may read it but some of the people who read the current case cannot. The second is worded so that it
+ * names nobody.
  *
  * The transcript is formatted by [CaseTranscriptFormatter] as numbered entries (numbered from 0, the number is the
  * `offset` of the entry). It is bounded: at most [Input.limit] entries (default [DEFAULT_LIMIT]) and about
@@ -27,7 +29,7 @@ import java.util.UUID
 class ReadCaseTool(
     private val configName: String?,
     private val includesTechnicalEvents: Boolean,
-    private val caseEventsLoader: (caseId: UUID, namespaceId: UUID) -> List<CaseEvent>?,
+    private val caseEventsLoader: (caseId: UUID, namespaceId: UUID) -> CaseLookup<List<CaseEvent>>,
 ) : StandardTool<ReadCaseTool.Input> {
 
     /**
@@ -72,14 +74,18 @@ class ReadCaseTool(
                         "a case id, or a link containing case=<uuid>",
                     errorType = "INVALID_INPUT",
                 )
-                else -> when (val events = caseEventsLoader(targetCaseId, context.namespaceId)) {
-                    null -> ToolExecutionResult.error(
+                else -> when (val found = caseEventsLoader(targetCaseId, context.namespaceId)) {
+                    is CaseLookup.NotFound -> ToolExecutionResult.error(
                         output = "Case '${CaseReference.of(targetCaseId)}' not found or is not accessible in this namespace",
                         errorType = "NOT_FOUND",
                     )
-                    else -> when {
-                        events.isEmpty() -> ToolExecutionResult.success("Case has no events")
-                        else -> read(targetCaseId, input, events)
+                    is CaseLookup.AudienceRefused -> ToolExecutionResult.error(
+                        output = "Case '${CaseReference.of(targetCaseId)}' cannot be read from this case: $AUDIENCE_REFUSED_TEXT",
+                        errorType = "AUDIENCE_RESTRICTED",
+                    )
+                    is CaseLookup.Found -> when {
+                        found.value.isEmpty() -> ToolExecutionResult.success("Case has no events")
+                        else -> read(targetCaseId, input, found.value)
                     }
                 }
             }

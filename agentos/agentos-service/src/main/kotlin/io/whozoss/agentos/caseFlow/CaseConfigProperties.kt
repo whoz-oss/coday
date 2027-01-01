@@ -17,6 +17,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * - AGENTOS_CASE_ROOM_OBSERVER_ENABLED
  * - AGENTOS_CASE_ROOM_OBSERVER_DEBOUNCE_MS
  * - AGENTOS_CASE_ROOM_OBSERVER_DISMISS_COOLDOWN_MESSAGES
+ * - AGENTOS_CASE_CLIENT_SESSION_CONTEXT_KEYS
  *
  * Example (application.yml):
  * ```yaml
@@ -121,4 +122,24 @@ data class CaseConfigProperties(
      * Defaults to 3.
      */
     val roomObserverDismissCooldownMessages: Int = 3,
-)
+
+    /**
+     * The keys of the session context that a client may post with a message (`POST /api/cases/{id}/messages`). Every
+     * other key of what a client sends is dropped, so that a client cannot write what the agents read as coming from
+     * the server. The identity of the sender (`userContext`, `preferredLanguage`) is never posted: the server builds it
+     * from its own records, and the keys the server writes itself cannot be listed here, or the startup stops (see
+     * [SessionContextKeys.RESERVED_FOR_SERVER]). The context the scheduler, the chat bridge and the case starter
+     * build is not affected: it does not come from a client.
+     *
+     * Comma-separated in `AGENTOS_CASE_CLIENT_SESSION_CONTEXT_KEYS`. Defaults to `flowConfiguration`, the recipe of a
+     * LOOP agent that the launch page sends. An empty value accepts no key at all.
+     */
+    val clientSessionContextKeys: List<String> = SessionContextKeys.DEFAULT_CLIENT_KEYS,
+) {
+    init {
+        val reserved = clientSessionContextKeys.map { it.trim() }.filter { it in SessionContextKeys.RESERVED_FOR_SERVER }
+        require(reserved.isEmpty()) {
+            "agentos.case.client-session-context-keys cannot list keys the server writes itself: $reserved"
+        }
+    }
+}

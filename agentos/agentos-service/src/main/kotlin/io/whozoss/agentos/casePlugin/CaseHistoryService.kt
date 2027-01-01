@@ -3,6 +3,7 @@ package io.whozoss.agentos.casePlugin
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.summaryText
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseAudience
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -121,11 +122,15 @@ data class CaseHits(
  * @param totalCasesMatched Cases that matched, before the cap on the cases shown.
  * @param rowsCapped True when the search stopped at the most recent [CaseHistoryService.MAX_ROWS] messages
  *   that contain the term: older ones may exist.
+ * @param audienceRestricted True when some cases of the user were left out of the search because some of the people
+ *   who read the current case cannot read them (see [io.whozoss.agentos.caseFlow.CaseAudience]). It says nothing of
+ *   which cases, nor of whether they matched.
  */
 data class SearchResult(
     val cases: List<CaseHits>,
     val totalCasesMatched: Int,
     val rowsCapped: Boolean,
+    val audienceRestricted: Boolean = false,
 )
 
 /**
@@ -153,6 +158,13 @@ data class SearchResult(
  * -> ToolRegistryService`.
  *
  * It formats nothing for an LLM: the tools do.
+ *
+ * ## Audience
+ *
+ * What a search returns is carried into the current case, so it follows the rule of [CaseAudience]: a case is searched
+ * only when every reader of the current case also reads it. One that some of them cannot read is left out entirely (its
+ * title, its summary and its messages), and so is a sub-case of a tree whose own readers are fewer than those of the
+ * current case. `ListCases` shows titles and short summaries only, and is not narrowed.
  */
 @Service
 class CaseHistoryService(
@@ -160,6 +172,8 @@ class CaseHistoryService(
     private val caseEventService: CaseEventService,
     /** Decides whether the user reads the project of the current case. Null: no project scope, as before projects. */
     private val projectAccessPolicy: ProjectAccessPolicy? = null,
+    /** Tells whether the content of a case may be brought into the current one. Null: a service built by hand applies no rule. */
+    private val caseAudience: CaseAudience? = null,
 ) {
     /** A root case, the cases of its tree, and the activity of the tree. */
     private class Group(
@@ -203,7 +217,9 @@ class CaseHistoryService(
         limit: Int,
     ): SearchResult {
         val needle = term.oneLine()
-        val groups = groups(userId, namespaceId, currentCaseId, period)
+        val inScope = groups(userId, namespaceId, currentCaseId, period)
+        val groups = inScope.restrictedToAudienceOf(currentCaseId)
+        val audienceRestricted = groups.sumOf { it.members.size } < inScope.sumOf { it.members.size }
         val groupByCaseId = groups.flatMap { group -> group.members.map { it.id to group } }.toMap()
         val rows =
             when {
@@ -231,7 +247,27 @@ class CaseHistoryService(
                 remainingHits -= taken
                 CaseHits(group.entry, hits.take(taken), hits.size, fields)
             }
-        return SearchResult(shown, matches.size, rowsCapped = rows.size >= MAX_ROWS)
+        return SearchResult(shown, matches.size, rowsCapped = rows.size >= MAX_ROWS, audienceRestricted = audienceRestricted)
+    }
+
+    /**
+     * The groups that the audience of [currentCaseId] accepts, each reduced to its accepted cases. A group whose root is
+     * refused is dropped whole: its title and its summary are the root's, and a refused root is shown nowhere.
+     */
+    private fun List<Group>.restrictedToAudienceOf(currentCaseId: UUID?): List<Group> {
+        val audience = caseAudience
+        return when {
+            audience == null -> this
+            else -> {
+                val destination = audience.destinationOfCaseId(currentCaseId)
+                mapNotNull { group ->
+                    when {
+                        !destination.accepts(group.root) -> null
+                        else -> Group(group.root, group.members.filter { destination.accepts(it) }, group.lastMessageAt)
+                    }
+                }
+            }
+        }
     }
 
     private fun groups(

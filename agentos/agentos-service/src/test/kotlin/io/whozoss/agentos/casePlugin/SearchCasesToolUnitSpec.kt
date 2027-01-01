@@ -236,4 +236,35 @@ class SearchCasesToolUnitSpec :
 
             tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output shouldContain "stopped at the 300"
         }
+
+        "cases left out for the audience of the current case are announced, without saying which nor who" {
+            val service = mockk<CaseHistoryService>()
+            val case = root()
+            every { service.searchCases(any(), any(), any(), any(), any(), any()) } returns
+                SearchResult(
+                    listOf(CaseHits(case, listOf(hit(case.case.id)), 1, setOf(MatchField.MESSAGE))),
+                    totalCasesMatched = 1,
+                    rowsCapped = false,
+                    audienceRestricted = true,
+                )
+
+            val output = tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output
+
+            output shouldContain "Some cases were not searched: some people of this case cannot see them."
+        }
+
+        "the audience notice is also given when nothing is found" {
+            val service = mockk<CaseHistoryService>()
+            every { service.searchCases(any(), any(), any(), any(), any(), any()) } returns
+                SearchResult(emptyList(), 0, rowsCapped = false, audienceRestricted = true)
+
+            tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output shouldContain "Some cases were not searched"
+        }
+
+        "no notice is given when the audience left nothing out" {
+            val service = mockk<CaseHistoryService>()
+            every { service.searchCases(any(), any(), any(), any(), any(), any()) } returns empty()
+
+            tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output shouldNotContain "not searched"
+        }
     })

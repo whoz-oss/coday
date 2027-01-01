@@ -62,8 +62,9 @@ import java.util.UUID
  * names no endpoint or credential, and what it may widen is bounded by the service.
  *
  * @param caseEventsLoader Lambda injected by [CasePluginConfiguration] that loads the events of a
- *   target case. Returns null when the case does not exist, when its namespace does not match the
- *   caller's, or when the user may not read it (fail-closed).
+ *   target case. Answers [CaseLookup.NotFound] when the case does not exist, when its namespace does not match the
+ *   caller's, or when the user may not read it (fail-closed), and [CaseLookup.AudienceRefused] when some of the people
+ *   who read the current case cannot read the target.
  * @param caseStarterService Starts the cases for [FreeCaseStarterTool]. It reaches `CaseService`
  *   through a `@Lazy` proxy, so injecting it here does not close the
  *   `CaseService -> AgentService -> ToolRegistryService -> plugins` cycle.
@@ -81,7 +82,7 @@ import java.util.UUID
  *   neither listed to the LLM nor available to an agent that names it; the other ten tools are unaffected.
  */
 class CaseToolPlugin(
-    private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?) -> List<CaseEvent>?,
+    private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?, currentCaseId: UUID?) -> CaseLookup<List<CaseEvent>>,
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
     private val caseHistoryService: CaseHistoryService,
@@ -111,11 +112,12 @@ class CaseToolPlugin(
                 ?: true
 
         val userId = context.userId
+        val currentCaseId = context.caseId
         return listOfNotNull(
             ReadCaseTool(
                 configName = configName,
                 includesTechnicalEvents = includesTechnicalEvents,
-                caseEventsLoader = { caseId, ns -> caseEventsLoader(caseId, ns, userId) },
+                caseEventsLoader = { caseId, ns -> caseEventsLoader(caseId, ns, userId, currentCaseId) },
             ),
             FreeCaseStarterTool(
                 configName = configName,

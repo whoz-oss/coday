@@ -42,7 +42,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
-
+import java.util.concurrent.ConcurrentHashMap
 /**
  * SSE endpoint fanning in events from every active case belonging to the current user
  * into a single stream, filtered to the event types a notification client cares about.
@@ -67,6 +67,11 @@ class GlobalCaseEventSseController(
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     /** The wake-up hints of new or changed inbox notifications. Optional: without it the stream carries none. */
     private val notificationBroadcaster: NotificationBroadcaster? = null,
+    /**
+     * Re-checks, at each heartbeat and at each reconciliation, what the user of a stream still reads. Optional: a
+     * controller built without it checks the rights at connection only.
+     */
+    private val accessGuard: SseAccessGuard? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
     private val pollIntervalMs get() = caseConfig.globalEventsPollIntervalMs
@@ -136,7 +141,8 @@ class GlobalCaseEventSseController(
         emitter.sendOpenFrame()
         // Child of streamsJob: cancelling this scope ends only this connection, cancelling streamsJob ends them all.
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(streamsJob))
-        val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine
+        // Read by the reconciliation loop and by the heartbeat, which drops the collectors of cases that are gone.
+        val childJobs = ConcurrentHashMap<UUID, Job>()
 
         // While this connection is open the user is counted as connected: the presence count stays accurate.
         // Counted out when the scope ends, once, however it ends: an emitter callback, a failed write or a shutdown.
@@ -149,7 +155,7 @@ class GlobalCaseEventSseController(
         startCaseListUpdateJob(scope, userId, authentication, emitter)
         startNotificationJob(scope, userId, emitter)
         startReconciliationJob(scope, userId, authentication, emitter, childJobs)
-        startHeartbeatJob(scope, emitter, userId)
+        startHeartbeatJob(scope, emitter, userId, childJobs)
 
         emitter.onCompletion {
             logger.debug { "Global SSE emitter completed for user $userId" }
@@ -176,8 +182,8 @@ class GlobalCaseEventSseController(
      * that dropped out (ended, evicted, or no longer accessible). Cases present in both
      * the previous and new set are left completely untouched.
      *
-     * Runs as a single sequential coroutine per connection, so [childJobs] needs no
-     * synchronization — there is nothing else that could race against it.
+     * Runs as a single sequential coroutine per connection. [childJobs] is shared with the heartbeat, which may only
+     * cancel and remove the collector of a case that is no longer readable, so the map is concurrent.
      */
     private fun startReconciliationJob(
         scope: CoroutineScope,
@@ -193,11 +199,15 @@ class GlobalCaseEventSseController(
                         withAuthentication(authentication) {
                             caseService.findConcerningUser(userId)
                         }
-                    val visibleCases =
+                    val active =
                         resolveVisibleActiveCases(
                             concerningCases,
                             caseService.getAllLiveViews(),
                         )
+                    // A direct relation is not always a right to read: a project case is readable only while its
+                    // holder is still in the project. What the user can no longer read is not followed.
+                    val readable = accessGuard?.readableCases(userId, active.map { it.id })
+                    val visibleCases = if (readable == null) active else active.filter { it.id in readable }
                     val visibleIds = visibleCases.map { it.id }.toSet()
 
                     // Dropped out: cancel only that case's collector, nothing else.
@@ -377,10 +387,23 @@ class GlobalCaseEventSseController(
         scope: CoroutineScope,
         emitter: SseEmitter,
         userId: UUID,
+        childJobs: MutableMap<UUID, Job>,
     ): Job =
         scope.launch {
             while (isActive) {
                 delay(heartbeatIntervalMs)
+                // The stream belongs to a user: one that no longer exists ends it. A case the user can no longer read,
+                // or that was deleted, stops being followed, and the others go on.
+                if (accessGuard != null) {
+                    if (!accessGuard.isActiveUser(userId)) {
+                        accessGuard.revoke(emitter)
+                        scope.cancel()
+                        return@launch
+                    }
+                    val followed = childJobs.keys.toList()
+                    val readable = accessGuard.readableCases(userId, followed)
+                    followed.filter { it !in readable }.forEach { childJobs.remove(it)?.cancel() }
+                }
                 try {
                     // SSE comment — ignored by EventSource but forces a socket write.
                     emitter.send(

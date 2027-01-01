@@ -4,8 +4,10 @@ import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
+import io.whozoss.agentos.caseEvent.SseAccessGuard
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
+import io.whozoss.agentos.user.UserService
 import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,10 @@ import java.util.concurrent.atomic.AtomicLong
 class NamespaceCaseInvalidationSseController(
     private val broadcaster: NamespaceCaseInvalidationBroadcaster,
     private val caseConfig: CaseConfigProperties,
+    /** Who opened a stream, captured at connection. Optional: without it (or the guard) no access is re-checked. */
+    private val userService: UserService? = null,
+    /** Re-checks at each heartbeat that the user of a stream still reads its namespace. */
+    private val accessGuard: SseAccessGuard? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
 
@@ -59,9 +65,11 @@ class NamespaceCaseInvalidationSseController(
         // Nothing else is sent before an invalidation or the first heartbeat: the headers would wait (sendOpenFrame).
         emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // The security context is cleared once this request has returned: the user is captured now, for the heartbeat.
+        val userId = accessGuard?.let { userService?.getCurrentUser()?.id }
 
         startInvalidationJob(scope, emitter, namespaceId)
-        startHeartbeatJob(scope, emitter, namespaceId)
+        startHeartbeatJob(scope, emitter, namespaceId, userId)
 
         emitter.onCompletion { scope.cancel() }
         emitter.onTimeout { scope.cancel() }
@@ -99,10 +107,17 @@ class NamespaceCaseInvalidationSseController(
         scope: CoroutineScope,
         emitter: SseEmitter,
         namespaceId: UUID,
+        userId: UUID?,
     ): Job =
         scope.launch {
             while (isActive) {
                 delay(heartbeatIntervalMs)
+                // Before the keep-alive: a user who lost the namespace gets the closing frame instead.
+                if (accessGuard != null && userId != null && !accessGuard.canReadNamespace(userId, namespaceId)) {
+                    accessGuard.revoke(emitter)
+                    scope.cancel()
+                    return@launch
+                }
                 try {
                     emitter.send(SseEmitter.event().comment("keep-alive"))
                 } catch (error: Exception) {

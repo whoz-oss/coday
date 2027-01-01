@@ -53,4 +53,15 @@ object SessionContextKeys {
      * [io.whozoss.agentos.agent.AgentLoop] for how it is used.
      */
     const val FLOW_CONFIGURATION = "flowConfiguration"
+
+    /**
+     * The keys a client can never post, whatever the configuration says: [HAND_RAISE] marks a message written by the
+     * server, and [USER_CONTEXT] and [PREFERRED_LANGUAGE] are the identity of the sender, which the server builds from
+     * its own records ([MessageSessionContext]). Listing one in `agentos.case.client-session-context-keys` stops the
+     * startup.
+     */
+    val RESERVED_FOR_SERVER: Set<String> = setOf(HAND_RAISE, USER_CONTEXT, PREFERRED_LANGUAGE)
+
+    /** The keys a client may post when the instance says nothing: the recipe a LOOP agent is launched with. */
+    val DEFAULT_CLIENT_KEYS: List<String> = listOf(FLOW_CONFIGURATION)
 }

@@ -182,6 +182,26 @@ class PermissionServiceImpl(
         }
     }
 
+    override fun readableIds(
+        userId: String,
+        entityType: EntityType,
+        ids: Collection<String>,
+    ): Set<String> =
+        when {
+            ids.isEmpty() -> emptySet()
+            isSuperAdmin(userId) -> ids.toSet()
+            else -> filterVisibleIds(userId, entityType, ids, Action.READ)
+        }
+
+    /** Fail-closed: a malformed id, an unknown user or a failing lookup is not a super-admin. */
+    private fun isSuperAdmin(userId: String): Boolean =
+        try {
+            userService.findById(UUID.fromString(userId))?.isAdmin == true
+        } catch (e: Exception) {
+            logger.debug { "Could not resolve the user for a batch read check (${e::class.simpleName})" }
+            false
+        }
+
     override fun listRelationsForUsers(
         entityType: EntityType,
         entityId: String,

@@ -45,24 +45,26 @@ class CasePluginConfigurationUnitSpec :
             properties,
         )
 
-        "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
+        "ReadCase reads through the CaseToolService, with the namespace, the user and the current case of the ToolContext" {
             val caseId = UUID.randomUUID()
+            val currentCaseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
-            every { caseToolService.findCaseEvents(caseId, namespaceId, userId) } returns emptyList<CaseEvent>()
+            every { caseToolService.findCaseEvents(caseId, namespaceId, userId, currentCaseId) } returns
+                CaseLookup.Found(emptyList<CaseEvent>())
             val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
-            val ctx = context(userId)
+            val ctx = context(userId).copy(runCaseId = currentCaseId)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
 
             val result = readCase.execute(ReadCaseTool.Input(caseId = caseId.toString()), ctx)
 
             result.success shouldBe true
-            verify(exactly = 1) { caseToolService.findCaseEvents(caseId, namespaceId, userId) }
+            verify(exactly = 1) { caseToolService.findCaseEvents(caseId, namespaceId, userId, currentCaseId) }
         }
 
-        "a null from the CaseToolService is the NOT_FOUND of ReadCase, whatever the reason" {
+        "a not found from the CaseToolService is the NOT_FOUND of ReadCase, whatever the reason" {
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
-            every { caseToolService.findCaseEvents(any(), any(), any()) } returns null
+            every { caseToolService.findCaseEvents(any(), any(), any(), any()) } returns CaseLookup.NotFound
             val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
@@ -76,14 +78,14 @@ class CasePluginConfigurationUnitSpec :
         "an anonymous run hands a null user to the CaseToolService, which decides" {
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
-            every { caseToolService.findCaseEvents(caseId, namespaceId, null) } returns null
+            every { caseToolService.findCaseEvents(caseId, namespaceId, null, null) } returns CaseLookup.NotFound
             val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(null)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
 
             readCase.execute(ReadCaseTool.Input(caseId = caseId.toString()), ctx).errorType shouldBe "NOT_FOUND"
 
-            verify(exactly = 1) { caseToolService.findCaseEvents(caseId, namespaceId, null) }
+            verify(exactly = 1) { caseToolService.findCaseEvents(caseId, namespaceId, null, null) }
         }
 
         "ShareCase shares through the CaseSharingService of the configuration" {
@@ -137,7 +139,7 @@ class CasePluginConfigurationUnitSpec :
         "GetCase gets the card through the CaseToolService of the configuration, with the namespace, the user and the current case of the ToolContext" {
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
-            every { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) } returns null
+            every { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) } returns CaseLookup.NotFound
             val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val getCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<GetCaseTool>().single()

@@ -4,8 +4,10 @@ import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
+import io.whozoss.agentos.caseEvent.SseAccessGuard
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
+import io.whozoss.agentos.user.UserService
 import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +38,10 @@ class NamespaceCaseListUpdateSseController(
     private val broadcaster: NamespaceCaseListUpdateBroadcaster,
     private val caseConfig: CaseConfigProperties,
     private val parentScope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+    /** Who opened a stream, captured at connection. Optional: without it (or the guard) no access is re-checked. */
+    private val userService: UserService? = null,
+    /** Re-checks at each heartbeat that the user of a stream still reads its namespace. */
+    private val accessGuard: SseAccessGuard? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
 
@@ -58,6 +64,8 @@ class NamespaceCaseListUpdateSseController(
     @HideOnAccessDenied
     fun streamCaseListUpdates(@PathVariable namespaceId: UUID): SseEmitter {
         val emitter = SseEmitter(0L)
+        // The security context is cleared once this request has returned: the user is captured now, for the heartbeat.
+        val userId = accessGuard?.let { userService?.getCurrentUser()?.id }
         // Nothing else is sent before an update or the first heartbeat: the headers would wait as long (sendOpenFrame).
         emitter.sendOpenFrame()
         val connectionJob = SupervisorJob(parentScope.coroutineContext[Job])
@@ -72,7 +80,7 @@ class NamespaceCaseListUpdateSseController(
             }
         }
 
-        jobs = startConnectionJobs(connectionScope, emitter, namespaceId, cleanup)
+        jobs = startConnectionJobs(connectionScope, emitter, namespaceId, cleanup, userId)
         emitter.onCompletion(cleanup)
         emitter.onTimeout(cleanup)
         emitter.onError { cleanup() }
@@ -84,6 +92,7 @@ class NamespaceCaseListUpdateSseController(
         emitter: SseEmitter,
         namespaceId: UUID,
         cleanup: () -> Unit,
+        userId: UUID? = null,
     ): Pair<Job, Job> {
         val updateJob =
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -111,6 +120,11 @@ class NamespaceCaseListUpdateSseController(
                 try {
                     while (isActive) {
                         delay(heartbeatIntervalMs)
+                        // Before the keep-alive: a user who lost the namespace gets the closing frame instead.
+                        if (accessGuard != null && userId != null && !accessGuard.canReadNamespace(userId, namespaceId)) {
+                            accessGuard.revoke(emitter)
+                            return@launch
+                        }
                         emitter.send(SseEmitter.event().comment("keep-alive"))
                     }
                 } catch (e: CancellationException) {

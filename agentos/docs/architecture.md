@@ -16,7 +16,7 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | `agent` | `AgentService` / `AgentRegistry` / `AgentDiscoveryService` — runtime agent lifecycle |
 | `aiModel` | `AiModelRegistry` / `AiModelDiscoveryService` — AI model configuration registry; `ModelResolver` — model + provider (with user overlays) for a namespace, shared by agent resolution and the generation features |
 | `aiProvider` | `AiProviderRegistry` / `AiProviderDiscoveryService` — AI provider registry |
-| `caseFlow` | `Case` / `CaseService` / `CaseController` — case (conversation) lifecycle |
+| `caseFlow` | `Case` / `CaseService` / `CaseController` — case (conversation) lifecycle; `CaseAudience` — who reads a case, and whether one case's content may be brought into another |
 | `caseEvent` | `CaseEvent` subtypes, emitter, SSE controller — event streaming |
 | `chat` | `ChatClientProvider` / `ChatModelFactory` — Spring AI client construction |
 | `configAgent` | Built-in `AGENTOS_CONFIG` integration: read and propose tools, frozen plans, server-side apply (see `config-agent.md`) |

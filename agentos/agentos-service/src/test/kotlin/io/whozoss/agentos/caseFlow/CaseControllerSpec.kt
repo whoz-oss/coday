@@ -1334,6 +1334,7 @@ class CaseControllerSpec :
             val noMsg = caseEntity(title = "no messages")
             val msgTimestamp = Instant.parse("2025-06-01T10:00:00Z")
             every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(any(), EntityType.CASE, any()) } answers { thirdArg<Collection<String>>().toSet() }
             every { caseService.findByIds(any(), any()) } returns listOf(withMsg, noMsg)
             every {
                 caseEventService.findLastMessageTimestamps(listOf(withMsg.id, noMsg.id))
@@ -1353,6 +1354,7 @@ class CaseControllerSpec :
             val starred = caseEntity(title = "favorited")
             val plain = caseEntity(title = "plain")
             every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(any(), EntityType.CASE, any()) } answers { thirdArg<Collection<String>>().toSet() }
             every { caseService.findByIds(any(), any()) } returns listOf(starred, plain)
             every {
                 favoriteService.listDirectRelations(callerId.toString(), EntityType.CASE)
@@ -1366,6 +1368,72 @@ class CaseControllerSpec :
 
             result.single { it.id == starred.metadata.id }.favorite shouldBe true
             result.single { it.id == plain.metadata.id }.favorite shouldBe false
+        }
+
+        // -------------------------------------------------------------------------
+        // getByIds: what the caller reads, in one batch
+        // -------------------------------------------------------------------------
+
+        "getByIds returns only the cases the caller reads: unreadable and unknown ids are absent" {
+            val readable = caseEntity(title = "readable")
+            val unreadable = caseEntity(title = "unreadable")
+            val unknownId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(callerId.toString(), EntityType.CASE, any()) } returns setOf(readable.id.toString())
+            every { caseService.findByIds(listOf(readable.id), false) } returns listOf(readable)
+
+            val result =
+                controller.getByIds(
+                    io.whozoss.agentos.sdk.api.common
+                        .GetByIdsRequest(listOf(readable.id, unreadable.id, unknownId)),
+                )
+
+            result.map { it.id } shouldBe listOf(readable.id)
+            // The unreadable case is never even loaded: the permission is asked for the whole set first.
+            verify(exactly = 0) { caseService.findByIds(match { unreadable.id in it }, any()) }
+        }
+
+        "getByIds asks the permission of the whole set in one batch" {
+            val ids = List(5) { UUID.randomUUID() }
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(any(), EntityType.CASE, any()) } returns emptySet()
+            every { caseService.findByIds(any(), any()) } returns emptyList()
+
+            controller.getByIds(io.whozoss.agentos.sdk.api.common.GetByIdsRequest(ids)) shouldBe emptyList()
+
+            verify(exactly = 1) { permissionService.readableIds(callerId.toString(), EntityType.CASE, ids.map { it.toString() }) }
+            verify(exactly = 0) { permissionService.hasPermission(any(), any(), any(), any()) }
+        }
+
+        "getByIds ignores withRemoved: a deleted case is never asked for" {
+            val live = caseEntity(title = "live")
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(any(), EntityType.CASE, any()) } answers { thirdArg<Collection<String>>().toSet() }
+            every { caseService.findByIds(any(), false) } returns listOf(live)
+
+            val result =
+                controller.getByIds(
+                    io.whozoss.agentos.sdk.api.common
+                        .GetByIdsRequest(listOf(live.id), withRemoved = true),
+                )
+
+            result.map { it.id } shouldBe listOf(live.id)
+            verify(exactly = 0) { caseService.findByIds(any(), true) }
+        }
+
+        "getByIds keeps the metadata of the caller on the cases it returns" {
+            val starred = caseEntity(title = "favorited")
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.readableIds(any(), EntityType.CASE, any()) } returns setOf(starred.id.toString())
+            every { caseService.findByIds(any(), any()) } returns listOf(starred)
+            every {
+                favoriteService.listDirectRelations(callerId.toString(), EntityType.CASE)
+            } returns mapOf(starred.metadata.id.toString() to DirectRelation(PermissionRelation.ADMIN, favorite = true))
+
+            val result = controller.getByIds(io.whozoss.agentos.sdk.api.common.GetByIdsRequest(listOf(starred.id)))
+
+            result.single().favorite shouldBe true
+            result.single().role shouldBe PermissionRelation.ADMIN.name
         }
 
         // -------------------------------------------------------------------------

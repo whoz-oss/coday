@@ -582,4 +582,52 @@ class PermissionServiceImplSpec :
 
             permissionService.applyShareBatch(EntityType.CASE, entityId, listOf(userId to null)) shouldBe listOf(userId)
         }
+
+        // ---------------------------------------------------------------------------------------------
+        // readableIds: the batch READ check, super-admin bypass included
+        // ---------------------------------------------------------------------------------------------
+
+        "readableIds of nothing is empty and looks nothing up" {
+            permissionService.readableIds(userId, EntityType.CASE, emptyList()) shouldBe emptySet()
+
+            verify(exactly = 0) { mockUserService.findById(any(), any()) }
+            verify(exactly = 0) { mockPermissionRepository.filterVisibleIds(any(), any(), any(), any()) }
+        }
+
+        "readableIds gives a super-admin every id, without asking the graph" {
+            every { mockUserService.findById(UUID.fromString(userId)) } returns
+                User(metadata = EntityMetadata(id = UUID.fromString(userId)), externalId = "root", isAdmin = true)
+
+            permissionService.readableIds(userId, EntityType.CASE, listOf("a", "b")) shouldBe setOf("a", "b")
+
+            verify(exactly = 0) { mockPermissionRepository.filterVisibleIds(any(), any(), any(), any()) }
+        }
+
+        "readableIds gives anybody else the ids the graph lets them read, in one call" {
+            every { mockUserService.findById(UUID.fromString(userId)) } returns
+                User(metadata = EntityMetadata(id = UUID.fromString(userId)), externalId = "member")
+            every {
+                mockPermissionRepository.filterVisibleIds(userId, EntityType.CASE, listOf("a", "b", "c"), PermissionRelation.MEMBER)
+            } returns setOf("b")
+
+            permissionService.readableIds(userId, EntityType.CASE, listOf("a", "b", "c")) shouldBe setOf("b")
+
+            verify(exactly = 1) { mockPermissionRepository.filterVisibleIds(any(), any(), any(), any()) }
+        }
+
+        "readableIds is empty when the graph fails: fail-closed" {
+            every { mockUserService.findById(UUID.fromString(userId)) } returns
+                User(metadata = EntityMetadata(id = UUID.fromString(userId)), externalId = "member")
+            every { mockPermissionRepository.filterVisibleIds(any(), any(), any(), any()) } throws IllegalStateException("down")
+
+            permissionService.readableIds(userId, EntityType.CASE, listOf("a")) shouldBe emptySet()
+        }
+
+        "readableIds does not take an unknown user, or a malformed id of user, for a super-admin" {
+            every { mockUserService.findById(UUID.fromString(userId)) } returns null
+            every { mockPermissionRepository.filterVisibleIds(any(), any(), any(), any()) } returns emptySet()
+
+            permissionService.readableIds(userId, EntityType.CASE, listOf("a")) shouldBe emptySet()
+            permissionService.readableIds("not-a-uuid", EntityType.CASE, listOf("a")) shouldBe emptySet()
+        }
     })

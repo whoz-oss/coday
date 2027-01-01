@@ -133,6 +133,27 @@ interface PermissionService {
     ): Set<String>
 
     /**
+     * The ids among [ids] that [userId] may READ, in one batch.
+     *
+     * Unlike [filterVisibleIds], a super-admin reads every id: the bypass is applied here, as [hasPermission] applies
+     * it, so that a batch endpoint answers the same as the single-entity one. An id that names no entity is therefore
+     * in the result for a super-admin: the caller intersects it with the entities it loads. Any other caller gets the
+     * ids their relations reach, and a deleted or unknown entity is never among them.
+     *
+     * Empty [ids] give an empty set without any lookup. Fail-closed: an error gives an empty set.
+     *
+     * @param userId The ID of the user
+     * @param entityType The entity type of [ids]
+     * @param ids The candidate ids
+     * @return The subset of [ids] the user may read
+     */
+    fun readableIds(
+        userId: String,
+        entityType: EntityType,
+        ids: Collection<String>,
+    ): Set<String>
+
+    /**
      * Clears the permission cache for a specific user.
      * Should be called when user permissions change.
      *

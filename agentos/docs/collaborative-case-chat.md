@@ -40,6 +40,24 @@ A **project** has guests too (see [projects.md](projects.md)): a user with no re
 
 An agent can invite a guest with the `ShareCase` tool of the `CASE` integration. The tool shares nothing at first: it suspends the run on a question to the requesting user, written by the server, that names the case and the guest and states the same risk. Only that user's "Share with guest" answer, followed by the agent's identical call (within 30 minutes and before the user's next message), grants the MEMBER role.
 
+## Session context of a message
+
+The session context a client posts with `POST /api/cases/{id}/messages` is not taken as it comes. Only the keys listed in `agentos.case.client-session-context-keys` (environment variable `AGENTOS_CASE_CLIENT_SESSION_CONTEXT_KEYS`, comma-separated, default `flowConfiguration`, the recipe of a LOOP agent) are kept; every other key is dropped, and one DEBUG line names the dropped **keys**, never their values. An empty value accepts no key.
+
+The identity of the sender is written by the server on every message a user types: `userContext` (with `firstName` and `lastName`) and `preferredLanguage`. They come from the user record and, when an instance configures a `UserContextProvider`, from the provider, merged as the scheduler, the chat bridge and the case starter do it. A client cannot send them: whatever it posts under those keys is replaced. Without a provider, the names come from the user record; when the provider fails, the message still goes through with what the record says.
+
+The keys the server writes itself (`handRaise`, `userContext`, `preferredLanguage`) cannot be listed in the property: the startup stops. Only this endpoint changes: the scheduler, the chat bridge, the case starter and the continuation build their own context.
+
+## Streams
+
+The four server-sent streams (one case, all the cases of a user, the case list of a namespace and its case invalidations) check the right of the person who opened them when it is opened and again at each heartbeat (`agentos.case.sse-heartbeat-interval-ms`). When the person no longer reads the case or the namespace, or it was deleted, the stream sends one last `access-revoked` event with no data, ends, and a reconnection is answered 404. The stream of all the cases of a user stops following a case the user can no longer read and goes on with the others.
+
+## Reading one case from another
+
+What an agent reads of another case is carried into the current one, so the people who read the current case must also read it. The tools `ReadCase`, `GetCase` and `SearchCases` apply one rule: the content of a source case is given only if every reader of the current case is also a reader of the source (`readers(current) ⊆ readers(source)`). One reader of the current case who cannot read the source is enough to refuse.
+
+The readers of a case are its direct members, guests included, and for a project case the members of its project. Namespace administrators and super-admins are left out on both sides: they read every case of their namespace anyway. A refusal says that some people of the current case cannot see the case, and names nobody. `SearchCases` leaves such cases out and says that some were not searched; `GetCase` leaves them out of the parent, the root and the sub-cases. `ListCases` shows titles and short summaries only and is not narrowed. A permission lookup that fails counts as no reader found and refuses, on either side.
+
 ## Compatibility limits
 
 Collaboration is request/SSE opt-in rather than a persistent case-wide flag. A legacy client can still explicitly use its historical auto-agent path on the same case. Multi-server cross-process SSE distribution is not added; the existing runtime/event architecture remains process-local. Agent invocation does not expand `/prompt` aliases in explicit AGENT mode; use the legacy path for prompt workflows.

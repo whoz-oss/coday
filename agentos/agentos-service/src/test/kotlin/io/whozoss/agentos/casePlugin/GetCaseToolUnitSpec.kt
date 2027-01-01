@@ -97,7 +97,7 @@ class GetCaseToolUnitSpec :
         "each accepted form gives the same card" {
             val target = case()
             val service = mockk<CaseToolService>()
-            every { service.findCaseCard(target.id, namespaceId, userId, null) } returns card(target)
+            every { service.findCaseCard(target.id, namespaceId, userId, null) } returns CaseLookup.Found(card(target))
 
             val outputs =
                 listOf(
@@ -144,7 +144,7 @@ class GetCaseToolUnitSpec :
         "a missing and a forbidden case give the same NOT_FOUND wording, with the reference" {
             val missing = UUID.randomUUID()
             val service = mockk<CaseToolService>()
-            every { service.findCaseCard(any(), any(), any(), any()) } returns null
+            every { service.findCaseCard(any(), any(), any(), any()) } returns CaseLookup.NotFound
 
             val result = tool(service).execute(GetCaseTool.Input(case = missing.toString()), context())
             val again = tool(service).execute(GetCaseTool.Input(case = "agentos://case/$missing"), context())
@@ -159,7 +159,7 @@ class GetCaseToolUnitSpec :
             val target = case()
             val current = UUID.randomUUID()
             val service = mockk<CaseToolService>()
-            every { service.findCaseCard(target.id, namespaceId, userId, current) } returns card(target)
+            every { service.findCaseCard(target.id, namespaceId, userId, current) } returns CaseLookup.Found(card(target))
 
             tool(service)
                 .execute(
@@ -177,7 +177,7 @@ class GetCaseToolUnitSpec :
             val child = case("Child", parent = target.id)
             val service = mockk<CaseToolService>()
             every { service.findCaseCard(any(), any(), any(), any()) } returns
-                card(target, parent = parent, root = root, children = listOf(child), total = 3, isCurrent = true)
+                CaseLookup.Found(card(target, parent = parent, root = root, children = listOf(child), total = 3, isCurrent = true))
 
             val output = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context()).output
 
@@ -196,7 +196,7 @@ class GetCaseToolUnitSpec :
         "a root case without summary nor children shows neither a parent, a root nor a sub-cases block" {
             val target = case()
             val service = mockk<CaseToolService>()
-            every { service.findCaseCard(any(), any(), any(), any()) } returns card(target)
+            every { service.findCaseCard(any(), any(), any(), any()) } returns CaseLookup.Found(card(target))
 
             val output = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context()).output
 
@@ -207,13 +207,27 @@ class GetCaseToolUnitSpec :
             output shouldNotContain "this is the current case"
         }
 
+        "an audience refusal is its own error, says what happened, and names nobody" {
+            val target = case()
+            val service = mockk<CaseToolService>()
+            every { service.findCaseCard(any(), any(), any(), any()) } returns CaseLookup.AudienceRefused
+
+            val result = tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context())
+
+            result.success shouldBe false
+            result.errorType shouldBe "AUDIENCE_RESTRICTED"
+            result.output shouldContain "some people of this case cannot see the case you asked to read"
+            result.output shouldContain "agentos://case/${target.id}"
+            result.structuredOutput shouldBe null
+        }
+
         "the structured output holds the card and has every required property of the output schema" {
             val parent = case("Parent")
             val target = case("Target", summary = "s", parent = parent.id)
             val child = case("Child", parent = target.id)
             val service = mockk<CaseToolService>()
             every { service.findCaseCard(any(), any(), any(), any()) } returns
-                card(target, parent = parent, children = listOf(child), total = 1)
+                CaseLookup.Found(card(target, parent = parent, children = listOf(child), total = 1))
             val t = tool(service)
 
             val structured = t.execute(GetCaseTool.Input(case = target.id.toString()), context()).structuredOutput!!

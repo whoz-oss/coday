@@ -61,6 +61,11 @@ class CaseEventSseController(
      * without it simply serves no hand raises.
      */
     private val handRaiseRegistry: CaseHandRaiseRegistry? = null,
+    /**
+     * Re-checks, at each heartbeat, that the user of a stream still reads its case. Optional, like the other late
+     * additions: a controller built without it checks the right at connection only.
+     */
+    private val accessGuard: SseAccessGuard? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
 
@@ -118,6 +123,8 @@ class CaseEventSseController(
         // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
         emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // The security context is cleared once this request has returned: the user is captured now, for the heartbeat.
+        val userId = accessGuard?.let { userService?.getCurrentUser()?.id }
 
         startCaseJob(
             scope = scope,
@@ -131,7 +138,7 @@ class CaseEventSseController(
          // disconnect is detected even when the case is IDLE and emits no events.
          // Without this, the collector coroutine above stays suspended on collect()
          // indefinitely, keeping the SharedFlow subscriber alive and blocking eviction.
-        startHeartbeatJob(scope = scope, emitter = emitter, caseId = caseId)
+        startHeartbeatJob(scope = scope, emitter = emitter, caseId = caseId, userId = userId)
 
         // Presence: a viewer of a shared case is told who else is there, and told again whenever that changes.
         if (collaborative) startPresenceJob(scope = scope, caseId = caseId, emitter = emitter)
@@ -344,10 +351,22 @@ class CaseEventSseController(
             SseEmitter.event().id(event.id.toString()).name(CASE_EVENT_CHANNEL).data(event),
         )
 
-    private fun startHeartbeatJob(scope: CoroutineScope, emitter: SseEmitter, caseId: UUID): Job =
+    private fun startHeartbeatJob(
+        scope: CoroutineScope,
+        emitter: SseEmitter,
+        caseId: UUID,
+        userId: UUID?,
+    ): Job =
         scope.launch {
             while (isActive) {
                 delay(heartbeatIntervalMs)
+                // Before the keep-alive: a user who lost the case gets the closing frame, not one more comment. The
+                // stream is ended, so is the scope, and a reconnection is answered 404 by the endpoint.
+                if (accessGuard != null && userId != null && !accessGuard.canReadCase(userId, caseId)) {
+                    accessGuard.revoke(emitter)
+                    scope.cancel()
+                    return@launch
+                }
                 try {
                     emitter.send(SseEmitter.event().comment("keep-alive"))
                 } catch (e: Exception) {
