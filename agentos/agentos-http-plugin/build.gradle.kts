@@ -7,7 +7,7 @@ plugins {
 
 group = "whoz-oss.agentos"
 version = libs.versions.agentosService.get()
-description = "AgentOS HTTP API plugin - exposes operations of an OpenAPI-described HTTP API as tools"
+description = "AgentOS HTTP plugin - HTTP_API (operations of an OpenAPI-described API as tools) and WEB_FETCH (web page fetch tool)"
 
 java {
     toolchain {
@@ -68,6 +68,10 @@ publishing {
 dependencies {
     implementation(libs.klogger)
 
+    // HTML to Markdown for the WEB_FETCH tool. Bundled in the plugin jar (see tasks.jar below).
+    implementation(libs.flexmark.html2md.converter)
+    implementation(libs.jsoup)
+
     // AgentOS SDK - Contains plugin interfaces
     compileOnly("whoz-oss.agentos:agentos-sdk:${libs.versions.agentosSdk.get()}")
 
@@ -88,6 +92,8 @@ dependencies {
     testImplementation("whoz-oss.agentos:agentos-sdk:${libs.versions.agentosSdk.get()}")
     testImplementation(libs.bundles.jackson)
     testImplementation(libs.okhttp)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.bundles.testing.common)
     testImplementation(libs.pf4j)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -118,7 +124,7 @@ tasks.jar {
             "Plugin-Class" to "io.whozoss.agentos.plugins.http.HttpApiPlugin",
         )
     }
-    // Bundle the runtime classpath (klogger) into the plugin JAR so the plugin classloader
+    // Bundle the runtime classpath (klogger, flexmark, jsoup) into the plugin JAR so the plugin classloader
     // can resolve it independently of the service classpath.
     // Jackson, OkHttp, PF4J and the SDK are declared compileOnly and therefore NOT in
     // runtimeClasspath -- they are provided by the service classloader at runtime.

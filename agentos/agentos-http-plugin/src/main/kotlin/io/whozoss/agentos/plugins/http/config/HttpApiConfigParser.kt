@@ -72,7 +72,7 @@ object HttpApiConfigParser {
     }
 
     /** A copy of [node] without the object fields whose value is a blank string; array elements are kept. */
-    private fun withoutBlankFields(node: JsonNode): JsonNode =
+    internal fun withoutBlankFields(node: JsonNode): JsonNode =
         when {
             node.isObject -> JsonNodeFactory.instance.objectNode().apply {
                 node.properties()
