@@ -66,6 +66,13 @@ describe('decideProfile', () => {
       })
     })
 
+    it('forces unmanaged without the wizard behind --auth', () => {
+      expect(decideProfile({ auth: true, configDir, forcedProfile: 'unmanaged' })).toMatchObject({
+        profile: 'unmanaged',
+        setupEnabled: false,
+      })
+    })
+
     it('forces managed on a fresh install', () => {
       expect(decideProfile({ ...base(), forcedProfile: 'managed' })).toMatchObject({
         profile: 'managed',

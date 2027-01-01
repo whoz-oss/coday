@@ -141,3 +141,93 @@ describe('createWebApp without AgentOS', () => {
     expect(res.status).toBeGreaterThanOrEqual(500)
   })
 })
+
+/**
+ * `setupEnabled` is false under `--auth`, with an external AgentOS and in the managed profile (see `decideProfile` in
+ * runtime/profile.ts, and `runServerTask` in runtime/commands.ts which also requires the unmanaged profile). The wizard
+ * API then only reports its status: every route that writes or reads the file system answers 403 and changes nothing.
+ */
+describe('createWebApp with the setup wizard disabled', () => {
+  const saved = {
+    client: process.env['CODAY_CLIENT_PATH'],
+    cockpit: process.env['CODAY_FACTORY_COCKPIT_PATH'],
+    agentosUrl: process.env['AGENTOS_URL'],
+    factoryUrl: process.env['FACTORY_URL'],
+  }
+  let dir: string
+  let server: http.Server
+  let port: number
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-app-managed-'))
+    for (const name of ['client', 'cockpit']) {
+      fs.mkdirSync(path.join(dir, name))
+      fs.writeFileSync(path.join(dir, name, 'index.html'), '<!doctype html>')
+    }
+    process.env['CODAY_CLIENT_PATH'] = path.join(dir, 'client')
+    process.env['CODAY_FACTORY_COCKPIT_PATH'] = path.join(dir, 'cockpit')
+    delete process.env['AGENTOS_URL']
+    delete process.env['FACTORY_URL']
+    const options: CodayOptions = { configDir: dir, auth: false, host: '127.0.0.1', noOpen: true }
+    server = http.createServer(createWebApp({ codayOptions: options, setupEnabled: false }))
+    port = await new Promise<number>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port))
+    )
+  })
+
+  afterEach(async () => {
+    for (const [key, value] of [
+      ['CODAY_CLIENT_PATH', saved.client],
+      ['CODAY_FACTORY_COCKPIT_PATH', saved.cockpit],
+      ['AGENTOS_URL', saved.agentosUrl],
+      ['FACTORY_URL', saved.factoryUrl],
+    ] as const) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const call = (method: 'GET' | 'POST', urlPath: string, body?: object) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const payload = body ? JSON.stringify(body) : undefined
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: urlPath,
+          method,
+          headers: payload
+            ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+            : undefined,
+        },
+        (res) => {
+          let text = ''
+          res.setEncoding('utf8')
+          res.on('data', (chunk: string) => (text += chunk))
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }))
+        }
+      )
+      req.on('error', reject)
+      req.end(payload)
+    })
+
+  it('still reports its status, with setupEnabled false', async () => {
+    const res = await call('GET', '/api/setup/status')
+    expect(res.status).toBe(200)
+    expect(JSON.parse(res.body)).toMatchObject({ setupEnabled: false })
+  })
+
+  type Call = ['GET' | 'POST', string, object | undefined]
+  it.each<Call>([
+    ['POST', '/api/setup/identity', { email: 'me@acme.com' }],
+    ['POST', '/api/setup/mkdir', { path: '/tmp', name: 'x' }],
+    ['POST', '/api/setup/apply', { providers: [], sharedExchangePath: '/tmp' }],
+    ['GET', '/api/setup/browse', undefined],
+  ])('refuses %s %s', async (method, urlPath, body) => {
+    const res = await call(method, urlPath, body)
+    expect(res.status).toBe(403)
+    expect(fs.existsSync(path.join(dir, 'web-setup.json'))).toBe(false)
+  })
+})

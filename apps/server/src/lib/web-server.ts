@@ -7,6 +7,9 @@
  *   1. /api/setup/*   answers before AgentOS exists (wizard API)
  *   2. /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
  *   3. express.json(), dev proxies or static client, SPA catch-all, error handler
+ *
+ * The scope of this server is fixed (see apps/server/README.md): web-server.routes.spec.ts lists every handler it
+ * mounts. New APIs belong in AgentOS, not here.
  */
 
 import express from 'express'
@@ -211,7 +214,7 @@ export function createWebApp({
   // 2. Proxies (before express.json()), preceded by the identity token verification they read. Only the proxied API
   // paths pay for it: static assets and the SPA need no identity.
   if (verifiers.length > 0) {
-    app.use((req, _res, next) => {
+    const verifyIdentityToken: express.RequestHandler = (req, _res, next) => {
       if (!isAgentOsApiPath(req.path) && !isFactoryApiPath(req.path)) return next()
       void verifyRequestIdentity(req)
         .then((identity) => {
@@ -219,7 +222,8 @@ export function createWebApp({
           next()
         })
         .catch(next)
-    })
+    }
+    app.use(verifyIdentityToken)
   }
   // No line per proxied request: AgentOS and the Factory log the requests that matter themselves, and the UI polls
   // (workspaces, case streams) made this the largest log of the stack. An upstream cut mid-response is still logged
@@ -310,7 +314,7 @@ export function createWebApp({
 
     // Catch-all for Angular client-side routing (MUST be after all API routes): serve index.html for any
     // non-API route so the Angular router handles routes on page refresh.
-    app.use((req, res, next) => {
+    const spaFallback: express.RequestHandler = (req, res, next) => {
       // API routes should have been handled above, but double-check to avoid masking real 404s.
       if (req.path.startsWith('/api') || req.path.startsWith('/events')) {
         res.status(404).send('Not found')
@@ -326,7 +330,8 @@ export function createWebApp({
           res.type('html').send(data)
         }
       })
-    })
+    }
+    app.use(spaFallback)
   }
 
   // Error handling middleware
