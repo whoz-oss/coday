@@ -205,6 +205,40 @@ class AgentServiceImplUnitSpec : StringSpec() {
             loopWorkflowRunnerService = mockk(relaxed = true),
         )
 
+    /** An [AgentServiceImpl] wired like [agentService] but with the given [recorder] of personal integration uses. */
+    private fun recorderAgentService(recorder: io.whozoss.agentos.caseFlow.PersonalIntegrationUseRecorder): AgentServiceImpl =
+        AgentServiceImpl(
+            chatClientProvider = chatClientProvider,
+            toolResolverService = toolResolverService,
+            agentModelResolver = agentModelResolver,
+            namespaceService = namespaceService,
+            integrationConfigService = integrationConfigService,
+            userService = userService,
+            agentConfigService = agentConfigService,
+            intentionGenerator = intentionGenerator,
+            confirmationManager = confirmationManager,
+            objectMapper = testObjectMapper,
+            toolRegistryService = toolRegistryService,
+            toolMetricsService = toolMetricsService,
+            caseEventService = caseEventService,
+            authServiceFactory = authServiceFactory,
+            oAuthFlowService = oAuthFlowService,
+            staticCredentialFactory = staticCredentialFactory,
+            exchangeStorageService = exchangeStorageService,
+            exchangeCapabilityService = exchangeCapabilityService,
+            exchangeToolGrantService = exchangeToolGrantService,
+            agentDocumentResolver = agentDocumentResolver,
+            skillService = skillService,
+            skillToolGrantService = skillToolGrantService,
+            configToolGrantService = configToolGrantService,
+            idCompressorService = IdCompressorService(),
+            agentConfigProperties = AgentConfigProperties(),
+            limitsConfig = LimitsConfigProperties(),
+            exchangeRootResolver = exchangeRootResolver,
+            loopWorkflowRunnerService = mockk(relaxed = true),
+            personalIntegrationUseRecorder = recorder,
+        )
+
     /** An [AgentServiceImpl] wired like [agentService] but with the given [memories] component. */
     private fun memoryAgentService(memories: io.whozoss.agentos.memory.AgentMemoryContext): AgentServiceImpl =
         AgentServiceImpl(
@@ -330,6 +364,46 @@ class AgentServiceImplUnitSpec : StringSpec() {
         every { integrationConfigService.findEffective(namespaceId, userId) } returns emptyList()
 
         agentService.findAgentByName(agentName, context)
+
+        return factorySlot.captured
+    }
+
+    /**
+     * Runs [service]'s [AgentServiceImpl.findAgentByName] with the minimal stubbing needed to reach tool resolution and
+     * returns the `credentialProviderFactory` it handed to the resolver. Same as [captureCredentialProviderFactory], for
+     * a service other than the shared one.
+     */
+    private suspend fun captureCredentialProviderFactory(
+        service: AgentServiceImpl,
+        context: AgentExecutionContext,
+        agentName: String,
+    ): (String) -> CredentialProvider? {
+        val factorySlot = slot<(String) -> CredentialProvider?>()
+        every {
+            toolResolverService.resolveToolsForRun(
+                agentIntegrations = any(),
+                context = any(),
+                allIntegrationConfigs = any(),
+                credentialProviderFactory = capture(factorySlot),
+            )
+        } returns noToolResolution
+        val config = agentConfig(name = agentName, modelName = "sonnet")
+        val userId = context.userId
+        if (userId != null) {
+            every {
+                agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(namespaceId, userId, agentName)
+            } returns listOf(config)
+            every { aiProviderService.resolveProvider(namespaceId, userId, "anthropic-prod") } returns providerConfig()
+            every { userService.findById(userId) } returns null
+        } else {
+            every { agentConfigService.findByName(namespaceId, agentName) } returns config
+        }
+        every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
+        every { aiProviderService.getById(aiProviderId) } returns providerConfig()
+        every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+        every { integrationConfigService.findEffective(namespaceId, userId) } returns emptyList()
+
+        service.findAgentByName(agentName, context)
 
         return factorySlot.captured
     }
@@ -2834,6 +2908,56 @@ class AgentServiceImplUnitSpec : StringSpec() {
             factory.invoke("my-api-key") shouldBe null
             verify(exactly = 0) { authServiceFactory.create(any(), any()) }
             verify(exactly = 0) { staticCredentialFactory.fromAuthSetting(any(), any()) }
+        }
+
+        // -------------------------------------------------------------------------
+        // The credential provider tells the recorder which setting a case asked for, so that
+        // Case.usedPersonalIntegration needs no change in the SDK nor in any plugin.
+        // -------------------------------------------------------------------------
+
+        "the credential provider reports the setting, the case and the user to the recorder when the credential is asked for" {
+            val userId = UUID.randomUUID()
+            val authSettingId = UUID.randomUUID()
+            val userContext = AgentExecutionContext(namespaceId = namespaceId, caseId = caseId, caseCreatedAt = caseCreatedAt, userId = userId)
+            val bearer = BearerTokenAuthSetting(metadata = EntityMetadata(id = authSettingId), name = "my-bearer", token = "tok")
+            val credential =
+                Credential(
+                    userId = userId,
+                    authSettingId = authSettingId,
+                    credentialType = CredentialType.BEARER_TOKEN,
+                    data = mapOf("token" to "tok"),
+                )
+            val mockAuthService = mockk<AuthService>()
+            every { authServiceFactory.create(namespaceId, userId) } returns mockAuthService
+            every { mockAuthService.resolveAuthSetting("my-bearer") } returns bearer
+            every { mockAuthService.resolveCredential(authSettingId) } returns credential
+            val recorder = mockk<io.whozoss.agentos.caseFlow.PersonalIntegrationUseRecorder>(relaxed = true)
+
+            val factory = captureCredentialProviderFactory(recorderAgentService(recorder), userContext, agentName = "recording-agent")
+            val provider = factory.invoke("my-bearer")
+
+            // Listing the tools asks for no credential: nothing is reported until the integration needs it.
+            verify(exactly = 0) { recorder.record(any(), any(), any(), any()) }
+            provider?.invoke() shouldBe credential
+            verify(exactly = 1) { recorder.record(caseId, namespaceId, userId, "my-bearer") }
+        }
+
+        "the credential provider of a run outside a case reports nothing" {
+            val userId = UUID.randomUUID()
+            val authSettingId = UUID.randomUUID()
+            val noCase = AgentExecutionContext(namespaceId = namespaceId, userId = userId)
+            val bearer = BearerTokenAuthSetting(metadata = EntityMetadata(id = authSettingId), name = "my-bearer", token = "tok")
+            val mockAuthService = mockk<AuthService>()
+            every { authServiceFactory.create(namespaceId, userId) } returns mockAuthService
+            every { mockAuthService.resolveAuthSetting("my-bearer") } returns bearer
+            every { mockAuthService.resolveCredential(authSettingId) } returns null
+            every { staticCredentialFactory.fromAuthSetting(userId, bearer) } returns null
+            val recorder = mockk<io.whozoss.agentos.caseFlow.PersonalIntegrationUseRecorder>(relaxed = true)
+
+            val factory = captureCredentialProviderFactory(recorderAgentService(recorder), noCase, agentName = "recording-agent")
+            factory.invoke("my-bearer")?.invoke()
+
+            verify(exactly = 0) { recorder.record(any(), any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------

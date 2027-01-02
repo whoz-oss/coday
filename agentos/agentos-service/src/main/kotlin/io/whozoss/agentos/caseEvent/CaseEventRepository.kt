@@ -52,7 +52,7 @@ interface CaseEventRepository : EntityRepository<CaseEvent, UUID> {
     /**
      * Physically remove the events [eventIds] of [caseId], active or soft-deleted. This is the one non-soft delete of
      * the event store: the nodes and their relationships are gone and cannot be read back, even with `withRemoved`.
-     * An id that belongs to another case is not touched.
+     * The feedback attached to these events goes with them. An id that belongs to another case is not touched.
      *
      * @return the number of events removed
      */

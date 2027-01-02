@@ -119,6 +119,22 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             found.getValue(plain.id).summaryMessageCount.shouldBeNull()
         }
 
+        "save and findByIds round-trips usedPersonalIntegration, false by default and stored only when true" {
+            val ns = namespaceRepo.save(namespace())
+            val used = repo.save(case(ns.id).copy(usedPersonalIntegration = true))
+            val plain = repo.save(case(ns.id))
+
+            val found = repo.findByIds(listOf(used.id, plain.id)).associateBy { it.id }
+
+            found.getValue(used.id).usedPersonalIntegration.shouldBeTrue()
+            found.getValue(plain.id).usedPersonalIntegration.shouldBeFalse()
+            // A case saved before the property existed has no such property at all: it must read as false.
+            driver.session().use {
+                val stored = it.run("MATCH (c:Case {id: \$id}) RETURN c.usedPersonalIntegration AS flag", mapOf("id" to plain.id.toString()))
+                stored.single()["flag"].isNull shouldBe true
+            }
+        }
+
         "save and findByIds round-trips invitedAgentNames in order, empty by default" {
             val ns = namespaceRepo.save(namespace())
             val withRoom = repo.save(case(ns.id).copy(invitedAgentNames = listOf("qa-architect", "security")))

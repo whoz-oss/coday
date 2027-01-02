@@ -84,6 +84,12 @@ class AuthSettingServiceImpl(
             ?: throw ConfigNotFoundException(namespaceId, userId, name)
     }
 
+    override fun hasUserScopedLayer(
+        namespaceId: UUID,
+        userId: UUID,
+        name: String,
+    ): Boolean = repository.findAllForScope(namespaceId, userId).any { it.name == name && it.userId != null }
+
     override fun resolveSharedAuthSetting(
         namespaceId: UUID,
         name: String,

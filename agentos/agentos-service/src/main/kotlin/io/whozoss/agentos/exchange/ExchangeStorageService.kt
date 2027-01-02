@@ -736,6 +736,37 @@ class ExchangeStorageService(
         check(directory.parent == projects && directory.fileName.toString() == projectId.toString()) {
             "Refusing to delete a directory that is not a project directory: $directory"
         }
+        return deleteTreeWithoutFollowingLinks(directory)
+    }
+
+    /**
+     * Delete the whole exchange directory of the case [caseId] of [namespaceId], files included, whatever they are:
+     * unlike [deleteDirectory], nothing is protected, so a reserved entry (a `.git` of a legacy worktree) goes with it.
+     * Links are removed as links, never followed. Idempotent: a case with no directory removes nothing. The date folders
+     * above it (`<year>/<month>/<day>`) are left in place: they hold no case content, and removing them could race a case
+     * written into the same day.
+     *
+     * The path is built from the three values and checked to end with the case id under `<namespace>/cases`, so no value
+     * can point it anywhere else. [createdAt] must be the immutable creation time of the case, like for [caseRoot].
+     *
+     * @return the number of files and folders removed, the case directory included.
+     * @throws IOException when an entry cannot be deleted: what was removed stays removed, and a second call finishes.
+     */
+    fun deleteCaseDirectory(
+        namespaceId: UUID,
+        caseId: UUID,
+        createdAt: Instant,
+    ): Int {
+        val cases = namespaceDirectory(namespaceId).resolve("cases").normalize()
+        val directory = caseRoot(namespaceId, caseId, createdAt).normalize()
+        check(directory.startsWith(cases) && directory.fileName.toString() == caseId.toString()) {
+            "Refusing to delete a directory that is not a case directory: $directory"
+        }
+        return deleteTreeWithoutFollowingLinks(directory)
+    }
+
+    /** Removes [directory] and everything under it, links as links. Returns the number of files and folders removed. */
+    private fun deleteTreeWithoutFollowingLinks(directory: Path): Int {
         var removed = 0
         if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             Files.walkFileTree(

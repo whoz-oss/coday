@@ -350,4 +350,68 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findDirectRelations(
         @Param("userId") userId: String,
     ): List<Map<String, Any>>
+
+    // -------------------------------------------------------------------------
+    // Behind CaseErasureStore: the hard deletion of cases and the retention purge.
+    // -------------------------------------------------------------------------
+
+    /** The ids of the cases whose parent is one of [parentIds], soft-deleted ones included. */
+    @Transactional(readOnly = true)
+    @Query($$"MATCH (c:Case) WHERE c.parentCaseId IN $parentIds RETURN c.id")
+    fun childIds(
+        @Param("parentIds") parentIds: List<String>,
+    ): List<String>
+
+    /**
+     * The ids, among [caseIds], of the root cases that own a workspace binding still holding a worktree: the binding is
+     * not soft-deleted and its status is not `REMOVED`, the status that says the worktree is gone. Label-based, so it
+     * answers whether or not Git workspaces are enabled.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (b:CaseResourceBinding)
+            WHERE b.rootCaseId IN $caseIds AND coalesce(b.removed, false) = false AND b.status <> 'REMOVED'
+            RETURN DISTINCT b.rootCaseId
+            """,
+    )
+    fun workspaceOwners(
+        @Param("caseIds") caseIds: List<String>,
+    ): List<String>
+
+    /** Physically removes the workspace bindings owned by [caseIds], whatever their state. Returns how many went. */
+    @Transactional
+    @Query($$"MATCH (b:CaseResourceBinding) WHERE b.rootCaseId IN $caseIds DETACH DELETE b RETURN count(*)")
+    fun eraseBindings(
+        @Param("caseIds") caseIds: List<String>,
+    ): Long
+
+    /**
+     * Physically removes the case nodes [caseIds] with every relationship they hold: the namespace, the parent and child
+     * links, the roles of the users and their favourite and read marks. The users stay. Returns how many nodes went.
+     */
+    @Transactional
+    @Query($$"MATCH (c:Case) WHERE c.id IN $caseIds DETACH DELETE c RETURN count(*)")
+    fun eraseCases(
+        @Param("caseIds") caseIds: List<String>,
+    ): Long
+
+    /**
+     * A page of top-level cases created before [cutoff], oldest first, strictly after the keyset ([afterCreated],
+     * [afterId]). A case created after the cutoff cannot have had activity before it. Soft-deleted cases are included:
+     * their data may still be stored.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)
+            WHERE c.parentCaseId IS NULL AND c.created < $cutoff
+              AND (c.created > $afterCreated OR (c.created = $afterCreated AND c.id > $afterId))
+            RETURN c ORDER BY c.created ASC, c.id ASC LIMIT $limit
+            """,
+    )
+    fun findRootsCreatedBefore(
+        @Param("cutoff") cutoff: Instant,
+        @Param("afterCreated") afterCreated: Instant,
+        @Param("afterId") afterId: String,
+        @Param("limit") limit: Int,
+    ): List<CaseNode>
 }

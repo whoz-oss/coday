@@ -164,4 +164,4 @@ internal fun mentionHandleOf(member: MemberItem): String {
     return raw.replace(WHITESPACE_OR_AT, "").ifBlank { member.id.toString() }
 }
 
-private fun snippetOf(text: String): String = text.trim().replace(Regex("\\s+"), " ").take(CaseMentionService.MAX_SNIPPET_LENGTH)
+internal fun snippetOf(text: String): String = text.trim().replace(Regex("\\s+"), " ").take(CaseMentionService.MAX_SNIPPET_LENGTH)

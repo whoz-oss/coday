@@ -129,4 +129,12 @@ data class Case(
      * of a case with a project is documented on [io.whozoss.agentos.permissions.Neo4jPermissionRepository].
      */
     val projectId: UUID? = null,
+    /**
+     * Whether a credential of a user-scoped Auth Setting (a personal one) was handed to an integration while this case
+     * ran: set once by [PersonalIntegrationUseRecorder], never cleared, false for every case created before it existed.
+     *
+     * It marks the cases that may hold data fetched with someone's own account. The retention purge can be limited to
+     * them (`agentos.retention.only-personal-integrations`). Written by the service only, like [summary].
+     */
+    val usedPersonalIntegration: Boolean = false,
 ) : Entity
