@@ -129,4 +129,8 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.prompt.scheduler.windows", "UTC execution windows; empty runs continuously"),
         // --- Plugins reading the environment directly ---
         envOnly("AGENTOS_HTTP_API_DISALLOW_UNSECURE", "HTTP_API plugin: true restricts it to public HTTPS"),
+        // The WEB_FETCH settings are read by the plugin from the JVM system property or the environment variable only.
+        property("agentos.web-fetch.allowed-domains", "WEB_FETCH plugin: domains every fetch is limited to; empty allows any public host"),
+        property("agentos.web-fetch.allow-plain-http", "WEB_FETCH plugin: accepts plain http URLs (off by default)"),
+        property("agentos.web-fetch.allow-private-addresses", "WEB_FETCH plugin: reaches private and local addresses (off by default)"),
     )

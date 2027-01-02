@@ -56,6 +56,12 @@ jolokia = "2.6.1"
 # MCP Java SDK 2.0 — mcp-core + mcp-json-jackson3 (Jackson 3, provided by the service classloader).
 mcpSdk = "2.0.0"
 
+# flexmark HTML to Markdown converter — page conversion of the WEB_FETCH tool (agentos-http-plugin).
+# Bundled fat-jar style in agentos-http-plugin (not on the service classpath). jsoup is pinned to the version
+# flexmark-html2md-converter is built against: bump the two together.
+flexmark = "0.64.8"
+jsoup = "1.15.4"
+
 # Apache PDFBox — PDF page rendering for the file plugin's readAsImage tool.
 # Bundled fat-jar style in agentos-file-plugin (not on the service classpath).
 pdfbox = "3.0.8"
@@ -137,6 +143,9 @@ micrometer-registry-statsd = { module = "io.micrometer:micrometer-registry-stats
 # OkHttp — HTTP client used by plugins (e.g. copilot) and optionally by Feign (whoz profile)
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-logging-interceptor = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
+# Test-only: scripted HTTP(S) server and test certificates for the WEB_FETCH specs.
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+okhttp-tls = { module = "com.squareup.okhttp3:okhttp-tls", version.ref = "okhttp" }
 
 # Springdoc OpenAPI
 springdoc-openapi-starter = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
@@ -176,6 +185,10 @@ testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupit
 # MCP Java SDK
 mcp-core = { module = "io.modelcontextprotocol.sdk:mcp-core", version.ref = "mcpSdk" }
 mcp-json-jackson3 = { module = "io.modelcontextprotocol.sdk:mcp-json-jackson3", version.ref = "mcpSdk" }
+
+# HTML to Markdown conversion (agentos-http-plugin WEB_FETCH). Bundled in the plugin jar, not provided by the service.
+flexmark-html2md-converter = { module = "com.vladsch.flexmark:flexmark-html2md-converter", version.ref = "flexmark" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 
 # Apache PDFBox — PDF page rendering (agentos-file-plugin readAsImage)
 pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }

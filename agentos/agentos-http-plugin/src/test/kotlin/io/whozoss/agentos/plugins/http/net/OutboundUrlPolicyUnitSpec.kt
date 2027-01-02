@@ -113,6 +113,121 @@ class OutboundUrlPolicyUnitSpec : StringSpec({
         policy.isDisallowedAddress(InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")) shouldBe false
     }
 
+    // --- addresses that carry another address, and ranges that are never public ---
+
+    listOf(
+        "[64:ff9b::7f00:1]", // NAT64 of 127.0.0.1
+        "[64:ff9b::a00:1]", // NAT64 of 10.0.0.1
+        "[64:ff9b::a9fe:a9fe]", // NAT64 of 169.254.169.254
+        "[64:ff9b:1::1]", // local-use NAT64 prefix
+        "[2002:a00:1::]", // 6to4 wrapping 10.0.0.1
+        "[2002:7f00:1::1]", // 6to4 wrapping 127.0.0.1
+        "[2002:a9fe:a9fe::1]", // 6to4 wrapping the metadata address
+        "[2001::1]", // Teredo
+        "[2001:0:4136:e378:8000:63bf:3fff:fdd2]", // Teredo, the documented example
+        "[2001:2::1]", // benchmarking
+        "[2001:db8::1]", // documentation
+        "[3fff::1]", // documentation
+        "[ff02::1]", // multicast
+        "[ff0e::1]", // global multicast
+        "[100::1]", // discard prefix
+        "[::]", // unspecified
+        "[::127.0.0.1]", // deprecated IPv4-compatible form
+        "[::ffff:0:10.0.0.1]", // IPv4-translated
+        "224.0.0.1",
+        "239.255.255.250",
+        "255.255.255.255",
+        "240.0.0.1",
+        "192.0.2.10",
+        "198.51.100.7",
+        "203.0.113.9",
+        "198.18.0.1",
+        "198.19.255.254",
+        "192.0.0.8",
+    ).forEach { host ->
+        "rejects the restricted literal $host" {
+            policy.validate("https://$host/api").shouldBeInstanceOf<UrlCheck.Rejected>()
+        }
+    }
+
+    listOf(
+        "[2002:808:808::1]", // 6to4 wrapping 8.8.8.8
+        "[64:ff9b::808:808]", // NAT64 of 8.8.8.8
+        "[2606:4700:4700::1111]",
+        "[2001:4860:4860::8888]",
+        "8.8.8.8",
+        "198.20.0.1",
+        "100.63.255.255",
+        "223.255.255.254",
+    ).forEach { host ->
+        "accepts the public literal $host" {
+            policy.validate("https://$host/api").shouldBeInstanceOf<UrlCheck.Ok>()
+        }
+    }
+
+    listOf(
+        "metadata.google.internal",
+        "METADATA.GOOGLE.INTERNAL",
+        "metadata.google.internal.",
+        "metadata",
+        "printer.local",
+        "db.internal",
+        "a.b.internal",
+        "app.localhost",
+        "internal",
+        "local",
+    ).forEach { host ->
+        "rejects the internal host name $host" {
+            policy.validate("https://$host/x").shouldBeInstanceOf<UrlCheck.Rejected>()
+            policy.isDisallowedHostName(host) shouldBe true
+        }
+    }
+
+    listOf("example.com", "internal.example.com", "localhost.example.com", "metadata.example.com", "notinternal.org")
+        .forEach { host ->
+            "does not take $host for an internal name" {
+                policy.isDisallowedHostName(host) shouldBe false
+                policy.validate("https://$host/x").shouldBeInstanceOf<UrlCheck.Ok>()
+            }
+        }
+
+    "isDisallowedAddress applies to the embedded IPv4 address of NAT64 and 6to4" {
+        policy.isDisallowedAddress(InetAddress.getByName("64:ff9b::7f00:1")) shouldBe true
+        policy.isDisallowedAddress(InetAddress.getByName("2002:a00:1::")) shouldBe true
+        policy.isDisallowedAddress(InetAddress.getByName("2002:808:808::")) shouldBe false
+        policy.isDisallowedAddress(InetAddress.getByName("64:ff9b::808:808")) shouldBe false
+        policy.isDisallowedAddress(InetAddress.getByName("2001::1")) shouldBe true
+        policy.isDisallowedAddress(InetAddress.getByName("ff02::1")) shouldBe true
+        policy.isDisallowedAddress(InetAddress.getByName("224.0.0.251")) shouldBe true
+        policy.isDisallowedAddress(InetAddress.getByName("255.255.255.255")) shouldBe true
+    }
+
+    "the rejection of an internal name or range never echoes the query string" {
+        val reasons = listOf(
+            "https://metadata.google.internal/x?token=s3cret",
+            "https://[64:ff9b::7f00:1]/x?token=s3cret",
+            "https://224.0.0.1/x?token=s3cret",
+        ).map { policy.validate(it).shouldBeInstanceOf<UrlCheck.Rejected>().reason }
+        reasons.forEach { it shouldNotContain "s3cret" }
+    }
+
+    "the legacy unsecure switch still relaxes names and ranges for HTTP_API" {
+        val lenient = OutboundUrlPolicy(allowUnsecure = true)
+        lenient.validate("http://metadata.google.internal/x").shouldBeInstanceOf<UrlCheck.Ok>()
+        lenient.validate("https://[64:ff9b::7f00:1]/x").shouldBeInstanceOf<UrlCheck.Ok>()
+        lenient.isDisallowedHostName("printer.local") shouldBe false
+        lenient.isDisallowedAddress(InetAddress.getByName("224.0.0.1")) shouldBe false
+    }
+
+    "plain http and private addresses are separate switches" {
+        val httpOnly = OutboundUrlPolicy(allowPlainHttp = true)
+        httpOnly.validate("http://api.example.com/x").shouldBeInstanceOf<UrlCheck.Ok>()
+        httpOnly.validate("http://127.0.0.1/x").shouldBeInstanceOf<UrlCheck.Rejected>()
+        val privateOnly = OutboundUrlPolicy(allowPrivateAddresses = true)
+        privateOnly.validate("https://127.0.0.1/x").shouldBeInstanceOf<UrlCheck.Ok>()
+        privateOnly.validate("http://api.example.com/x").shouldBeInstanceOf<UrlCheck.Rejected>()
+    }
+
     "unsecure HTTP remains denied by default" {
         listOf(
             "http://localhost:8080/api",

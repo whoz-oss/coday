@@ -280,13 +280,20 @@ request URL. Two modes, selected by `AGENTOS_HTTP_API_DISALLOW_UNSECURE` (see
   names and private ranges. Intranet APIs work without any configuration.
 - **Strict (`AGENTOS_HTTP_API_DISALLOW_UNSECURE=true`)**: a URL must be absolute, `https`, without userinfo,
   accepted by the HTTP client (a port above 65535 passes `java.net.URI` but is refused at parse time), with
-  a host that is neither `localhost` nor a literal address of a loopback, unspecified, link-local
-  (`169.254.169.254`), site-local (RFC 1918), carrier-grade NAT (`100.64/10`), IPv6 unique-local or
-  IPv4-mapped range. Host names are additionally checked when resolved: the plugin's DNS resolver keeps only
-  addresses the policy allows, so a public name rebinding to a private range is refused with
-  `UnknownHostException`. Intranet APIs on private networks are then refused; there is no allowlist.
+  a host that is not an internal name (`localhost`, `*.localhost`, `*.local`, `*.internal`, the bare `metadata`) nor
+  a literal address of a restricted range: loopback, unspecified, "this network", link-local (`169.254.169.254`),
+  site-local (RFC 1918), carrier-grade NAT (`100.64/10`), multicast, broadcast and the reserved `240/4`, the
+  documentation and benchmarking networks, the IETF protocol block, and every IPv6 address outside `2000::/3`
+  (unique-local and link-local included) as well as Teredo and the IPv6 documentation prefixes. An IPv6 address that
+  carries an IPv4 address (IPv4-mapped, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`) is judged by that IPv4 address. Host
+  names are additionally checked when resolved: the plugin's DNS resolver keeps only addresses the policy allows,
+  so a public name rebinding to a private range is refused with `UnknownHostException`. Intranet APIs on private
+  networks are then refused; there is no allowlist.
 
 In both modes userinfo, malformed URLs, other schemes, redirects and automatic retries are refused.
+
+The same policy is shared with the [`WEB_FETCH` integration](web-fetch-integration.md), which never relaxes it on
+the strength of `AGENTOS_HTTP_API_DISALLOW_UNSECURE`.
 
 ## Mutations
 

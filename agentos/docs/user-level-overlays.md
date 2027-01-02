@@ -13,7 +13,7 @@ Namespace-shared deliberately overrides user-global so that a namespace admin ca
 over user preferences; user × namespace lets the user restore a personal override for that namespace.
 Missing layers are skipped; if none exist, `ConfigNotFoundException` is thrown.
 
-Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`,
+Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`, `WEB_FETCH`,
 `MCP_STDIO`, `MCP_HTTP`, `GIT`, `BASH`, `GRADLE`, `KTLINT`) cannot be created or updated in the two user scopes: an overlay inherits the
 shared `authSettingName`, and for a network-reaching type that would let a user redirect the shared
 credential to a host they control (for `BASH`, run a command that reads it; for `GRADLE`, run a build with a chosen
