@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.whozoss.agentos.plugin.PluginDebugService
 import io.whozoss.agentos.plugin.PluginInfo
 import io.whozoss.agentos.plugin.PluginService
+import io.whozoss.agentos.service.config.AgentOsPluginsConfigProperties
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -18,12 +19,16 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
 /**
- * REST API controller for plugin management
+ * REST API controller for plugin management.
+ *
+ * Uploading a jar is off unless `agentos.plugins.upload-enabled` is true: the upload endpoint then answers 404 to the
+ * super-admins who reach it.
  */
 @RestController
 @RequestMapping("/api/plugins")
 class PluginController(
     private val pluginService: PluginService,
+    private val pluginsProperties: AgentOsPluginsConfigProperties,
 ) {
     // Optional: inject debug service if available
     @Autowired(required = false)
@@ -64,6 +69,10 @@ class PluginController(
     fun uploadPlugin(
         @RequestParam("file") file: MultipartFile,
     ): ResponseEntity<PluginUploadResponse> {
+        if (!pluginsProperties.uploadEnabled) {
+            return ResponseEntity.notFound().build()
+        }
+
         if (file.isEmpty) {
             return ResponseEntity
                 .badRequest()

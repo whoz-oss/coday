@@ -6,6 +6,11 @@ agentos:
   security:
     mode: auth
     # Callers must present the shared gateway token (AGENTOS_SECURITY_GATEWAY_TOKEN, required).
+  plugins:
+    # No plugin upload through the API on this instance: plugins are installed in the plugins directory.
+    upload-enabled: false
+  # The extended management endpoints (agentos.management.extended-exposure, AGENTOS_MANAGEMENT_EXTENDED_EXPOSURE) are off
+  # here too; set it for the deployment that is observed through Spring Boot Admin and Jolokia.
   case-plugin:
     # This instance runs agent loop workflows, which start cases for other users: enable it here.
     # See agentos.case-plugin.for-user-enabled in application.yml for the security rationale.
