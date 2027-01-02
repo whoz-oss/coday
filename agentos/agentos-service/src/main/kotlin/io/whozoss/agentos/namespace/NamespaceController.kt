@@ -2,6 +2,7 @@ package io.whozoss.agentos.namespace
 
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
+import io.whozoss.agentos.confirmation.ConfirmationDelegations
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.logging.warnSafe
@@ -79,6 +80,7 @@ class NamespaceController(
                     sharedExchangePath = requireAbsolutePath(resource.sharedExchangePath),
                     maxToolRounds = resource.maxToolRounds,
                     adminCaseListing = resource.adminCaseListing,
+                    confirmationDelegation = validatedDelegation(resource),
                 )
             },
         )
@@ -207,6 +209,8 @@ class NamespaceController(
                     // Editable by a namespace ADMIN like the other behaviour settings: it only changes the list
                     // the UI shows and grants no access (unlike sharedExchangePath, a host-level decision).
                     adminCaseListing = resource.adminCaseListing,
+                    // Administrators decide it like the other behaviour settings; a malformed tool pattern is a 400.
+                    confirmationDelegation = validatedDelegation(resource),
                 ),
             ).toDto()
     }
@@ -284,6 +288,10 @@ class NamespaceController(
         }
     }
 
+    /** The delegation of [resource], refused with 400 when a tool pattern is malformed. */
+    private fun validatedDelegation(resource: NamespaceDto) =
+        resource.confirmationDelegation?.also { ConfirmationDelegations.requireValidForNamespace(it) }
+
     /** A blank value means no path. A relative one would name a different place per process, so it is refused. */
     private fun requireAbsolutePath(raw: String?): String? =
         raw?.trim()?.takeIf { it.isNotEmpty() }?.also { path ->
@@ -320,6 +328,7 @@ fun Namespace.toDto() =
         sharedExchangePath = sharedExchangePath,
         maxToolRounds = maxToolRounds,
         adminCaseListing = adminCaseListing,
+        confirmationDelegation = confirmationDelegation,
     )
 
 // runCostThreshold is intentionally absent from NamespaceListItem — it is an admin-configuration

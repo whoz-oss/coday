@@ -17,6 +17,8 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.sdk.run.RunOrigin
+import io.whozoss.agentos.sdk.run.RunPrincipal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -31,14 +33,20 @@ import kotlinx.coroutines.withContext
 import mu.KLogging
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
-/** Holds a pending command to be executed sequentially after the current agent turn. */
-private data class PendingCommand(
+/**
+ * A command waiting for its turn, with the author it was posted by: draining it starts a turn for [actor], whoever
+ * posted after it. [origin] is why that turn runs (see [RunOrigin]).
+ */
+private data class QueuedCommand(
     val content: List<MessageContent>,
+    val actor: Actor,
+    val origin: RunOrigin,
 )
 
 /**
@@ -69,7 +77,9 @@ private data class PendingCommand(
  *   [AgentSelectedEvent] emitted by an agent (redirect). Returns true if the target agent
  *   is accessible to the current user. Called at redirect time — not pre-computed.
  * @param runAgent fetches the named agent, runs it against the current event history,
- *   and pipes each produced event through [storeEvent]. The implementation is responsible
+ *   and pipes each produced event through [storeEvent]. It receives the [RunPrincipal] of the turn: who the run
+ *   acts for, fixed when the turn started and identical for every step of that turn (redirects included). The
+ *   implementation is responsible
  *   for deciding whether to emit [AgentRunningEvent] by inspecting the event history
  *   (e.g. skip if already the most recent orchestration event, to avoid duplicates on
  *   rehydration). Error handling is the responsibility of the service implementation.
@@ -91,7 +101,7 @@ class CaseRuntime(
         agentName: String,
         events: List<CaseEvent>,
         eventsProvider: () -> List<CaseEvent>,
-        userId: UUID?,
+        principal: RunPrincipal,
         shouldContinue: () -> Boolean,
     ) -> Unit,
     inputEvents: List<CaseEvent> = emptyList(),
@@ -201,7 +211,32 @@ class CaseRuntime(
      * Commands are already fully resolved by [CaseServiceImpl] before being enqueued —
      * they are plain text, never slash-commands.
      */
-    private val commandQueue = ConcurrentLinkedQueue<PendingCommand>()
+    private val commandQueue = ConcurrentLinkedQueue<QueuedCommand>()
+
+    /**
+     * The principal of the turn in progress: who its runs act for. Derived once when the turn starts (see
+     * [principalForStep]) and reused by every later step of the same turn, so that a message another member posts
+     * meanwhile never changes the identity of a run that is already going. Read and written only by the thread that
+     * holds [runInFlight].
+     */
+    private var turnPrincipal: RunPrincipal? = null
+
+    /**
+     * The principal of each agent selection a message (or a resumed question) produced, by the id of the
+     * [AgentSelectedEvent]: the principal is bound to the selection the message made, never to "the last message". A
+     * selection found here runs for that principal; one that is not (a redirect written by an agent) keeps the principal
+     * of the turn it redirects. So a message another member posts while a run goes on cannot change who that run, or
+     * its redirects, act for. After a restart the map is empty and the principal is read back from the history (the
+     * [AgentRunningEvent] of a run in progress, else the message that started the turn).
+     */
+    private val selectionPrincipals = ConcurrentHashMap<UUID, RunPrincipal>()
+
+    /**
+     * Why the turn started by a message runs, for the messages that did not start an [RunOrigin.INTERACTIVE] turn.
+     * In memory only: a restart between the message and the first [AgentRunningEvent] (which persists the origin)
+     * reads such a turn as interactive.
+     */
+    private val originsByMessage = ConcurrentHashMap<UUID, RunOrigin>()
 
     /**
      * Questions found answered during the pre-flight, after the first one has been
@@ -309,11 +344,15 @@ class CaseRuntime(
     }
 
     /**
-     * Enqueue a command for sequential execution after the current agent turn.
-     * Used when a prompt resolves to multiple commands.
+     * Enqueue a command for sequential execution after the current agent turn, as posted by [actor]: draining it
+     * starts a turn acting for [actor], whoever posted since. Used when a prompt resolves to multiple commands.
      */
-    fun enqueueCommand(content: List<MessageContent>) {
-        commandQueue.add(PendingCommand(content))
+    fun enqueueCommand(
+        content: List<MessageContent>,
+        actor: Actor,
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
+    ) {
+        commandQueue.add(QueuedCommand(content, actor, origin))
     }
 
     /** Process-local ownership of an explicit turn, including blocking message persistence. */
@@ -457,6 +496,10 @@ class CaseRuntime(
      *
      * When [sessionContext] is non-null, it is embedded directly in the [MessageEvent]
      * as [io.whozoss.agentos.sdk.caseEvent.MessageEvent.sessionContext].
+     *
+     * The turn this message starts acts for [actor], unless [actingAs] names another user: an answer to a tool
+     * confirmation given on behalf of the user the confirmed run acts for, whose identity and credentials the run
+     * keeps (see [io.whozoss.agentos.confirmation.ConfirmationAuthority]). [origin] is why the turn runs.
      */
     fun addUserMessage(
         actor: Actor,
@@ -464,7 +507,9 @@ class CaseRuntime(
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
         rerunOf: UUID? = null,
-    ) {
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
+        actingAs: UUID? = null,
+    ): UUID? {
         if (logger.isDebugEnabled) {
             userTurnStartedAtNanos.set(System.nanoTime())
             logger.debug {
@@ -495,13 +540,13 @@ class CaseRuntime(
                     } else {
                         eventLog.storeAndEmit(questionEvent.createAnswer(actor, answerText))
                         logger.debug { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
-                        return // answer is passive — waits for agent to process it
+                        return null // answer is passive — waits for agent to process it
                     }
                 }
             }
         }
 
-        eventLog.storeAndEmit(
+        val message =
             MessageEvent(
                 caseId = id,
                 namespaceId = namespaceId,
@@ -509,11 +554,24 @@ class CaseRuntime(
                 content = content,
                 sessionContext = sessionContext,
                 rerunOf = rerunOf,
-            ),
-        )
+                actingUserId = actingAs,
+            )
+        if (origin != RunOrigin.INTERACTIVE) originsByMessage[message.id] = origin
+        eventLog.storeAndEmit(message)
         // The new message is already in the log: for a re-run, the conversation is cut before the replaced message,
-        // so the agent is chosen from what stood before it.
-        selectAgent(content, conversation()).forEach { eventLog.storeAndEmit(it) }
+        // so the agent is chosen from what stood before it. Each selection it produces runs for its author (or for the
+        // user it acts for), whatever is posted afterwards.
+        val principal =
+            RunPrincipal(
+                userId = actingAs ?: parseUserId(actor.id),
+                triggeredByEventId = message.id,
+                origin = origin,
+            )
+        selectAgent(content, conversation()).forEach {
+            val saved = eventLog.storeAndEmit(it)
+            if (saved is AgentSelectedEvent) selectionPrincipals[saved.id] = principal
+        }
+        return message.id
     }
 
     // -------------------------------------------------------------------------
@@ -522,11 +580,14 @@ class CaseRuntime(
 
     /** An explicit authorized selection bypasses legacy mention/default resolution. */
     fun addAddressedMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>?, selection: AgentSelectedEvent,
-        owner: Admission? = null): Boolean {
-        eventLog.storeAndEmit(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
-            content = content, sessionContext = sessionContext))
+        owner: Admission? = null, actingAs: UUID? = null): Boolean {
+        val message = eventLog.storeAndEmit(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
+            content = content, sessionContext = sessionContext, actingUserId = actingAs))
         if (owner != null && !ownsAdmission(owner)) return false
-        eventLog.storeAndEmit(selection.copy(timestamp = Instant.now()))
+        val saved = eventLog.storeAndEmit(selection.copy(timestamp = Instant.now()))
+        // Bound to the selection this message made: whatever another member posts next cannot change who it runs for.
+        selectionPrincipals[saved.id] =
+            RunPrincipal(userId = actingAs ?: parseUserId(actor.id), triggeredByEventId = message.id)
         return owner == null || ownsAdmission(owner)
     }
 
@@ -599,6 +660,8 @@ class CaseRuntime(
                     false
                 } else {
                     stopRequest.set(StopRequest.NOT_REQUESTED)
+                    // A new turn acts for whoever starts it: nothing of the previous one carries over.
+                    turnPrincipal = null
                     true
                 }
             }
@@ -774,10 +837,10 @@ class CaseRuntime(
                     logger.info {
                         "[CaseRuntime $id] Draining command queue, ${commandQueue.size} command(s) remaining"
                     }
-                    val actor =
-                        resolveLastUserActor(conversation())
-                            ?: return CaseStatus.ERROR
-                    addUserMessage(actor, nextCommand.content)
+                    // The command starts a turn of its own, acting for the user who posted it, whoever posted since:
+                    // the selection its message produces carries that principal.
+                    turnPrincipal = null
+                    addUserMessage(nextCommand.actor, nextCommand.content, origin = nextCommand.origin)
                     iterationCount = 0
                 }
             }
@@ -799,10 +862,10 @@ class CaseRuntime(
      */
     private suspend fun runAgentOnConversation(
         agentName: String,
-        userId: UUID?,
+        principal: RunPrincipal,
     ) {
         try {
-            runAgent(agentName, conversation(), { conversation() }, userId) { agentMayContinue() }
+            runAgent(agentName, conversation(), { conversation() }, principal) { agentMayContinue() }
         } finally {
             eventLog.clearToolsInFlight()
         }
@@ -844,9 +907,11 @@ class CaseRuntime(
                 }
 
                 is AgentRunningEvent -> {
-                    // Rehydration: agent was running when the case crashed.
+                    // Rehydration: agent was running when the case crashed. It keeps the identity it was running
+                    // with, read from the event, and not the one of whoever posted last.
                     logger.info { "[CaseRuntime $id] Rehydrating from AgentRunningEvent for agent: ${event.agentName}" }
-                    runAgentOnConversation(event.agentName, resolveUserId(events))
+                    val restored = turnPrincipal ?: principalOfRunning(event, events).also { turnPrincipal = it }
+                    runAgentOnConversation(event.agentName, restored)
                     return StepResult.CONTINUE
                 }
 
@@ -889,7 +954,11 @@ class CaseRuntime(
                     }
                     // ────────────────────────────────────────────────────────────────────────
 
-                    val userId = resolveUserId(events)
+                    // The principal is fixed for the turn: a selection a message or a resumed question produced carries
+                    // its own, a redirect written by an agent keeps the one of the turn, and only a turn nobody gave a
+                    // principal to (after a restart) reads it from the history.
+                    val principal = principalOfSelection(event, events)
+                    val userId = principal.userId
                     if (!isAgentAuthorized(event.agentName, userId)) {
                         logger.warn {
                             "[CaseRuntime $id] Agent '${event.agentName}' is not accessible " +
@@ -904,7 +973,7 @@ class CaseRuntime(
                         )
                         return StepResult.STOP
                     }
-                    runAgentOnConversation(event.agentName, userId)
+                    runAgentOnConversation(event.agentName, principal)
                     return if (isKillRequested()) StepResult.STOP else StepResult.CONTINUE
                 }
 
@@ -923,15 +992,18 @@ class CaseRuntime(
         logger.info { "[CaseRuntime $id] Resuming agent '${question.agentName}' after user answer" }
         // Persist the per-question correlation with the selection itself. On replay,
         // this prevents exactly this question (not merely this agent) from re-running.
-        eventLog.storeAndEmit(
-            AgentSelectedEvent(
-                namespaceId = namespaceId,
-                caseId = id,
-                agentId = question.agentId,
-                agentName = question.agentName,
-                questionId = question.id,
-            ),
-        )
+        val selection =
+            eventLog.storeAndEmit(
+                AgentSelectedEvent(
+                    namespaceId = namespaceId,
+                    caseId = id,
+                    agentId = question.agentId,
+                    agentName = question.agentName,
+                    questionId = question.id,
+                ),
+            )
+        // The resumed run acts for the user the asking run acted for, not for whoever answered or posted last.
+        selectionPrincipals[selection.id] = principalOfQuestion(question, conversation())
     }
 
     /**
@@ -1033,23 +1105,72 @@ class CaseRuntime(
      */
 
     /**
-     * Scans the event history backward and returns the UUID of the last user actor,
-     * or null if no user message is found or the actor id is not a valid UUID.
+     * The principal a selection runs for: the one stored for the message or question that produced it, else (a redirect
+     * written by an agent) the principal of the turn in progress, else (a turn found after a restart, with nothing in
+     * memory) the one read back from the history. The result becomes the principal of the turn.
      */
-    private fun resolveUserId(events: List<CaseEvent>): UUID? =
-        resolveLastUserActor(events)
-            ?.id
-            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    private fun principalOfSelection(
+        selection: AgentSelectedEvent,
+        events: List<CaseEvent>,
+    ): RunPrincipal =
+        (selectionPrincipals[selection.id] ?: turnPrincipal ?: principalOfTurn(events)).also { turnPrincipal = it }
+
+    private fun lastTurnMessage(events: List<CaseEvent>): MessageEvent? =
+        events.filterIsInstance<MessageEvent>().lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
 
     /**
-     * Scans the event history backward and returns the last user [Actor],
-     * or null if no user message is found.
+     * The principal of a turn that starts from the conversation as it stands: the message that started the last turn.
+     * Used for the first step of a turn nobody gave a principal to (a turn started by a posted message); later steps
+     * of the same turn reuse [turnPrincipal].
      */
-    private fun resolveLastUserActor(events: List<CaseEvent>): Actor? =
-        events
-            .filterIsInstance<MessageEvent>()
-            .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
-            ?.actor
+    private fun principalOfTurn(events: List<CaseEvent>): RunPrincipal = principalOfMessage(lastTurnMessage(events))
+
+    /**
+     * The principal of the turn a message started: the user it acts for when the message says so (an answer to a tool
+     * confirmation given for the run's own principal), else its author.
+     */
+    private fun principalOfMessage(message: MessageEvent?): RunPrincipal =
+        RunPrincipal(
+            userId = message?.actingUserId ?: message?.actor?.id?.let(::parseUserId),
+            triggeredByEventId = message?.id,
+            origin = message?.let { originsByMessage[it.id] } ?: RunOrigin.INTERACTIVE,
+        )
+
+    /**
+     * The principal of the run a question resumes: the one recorded on the question by the run that asked it. A
+     * question recorded before principals existed falls back to the message that started the last turn.
+     */
+    private fun principalOfQuestion(
+        question: QuestionEvent,
+        events: List<CaseEvent>,
+    ): RunPrincipal {
+        val answerId = events.filterIsInstance<AnswerEvent>().firstOrNull { it.questionId == question.id }?.id
+        val fromTurn = principalOfTurn(events)
+        return RunPrincipal(
+            userId = question.actingUserId ?: fromTurn.userId,
+            triggeredByEventId = answerId ?: question.id,
+            origin = fromTurn.origin,
+        )
+    }
+
+    /**
+     * The principal of a run found open after a restart: the identity and origin persisted on its
+     * [AgentRunningEvent], else (an event recorded before they existed) the message that started the turn.
+     */
+    private fun principalOfRunning(
+        running: AgentRunningEvent,
+        events: List<CaseEvent>,
+    ): RunPrincipal {
+        val trigger = running.triggeredByEventId?.let { id -> events.firstOrNull { it.id == id } as? MessageEvent }
+        val fallback = if (trigger != null) principalOfMessage(trigger) else principalOfTurn(events)
+        return RunPrincipal(
+            userId = running.actingUserId ?: fallback.userId,
+            triggeredByEventId = running.triggeredByEventId ?: fallback.triggeredByEventId,
+            origin = running.runOrigin ?: fallback.origin,
+        )
+    }
+
+    private fun parseUserId(value: String): UUID? = runCatching { UUID.fromString(value) }.getOrNull()
 
     companion object : KLogging() {
         /**

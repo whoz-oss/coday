@@ -1,6 +1,8 @@
 package io.whozoss.agentos.namespace
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegationMode
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -65,4 +67,20 @@ data class Namespace(
      * who may read which case, and `GET /api/cases/by-parentId/{parentId}`, are not affected.
      */
     val adminCaseListing: AdminCaseListing? = null,
-) : Entity
+    /**
+     * Who may answer a tool confirmation of a run besides the user it acts for, see
+     * [io.whozoss.agentos.confirmation.ConfirmationAuthority].
+     *
+     * **`null` means "inherit the platform default"** (`agentos.case.confirmation-delegation-default`, DISALLOW unless
+     * configured), see [effectiveConfirmationDelegation]. It is read when a confirmation is answered,
+     * so a change applies to the confirmations already pending.
+     */
+    val confirmationDelegation: ConfirmationDelegation? = null,
+) : Entity {
+    /**
+     * The confirmation delegation in force for this namespace: its own setting, else the platform default mode
+     * (`agentos.case.confirmation-delegation-default`) with no tool restriction.
+     */
+    fun effectiveConfirmationDelegation(platformDefault: ConfirmationDelegationMode): ConfirmationDelegation =
+        confirmationDelegation ?: ConfirmationDelegation(platformDefault)
+}

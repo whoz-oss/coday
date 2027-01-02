@@ -68,6 +68,8 @@ class WarnEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.WarnEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ErrorEvent")
@@ -84,6 +86,8 @@ class ErrorEventNode(
     removed: Boolean? = null,
     val errorCode: String? = null,
     val httpStatus: Int? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ErrorEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("AgentSelectedEvent")
@@ -147,6 +151,12 @@ class AgentRunningEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent.triggeredByEventId]; null on nodes that pre-date it. */
+    val triggeredByEventId: String? = null,
+    /** Enum name of [io.whozoss.agentos.sdk.run.RunOrigin]; null on nodes that pre-date it. */
+    val runOrigin: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("MessageEvent")
@@ -180,6 +190,8 @@ class MessageEventNode(
     removed: Boolean? = null,
     /** Null on historical nodes means legacy invocation. */
     val startsAgentTurn: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.MessageEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ToolRequestEvent")
@@ -210,6 +222,8 @@ class ToolRequestEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ToolResponseEvent")
@@ -247,6 +261,8 @@ class ToolResponseEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ThinkingEvent")
@@ -288,6 +304,8 @@ class QuestionEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.QuestionEvent.actingUserId]; null on nodes that pre-date it. */
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("AnswerEvent")
@@ -385,6 +403,11 @@ class PendingConfirmationEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent.principalUserId]; null on nodes that pre-date it. */
+    val principalUserId: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent.personalCredential]; null on nodes that pre-date it. */
+    val personalCredential: Boolean? = null,
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ConfirmationResolvedEvent")
@@ -402,4 +425,7 @@ class ConfirmationResolvedEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent.answeredBy]; null on nodes that pre-date it. */
+    val answeredBy: String? = null,
+    val actingUserId: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)

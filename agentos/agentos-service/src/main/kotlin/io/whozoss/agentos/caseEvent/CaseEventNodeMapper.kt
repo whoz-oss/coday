@@ -30,6 +30,7 @@ import io.whozoss.agentos.sdk.caseEvent.ToolSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.run.RunOrigin
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import java.util.UUID
 
@@ -133,6 +134,7 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.actingUserId,
                 )
             }
 
@@ -150,6 +152,7 @@ class CaseEventNodeMapper(
                     removed,
                     node.errorCode,
                     node.httpStatus,
+                    node.actingUserId,
                 )
             }
 
@@ -212,6 +215,9 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.actingUserId,
+                    node.triggeredByEventId,
+                    node.runOrigin,
                 )
             }
 
@@ -237,6 +243,7 @@ class CaseEventNodeMapper(
                     node.modifiedBy,
                     removed,
                     node.startsAgentTurn,
+                    node.actingUserId,
                 )
             }
 
@@ -259,6 +266,7 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.actingUserId,
                 )
             }
 
@@ -281,6 +289,7 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.actingUserId,
                 )
             }
 
@@ -315,6 +324,7 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.actingUserId,
                 )
             }
 
@@ -404,6 +414,9 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.principalUserId,
+                    node.personalCredential,
+                    node.actingUserId,
                 )
             }
 
@@ -421,6 +434,8 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.answeredBy,
+                    node.actingUserId,
                 )
             }
         }
@@ -443,6 +458,7 @@ class CaseEventNodeMapper(
             caseId = UUID.fromString(n.caseId),
             timestamp = n.timestamp,
             message = n.message,
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ErrorEventNode) =
@@ -454,6 +470,7 @@ class CaseEventNodeMapper(
             message = n.message,
             errorCode = n.errorCode,
             httpStatus = n.httpStatus,
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: AgentSelectedEventNode) =
@@ -505,6 +522,9 @@ class CaseEventNodeMapper(
             agentName = n.agentName,
             llmProvider = n.llmProvider,
             llmModel = n.llmModel,
+            actingUserId = n.actingUserId?.let(UUID::fromString),
+            triggeredByEventId = n.triggeredByEventId?.let(UUID::fromString),
+            runOrigin = n.runOrigin?.let { runCatching { RunOrigin.valueOf(it) }.getOrNull() },
         )
 
     private fun toDomain(n: MessageEventNode) =
@@ -522,6 +542,7 @@ class CaseEventNodeMapper(
             requestedReasoningEffort = n.requestedReasoningEffort?.let(ReasoningEffort::valueOf),
             rerunOf = n.rerunOf?.let { UUID.fromString(it) },
             startsAgentTurn = n.startsAgentTurn ?: true,
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ToolRequestEventNode) =
@@ -538,6 +559,7 @@ class CaseEventNodeMapper(
             roundText = n.roundText,
             providerCallId = n.providerCallId,
             agentId = n.agentId?.let(UUID::fromString),
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ToolResponseEventNode) =
@@ -557,6 +579,7 @@ class CaseEventNodeMapper(
                     ?.let { serializer.deserialize(it).filterIsInstance<MessageContent.Image>() }
                     ?: emptyList(),
             structuredOutput = n.structuredOutputJson?.let { serializer.deserializeJsonNode(it) },
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ThinkingEventNode) =
@@ -584,6 +607,7 @@ class CaseEventNodeMapper(
                     QuestionType.FREE_TEXT
                 },
             userId = n.userId?.let { UUID.fromString(it) },
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: AnswerEventNode) =
@@ -646,6 +670,9 @@ class CaseEventNodeMapper(
             toolName = n.toolName,
             inputJson = n.inputJson,
             toolConfirmationInstructions = n.toolConfirmationInstructions ?: "",
+            principalUserId = n.principalUserId?.let(UUID::fromString),
+            personalCredential = n.personalCredential ?: false,
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ConfirmationResolvedEventNode) =
@@ -657,6 +684,8 @@ class CaseEventNodeMapper(
             pendingEventId = UUID.fromString(n.pendingEventId),
             confirmed = n.confirmed,
             resultText = n.resultText,
+            answeredBy = n.answeredBy?.let(UUID::fromString),
+            actingUserId = n.actingUserId?.let(UUID::fromString),
         )
 
     // ─── fromDomain ─────────────────────────────────────────────────────────────────────────────────────
@@ -687,6 +716,7 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: ErrorEvent) =
@@ -703,6 +733,7 @@ class CaseEventNodeMapper(
             removed = e.metadata.removed.takeIf { it },
             errorCode = e.errorCode,
             httpStatus = e.httpStatus,
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: AgentSelectedEvent) =
@@ -762,6 +793,9 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
+            triggeredByEventId = e.triggeredByEventId?.toString(),
+            runOrigin = e.runOrigin?.name,
         )
 
     private fun fromDomain(e: MessageEvent) =
@@ -786,6 +820,7 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: ToolRequestEvent) =
@@ -807,6 +842,7 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: ToolResponseEvent) =
@@ -828,6 +864,7 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: ThinkingEvent) =
@@ -860,6 +897,7 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: AnswerEvent) =
@@ -950,6 +988,9 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            principalUserId = e.principalUserId?.toString(),
+            personalCredential = e.personalCredential.takeIf { it },
+            actingUserId = e.actingUserId?.toString(),
         )
 
     private fun fromDomain(e: ConfirmationResolvedEvent) =
@@ -966,6 +1007,8 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            answeredBy = e.answeredBy?.toString(),
+            actingUserId = e.actingUserId?.toString(),
         )
 
     // ─── Shared helper ──────────────────────────────────────────────────────────────────────────────────────

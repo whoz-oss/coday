@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.run.RunPrincipal
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.time.Instant
 import java.util.UUID
@@ -39,6 +40,8 @@ import java.util.UUID
  *   of the agent; when it no longer resolves, the agent's own model is used instead.
  * @param projectId The project the case belongs to ([io.whozoss.agentos.caseFlow.Case.projectId]), read at the start of
  *   the run. Null for a namespace-level case and outside a live case. It adds the project file scope to the run.
+ * @param principal Who the run acts for, fixed when its turn started (see [RunPrincipal]). Null outside a live case.
+ *   When set, [userId] is its user: read it for the origin of the run and the event that started it.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -51,6 +54,7 @@ data class AgentExecutionContext(
     val reasoningEffort: ReasoningEffort? = null,
     val modelName: String? = null,
     val projectId: UUID? = null,
+    val principal: RunPrincipal? = null,
 ) {
     fun toToolContext(
         userExternalId: String?,

@@ -84,6 +84,21 @@ interface AuthSettingService :
     ): AuthSetting?
 
     /**
+     * Whether the credential behind the setting [name] is the user's **own** for this (namespace, user) context:
+     * a layer of the setting is scoped to the user (user-global or user x namespace), or the setting is an OAuth
+     * type, whose tokens are always stored per user. A setting that only has platform and namespace-shared layers,
+     * with a static secret, is a shared account: false.
+     *
+     * Decided from the layers and the type of the setting, never from the name of a tool. False when the setting
+     * does not exist.
+     */
+    fun isPersonalCredential(
+        namespaceId: UUID,
+        userId: UUID,
+        name: String,
+    ): Boolean
+
+    /**
      * Scope-aware filtered listing used by the AuthSettingController.
      *
      * Dispatches the query based on the resolved namespace/user filter combination:

@@ -18,6 +18,7 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.api.case.CaseApi
+import io.whozoss.agentos.sdk.api.case.CaseConfirmationDelegationRequest
 import io.whozoss.agentos.sdk.api.case.CaseDto
 import io.whozoss.agentos.sdk.api.case.CaseModelRequest
 import io.whozoss.agentos.sdk.api.case.CaseMessageMode
@@ -319,6 +320,21 @@ class CaseController(
     ): CaseDto {
         val updated = caseService.setModel(id, request.modelName)
         logger.debug { "Case $id model set to ${request.modelName}" }
+        return updated.withCallerMeta(userService.getCurrentUser().id.toString())
+    }
+
+    /**
+     * PUT /api/cases/{id}/confirmation-delegation — set the case-level confirmation delegation, or remove it with a null
+     * value. Same permission as renaming the case; the value is validated against the namespace setting (400).
+     */
+    @PutMapping("/{id}/confirmation-delegation", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#id, 'Case', 'WRITE')")
+    override fun setConfirmationDelegation(
+        @PathVariable id: UUID,
+        @RequestBody request: CaseConfirmationDelegationRequest,
+    ): CaseDto {
+        val updated = caseService.setConfirmationDelegation(id, request.confirmationDelegation)
+        logger.debug { "Case $id confirmation delegation set to ${request.confirmationDelegation?.mode}" }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
     }
 
@@ -638,6 +654,7 @@ internal fun toDto(entity: Case) =
         summary = entity.summary,
         invitedAgentNames = entity.invitedAgentNames,
         projectId = entity.projectId,
+        confirmationDelegation = entity.confirmationDelegation,
         created = entity.metadata.created,
         modified = entity.metadata.modified,
         // lastMessageAt is not stored on Case — it is resolved at list time by

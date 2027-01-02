@@ -3,6 +3,7 @@ package io.whozoss.agentos.sdk.api.case
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.swagger.v3.oas.annotations.media.Schema
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotNull
@@ -171,4 +172,12 @@ data class CaseDto(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val projectId: UUID? = null,
+    @field:Schema(
+        description =
+            "Case-level confirmation delegation, read only when the namespace setting is PER_CASE: whether a case " +
+                "administrator may approve or reject the tool confirmations of the user a run acts for. Null reads as " +
+                "DISALLOW. Read-only here: changed through PUT /api/cases/{id}/confirmation-delegation only.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val confirmationDelegation: ConfirmationDelegation? = null,
 )

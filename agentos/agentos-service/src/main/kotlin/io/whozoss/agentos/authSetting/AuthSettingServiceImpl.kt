@@ -94,6 +94,15 @@ class AuthSettingServiceImpl(
         ).sortedWith(LAYER_COMPARATOR)
             .reduceOrNull { base, override -> mergeStrategy.merge(base, override) }
 
+    override fun isPersonalCredential(
+        namespaceId: UUID,
+        userId: UUID,
+        name: String,
+    ): Boolean {
+        val layers = repository.findAllForScope(namespaceId, userId).filter { it.name == name }
+        return layers.any { it.userId != null || it.authType in OAUTH_TYPES }
+    }
+
     override fun findByTriple(
         namespaceId: UUID?,
         userId: UUID?,
@@ -235,6 +244,14 @@ class AuthSettingServiceImpl(
             "(namespaceId=${entity.namespaceId}, userId=${entity.userId})"
 
     companion object : KLogging() {
+        private val OAUTH_TYPES =
+            setOf(
+                AuthType.OAUTH_DISCOVERABLE,
+                AuthType.OAUTH_REGISTERED,
+                AuthType.OAUTH_CUSTOM,
+                AuthType.OAUTH_MCP_DISCOVERABLE,
+            )
+
         private const val TRIPLE_KEY_CONSTRAINT_NAME = "auth_setting_triple_key_unique"
         private const val TRIPLE_KEY_PROPERTY = "tripleKey"
 

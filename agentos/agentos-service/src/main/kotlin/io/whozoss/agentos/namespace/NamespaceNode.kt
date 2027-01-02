@@ -1,5 +1,6 @@
 package io.whozoss.agentos.namespace
 
+import io.whozoss.agentos.confirmation.ConfirmationDelegations
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.data.neo4j.core.schema.Id
@@ -30,6 +31,10 @@ data class NamespaceNode(
     val maxToolRounds: Int? = null,
     // Enum name, null when the namespace inherits the platform default. Absent on existing nodes.
     val adminCaseListing: String? = null,
+    // Enum name of the confirmation delegation mode, null when inherited. Absent on existing nodes.
+    val confirmationDelegationMode: String? = null,
+    // Tool patterns of the delegation, stored only when not empty. Absent on existing nodes.
+    val confirmationDelegationTools: List<String>? = null,
     // EntityMetadata fields
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
@@ -57,6 +62,10 @@ data class NamespaceNode(
             sharedExchangePath = sharedExchangePath,
             maxToolRounds = maxToolRounds,
             adminCaseListing = adminCaseListing?.let(AdminCaseListing::valueOf),
+            confirmationDelegation =
+                confirmationDelegationMode?.let {
+                    ConfirmationDelegations.fromStored(it, confirmationDelegationTools.orEmpty())
+                },
         )
 
     companion object {
@@ -72,6 +81,8 @@ data class NamespaceNode(
                 sharedExchangePath = ns.sharedExchangePath,
                 maxToolRounds = ns.maxToolRounds,
                 adminCaseListing = ns.adminCaseListing?.name,
+                confirmationDelegationMode = ns.confirmationDelegation?.mode?.name,
+                confirmationDelegationTools = ns.confirmationDelegation?.allowedTools?.takeIf { it.isNotEmpty() },
                 created = ns.metadata.created,
                 createdBy = ns.metadata.createdBy,
                 modified = ns.metadata.modified,

@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -129,4 +130,12 @@ data class Case(
      * of a case with a project is documented on [io.whozoss.agentos.permissions.Neo4jPermissionRepository].
      */
     val projectId: UUID? = null,
+    /**
+     * Case-level confirmation delegation, read only when the namespace setting is `PER_CASE` (see
+     * [io.whozoss.agentos.confirmation.ConfirmationAuthority]). Only `ALLOW` or `DISALLOW` are valid here, and its
+     * tools must be a subset of the namespace list: a case narrows, never widens. `null` reads as `DISALLOW`.
+     *
+     * Written by [CaseService.setConfirmationDelegation] only: create and `PUT /api/cases/{id}` do not change it.
+     */
+    val confirmationDelegation: ConfirmationDelegation? = null,
 ) : Entity

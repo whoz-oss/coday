@@ -2,6 +2,7 @@ package io.whozoss.agentos.sdk.api.namespace
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.swagger.v3.oas.annotations.media.Schema
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import java.util.UUID
@@ -77,4 +78,14 @@ data class NamespaceDto(
     val maxToolRounds: Int? = null,
     @field:Schema(description = "Cases admins see. Null inherits the platform default.")
     val adminCaseListing: AdminCaseListing? = null,
+    @field:Schema(
+        description =
+            "Who may approve or reject a tool confirmation of a run besides the user it acts for. Null inherits the " +
+                "platform default (agentos.case.confirmation-delegation-default, DISALLOW). DISALLOW: only that user. " +
+                "ALLOW: case administrators too, for the listed tools (empty: every tool, except a tool running with " +
+                "the user's personal account, which must be named exactly). PER_CASE: each case decides, starting at " +
+                "DISALLOW, and can only narrow the list. Read when the answer is given, so a change applies to pending " +
+                "confirmations. On PUT, null clears an existing setting.",
+    )
+    val confirmationDelegation: ConfirmationDelegation? = null,
 )

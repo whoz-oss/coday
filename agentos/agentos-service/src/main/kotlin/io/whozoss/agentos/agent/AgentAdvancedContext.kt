@@ -44,6 +44,11 @@ data class AgentAdvancedContext(
      * them carries a non-blank guideline. See [AgentServiceImpl.resolveRedirectGuideline].
      */
     val redirectGuideline: String? = null,
+    /**
+     * Names of the tools that run with the user's own auth setting. A confirmation asked for one of them is marked
+     * personal, so that only an exact tool name in the delegation list lets someone else answer it.
+     */
+    val personalCredentialTools: Set<String> = emptySet(),
 ) {
     /**
      * Build the complete message list for a single LLM call.

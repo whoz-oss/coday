@@ -35,6 +35,11 @@ import java.util.UUID
  *   credential (the BASH plugin names the environment variable carrying the secret after it).
  * @param runCaseId The id of the case the tool runs in, set by the agent runtime, or null outside a live case
  *   (tool-set resolution, a direct invocation through the API). Prefer reading [caseId].
+ * @param credentialUserScoped Whether the credential behind [credentialProvider] is the user's **own**: the auth
+ *   setting it resolves to is scoped to the user (user-global or user x namespace), not shared by the platform or
+ *   the namespace. Decided by the credential layer when the provider is built, never guessed from a tool name.
+ *   False when no provider is bound. It lets the platform refuse to let anyone but the user approve the use of
+ *   a personal account.
  */
 data class ToolContext(
     val namespaceId: UUID,
@@ -46,6 +51,7 @@ data class ToolContext(
     val toolRequestId: String? = null,
     val authSettingName: String? = null,
     val runCaseId: UUID? = null,
+    val credentialUserScoped: Boolean = false,
 ) {
     /**
      * The case the tool runs in: [runCaseId] when the runtime set it, otherwise the case of the first of

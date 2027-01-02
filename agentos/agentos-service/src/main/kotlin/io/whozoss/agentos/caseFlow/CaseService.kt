@@ -177,6 +177,9 @@ interface CaseService : EntityService<Case, UUID> {
      * - the target is not a user message of this case (`BadRequestException`)
      * - a run is in flight, or the target is no longer part of the conversation (`ConflictException`)
      * - [actor] is not the author of the target (`AccessDeniedException`)
+     *
+     * [origin] says why the turn this message starts runs (see [io.whozoss.agentos.sdk.run.RunOrigin]): a scheduled
+     * prompt passes `SCHEDULED`, everything else keeps the default. It is carried by the run principal of the turn.
      */
     fun addMessage(
         caseId: UUID,
@@ -187,6 +190,7 @@ interface CaseService : EntityService<Case, UUID> {
         rerunOf: UUID? = null,
         mode: CaseMessageMode? = null,
         agentName: String? = null,
+        origin: io.whozoss.agentos.sdk.run.RunOrigin = io.whozoss.agentos.sdk.run.RunOrigin.INTERACTIVE,
     )
 
     // ========================================
@@ -311,6 +315,21 @@ interface CaseService : EntityService<Case, UUID> {
     fun setModel(
         caseId: UUID,
         modelName: String?,
+    ): Case
+
+    /**
+     * Set the case-level confirmation delegation ([Case.confirmationDelegation]), or remove it with null.
+     *
+     * It is read only when the namespace setting is `PER_CASE`. A case only uses `ALLOW` or `DISALLOW`, and its tools
+     * must be a subset of the tools the namespace allows: a case narrows and never widens. Goes through [edit].
+     *
+     * @throws [io.whozoss.agentos.exception.BadRequestException] if the setting is not valid for the case
+     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist or is soft-deleted
+     * @throws [io.whozoss.agentos.exception.ConflictException] if concurrent writes keep winning
+     */
+    fun setConfirmationDelegation(
+        caseId: UUID,
+        delegation: io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation?,
     ): Case
 
     /**
