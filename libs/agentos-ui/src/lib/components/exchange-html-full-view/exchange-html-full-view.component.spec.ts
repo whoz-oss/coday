@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
+import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { ExchangeHtmlPreviewService } from '../../services/exchange-html-preview.service'
 import {
   EXCHANGE_FULL_VIEW_PANEL_CLASS,
@@ -9,9 +10,13 @@ import {
 } from './exchange-html-full-view.component'
 
 describe('ExchangeHtmlFullViewComponent', () => {
-  const CONTENT = '<h1>Report</h1><script>window.x = 1</script>'
   const PDF = new Blob(['%PDF-1.4'], { type: 'application/pdf' })
-  const HTML_DATA: ExchangeHtmlFullViewData = { kind: 'html', content: CONTENT, filename: 'report.html' }
+  const HTML_DATA: ExchangeHtmlFullViewData = {
+    kind: 'html',
+    file: { scope: ExchangeFileEntryScopeEnum.NAMESPACE, path: 'docs/résumé 1.html' },
+    ownerId: 'n-1',
+    filename: 'résumé 1.html',
+  }
   const PDF_DATA: ExchangeHtmlFullViewData = {
     kind: 'pdf',
     url: 'blob:http://localhost/pdf',
@@ -41,16 +46,22 @@ describe('ExchangeHtmlFullViewComponent', () => {
     return { el, button }
   }
 
-  it('shows the file name and a sandboxed iframe with the scripts intact', () => {
+  it('shows the file name and a sandboxed iframe that loads the preview route, without the bridge', () => {
     const { el } = setup()
-    expect(el.querySelector('header')!.textContent).toContain('report.html')
+    expect(el.querySelector('header')!.textContent).toContain('résumé 1.html')
     const iframe = el.querySelector('iframe')!
-    const sandbox = iframe.getAttribute('sandbox')!
-    expect(sandbox).toContain('allow-scripts')
-    expect(sandbox).not.toContain('allow-same-origin')
-    expect(sandbox).not.toContain('allow-top-navigation')
-    expect(iframe.getAttribute('srcdoc')).toBe(CONTENT)
-    expect(iframe.title).toBe('Full view of report.html')
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-popups')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-top-navigation')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-popups-to-escape-sandbox')
+    expect(iframe.getAttribute('src')).toBe('/preview/exchange/namespace/n-1/docs/r%C3%A9sum%C3%A9%201.html')
+    expect(iframe.hasAttribute('srcdoc')).toBe(false)
+    expect(iframe.title).toBe('Full view of résumé 1.html')
+  })
+
+  it('shows no frame for a file whose owner is not a valid id', () => {
+    const { el } = setup({ ...HTML_DATA, ownerId: '../x' } as ExchangeHtmlFullViewData)
+    expect(el.querySelector('iframe')).toBeNull()
   })
 
   it('closes without a result', () => {
@@ -61,14 +72,14 @@ describe('ExchangeHtmlFullViewComponent', () => {
 
   it('hands the download back to the opener through the close result', () => {
     const { button } = setup()
-    button('Download report.html').click()
+    button('Download résumé 1.html').click()
     expect(close).toHaveBeenCalledWith(EXCHANGE_HTML_FULL_VIEW_DOWNLOAD)
   })
 
-  it('opens the file in a new tab through the service', () => {
+  it('opens the tab page of the preview through the service, never the content', () => {
     const { button } = setup()
     button('Open in new tab').click()
-    expect(openInNewTab).toHaveBeenCalledWith(CONTENT, 'report.html')
+    expect(openInNewTab).toHaveBeenCalledWith('/preview/exchange-tab/namespace/n-1/docs/r%C3%A9sum%C3%A9%201.html')
     expect(openBlobInNewTab).not.toHaveBeenCalled()
   })
 
@@ -100,7 +111,7 @@ describe('ExchangeHtmlFullViewComponent', () => {
     })
 
     it('renders nothing for a URL that is not a blob: URL', () => {
-      const { el } = setup({ ...PDF_DATA, url: 'https://evil.example/x.pdf' })
+      const { el } = setup({ ...PDF_DATA, url: 'https://other.example/x.pdf' })
       expect(el.querySelector('iframe')).toBeNull()
     })
   })

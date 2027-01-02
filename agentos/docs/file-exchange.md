@@ -240,9 +240,11 @@ folders) are not covered.
 
 To put an image into an HTML report, the agent copies it next to the page (`copyFile`, or
 `exchange__transferFile` from the other scope) and references it by relative path: that works once the page
-is downloaded. The Files preview shows an HTML file in a sandboxed `srcdoc` iframe that cannot load relative
-resources, so the agent then runs `embedImages` on the page: the images become `data:` URIs and the preview
-shows them. Only `src` attributes pointing to image files (png, jpg, gif, webp, svg, bmp, ico, up to 5 MB each
+is downloaded. The Files preview shows an HTML file in a sandboxed iframe that loads the preview route of the
+server (`/preview/exchange/...`, the saved file, served under a policy of its own): relative resources cannot
+resolve there, and nothing it loads from outside is allowed, so the agent then runs `embedImages` on the page:
+the images become `data:` URIs and the preview shows them. Only `src` attributes pointing to image files (png,
+jpg, gif, webp, svg, bmp, ico, up to 5 MB each
 and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched. The tool's
 report never repeats a `src` in full: an existing `data:` URI is only counted (`already embedded`), any other
 reference is cut to 120 characters, and at most 50 references are listed.

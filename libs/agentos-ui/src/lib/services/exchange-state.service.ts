@@ -414,6 +414,14 @@ export class ExchangeStateService {
     return this.namespaceId
   }
 
+  /**
+   * Id of the case, namespace or project a scope is currently showing, null when none is in view. What the preview of an
+   * HTML file needs to name the file it asks the server for (the scope alone does not say which case or namespace).
+   */
+  ownerIdOf(scope: ExchangeScope): string | null {
+    return this.idOf(scope)
+  }
+
   private pathOf(scope: ExchangeScope): string {
     if (scope === ExchangeFileEntryScopeEnum.CASE) return this.casePath
     if (scope === PROJECT_SCOPE) return this.projectPath

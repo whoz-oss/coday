@@ -1,26 +1,12 @@
-import { DomSanitizer, SafeHtml, SafeResourceUrl } from '@angular/platform-browser'
 import { EXCHANGE_EDIT_SOURCE } from './exchange-html-edit-source'
 
 /**
- * Lets an HTML file be used as the `srcdoc` of a sandboxed iframe.
+ * The selection / edit bridge of the HTML preview of an exchange file, and the messages it speaks.
  *
- * Angular's DOM security schema treats `iframe[srcdoc]` as an HTML context, so a plain string binding is
- * sanitized and every <script> of the file is stripped, which defeats the preview of a report.
- *
- * SECURITY INVARIANT: bypassing the sanitizer is acceptable ONLY because the receiving iframe carries the static
- * `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` WITHOUT `allow-same-origin`: the document
- * then runs in an opaque origin, with no access to the app's cookies, storage or DOM. Never use this result
- * anywhere else (innerHTML, another iframe, ...) and never add `allow-same-origin` / `allow-top-navigation` to
- * the sandbox of a frame fed by it.
- *
- * No CSP <meta> is injected into the document on purpose: a srcdoc iframe inherits the CSP of the parent page,
- * and one more restrictive policy would block the very scripts the preview is meant to run.
- *
- * Known limitation (out of scope): relative resources (`<img src="img/a.png">`) cannot resolve from a srcdoc.
+ * Framework-free on purpose: the client (which talks to the bridge through `postMessage`) and the server (which adds
+ * the bridge to the page it serves, see `withSelectionBridge`) import the same module, so the script that runs in the
+ * frame and the protocol the viewer expects cannot drift apart.
  */
-export function trustSandboxedSrcdoc(sanitizer: DomSanitizer, raw: string): SafeHtml {
-  return sanitizer.bypassSecurityTrustHtml(raw)
-}
 
 /** Message type posted by the bridge of the viewer's HTML preview when the user selects text. */
 export const EXCHANGE_SELECTION_MESSAGE_TYPE = 'agentos-exchange-selection'
@@ -81,7 +67,8 @@ export const EXCHANGE_SERIALIZE_SOURCE =
 /** Longest html of a selection the bridge reports (the viewer caps what it accepts as well). */
 export const EXCHANGE_SELECTION_HTML_CAP = 50_000
 
-const BRIDGE_SOURCE = [
+/** The source of the bridge script (what runs in the frame), without its `<script>` wrapper. */
+export const BRIDGE_SOURCE = [
   'var M="agentos-exchange-",HL="agentos-selection",st,ht,range=null,last=null,editing=false;',
   'function post(m){try{parent.postMessage(m,"*")}catch(e){}}',
   // The editing logic, shared with the unit tests (see EXCHANGE_EDIT_SOURCE).
@@ -174,7 +161,7 @@ const SELECTION_BRIDGE_SCRIPT =
 /**
  * Adds to an HTML document a tiny script that reports the user's text selection to the parent window, which
  * cannot read it itself (the preview iframe has an opaque origin), and that edits the document in place on request.
- * Used ONLY for the srcdoc of the viewer's preview iframe: the new tab and the full view keep the original document.
+ * Used ONLY by the preview route, when the page asks for it (`bridge=1`): the page is then served with the bridge in it.
  *
  * What the bridge does, on the parent's messages (accepted from `parent` only):
  * - `agentos-exchange-edit {enabled}`: `document.designMode` on/off, so the user types in the rendered page. On
@@ -184,11 +171,11 @@ const SELECTION_BRIDGE_SCRIPT =
  *   the styles of the page (a style-preserving text edit, or a sanitized fragment when the markup changed).
  *   The selection message carries `html` (the markup of the selection) and `context` (its ancestor chain).
  *
- * Why this is safe: the sandbox invariant is unchanged (no `allow-same-origin`). The file's own scripts could post
- * fake messages of these types, but the payload is the user's own file content; it is only SAVED on an explicit user
+ * Why this is safe: the frame is sandboxed without `allow-same-origin`. The file's own scripts could post fake
+ * messages of these types, but the payload is the user's own file content; it is only SAVED on an explicit user
  * action (Save), never applied on its own, and nothing from it is injected into the DOM of the app (the parent
- * keeps it as a string, and the iframe stays sandboxed). The selection text only pre-fills a selection the user must
- * still confirm. The script is wrapped in try/catch so that it can never break the scripts of the page.
+ * keeps it as a string, and only believes the window of its own frame). The selection text only pre-fills a selection
+ * the user must still confirm. The script is wrapped in try/catch so that it can never break the scripts of the page.
  *
  * The script goes before the last `</body>` (case-insensitive), or at the end when there is none.
  */
@@ -196,19 +183,4 @@ export function withSelectionBridge(html: string): string {
   const closing = [...html.matchAll(/<\/body\s*>/gi)].pop()
   if (closing?.index === undefined) return html + SELECTION_BRIDGE_SCRIPT
   return html.slice(0, closing.index) + SELECTION_BRIDGE_SCRIPT + html.slice(closing.index)
-}
-
-/**
- * Lets the object URL of a PDF be the `src` of an iframe, which Angular otherwise refuses (resource URL context).
- *
- * This iframe carries NO `sandbox` attribute: browsers do not run their built-in PDF viewer inside a sandboxed frame
- * (it stays blank). That is acceptable because what loads is a `blob:` URL created by this app from the bytes of the
- * download endpoint, typed `application/pdf` (see `ensurePdfBlob`), and rendered by the browser's PDF viewer, never
- * parsed as HTML. Hence the guard: anything that is not a `blob:` URL gets no trusted URL (null, so the frame stays
- * empty), and this must never be used for HTML
- * (an HTML blob URL would run with the origin of the app: HTML goes through `trustSandboxedSrcdoc` only).
- */
-export function trustPdfBlobUrl(sanitizer: DomSanitizer, url: string | null): SafeResourceUrl | null {
-  if (!url?.startsWith('blob:')) return null
-  return sanitizer.bypassSecurityTrustResourceUrl(url)
 }

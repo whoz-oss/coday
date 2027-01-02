@@ -4,8 +4,11 @@
  *   - the in-process `--managed` mode (desktop apps, no TTY, no Nx).
  *
  * Order matters and is kept from the original server.ts:
+ *   0. security headers (CSP), on every response, before anything can answer
  *   1. /api/setup/*   answers before AgentOS exists (wizard API)
+ *      /api/config/client  public, read-only configuration the client needs at startup
  *   2. /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
+ *      /preview/exchange  the sandboxed preview of an HTML file, fetched from AgentOS with the same identity
  *   3. express.json(), dev proxies or static client, SPA catch-all, error handler
  */
 
@@ -16,7 +19,9 @@ import path from 'path'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
+import { createClientConfigHandler } from './client-config'
 import { CodayOptions } from './coday-options-utils'
+import { createExchangePreviewHandler, createExchangePreviewTabHandler } from './exchange-preview'
 import { createFactoryProxy, isFactoryApiPath } from './factory-proxy'
 import {
   createIdentityTokenVerifier,
@@ -29,13 +34,14 @@ import {
   type IdentityTokenVerifierOptions,
 } from './identity-token'
 import { debugLog } from './log'
-import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
+import { applyProxyIdentity, decideProxyIdentity, type HeaderSettable } from './proxy-identity'
 import { resolveUsername } from './resolve-username'
 import { createIdentityProvider } from './runtime/identity'
 import { gatewayTokenFor } from './runtime/gateway-token'
 import { isManagedFactoryDisabled } from './runtime/factory-option'
 import { portsFor, profileBase } from './runtime/port-scheme'
 import { readState } from './runtime/state'
+import { createSecurityHeaders, securityConfigFromEnv } from './security-headers'
 import { createSetupRouter } from './setup/routes'
 import { validateAgentOsUrl } from './validate-agentos-url'
 
@@ -74,6 +80,7 @@ export interface WebAppOptions {
 }
 
 const isAgentOsApiPath = (p: string): boolean => p === '/api/agentos' || p.startsWith('/api/agentos/')
+const isExchangePreviewRoute = (p: string): boolean => p === '/preview/exchange' || p.startsWith('/preview/exchange/')
 
 export function createWebApp({
   codayOptions,
@@ -82,6 +89,23 @@ export function createWebApp({
 }: WebAppOptions): express.Express {
   const app = express()
   const { configDir } = codayOptions
+
+  // 0. The Content-Security-Policy of the app, on every response (the preview route sets its own, stricter one).
+  // A trusted image host that is not acceptable is dropped, and said so: never a silent widening of the policy.
+  const security = securityConfigFromEnv()
+  if (security.rejectedImageHosts.length > 0) {
+    debugLog(
+      'INIT',
+      `CODAY_TRUSTED_IMAGE_HOSTS: ignored ${security.rejectedImageHosts.length} entr${security.rejectedImageHosts.length === 1 ? 'y' : 'ies'} ` +
+        'that is neither a host name nor a `*.` suffix of at least two labels'
+    )
+  }
+  debugLog(
+    'INIT',
+    `Content-Security-Policy: ${security.reportOnly ? 'report-only' : 'enforced'}, ` +
+      `${security.trustedImageHosts.length} trusted image host(s)${security.development ? ', development sources' : ''}`
+  )
+  app.use(createSecurityHeaders(security))
 
   // ---------------------------------------------------------------------------
   // Proxy targets — two mutually exclusive modes per service, discriminated by AGENTOS_URL / FACTORY_URL
@@ -137,8 +161,9 @@ export function createWebApp({
   /**
    * All incoming headers are already forwarded by http-proxy-middleware. This hook adds the caller
    * identity expected by the upstream services in X-External-User-Id (see ./proxy-identity.ts).
+   * Shared by the proxies and by the preview route, which both speak to AgentOS on behalf of the caller.
    */
-  const forwardIdentity = (proxyReq: http.ClientRequest, req: http.IncomingMessage): void => {
+  const forwardIdentity = (proxyReq: HeaderSettable, req: http.IncomingMessage): void => {
     applyProxyIdentity(
       proxyReq,
       decideProxyIdentity({
@@ -208,11 +233,15 @@ export function createWebApp({
     })
   )
 
+  // Public and read-only: what the client needs to know before it renders (see ./client-config.ts).
+  app.get('/api/config/client', createClientConfigHandler({ trustedImageHosts: security.trustedImageHosts }))
+
   // 2. Proxies (before express.json()), preceded by the identity token verification they read. Only the proxied API
-  // paths pay for it: static assets and the SPA need no identity.
+  // paths (and the preview route, which asks AgentOS for the caller) pay for it: static assets and the SPA need no
+  // identity.
   if (verifiers.length > 0) {
     app.use((req, _res, next) => {
-      if (!isAgentOsApiPath(req.path) && !isFactoryApiPath(req.path)) return next()
+      if (!isAgentOsApiPath(req.path) && !isFactoryApiPath(req.path) && !isExchangePreviewRoute(req.path)) return next()
       void verifyRequestIdentity(req)
         .then((identity) => {
           if (identity) verifiedIdentities.set(req, identity)
@@ -241,6 +270,17 @@ export function createWebApp({
       })
     )
   }
+  // The sandboxed preview of an HTML file: AgentOS serves the bytes (and decides who may read them), this route only
+  // adds the policy and the bridge. Before the SPA and the dev proxy, which would otherwise answer it.
+  app.use(
+    '/preview/exchange',
+    createExchangePreviewHandler({
+      resolveTarget: agentosTarget,
+      applyIdentity: (headers, req) => forwardIdentity(headers, req),
+    })
+  )
+  // The page that shows that preview in a tab of its own (the preview route refuses to be a page).
+  app.use('/preview/exchange-tab', createExchangePreviewTabHandler())
   debugLog(
     'INIT',
     `Proxies: /api/agentos -> ${AGENTOS_URL_ENV ?? 'managed AgentOS (state.json)'}, ` +

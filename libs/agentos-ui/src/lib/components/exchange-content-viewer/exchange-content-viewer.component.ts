@@ -31,6 +31,8 @@ import {
 import { detectFormat, isEditableFormat, reindentJson, selectionLineRange } from '../../services/exchange-content.utils'
 import { injectCopyFeedback } from '../../services/clipboard.utils'
 import { ExchangeHtmlPreviewService } from '../../services/exchange-html-preview.service'
+import { htmlPreviewTabUrl, htmlPreviewUrl } from '../../services/exchange-preview-url'
+import { trustPdfBlobUrl, trustPreviewUrl } from '../../services/exchange-frame-trust'
 import {
   EXCHANGE_ANCHOR_MESSAGE_TYPE,
   EXCHANGE_EDIT_MESSAGE_TYPE,
@@ -41,10 +43,7 @@ import {
   EXCHANGE_REPLACE_RESULT_MESSAGE_TYPE,
   EXCHANGE_SAVE_MESSAGE_TYPE,
   EXCHANGE_SELECTION_MESSAGE_TYPE,
-  trustPdfBlobUrl,
-  trustSandboxedSrcdoc,
-  withSelectionBridge,
-} from '../../services/exchange-html-srcdoc'
+} from '@whoz-oss/exchange-preview'
 import {
   htmlStringToMarkdown,
   htmlToMarkdown,
@@ -302,8 +301,9 @@ function unwrapMarks(root: Element): void {
 /**
  * ExchangeContentViewerComponent — presentational preview and editor pane for a single file.
  *
- * Renders markdown, JSON re-indented, YAML/text in a <pre>, and HTML in a sandboxed <iframe> (with a title) that runs
- * the file's scripts in an opaque origin (see `trustSandboxedSrcdoc`), with a full-viewport view and an "open in new
+ * Renders markdown, JSON re-indented, YAML/text in a <pre>, and HTML in a sandboxed <iframe> (with a title) whose `src`
+ * is the preview route of the server (see `trustPreviewUrl`): the file runs its scripts in an opaque origin, under a
+ * policy that lets it send nothing out. A full-viewport view and an "open in new
  * tab" action. Non-viewable files (binary or > 20 MB) and load errors show a "Download instead" CTA. Images and PDFs
  * are shown from an object URL prepared by the parent (`blobUrl`, with its `blob`).
  *
@@ -356,6 +356,8 @@ function unwrapMarks(root: Element): void {
 })
 export class ExchangeContentViewerComponent {
   readonly file = input.required<ExchangeFileRef>()
+  /** Id of the case, namespace or project the file belongs to: names the file the HTML preview asks the server for. */
+  readonly ownerId = input<string | null>(null)
   readonly content = input<string | null>(null)
   /** Object URL of the image or PDF to display, owned (and revoked) by the parent. */
   readonly blobUrl = input<string | null>(null)
@@ -408,8 +410,12 @@ export class ExchangeContentViewerComponent {
   protected readonly mdHtml = signal<SafeHtml>('')
   /** The user typed in the rendered markdown since it was rendered. */
   private readonly mdEdited = signal(false)
-  /** The HTML source of the iframe, as an object so that rendering the same text again reloads the frame. */
-  private readonly htmlSource = signal({ html: '' })
+  /**
+   * Bumped each time the HTML frame must load the SAVED file again (a new file, a reverted or reloaded one, a file that
+   * changed on the server). The preview is a URL: it serves what is saved, never what is in the memory of the browser,
+   * so the unsaved edits live in the frame itself (its bridge edits the page in place) and are never shown by a reload.
+   */
+  private readonly htmlVersion = signal(0)
   /** The page as last serialized by the bridge after an edit, null until the user typed in it. */
   private readonly htmlDraft = signal<string | null>(null)
   /** What was last sent to be saved: the content that comes back is not a change to render again. */
@@ -604,13 +610,24 @@ export class ExchangeContentViewerComponent {
   private readonly markdown = inject(MarkdownRendererService)
 
   /**
-   * The HTML file as the `srcdoc` of the sandboxed iframe, with the bridge. Trusting it is safe ONLY because that
-   * iframe is sandboxed without `allow-same-origin` (static attribute in the template): see `trustSandboxedSrcdoc`.
-   * It follows the saved content, not the edits: the user types in the frame itself, which must not reload.
+   * URL of the HTML frame: the preview route of the server, with the bridge. A string on purpose: a computed of a string
+   * only notifies when the text changes, so the frame is reloaded by a new URL and never by a recomputation (a new
+   * trusted object for the same URL would reload it, and with it lose what the user typed in the page).
    */
-  protected readonly htmlSrcdoc = computed(() =>
-    trustSandboxedSrcdoc(this.sanitizer, withSelectionBridge(this.htmlSource().html))
-  )
+  private readonly htmlUrl = computed(() => {
+    const owner = this.ownerId()
+    if (this.format() !== 'html' || !owner) return null
+    return htmlPreviewUrl(this.file(), owner, { bridge: true, version: this.htmlVersion() })
+  })
+
+  /**
+   * The HTML file as the `src` of the sandboxed iframe. Trusting the URL is safe ONLY because that iframe is sandboxed
+   * without `allow-same-origin` (static attribute in the template), and only a same-origin preview URL is ever trusted:
+   * see `trustPreviewUrl`. The URL serves the SAVED file: it changes only when the saved file must be loaded again, not
+   * on an edit (the user types in the frame itself, which must not reload, and the memory of the browser is never
+   * what the frame shows).
+   */
+  protected readonly htmlSrc = computed(() => trustPreviewUrl(this.sanitizer, this.htmlUrl(), window.location.origin))
 
   /**
    * The PDF as the `src` of the (unsandboxed) iframe, from a `blob:` URL only: see `trustPdfBlobUrl`.
@@ -620,9 +637,14 @@ export class ExchangeContentViewerComponent {
     this.format() === 'pdf' ? trustPdfBlobUrl(this.sanitizer, this.blobUrl()) : null
   )
 
-  /** The HTML actions (full view, new tab) need the content to be there and previewable. */
+  /** The HTML actions (full view, new tab) need the content to be there and previewable, and the file to be nameable. */
   protected readonly canOpenHtml = computed(
-    () => this.format() === 'html' && this.status() === 'ready' && this.canView() && this.content() != null
+    () =>
+      this.format() === 'html' &&
+      this.status() === 'ready' &&
+      this.canView() &&
+      this.content() != null &&
+      !!this.ownerId()
   )
 
   /** Same for a PDF: its bytes must be loaded, and it must be typed as such. */
@@ -674,7 +696,7 @@ export class ExchangeContentViewerComponent {
   /** Renders [content] again in the views that do not follow the keystrokes (markdown and HTML page). */
   private render(content: string | null): void {
     this.mdHtml.set(this.markdown.render(content ?? ''))
-    this.htmlSource.set({ html: content ?? '' })
+    this.htmlVersion.update((version) => version + 1)
   }
 
   // ── Navigation / download ────────────────────────────────────────────────────────────────────────
@@ -712,9 +734,9 @@ export class ExchangeContentViewerComponent {
   }
 
   private fullViewData(): ExchangeHtmlFullViewData | null {
-    if (this.canOpenHtml()) {
-      return { kind: 'html', content: this.displayContent(), filename: this.filename() }
-    }
+    const owner = this.ownerId()
+    if (this.canOpenHtml() && owner)
+      return { kind: 'html', file: this.file(), ownerId: owner, filename: this.filename() }
     const url = this.blobUrl()
     const blob = this.blob()
     if (this.canOpenPdf() && url && blob) return { kind: 'pdf', url, blob, filename: this.filename() }
@@ -723,8 +745,9 @@ export class ExchangeContentViewerComponent {
 
   /** Synchronous in the click handler, so that popup blockers let the tab open. */
   protected onOpenInNewTab(): void {
-    if (this.canOpenHtml()) {
-      this.htmlPreview.openInNewTab(this.displayContent(), this.filename())
+    const owner = this.ownerId()
+    if (this.canOpenHtml() && owner) {
+      this.htmlPreview.openInNewTab(htmlPreviewTabUrl(this.file(), owner))
       return
     }
     const blob = this.blob()
@@ -1070,12 +1093,14 @@ export class ExchangeContentViewerComponent {
 
   /**
    * Messages of the bridge of the HTML preview (see `withSelectionBridge`). Only a message from the preview's own
-   * window, with the expected shape, counts. An empty selection clears the selection, except once it is frozen
-   * (focusing the composer collapses the iframe selection).
+   * window, with the expected shape, counts: the source must be the `contentWindow` of the frame of this viewer (a frame
+   * with no window, and a message with no source, never match). An empty selection clears the selection, except once it
+   * is frozen (focusing the composer collapses the iframe selection).
    */
   private onPreviewMessage(event: MessageEvent): void {
     const frame = this.previewFrame()?.nativeElement
-    if (!frame || event.source !== frame.contentWindow) return
+    const frameWindow = frame?.contentWindow
+    if (!frameWindow || event.source !== frameWindow) return
     const data = event.data as {
       type?: unknown
       text?: unknown

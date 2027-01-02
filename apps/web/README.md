@@ -266,6 +266,8 @@ existing installs without a wizard identity keep their previous behaviour: no wi
 | `CODAY_DEFAULT_FILES_DIR` | Folder proposed by the wizard instead of `~/Coday` |
 | `CODAY_CLIENT_PATH`, `CODAY_FACTORY_COCKPIT_PATH` | Set by the launcher: where the static apps are |
 | `BUILD_ENV=development` | Dev mode (proxy to the Angular dev servers) |
+| `CODAY_TRUSTED_IMAGE_HOSTS` | Comma-separated hosts whose remote images the markdown of the app may show: an exact host (`images.example.com`) or a `*.` suffix (`*.example.com`: its subdomains, not `example.com`). Unset: no remote image loads, it is replaced by a note with its alt text and host. The same list feeds the `img-src` of the Content-Security-Policy (after Gravatar, which the UI itself asks for the avatars of the members). An entry that is not a host (a scheme, a port, a path, `*.com`) is ignored and logged. The client reads the list once at startup from `GET /api/config/client` |
+| `CODAY_CSP_REPORT_ONLY=true` | Send the Content-Security-Policy of the app as `Content-Security-Policy-Report-Only`: the browser reports what it would block in its console and blocks nothing. To try the policy on a deployment before enforcing it. The preview of HTML files is always enforced |
 
 ## Running the local code like an npx user: `web:local`
 

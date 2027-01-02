@@ -10,7 +10,7 @@ import {
   EXCHANGE_SELECTION_MESSAGE_TYPE,
   EXCHANGE_SERIALIZE_SOURCE,
   withSelectionBridge,
-} from './exchange-html-srcdoc'
+} from './exchange-html-bridge'
 
 describe('withSelectionBridge', () => {
   const BRIDGE = new RegExp(

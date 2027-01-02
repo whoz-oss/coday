@@ -25,6 +25,7 @@
       "@whoz-oss/agentos-dataflow": ["libs/agentos-dataflow/src/index.ts"],
       "@whoz-oss/agentos-ui": ["libs/agentos-ui/src/index.ts"],
       "@whoz-oss/design-system": ["libs/design-system/src/index.ts"],
+      "@whoz-oss/exchange-preview": ["libs/exchange-preview/src/index.ts"],
       "gradle-plugins": ["tools/plugins/gradle-plugins/src/index.ts"]
     },
     "resolveJsonModule": true,

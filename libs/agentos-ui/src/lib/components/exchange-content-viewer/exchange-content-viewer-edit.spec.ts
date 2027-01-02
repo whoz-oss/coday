@@ -31,6 +31,7 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
   function create(path = 'notes/todo.md', content: string | null = 'one two three', canEdit = true): void {
     fixture = TestBed.createComponent(ExchangeContentViewerComponent)
     fixture.componentRef.setInput('file', ref(path))
+    fixture.componentRef.setInput('ownerId', 'c-1')
     fixture.componentRef.setInput('content', content)
     fixture.componentRef.setInput('status', 'ready')
     fixture.componentRef.setInput('canEdit', canEdit)
@@ -324,11 +325,12 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
       fixture.detectChanges()
     }
 
-    it('has no textarea, and keeps the sandbox without same-origin', () => {
+    it('has no textarea, and keeps the sandbox without same-origin nor any way out of it', () => {
       create('page.html', '<p>x</p>')
       expect(textarea()).toBeNull()
-      expect(iframe()!.getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox')
+      expect(iframe()!.getAttribute('sandbox')).toBe('allow-scripts allow-popups')
       expect(iframe()!.getAttribute('sandbox')).not.toContain('allow-same-origin')
+      expect(iframe()!.getAttribute('sandbox')).not.toContain('allow-popups-to-escape-sandbox')
     })
 
     it('turns the edit mode on in the frame once it is ready', () => {
@@ -348,6 +350,7 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
     it('accepts the edited html from the frame only, and becomes dirty', () => {
       create('page.html', '<p>x</p>')
       post({ type: 'agentos-exchange-html', html: '<!DOCTYPE html>\n<html><p>other</p></html>' }, window)
+      post({ type: 'agentos-exchange-html', html: '<!DOCTYPE html>\n<html><p>other</p></html>' }, null)
       expect(el().textContent).not.toContain('unsaved')
       post({ type: 'agentos-exchange-html', html: '<!DOCTYPE html>\n<html><p>typed</p></html>' })
       expect(el().textContent).toContain('unsaved')
@@ -385,11 +388,51 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
       expect(saved).toHaveBeenCalledTimes(1)
     })
 
-    it('does not reload the frame while the user types', () => {
+    it('does not reload the frame while the user types, nor when the html it posted comes back after a save', () => {
       create('page.html', '<p>x</p>')
-      const srcdoc = iframe()!.getAttribute('srcdoc')
+      const src = iframe()!.getAttribute('src')
       post({ type: 'agentos-exchange-html', html: '<p>typed</p>' })
-      expect(iframe()!.getAttribute('srcdoc')).toBe(srcdoc)
+      expect(iframe()!.getAttribute('src')).toBe(src)
+      // Our own save: the saved content comes back as the content of the file, which the frame already shows.
+      fixture.componentInstance.saveRequested.subscribe(() => undefined)
+      button('Save (Ctrl+S)')!.click()
+      fixture.componentRef.setInput('content', '<p>typed</p>')
+      fixture.detectChanges()
+      expect(iframe()!.getAttribute('src')).toBe(src)
+    })
+
+    it('never shows what is in the memory of the browser: what the user typed is in the frame, not in its URL', () => {
+      create('page.html', '<p>x</p>')
+      post({ type: 'agentos-exchange-html', html: '<p>typed but not saved</p>' })
+      expect(el().textContent).toContain('unsaved')
+      expect(iframe()!.getAttribute('src')).not.toContain('typed')
+      expect(iframe()!.hasAttribute('srcdoc')).toBe(false)
+      expect(el().innerHTML).not.toContain('typed but not saved')
+    })
+
+    it('loads the saved file again only when it is replaced by a newer one, and not while it holds edits', () => {
+      create('page.html', '<p>x</p>')
+      const first = iframe()!.getAttribute('src')
+      // Nothing typed: a newer saved version of the file is shown.
+      fixture.componentRef.setInput('content', '<p>newer</p>')
+      fixture.detectChanges()
+      const second = iframe()!.getAttribute('src')
+      expect(second).not.toBe(first)
+      // Edits in the frame: a newer saved version does not replace them.
+      post({ type: 'agentos-exchange-html', html: '<p>typed</p>' })
+      fixture.componentRef.setInput('content', '<p>newest</p>')
+      fixture.detectChanges()
+      expect(iframe()!.getAttribute('src')).toBe(second)
+    })
+
+    it('loads the saved file again when the edits are reverted', () => {
+      create('page.html', '<p>x</p>')
+      const first = iframe()!.getAttribute('src')
+      post({ type: 'agentos-exchange-html', html: '<p>typed</p>' })
+      button('Revert changes')!.click()
+      fixture.detectChanges()
+      expect(iframe()!.getAttribute('src')).not.toBe(first)
+      expect(el().textContent).not.toContain('unsaved')
     })
   })
 

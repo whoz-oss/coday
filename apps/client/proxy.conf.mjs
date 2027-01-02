@@ -27,4 +27,11 @@ export default {
     secure: false,
     target: target('server'),
   },
+  // What the client reads from the server before it starts (trusted image hosts).
+  '/api/config': {
+    changeOrigin: true,
+    logLevel: 'debug',
+    secure: false,
+    target: target('server'),
+  },
 }

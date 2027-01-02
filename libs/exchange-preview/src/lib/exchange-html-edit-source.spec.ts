@@ -1,5 +1,5 @@
 import { EXCHANGE_EDIT_SOURCE } from './exchange-html-edit-source'
-import { EXCHANGE_BRIDGE_SCRIPT_ID, EXCHANGE_SERIALIZE_SOURCE, withSelectionBridge } from './exchange-html-srcdoc'
+import { EXCHANGE_BRIDGE_SCRIPT_ID, EXCHANGE_SERIALIZE_SOURCE, withSelectionBridge } from './exchange-html-bridge'
 
 interface Edit {
   apply(doc: Document, range: Range, html: string | null, text: string | null): boolean

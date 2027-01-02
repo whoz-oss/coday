@@ -71,12 +71,14 @@ export default [
               sourceTag: 'scope:agentos-dataflow',
               onlyDependOnLibsWithTags: ['type:model', 'type:utils', 'type:api-client'],
             },
-            // agentos-ui: can use design-system, agentos-dataflow and agentos-api-client, not the reverse
+            // agentos-ui: can use design-system, agentos-dataflow, agentos-api-client and the exchange preview
+            // contract (framework-free, shared with the server), not the reverse
             {
               sourceTag: 'scope:agentos',
               onlyDependOnLibsWithTags: [
                 'scope:design-system',
                 'scope:agentos-dataflow',
+                'scope:exchange-preview',
                 'type:api-client',
                 'type:model',
                 'type:utils',

@@ -3,12 +3,16 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
 import { DomSanitizer } from '@angular/platform-browser'
 import { IconButtonComponent } from '@whoz-oss/design-system'
 import { ExchangeHtmlPreviewService } from '../../services/exchange-html-preview.service'
-import { trustPdfBlobUrl, trustSandboxedSrcdoc } from '../../services/exchange-html-srcdoc'
+import { trustPdfBlobUrl, trustPreviewUrl } from '../../services/exchange-frame-trust'
+import { htmlPreviewTabUrl, htmlPreviewUrl } from '../../services/exchange-preview-url'
+import { ExchangeFileRef } from '../../services/exchange-state.service'
 
-/** An HTML file, rendered in the sandboxed srcdoc iframe. */
+/** An HTML file, rendered in the sandboxed iframe that loads the preview route of the server (the saved file). */
 export interface ExchangeHtmlFullViewHtmlData {
   kind: 'html'
-  content: string
+  file: ExchangeFileRef
+  /** Id of the case, namespace or project the file belongs to. */
+  ownerId: string
   filename: string
 }
 
@@ -35,8 +39,9 @@ export const EXCHANGE_FULL_VIEW_PANEL_CLASS = 'exchange-html-full-view-panel'
  * drawer, because the transforms of mat-sidenav break fixed positioning. Escape closes it and focus returns to
  * the element that opened it (MatDialog defaults).
  *
- * HTML: the iframe is sandboxed without `allow-same-origin` (see `trustSandboxedSrcdoc`). PDF: no sandbox, because
- * browsers refuse to run their PDF viewer in a sandboxed frame (see `trustPdfBlobUrl` for why that is acceptable).
+ * HTML: the iframe loads the preview route of the server (the saved file, without the bridge: this view only shows)
+ * and is sandboxed without `allow-same-origin` (see `trustPreviewUrl`). PDF: no sandbox, because browsers refuse to run
+ * their PDF viewer in a sandboxed frame (see `trustPdfBlobUrl` for why that is acceptable).
  * Download is delegated back to the opener through the close result, so the download logic stays in one place.
  */
 @Component({
@@ -60,13 +65,16 @@ export const EXCHANGE_FULL_VIEW_PANEL_CLASS = 'exchange-html-full-view-panel'
       @if (pdfSrc; as src) {
         <iframe class="exchange-html-full-view__iframe" [src]="src" [title]="'Full view of ' + data.filename"></iframe>
       }
-    } @else {
-      <!-- Static sandbox: Angular forbids a dynamic binding on it. NEVER add allow-same-origin or allow-top-navigation. -->
+    } @else if (htmlSrc; as src) {
+      <!--
+        Static sandbox: Angular forbids a dynamic binding on it. NEVER add allow-same-origin, allow-top-navigation or
+        allow-popups-to-escape-sandbox.
+      -->
       <iframe
         class="exchange-html-full-view__iframe"
-        [srcdoc]="srcdoc"
+        [src]="src"
         [title]="'Full view of ' + data.filename"
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-scripts allow-popups"
       ></iframe>
     }
   `,
@@ -77,14 +85,17 @@ export class ExchangeHtmlFullViewComponent {
   private readonly preview = inject(ExchangeHtmlPreviewService)
   private readonly sanitizer = inject(DomSanitizer)
 
-  /** Set for HTML only. */
-  protected readonly srcdoc = this.data.kind === 'html' ? trustSandboxedSrcdoc(this.sanitizer, this.data.content) : null
+  /** Set for HTML only: the preview route of the saved file, without the bridge. */
+  protected readonly htmlSrc =
+    this.data.kind === 'html'
+      ? trustPreviewUrl(this.sanitizer, htmlPreviewUrl(this.data.file, this.data.ownerId), window.location.origin)
+      : null
   /** Set for PDF only. */
   protected readonly pdfSrc = this.data.kind === 'pdf' ? trustPdfBlobUrl(this.sanitizer, this.data.url) : null
 
   protected openInNewTab(): void {
     if (this.data.kind === 'pdf') this.preview.openBlobInNewTab(this.data.blob)
-    else this.preview.openInNewTab(this.data.content, this.data.filename)
+    else this.preview.openInNewTab(htmlPreviewTabUrl(this.data.file, this.data.ownerId))
   }
 
   protected download(): void {

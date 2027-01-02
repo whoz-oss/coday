@@ -1913,6 +1913,14 @@ describe('ExchangeShellComponent namespace-only input', () => {
     fixture.destroy()
   })
 
+  it('gives the viewer the id of the namespace that owns the open file, so that its preview can name it', () => {
+    const { fixture, shell } = setup()
+    expect(shell['selectedOwnerId']()).toBeNull()
+    shell['onFileSelected']({ scope: NAMESPACE, path: 'a.md' })
+    expect(shell['selectedOwnerId']()).toBe('ns-1')
+    fixture.destroy()
+  })
+
   it('ignores the query params', () => {
     const { fixture, api, route, state } = setup()
     const init = jest.spyOn(state, 'initializeForCase')
