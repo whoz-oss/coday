@@ -214,10 +214,10 @@ class CaseRuntime(
     private val commandQueue = ConcurrentLinkedQueue<QueuedCommand>()
 
     /**
-     * The principal of the turn in progress: who its runs act for. Derived once when the turn starts (see
-     * [principalForStep]) and reused by every later step of the same turn, so that a message another member posts
-     * meanwhile never changes the identity of a run that is already going. Read and written only by the thread that
-     * holds [runInFlight].
+     * The principal of the turn in progress: who its runs act for. Derived from the selection that started the step
+     * (see [principalOfSelection]) and reused by every later step of the same turn, so that a message another member
+     * posts meanwhile never changes the identity of a run that is already going. Read and written only by the thread
+     * that holds [runInFlight].
      */
     private var turnPrincipal: RunPrincipal? = null
 

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.namespace
 
 import io.whozoss.agentos.entity.EntityCrudDelegate
+import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.confirmation.ConfirmationDelegations
 import io.whozoss.agentos.exception.BadRequestException
@@ -13,6 +14,7 @@ import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import io.whozoss.agentos.sdk.api.namespace.NamespaceAgentDeployRequest
 import io.whozoss.agentos.sdk.api.namespace.NamespaceApi
 import io.whozoss.agentos.sdk.api.namespace.NamespaceDto
@@ -59,6 +61,11 @@ class NamespaceController(
     private val favoriteService: FavoriteService,
     /** Creates the empty memory file of a new namespace. Optional: a controller built without it creates none. */
     private val memoryFileProvisioner: MemoryFileProvisioner? = null,
+    /**
+     * The platform default of the confirmation delegation, read to resolve the effective value of a namespace. Optional
+     * so that a controller built by hand keeps the stricter default.
+     */
+    private val caseConfig: CaseConfigProperties = CaseConfigProperties(),
 ) : NamespaceApi {
     private val crud =
         EntityCrudDelegate<NamespaceDto>(
@@ -101,6 +108,7 @@ class NamespaceController(
                     it.toListItem(
                         role = SUPER_ADMIN,
                         adminCaseListingEffective = namespaceService.resolveAdminCaseListing(it),
+                        confirmationDelegationEffective = it.effectiveConfirmationDelegation(caseConfig.confirmationDelegationDefault),
                         favorite = it.metadata.id.toString() in favorites,
                         personal = it.externalId == personalKey,
                     )
@@ -114,6 +122,7 @@ class NamespaceController(
             ns.toListItem(
                 role = (relationByNamespaceId[ns.metadata.id.toString()] ?: PermissionRelation.MEMBER).name,
                 adminCaseListingEffective = namespaceService.resolveAdminCaseListing(ns),
+                confirmationDelegationEffective = ns.effectiveConfirmationDelegation(caseConfig.confirmationDelegationDefault),
                 favorite = ns.metadata.id.toString() in favorites,
                 personal = ns.externalId == personalKey,
             )
@@ -338,6 +347,7 @@ fun Namespace.toDto() =
 private fun Namespace.toListItem(
     role: String,
     adminCaseListingEffective: AdminCaseListing,
+    confirmationDelegationEffective: ConfirmationDelegation,
     favorite: Boolean,
     personal: Boolean,
 ) =
@@ -350,6 +360,7 @@ private fun Namespace.toListItem(
         defaultAgentName = defaultAgentName,
         role = role,
         adminCaseListingEffective = adminCaseListingEffective,
+        confirmationDelegationEffective = confirmationDelegationEffective,
         favorite = favorite,
         personal = personal,
     )

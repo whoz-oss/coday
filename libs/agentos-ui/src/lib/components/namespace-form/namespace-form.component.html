@@ -139,6 +139,39 @@
         </select>
       </ds-form-field>
 
+      <ds-form-field
+        label="Who can answer a tool confirmation"
+        controlId="ns-confirmation-delegation"
+        hintId="ns-confirmation-delegation-hint"
+        hint="A tool runs with the credentials of the user the run acts for. By default only that user can approve or reject it. Read when the answer is given, so a change applies to confirmations already pending."
+      >
+        <select dsControl id="ns-confirmation-delegation" [formControl]="confirmationDelegationModeControl">
+          @for (option of confirmationDelegationOptions; track option.value) {
+            <option [value]="option.value">{{ option.label }}</option>
+          }
+        </select>
+      </ds-form-field>
+
+      @if (showsDelegationTools()) {
+        <ds-form-field
+          label="Tools administrators can answer for"
+          controlId="ns-confirmation-delegation-tools"
+          hintId="ns-confirmation-delegation-tools-hint"
+          hint="One per line: a tool name (FILES__writeFile) or every tool of an integration (GITHUB__*). Empty means every tool. A tool that runs with a user's own account must be named exactly: a wildcard does not cover it. Under 'Each case decides', a case can only narrow this list."
+        >
+          <textarea
+            dsControl
+            id="ns-confirmation-delegation-tools"
+            rows="4"
+            placeholder="GITHUB__*"
+            [formControl]="confirmationDelegationToolsControl"
+          ></textarea>
+        </ds-form-field>
+        @if (confirmationDelegationToolsControl.errors?.['toolPattern']; as bad) {
+          <ds-notice tone="warning">Not a tool name or an integration wildcard: {{ bad.join(', ') }}</ds-notice>
+        }
+      }
+
       <ds-form-actions>
         <button dsButton variant="primary" type="submit" [disabled]="form.invalid || isSubmitting()">
           {{ isEditMode() ? 'Save changes' : 'Create' }}

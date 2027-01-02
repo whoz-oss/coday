@@ -1592,6 +1592,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // Not a diagnostic: the run stopped before finishing, and only the user can let it continue.
         items.push({ kind: 'notice', notice: this.toIterationLimitNotice(e as AgentFinishedEvent), eventId: e.id })
         lastMessageRole = null
+      } else if (e.type === 'ConfirmationResolvedEvent' && this.toConfirmationNotice(e, allEvents)) {
+        // Who gave the answer is not in the agent's own words ("User confirmed."): it is shown, always, when the answer
+        // came from somebody else than the user the tool ran as.
+        items.push({ kind: 'notice', notice: this.toConfirmationNotice(e, allEvents)!, eventId: e.id })
+        lastMessageRole = null
       } else if (e.type === 'WarnEvent') {
         // Not a diagnostic either: a warning tells the user something they must know about their run
         // (an integration that failed to load, an agent not found), whatever the technical logs preference.
@@ -3579,6 +3584,34 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private toWarningNotice(event: WarnEvent): ExecutionNotice {
     return { severity: 'warning', title: 'Warning', detail: event.message }
+  }
+
+  /**
+   * Who answered a tool confirmation, when that was not the user the tool ran as: the tool ran with that user's
+   * credentials whoever approved it, so both are named. Null for the user's own answer and for a confirmation from
+   * before the answering user was recorded.
+   */
+  private toConfirmationNotice(event: CaseEvent, allEvents: readonly CaseEvent[]): ExecutionNotice | null {
+    const resolved = event as CaseEvent & { answeredBy?: string; actingUserId?: string; confirmed?: boolean }
+    if (!resolved.answeredBy || !resolved.actingUserId || resolved.answeredBy === resolved.actingUserId) return null
+    const pending = allEvents.find((candidate) => candidate.id === (event as { pendingEventId?: string }).pendingEventId)
+    const tool = (pending as { toolName?: string } | undefined)?.toolName
+    const answerer = this.personName(resolved.answeredBy)
+    const principal = this.personName(resolved.actingUserId)
+    const verb = resolved.confirmed ? 'approved' : 'rejected'
+    return {
+      severity: 'info',
+      title: `${answerer} ${verb}${tool ? ` ${tool}` : ''}`,
+      detail: `It ran as ${principal}, with their credentials.`,
+    }
+  }
+
+  /** The name a person goes by in this conversation, read from the messages they wrote; a short id otherwise. */
+  private personName(userId: string): string {
+    for (const e of this.conversationEvents()) {
+      if (e.type === 'MessageEvent' && e.actor.id === userId && e.actor.role === 'USER') return e.actor.displayName
+    }
+    return `user ${userId.slice(0, 8)}`
   }
 
   /**

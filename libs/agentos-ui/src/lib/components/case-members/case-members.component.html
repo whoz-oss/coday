@@ -125,6 +125,8 @@
           (itemSelected)="onAgentSelected($event)"
         />
       </ds-panel-section>
+
+      <agentos-case-confirmation-delegation [caseId]="caseId()" [namespaceId]="namespaceId()" />
     </div>
 
     @if (errorMessage()) {

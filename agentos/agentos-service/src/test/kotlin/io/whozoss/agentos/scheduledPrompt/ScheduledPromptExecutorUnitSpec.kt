@@ -580,6 +580,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     caseId = caseId,
                     actor = capture(actorSlot),
                     content = capture(contentSlot),
+                    origin = any(),
                 )
             }
             actorSlot.captured.role shouldBe ActorRole.USER
@@ -632,7 +633,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
 
             updated.status shouldBe UserRunStatus.FAILED
             updated.error shouldBe reason
-            verify(exactly = 0) { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
             verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
         }
 
@@ -1008,6 +1009,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     actor = any(),
                     content = capture(contentSlot),
                     sessionContext = any(),
+                    origin = any(),
                 )
             }
             val text =
@@ -1126,6 +1128,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     actor = any(),
                     content = capture(contentSlot),
                     sessionContext = any(),
+                    origin = any(),
                 )
             }
             val text =
@@ -1192,6 +1195,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     actor = any(),
                     content = any(),
                     sessionContext = capture(sessionContextSlot),
+                    origin = any(),
                 )
             }
             sessionContextSlot.captured["preferredLanguage"] shouldBe "fr"
@@ -1246,6 +1250,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     caseId = caseId,
                     actor = any(),
                     content = any(),
+                    origin = any(),
                 )
             }
         }
@@ -1311,6 +1316,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     actor = any(),
                     content = any(),
                     sessionContext = capture(sessionContextSlot),
+                    origin = any(),
                 )
             }
             // User's stored "fr" wins — provider cannot override language preference
@@ -1387,6 +1393,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                         actor = any(),
                         content = capture(contentSlot),
                         sessionContext = capture(sessionContextSlot),
+                        origin = any(),
                     )
                 }
                 // the message to the loop agent itself is translated for its user, as before
@@ -1458,7 +1465,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 updated.error.orEmpty() shouldContain mode.name
                 verify(exactly = 0) { caseService.create(any(), any()) }
                 verify(exactly = 0) {
-                    caseService.addMessage(caseId = any(), actor = any(), content = any(), sessionContext = any())
+                    caseService.addMessage(caseId = any(), actor = any(), content = any(), sessionContext = any(), origin = any())
                 }
             }
         }
@@ -1517,6 +1524,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     actor = any(),
                     content = any(),
                     sessionContext = capture(sessionContextSlot),
+                    origin = any(),
                 )
             }
             sessionContextSlot.captured shouldBe expectedContext
@@ -2153,6 +2161,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                     caseId = caseId,
                     actor = any(),
                     content = any(),
+                    origin = any(),
                 )
             }
         }

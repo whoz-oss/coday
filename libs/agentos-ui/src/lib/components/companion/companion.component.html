@@ -64,26 +64,38 @@
           <!-- The wording is the presenter's; only the actions depend on the kind. -->
           @switch (n.kind) {
             @case ('confirmation') {
-              <div class="companion__actions">
-                <button
-                  dsButton
-                  variant="primary"
-                  type="button"
-                  class="companion__btn companion__btn--approve"
-                  (click)="approve(n)"
-                >
-                  Approve
-                </button>
-                <button
-                  dsButton
-                  variant="danger"
-                  type="button"
-                  class="companion__btn companion__btn--deny"
-                  (click)="deny(n)"
-                >
-                  Deny
-                </button>
-              </div>
+              @if (answerabilityOf(n); as who) {
+                @if (who.principalDisplayName) {
+                  <div class="companion__detail">Runs as {{ who.principalDisplayName }}</div>
+                }
+                @if (!who.mayAnswer) {
+                  <div class="companion__detail" [title]="who.reason ?? ''">
+                    Only {{ who.principalDisplayName || 'the user this run acts for' }} can answer.
+                  </div>
+                }
+              }
+              @if (answerabilityOf(n)?.mayAnswer !== false) {
+                <div class="companion__actions">
+                  <button
+                    dsButton
+                    variant="primary"
+                    type="button"
+                    class="companion__btn companion__btn--approve"
+                    (click)="approve(n)"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    dsButton
+                    variant="danger"
+                    type="button"
+                    class="companion__btn companion__btn--deny"
+                    (click)="deny(n)"
+                  >
+                    Deny
+                  </button>
+                </div>
+              }
             }
             @case ('question') {
               @if (n.options.length) {

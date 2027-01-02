@@ -386,9 +386,10 @@ class AgentServiceImpl(
                     }
                 }
                 // Says whose account it is, from the layers of the auth setting: read later to decide who may approve
-                // the use of a personal account (see ToolContext.credentialUserScoped).
+                // the use of a personal account (see ToolContext.credentialUserScoped). Fail closed: when it cannot be
+                // told, the account is taken for a personal one, so only an exact tool name lets someone else approve.
                 ScopedCredentialProvider(
-                    userScoped = scopedAuthService.isPersonalCredential(authSettingName),
+                    userScoped = runCatching { scopedAuthService.isPersonalCredential(authSettingName) }.getOrDefault(true),
                     supplier = provider,
                 )
             } ?: run {
