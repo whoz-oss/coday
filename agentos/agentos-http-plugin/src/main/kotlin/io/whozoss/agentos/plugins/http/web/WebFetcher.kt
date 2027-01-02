@@ -214,7 +214,7 @@ class WebFetcher(
                 .build()
 
         /**
-         * Content types a page can be read as: any `text/*`, JSON and XML (and the `+json` / `+xml` suffixes), and an
+         * Content types a page can be read as: any text type, JSON and XML (and the `+json` / `+xml` suffixes), and an
          * answer without a content type, which is read as text. Images, archives, PDFs and the like are refused.
          */
         internal fun isAcceptable(mediaType: MediaType?): Boolean =
