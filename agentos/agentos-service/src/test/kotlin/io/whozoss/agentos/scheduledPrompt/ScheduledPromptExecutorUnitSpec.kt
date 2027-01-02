@@ -457,6 +457,62 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         // Phase B — processUserRun (called directly, internal)
         // -------------------------------------------------------------------------
 
+        // -------------------------------------------------------------------------
+        // Phase B — run origin
+        // -------------------------------------------------------------------------
+
+        "Phase B: the message of a scheduled run is posted with the SCHEDULED origin" {
+            val sp = makeScheduledPrompt()
+            val run = makeRun(sp).copy(status = RunStatus.RUNNING)
+            val runRepo = InMemoryScheduledPromptRunRepository().also { it.insert(run) }
+            val userRunRepo =
+                makeUserRunRepo(setOf(userId1)).also {
+                    it.materialize(run.id, agentId, namespaceId)
+                }
+            val userRun = userRunRepo.all().first()
+            userRunRepo.claimBatch(java.time.Duration.ofMinutes(30), 10)
+            val promptService =
+                mockk<PromptService>().also {
+                    every { it.findById(promptTemplateId) } returns makePromptTemplate()
+                }
+            val agentConfigService =
+                mockk<AgentConfigService>().also {
+                    every { it.findById(agentId) } returns makeAgentConfig(name = "weekly-agent")
+                    it.stubDeployedAccess("weekly-agent")
+                }
+            val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
+            val caseService =
+                mockk<CaseService>(relaxed = true).also {
+                    every { it.create(any(), any()) } returns createdCase
+                    every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
+                    every { it.findLiveView(caseId) } returns null
+                }
+            val userService =
+                mockk<UserService>().also {
+                    every { it.findById(userId1) } returns user1
+                }
+
+            executor(
+                spRepo = makeSpRepo(sp),
+                runRepo = runRepo,
+                userRunRepo = userRunRepo,
+                promptService = promptService,
+                agentConfigService = agentConfigService,
+                caseService = caseService,
+                permissionService = mockk(relaxed = true),
+                userService = userService,
+            ).processUserRun(userRun)
+
+            verify(exactly = 1) {
+                caseService.addMessage(
+                    caseId = caseId,
+                    actor = any(),
+                    content = any(),
+                    origin = io.whozoss.agentos.sdk.run.RunOrigin.SCHEDULED,
+                )
+            }
+        }
+
         "Phase B: processUserRun creates Case, grants ADMIN, and injects @agentName message" {
             val sp = makeScheduledPrompt()
             val run = makeRun(sp).copy(status = RunStatus.RUNNING)

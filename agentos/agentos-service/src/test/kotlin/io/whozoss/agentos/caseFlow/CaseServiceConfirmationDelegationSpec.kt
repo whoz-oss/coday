@@ -237,6 +237,9 @@ class CaseServiceConfirmationDelegationSpec :
 
         "a confirmation recorded before principals existed reads the principal from the history" {
             val f = Fixture(ConfirmationDelegation(DISALLOW))
+            // Created in this order: the log is chronological, and the message that started the turn comes first.
+            val started =
+                MessageEvent(namespaceId = namespaceId, caseId = f.case.id, actor = aliceActor, content = listOf(MessageContent.Text("do it")))
             val legacy =
                 PendingConfirmationEvent(
                     namespaceId = namespaceId,
@@ -245,13 +248,9 @@ class CaseServiceConfirmationDelegationSpec :
                     toolName = "GITHUB__push",
                     inputJson = "{}",
                 )
+            f.events.create(started)
             f.events.create(legacy)
-            f.service.getCaseRuntime(f.case.id).pushEvents(
-                listOf(
-                    MessageEvent(namespaceId = namespaceId, caseId = f.case.id, actor = aliceActor, content = listOf(MessageContent.Text("do it"))),
-                    legacy,
-                ),
-            )
+            f.service.getCaseRuntime(f.case.id).pushEvents(listOf(started, legacy))
 
             shouldThrow<ForbiddenException> { f.answer(adminActor) }
             f.answer(aliceActor)
