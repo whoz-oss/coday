@@ -54,6 +54,8 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.persistence.mode", "Persistence: embedded-neo4j or neo4j"),
         property("agentos.persistence.data-dir", "Directory of the embedded database"),
         property("agentos.plugins.dir", "Directory the plugins are loaded from"),
+        property("agentos.plugins.upload-enabled", "Accept plugin jars through the upload endpoint"),
+        property("agentos.management.extended-exposure", "Expose prometheus, scheduler, gitworkspaces and jolokia as management endpoints"),
         property("agentos.oauth.redirect-uri", "OAuth redirect URI; blank disables interactive OAuth flows"),
         property("agentos.oauth.flow-timeout-minutes", "How long an interactive OAuth flow waits for the user"),
         property("agentos.encryption.key", "Key encrypting stored secrets", sensitive = true),

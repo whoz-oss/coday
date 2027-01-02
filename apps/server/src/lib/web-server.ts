@@ -5,7 +5,7 @@
  *
  * Order matters and is kept from the original server.ts:
  *   1. /api/setup/*   answers before AgentOS exists (wizard API)
- *   2. /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
+ *   2. management path guard, then /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
  *   3. express.json(), dev proxies or static client, SPA catch-all, error handler
  */
 
@@ -17,6 +17,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
 import { CodayOptions } from './coday-options-utils'
+import { createManagementPathGuard } from './management-path-guard'
 import { createFactoryProxy, isFactoryApiPath } from './factory-proxy'
 import {
   createIdentityTokenVerifier,
@@ -210,6 +211,8 @@ export function createWebApp({
 
   // 2. Proxies (before express.json()), preceded by the identity token verification they read. Only the proxied API
   // paths pay for it: static assets and the SPA need no identity.
+  // The management endpoints of the upstream services are never proxied (see ./management-path-guard.ts).
+  app.use(createManagementPathGuard())
   if (verifiers.length > 0) {
     app.use((req, _res, next) => {
       if (!isAgentOsApiPath(req.path) && !isFactoryApiPath(req.path)) return next()

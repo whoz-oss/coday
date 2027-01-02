@@ -15,7 +15,9 @@ import org.springframework.stereotype.Component
  * - **JMX**: MBean `org.springframework.boot:type=Endpoint,name=Scheduler`
  *
  * Spring Boot Admin discovers this endpoint automatically via Actuator discovery
- * and can invoke it via Jolokia (HTTP→JMX bridge).
+ * and can invoke it via Jolokia (HTTP→JMX bridge), once `agentos.management.extended-exposure` is true: the
+ * `scheduler` and `jolokia` web endpoints are not exposed by default, and the JMX exposure does not depend on it. Every
+ * management path other than `health` and `info` needs a super-admin on the main port (see `agentos/docs/management-endpoints.md`).
  *
  * ### Operations
  *

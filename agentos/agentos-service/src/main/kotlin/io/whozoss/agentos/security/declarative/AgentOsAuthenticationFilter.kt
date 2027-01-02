@@ -40,6 +40,10 @@ import org.springframework.web.util.UrlPathHelper
  * **Error dispatches** : [shouldNotFilterErrorDispatch] returns `true` so the filter does not
  * re-run on the ERROR dispatch produced by an exception (the SecurityContext from the original
  * dispatch is irrelevant by then).
+ *
+ * **Management endpoints** : `health` and `info` are anonymous (see [ManagementPaths]) and skip the filter. Any other
+ * `/management/**` path needs a resolved user with `SUPER_ADMIN`; the others get an empty 404, so that an anonymous
+ * caller learns nothing about which endpoints exist.
  */
 @Component
 class AgentOsAuthenticationFilter(
@@ -63,6 +67,10 @@ class AgentOsAuthenticationFilter(
                     // (Kotlin compiler bug KT-56386 — see https://youtrack.jetbrains.com/issue/KT-56386)
                     Companion.logger.debug { "[AgentOsAuthenticationFilter] No identity for ${request.requestURI}: ${ex.message}" }
                 }
+            if (ManagementPaths.isRestricted(decodedPath(request)) && !isSuperAdmin()) {
+                response.status = HttpServletResponse.SC_NOT_FOUND
+                return
+            }
             chain.doFilter(request, response)
         } finally {
             SecurityContextHolder.clearContext()
@@ -72,10 +80,10 @@ class AgentOsAuthenticationFilter(
     override fun shouldNotFilterErrorDispatch(): Boolean = true
 
     /**
-     * Skip identity resolution for management/actuator endpoints.
-     * These are infrastructure probes (health, metrics, info) that do not
-     * carry an [io.whozoss.agentos.security.AuthSecurityService.X_EXTERNAL_USER_ID_HEADER]
-     * header and do not need a Spring Security principal.
+     * Skip identity resolution for the anonymous management endpoints (`health`, `info`, see [ManagementPaths]).
+     * These are infrastructure probes that do not carry an
+     * [io.whozoss.agentos.security.AuthSecurityService.X_EXTERNAL_USER_ID_HEADER]
+     * header and do not need a Spring Security principal. The other management paths are not skipped: they need a super-admin.
      *
      * Also skip the chat bridge endpoint ([ChatBridgePaths]): it authenticates the bridge itself and carries no user, and
      * resolving one there would auto-create it from an `X-External-User-Id` header (or the OS user) before the bridge is
@@ -83,11 +91,18 @@ class AgentOsAuthenticationFilter(
      * `/api/integrations/%63hat-bridge/events` would miss the exemption yet still reach the controller.
      */
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {
-        val path = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
-        return path.startsWith("/management/") ||
+        val path = decodedPath(request)
+        return ManagementPaths.isAnonymous(path) ||
             path == ChatBridgePaths.BASE_PATH ||
             path.startsWith(ChatBridgePaths.BASE_PATH_PREFIX)
     }
 
-    companion object : KLogging()
+    private fun decodedPath(request: HttpServletRequest): String = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
+
+    private fun isSuperAdmin(): Boolean =
+        SecurityContextHolder.getContext().authentication?.authorities?.any { it.authority == SUPER_ADMIN_AUTHORITY } == true
+
+    companion object : KLogging() {
+        private const val SUPER_ADMIN_AUTHORITY = "ROLE_SUPER_ADMIN"
+    }
 }

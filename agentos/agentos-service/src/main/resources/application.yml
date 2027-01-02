@@ -92,7 +92,10 @@ management:
       # Eureka health check URL is configured accordingly in application-whoz.yml.
       base-path: /management
       exposure:
-        include: health,info,metrics,prometheus,scheduler,gitworkspaces,jolokia
+        # health, info and metrics by default. The extended list below is exposed only when
+        # agentos.management.extended-exposure is true: the placeholder picks the list from that switch, and any
+        # value other than exactly 'true' falls back to the default list.
+        include: ${agentos.management.exposure.${agentos.management.extended-exposure}:health,info,metrics}
     jmx:
       exposure:
         include: health,info,metrics,scheduler,gitworkspaces
@@ -101,6 +104,8 @@ management:
       # 'always' so that Eureka can read the health status without credentials.
       # The health endpoint itself does not expose sensitive data.
       show-details: always
+# To serve the management endpoints on their own local port instead of the main one, set management.server.port
+# together with management.server.address: 127.0.0.1 (see agentos/docs/management-endpoints.md).
 # cmd line to run datadog container
 # docker run -d \
 # -e DD_API_KEY=xxxxxx \
@@ -111,6 +116,17 @@ management:
 # datadog/agent:latest
 
 agentos:
+  management:
+    # Expose the extended management endpoints (prometheus, scheduler, gitworkspaces, jolokia) next to health, info and
+    # metrics. Off by default; a deployment that needs them (e.g. one observed by Spring Boot Admin) turns it on, with
+    # the environment variable or in its own profile file. Read at startup, not dynamically. Every management path
+    # other than health and info then still requires a super-admin on the main port.
+    # Override with env var: AGENTOS_MANAGEMENT_EXTENDED_EXPOSURE
+    extended-exposure: ${AGENTOS_MANAGEMENT_EXTENDED_EXPOSURE:false}
+    # The two exposure lists, selected by extended-exposure above. Quoted keys: YAML would read a bare true/false as a boolean.
+    exposure:
+      "false": health,info,metrics
+      "true": health,info,metrics,prometheus,scheduler,gitworkspaces,jolokia
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.
@@ -464,6 +480,10 @@ agentos:
     # so the default needs no variable.
     # Override with env var: AGENTOS_PLUGINS_DIR
     dir: ${AGENTOS_PLUGINS_DIR:plugins/}
+    # Accept plugin jars through POST /api/plugins/upload (super-admin only). Off by default: the endpoint then answers
+    # 404 and plugins are installed in the plugins directory. Read at startup, not dynamically.
+    # Override with env var: AGENTOS_PLUGINS_UPLOAD_ENABLED
+    upload-enabled: ${AGENTOS_PLUGINS_UPLOAD_ENABLED:false}
   security:
     # Identity resolution mode: 'local' (default) or 'auth'.
     # local: every caller is the OS user (single-user machine). AgentOS refuses to start in this mode

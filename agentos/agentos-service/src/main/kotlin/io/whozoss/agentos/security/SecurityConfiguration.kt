@@ -16,6 +16,9 @@ import org.springframework.core.env.Environment
  *   [SecurityConfigProperties.gatewayToken] of at least
  *   [SecurityConfigProperties.MIN_GATEWAY_TOKEN_LENGTH] characters.
  *
+ * A management endpoints server on its own port (`management.server.port`) must listen on a loopback address too, unless
+ * the mode is `auth`.
+ *
  * Neither implementation depends on [io.whozoss.agentos.user.UserService]. User
  * persistence is handled by [io.whozoss.agentos.user.UserService.getCurrentUser].
  */
@@ -28,6 +31,7 @@ class SecurityConfiguration(
     @Bean
     fun securityService(): SecurityService {
         checkSafe(props, environment.getProperty("server.address"))
+        checkManagementSafe(props, environment.getProperty("management.server.port"), environment.getProperty("management.server.address"))
         return when (props.mode) {
             SecurityMode.AUTH -> {
                 logger.info { "[Security] Mode: auth (gateway-authenticated X-External-User-Id / x-forwarded-email)" }
@@ -44,6 +48,25 @@ class SecurityConfiguration(
         private val LOOPBACK_ADDRESSES = setOf("127.0.0.1", "::1", "[::1]", "localhost")
 
         fun isLoopback(address: String?): Boolean = address?.trim()?.lowercase() in LOOPBACK_ADDRESSES
+
+        /**
+         * Throws [IllegalStateException] when the management endpoints get their own port on an address other than loopback
+         * outside `auth` mode. No port, a blank one or `-1` (management over HTTP disabled) means the endpoints share the
+         * main port and [checkSafe] applies. An unset address listens on every interface, so it is not loopback.
+         */
+        fun checkManagementSafe(
+            props: SecurityConfigProperties,
+            managementPort: String?,
+            managementAddress: String?,
+        ) {
+            val separatePort = !managementPort.isNullOrBlank() && managementPort.trim() != "-1"
+            if (!separatePort || props.mode == SecurityMode.AUTH) return
+            check(isLoopback(managementAddress)) {
+                "management.server.port gives the management endpoints their own port: outside agentos.security.mode=auth " +
+                    "it is only allowed on a loopback address, and management.server.address is " +
+                    "'${managementAddress.orEmpty()}'. Set management.server.address=127.0.0.1."
+            }
+        }
 
         /** Throws [IllegalStateException] when the configuration would let a caller pick its identity. */
         fun checkSafe(
