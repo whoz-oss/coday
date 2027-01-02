@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import io.whozoss.agentos.confirmation.ConfirmationDelegations
 import io.whozoss.agentos.namespace.NamespaceNode
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
@@ -45,6 +46,9 @@ data class CaseNode(
     val summaryMessageCount: Int? = null,
     val invitedAgentNames: List<String>? = null,
     val projectId: String? = null,
+    // Enum name, stored only when the case sets it. Absent on existing nodes: reads as null.
+    val confirmationDelegationMode: String? = null,
+    val confirmationDelegationTools: List<String>? = null,
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
     val modified: Instant = Instant.now(),
@@ -81,6 +85,10 @@ data class CaseNode(
             summaryMessageCount = summaryMessageCount,
             invitedAgentNames = invitedAgentNames.orEmpty(),
             projectId = projectId?.let { UUID.fromString(it) },
+            confirmationDelegation =
+                confirmationDelegationMode?.let {
+                    ConfirmationDelegations.fromStored(it, confirmationDelegationTools.orEmpty())
+                },
         )
 
     companion object {
@@ -102,6 +110,8 @@ data class CaseNode(
                 summaryMessageCount = case.summaryMessageCount,
                 invitedAgentNames = case.invitedAgentNames.takeIf { it.isNotEmpty() },
                 projectId = case.projectId?.toString(),
+                confirmationDelegationMode = case.confirmationDelegation?.mode?.name,
+                confirmationDelegationTools = case.confirmationDelegation?.allowedTools?.takeIf { it.isNotEmpty() },
                 created = case.metadata.created,
                 createdBy = case.metadata.createdBy,
                 modified = case.metadata.modified,

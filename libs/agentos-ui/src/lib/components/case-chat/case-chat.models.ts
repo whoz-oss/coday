@@ -36,7 +36,7 @@ export interface TechnicalItem {
 }
 
 export interface ExecutionNotice {
-  severity: 'warning' | 'error' | 'terminal'
+  severity: 'info' | 'warning' | 'error' | 'terminal'
   title: string
   detail?: string
 }

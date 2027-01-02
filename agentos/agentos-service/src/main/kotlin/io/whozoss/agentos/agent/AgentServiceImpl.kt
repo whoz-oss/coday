@@ -42,6 +42,7 @@ import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.auth.CredentialProvider
+import io.whozoss.agentos.sdk.auth.ScopedCredentialProvider
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -384,7 +385,13 @@ class AgentServiceImpl(
                         credential
                     }
                 }
-                provider
+                // Says whose account it is, from the layers of the auth setting: read later to decide who may approve
+                // the use of a personal account (see ToolContext.credentialUserScoped). Fail closed: when it cannot be
+                // told, the account is taken for a personal one, so only an exact tool name lets someone else approve.
+                ScopedCredentialProvider(
+                    userScoped = runCatching { scopedAuthService.isPersonalCredential(authSettingName) }.getOrDefault(true),
+                    supplier = provider,
+                )
             } ?: run {
                 logger.debug { "CredentialProvider for '$authSettingName': no userId in context, skipping" }
                 null
@@ -490,6 +497,7 @@ class AgentServiceImpl(
             redirectGuideline = redirectGuideline,
             loopConfig = agentConfig.loopConfig,
             maxToolRounds = namespace?.maxToolRounds,
+            personalCredentialTools = toolResolution.personalCredentialTools,
         )
     }
 
@@ -620,6 +628,7 @@ class AgentServiceImpl(
             redirectGuideline = definition.redirectGuideline,
             loopConfig = definition.loopConfig,
             maxToolRounds = definition.maxToolRounds,
+            personalCredentialTools = definition.personalCredentialTools,
         )
     }
 
@@ -658,6 +667,7 @@ class AgentServiceImpl(
         redirectGuideline: String? = null,
         loopConfig: tools.jackson.databind.JsonNode? = null,
         maxToolRounds: Int? = null,
+        personalCredentialTools: Set<String> = emptySet(),
     ): Agent {
         logger.debug { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
         // The one line per agent run at INFO: "Running agent" / "Agent finished" (CaseServiceImpl) frame it.
@@ -702,6 +712,7 @@ class AgentServiceImpl(
                         imageCharCost = agentConfigProperties.imageCharCost,
                         maxAttachedImages = agentConfigProperties.maxAttachedImages,
                         redirectGuideline = redirectGuideline,
+                        personalCredentialTools = personalCredentialTools,
                     )
                 AgentAdvanced(
                     metadata = EntityMetadata(id = agentId),

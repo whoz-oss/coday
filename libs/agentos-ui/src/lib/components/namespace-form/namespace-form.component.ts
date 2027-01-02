@@ -1,12 +1,39 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
+import {
+  AbstractControl,
+  FormControl,
+  FormGroup,
+  ReactiveFormsModule,
+  ValidationErrors,
+  Validators,
+} from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Namespace, NamespaceControllerService } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { UsageConfigurationService } from '../../services/usage-configuration.service'
 import { UserStateService } from '../../services/user-state.service'
+import {
+  ConfirmationDelegation,
+  ConfirmationDelegationMode,
+  formatToolPatterns,
+  isToolPattern,
+  NAMESPACE_DELEGATION_OPTIONS,
+  parseToolPatterns,
+} from '../../services/confirmation-delegation.models'
 import { absolutePathValidator } from './absolute-path.validator'
+
+/**
+ * The namespace as the form reads and writes it: the generated `Namespace` plus the confirmation delegation, which the
+ * generated client only carries once `agentos-service:regenerate` has run.
+ */
+type NamespaceWithDelegation = Namespace & { confirmationDelegation?: ConfirmationDelegation | null }
+
+/** Refuses a list of tool patterns in which one is malformed; empty is valid (every tool). */
+function toolPatternsValidator(control: AbstractControl): ValidationErrors | null {
+  const bad = parseToolPatterns(String(control.value ?? '')).filter((pattern) => !isToolPattern(pattern))
+  return bad.length > 0 ? { toolPattern: bad } : null
+}
 
 /** The backend stores the maximum tool rounds as an int32 and refuses anything below 1. */
 const MAX_TOOL_ROUNDS_MIN = 1
@@ -105,6 +132,9 @@ export class NamespaceFormComponent implements OnInit {
       ],
     }),
     adminCaseListing: new FormControl<AdminCaseListingChoice>('', { nonNullable: true }),
+    // Empty inherits the platform default. Read when an answer is given, so a change applies to pending confirmations.
+    confirmationDelegationMode: new FormControl<ConfirmationDelegationMode | ''>('', { nonNullable: true }),
+    confirmationDelegationTools: new FormControl<string>('', { nonNullable: true, validators: [toolPatternsValidator] }),
   })
 
   protected get nameControl() {
@@ -145,6 +175,19 @@ export class NamespaceFormComponent implements OnInit {
 
   protected readonly adminCaseListingOptions = ADMIN_CASE_LISTING_OPTIONS
 
+  protected get confirmationDelegationModeControl() {
+    return this.form.controls.confirmationDelegationMode
+  }
+
+  protected get confirmationDelegationToolsControl() {
+    return this.form.controls.confirmationDelegationTools
+  }
+
+  protected readonly confirmationDelegationOptions = NAMESPACE_DELEGATION_OPTIONS
+
+  /** The list of tools only means something when administrators (or each case) may answer: hidden otherwise. */
+  protected readonly showsDelegationTools = signal(false)
+
   /**
    * `type="number"` reports an empty value for anything it cannot parse ("1O0", "--50", "1e"), and the
    * number accessor then stores null, which this control reads as "inherit the server default". Without
@@ -165,11 +208,13 @@ export class NamespaceFormComponent implements OnInit {
   private existingNamespace: Namespace | null = null
 
   constructor() {
-    // The check only applies to an editable field: re-run it once the user (and so the right to edit) is known.
     effect(() => {
       this.canEditSharedExchangePath()
       this.sharedExchangePathControl.updateValueAndValidity()
     })
+    this.confirmationDelegationModeControl.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((mode) => this.showsDelegationTools.set(mode === 'ALLOW' || mode === 'PER_CASE'))
   }
 
   ngOnInit(): void {
@@ -204,6 +249,9 @@ export class NamespaceFormComponent implements OnInit {
           this.runCostThresholdControl.setValue(ns.runCostThreshold ?? null)
           this.maxToolRoundsControl.setValue(ns.maxToolRounds ?? null)
           this.adminCaseListingControl.setValue(ns.adminCaseListing ?? '')
+          const delegation = (ns as NamespaceWithDelegation).confirmationDelegation
+          this.confirmationDelegationModeControl.setValue(delegation?.mode ?? '')
+          this.confirmationDelegationToolsControl.setValue(formatToolPatterns(delegation?.allowedTools))
           this.isLoading.set(false)
         },
         error: () => {
@@ -218,7 +266,7 @@ export class NamespaceFormComponent implements OnInit {
 
     this.isSubmitting.set(true)
 
-    const payload: Namespace = {
+    const payload: NamespaceWithDelegation = {
       ...this.existingNamespace,
       name: this.nameControl.value.trim(),
       description: this.descriptionControl.value.trim() || undefined,
@@ -232,6 +280,8 @@ export class NamespaceFormComponent implements OnInit {
       maxToolRounds: this.maxToolRoundsControl.value ?? undefined,
       // Same rule: the default is sent as absent (the backend clears the override), any other choice as itself.
       adminCaseListing: this.adminCaseListingControl.value || undefined,
+      // Same rule: the default is sent as absent, which the backend reads as "inherit the platform default".
+      confirmationDelegation: this.delegationPayload(),
       // Only a super-admin sends the field. For anyone else the loaded value, spread above, goes back unchanged.
       ...(this.canEditSharedExchangePath() ? { sharedExchangePath: this.sharedExchangePathPayload() } : {}),
     }
@@ -244,6 +294,14 @@ export class NamespaceFormComponent implements OnInit {
       next: () => this.navigateBack(),
       error: () => this.isSubmitting.set(false),
     })
+  }
+
+  /** On PUT an absent value clears the setting. DISALLOW carries no tools: there is nobody to list them for. */
+  private delegationPayload(): ConfirmationDelegation | undefined {
+    const mode = this.confirmationDelegationModeControl.value
+    if (!mode) return undefined
+    const allowedTools = mode === 'DISALLOW' ? [] : parseToolPatterns(this.confirmationDelegationToolsControl.value)
+    return { mode, allowedTools }
   }
 
   /** On PUT an omitted value keeps the stored path, so clearing an existing one takes a blank string. */

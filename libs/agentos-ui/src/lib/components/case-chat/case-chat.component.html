@@ -441,7 +441,7 @@
               } @else if (item.kind === 'notice') {
                 <ds-notice
                   class="case-chat__execution-notice"
-                  [tone]="item.notice.severity === 'warning' ? 'warning' : 'error'"
+                  [tone]="item.notice.severity === 'warning' ? 'warning' : item.notice.severity === 'info' ? 'info' : 'error'"
                   [heading]="item.notice.title"
                   [announce]="false"
                 >

@@ -571,6 +571,11 @@ class AgentAdvanced(
                         toolName = parameters.toolName,
                         inputJson = argsJson ?: "{}",
                         toolConfirmationInstructions = tool.getConfirmationInstructions(),
+                        // Who the run acts for, and whether the tool runs with their own account: read later, when the
+                        // answer is given, to decide who may give it (see ConfirmationAuthority).
+                        principalUserId = userId,
+                        personalCredential = tool.name in context.personalCredentialTools,
+                        actingUserId = userId,
                     ),
                 )
                 // IN-CHANNEL: emit a MessageEvent so the LLM sees the pause naturally
@@ -771,6 +776,14 @@ class AgentAdvanced(
                         .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
                         ?.content
                         ?.promptText(" ")
+                // Who gave the answer: the author of the reply. The tool still runs as this run's principal.
+                val answeredBy =
+                    eventsAfterPending
+                        .filterIsInstance<MessageEvent>()
+                        .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
+                        ?.actor
+                        ?.id
+                        ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
                 when {
                     freeFormText.isNullOrBlank() -> {
@@ -844,6 +857,7 @@ class AgentAdvanced(
                                         caseId = caseId,
                                         emitEvent = emitEvent,
                                         appendTo = appendTo,
+                                        answeredBy = answeredBy,
                                     )
                                 }
                             }
@@ -871,6 +885,7 @@ class AgentAdvanced(
         caseId: UUID,
         emitEvent: suspend (CaseEvent) -> Unit,
         appendTo: MutableList<CaseEvent>,
+        answeredBy: UUID? = null,
     ): ConfirmationResolution {
         val resultText: String
         val toolResult: ToolExecutionResult?
@@ -928,6 +943,8 @@ class AgentAdvanced(
                 pendingEventId = pending.metadata.id,
                 confirmed = effectiveSuccess,
                 resultText = resultText,
+                answeredBy = answeredBy,
+                actingUserId = userId,
             )
         emitEvent(resolved)
         appendTo += resolved

@@ -110,7 +110,8 @@ class CaseEventNotifier(
         event: PendingConfirmationEvent,
         conversation: List<CaseEvent>,
     ) {
-        val recipient = ownerOf(conversation)
+        // The confirmation goes to the user the run acts for: they are the one whose account the tool uses.
+        val recipient = event.principalUserId ?: ownerOf(conversation)
         if (recipient != null) {
             publish(
                 typeId = NotificationIds.AGENT_CONFIRMATION_REQUIRED,

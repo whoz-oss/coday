@@ -34,6 +34,7 @@ import { catchError, map, switchMap, tap } from 'rxjs/operators'
 import { AgentStateService } from '../../services/agent-state.service'
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseInvitedAgent, MAX_INVITED_AGENTS } from '../../services/case-agent-room.models'
+import { CaseConfirmationDelegationComponent } from '../case-confirmation-delegation/case-confirmation-delegation.component'
 import { sameAgentNames } from '../../services/case-agent-room.utils'
 import { CaseMemberUpdateEntry, CaseMemberStateService } from '../../services/case-member-state.service'
 import { gravatarUrl } from '../../services/gravatar.utils'
@@ -94,6 +95,7 @@ const AVATAR_SIZE = 22
   imports: [
     AutocompleteInputComponent,
     ButtonDirective,
+    CaseConfirmationDelegationComponent,
     ConfirmDialogComponent,
     CopyButtonComponent,
     EmptyStateComponent,

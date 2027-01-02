@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.run.RunOrigin
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.user.UserService
@@ -562,6 +563,8 @@ class ScheduledPromptExecutor(
             actor = context.actor,
             content = listOf(MessageContent.Text(context.message)),
             sessionContext = context.sessionContext,
+            // Nobody is at the keyboard: the run acts for the target user, and says so (see RunOrigin.SCHEDULED).
+            origin = RunOrigin.SCHEDULED,
         )
         logger.info {
             "[Executor] UserRun=${userRun.id} — Case ${case.id} created and message injected for user=${userRun.userId}"

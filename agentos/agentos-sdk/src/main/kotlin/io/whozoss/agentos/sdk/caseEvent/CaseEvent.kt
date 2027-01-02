@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.run.RunOrigin
 import io.whozoss.agentos.sdk.tool.EnrichmentPhaseTrace
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import java.time.Instant
@@ -136,6 +137,9 @@ data class WarnEvent(
     override val caseId: UUID,
     override val timestamp: Instant = Instant.now(),
     val message: String,
+    /** The user the run that emitted this event acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); null when none. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.WARN
 }
@@ -152,6 +156,9 @@ data class ErrorEvent(
     /** HTTP status returned by the provider when known. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     val httpStatus: Int? = null,
+    /** The user the run that emitted this event acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); null when none. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.ERROR
 }
@@ -217,6 +224,21 @@ data class AgentRunningEvent(
     val agentName: String,
     val llmProvider: String? = null,
     val llmModel: String? = null,
+    /**
+     * The user the run acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal.userId]). Persisted with the run so that
+     * a restart gives the same run the same identity; null on events recorded before it existed.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
+    /**
+     * The event that started the turn this run belongs to (see [io.whozoss.agentos.sdk.run.RunPrincipal.triggeredByEventId]).
+     * Null on events recorded before it existed.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val triggeredByEventId: UUID? = null,
+    /** Why the run started (see [io.whozoss.agentos.sdk.run.RunPrincipal.origin]); null on events recorded before it existed. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val runOrigin: RunOrigin? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.AGENT_RUNNING
 }
@@ -265,6 +287,12 @@ data class MessageEvent(
      * effective conversation (see `effectiveConversation` in the service). The full log stays readable.
      */
     val rerunOf: UUID? = null,
+    /**
+     * For a message written by an agent: the user the run acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]).
+     * Null for a user message, whose author is [actor], and on events recorded before it existed.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.MESSAGE
 }
@@ -305,6 +333,9 @@ data class ToolRequestEvent(
     /** The agent whose model requested the call: [roundText] is that agent's own words, not another agent's. */
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val agentId: UUID? = null,
+    /** The user the run that requested the call acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); null on older events. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_REQUEST
 }
@@ -344,6 +375,9 @@ data class ToolResponseEvent(
     /** Structured output conforming to [io.whozoss.agentos.sdk.tool.StandardTool.outputSchema], null for text-only tools. */
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val structuredOutput: JsonNode? = null,
+    /** The user the tool ran for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); null on older events. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_RESPONSE
 }
@@ -383,6 +417,9 @@ data class QuestionEvent(
     val questionType: QuestionType = QuestionType.FREE_TEXT,
     /** Identifies the specific user this question is directed at. Null = any user. */
     val userId: UUID? = null,
+    /** The user the run that asked acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); null on older events. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.QUESTION
 
@@ -492,6 +529,12 @@ data class TextChunkEvent(
  *   parses on its own terms inside the plugin classloader.
  * @param toolConfirmationInstructions Optional tool-supplied instructions appended to the
  *   `ConfirmationManager.analyzeConfirmation` prompt.
+ * @param principalUserId The user the run acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]): the only one
+ *   who may answer unless the confirmation delegation of the namespace or case says otherwise. Null on events
+ *   recorded before it existed, where the owner of the run is read from the history instead.
+ * @param personalCredential Whether the tool runs with the principal's own (user-scoped) auth setting. Such a tool
+ *   is delegable only when the delegation names it exactly. Defaults to false on older events.
+ * @param actingUserId Same as [principalUserId], kept for symmetry with the other events a run emits.
  */
 data class PendingConfirmationEvent(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -502,6 +545,11 @@ data class PendingConfirmationEvent(
     val toolName: String,
     val inputJson: String,
     val toolConfirmationInstructions: String = "",
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val principalUserId: UUID? = null,
+    val personalCredential: Boolean = false,
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.PENDING_CONFIRMATION
 }
@@ -536,6 +584,16 @@ data class ConfirmationResolvedEvent(
      * having to re-execute the tool.
      */
     val resultText: String = "",
+    /**
+     * The user who gave the answer that resolved the confirmation: the principal, or a case administrator when the
+     * delegation allowed it. Null on events recorded before it existed and when the confirmation was closed by the
+     * system.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val answeredBy: UUID? = null,
+    /** The user the run acts for (see [io.whozoss.agentos.sdk.run.RunPrincipal]); the tool ran with their credentials. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val actingUserId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.CONFIRMATION_RESOLVED
 }

@@ -142,6 +142,12 @@ agentos:
     # It only changes the list the UI shows: who may read which case does not change.
     # Override with env var: AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT
     admin-case-listing-default: ${AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT:OWN}
+    # Platform default of the namespace setting confirmationDelegation: who may approve or reject a tool
+    # confirmation of a run besides the user it acts for. DISALLOW: only that user. ALLOW: case administrators too
+    # (a tool running with the user's personal account still has to be named exactly). PER_CASE: each case decides,
+    # starting at DISALLOW. Read when the answer is given, so a change applies to confirmations already pending.
+    # Override with env var: AGENTOS_CASE_CONFIRMATION_DELEGATION_DEFAULT
+    confirmation-delegation-default: ${AGENTOS_CASE_CONFIRMATION_DELEGATION_DEFAULT:DISALLOW}
   exchange:
     # Root directory for file-exchange files (relative to the working directory).
     # Override with env var: AGENTOS_EXCHANGE_MOUNT_ROOT

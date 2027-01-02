@@ -1,7 +1,9 @@
 package io.whozoss.agentos.namespace
 
 import io.whozoss.agentos.entity.EntityCrudDelegate
+import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.entity.GetByIdsRequest
+import io.whozoss.agentos.confirmation.ConfirmationDelegations
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.logging.warnSafe
@@ -12,6 +14,7 @@ import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import io.whozoss.agentos.sdk.api.namespace.NamespaceAgentDeployRequest
 import io.whozoss.agentos.sdk.api.namespace.NamespaceApi
 import io.whozoss.agentos.sdk.api.namespace.NamespaceDto
@@ -58,6 +61,11 @@ class NamespaceController(
     private val favoriteService: FavoriteService,
     /** Creates the empty memory file of a new namespace. Optional: a controller built without it creates none. */
     private val memoryFileProvisioner: MemoryFileProvisioner? = null,
+    /**
+     * The platform default of the confirmation delegation, read to resolve the effective value of a namespace. Optional
+     * so that a controller built by hand keeps the stricter default.
+     */
+    private val caseConfig: CaseConfigProperties = CaseConfigProperties(),
 ) : NamespaceApi {
     private val crud =
         EntityCrudDelegate<NamespaceDto>(
@@ -79,6 +87,7 @@ class NamespaceController(
                     sharedExchangePath = requireAbsolutePath(resource.sharedExchangePath),
                     maxToolRounds = resource.maxToolRounds,
                     adminCaseListing = resource.adminCaseListing,
+                    confirmationDelegation = validatedDelegation(resource),
                 )
             },
         )
@@ -99,6 +108,7 @@ class NamespaceController(
                     it.toListItem(
                         role = SUPER_ADMIN,
                         adminCaseListingEffective = namespaceService.resolveAdminCaseListing(it),
+                        confirmationDelegationEffective = it.effectiveConfirmationDelegation(caseConfig.confirmationDelegationDefault),
                         favorite = it.metadata.id.toString() in favorites,
                         personal = it.externalId == personalKey,
                     )
@@ -112,6 +122,7 @@ class NamespaceController(
             ns.toListItem(
                 role = (relationByNamespaceId[ns.metadata.id.toString()] ?: PermissionRelation.MEMBER).name,
                 adminCaseListingEffective = namespaceService.resolveAdminCaseListing(ns),
+                confirmationDelegationEffective = ns.effectiveConfirmationDelegation(caseConfig.confirmationDelegationDefault),
                 favorite = ns.metadata.id.toString() in favorites,
                 personal = ns.externalId == personalKey,
             )
@@ -207,6 +218,8 @@ class NamespaceController(
                     // Editable by a namespace ADMIN like the other behaviour settings: it only changes the list
                     // the UI shows and grants no access (unlike sharedExchangePath, a host-level decision).
                     adminCaseListing = resource.adminCaseListing,
+                    // Administrators decide it like the other behaviour settings; a malformed tool pattern is a 400.
+                    confirmationDelegation = validatedDelegation(resource),
                 ),
             ).toDto()
     }
@@ -284,6 +297,10 @@ class NamespaceController(
         }
     }
 
+    /** The delegation of [resource], refused with 400 when a tool pattern is malformed. */
+    private fun validatedDelegation(resource: NamespaceDto) =
+        resource.confirmationDelegation?.also { ConfirmationDelegations.requireValidForNamespace(it) }
+
     /** A blank value means no path. A relative one would name a different place per process, so it is refused. */
     private fun requireAbsolutePath(raw: String?): String? =
         raw?.trim()?.takeIf { it.isNotEmpty() }?.also { path ->
@@ -320,6 +337,7 @@ fun Namespace.toDto() =
         sharedExchangePath = sharedExchangePath,
         maxToolRounds = maxToolRounds,
         adminCaseListing = adminCaseListing,
+        confirmationDelegation = confirmationDelegation,
     )
 
 // runCostThreshold is intentionally absent from NamespaceListItem — it is an admin-configuration
@@ -329,6 +347,7 @@ fun Namespace.toDto() =
 private fun Namespace.toListItem(
     role: String,
     adminCaseListingEffective: AdminCaseListing,
+    confirmationDelegationEffective: ConfirmationDelegation,
     favorite: Boolean,
     personal: Boolean,
 ) =
@@ -341,6 +360,7 @@ private fun Namespace.toListItem(
         defaultAgentName = defaultAgentName,
         role = role,
         adminCaseListingEffective = adminCaseListingEffective,
+        confirmationDelegationEffective = confirmationDelegationEffective,
         favorite = favorite,
         personal = personal,
     )

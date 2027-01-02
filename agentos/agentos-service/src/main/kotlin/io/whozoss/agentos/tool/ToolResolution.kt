@@ -12,8 +12,11 @@ import io.whozoss.agentos.sdk.tool.StandardTool
  * @property tools The de-duplicated tools of every integration that loaded, sorted by name.
  * @property failedIntegrations The names of the integrations whose plugin failed to provide their tools,
  *   in resolution order, each once. Empty when nothing failed.
+ * @property personalCredentialTools The names of the tools whose integration runs with the user's own auth setting
+ *   (see [io.whozoss.agentos.sdk.tool.ToolContext.credentialUserScoped]). Empty when none does.
  */
 data class ToolResolution(
     val tools: Collection<StandardTool<*>>,
     val failedIntegrations: List<String>,
+    val personalCredentialTools: Set<String> = emptySet(),
 )

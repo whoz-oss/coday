@@ -76,4 +76,6 @@ data class ResolvedAgentDefinition(
     val redirectGuideline: String? = null,
     val loopConfig: JsonNode? = null,
     val maxToolRounds: Int? = null,
+    /** Names of the tools that run with the user's own auth setting (see [io.whozoss.agentos.tool.ToolResolution.personalCredentialTools]). */
+    val personalCredentialTools: Set<String> = emptySet(),
 )

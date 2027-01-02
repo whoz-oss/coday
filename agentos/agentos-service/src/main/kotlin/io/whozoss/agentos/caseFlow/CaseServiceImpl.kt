@@ -11,6 +11,7 @@ import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseHandRaiseRegistry
 import io.whozoss.agentos.caseEvent.CaseMentionService
+import io.whozoss.agentos.caseEvent.actingAs
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseEvent.eventsToDeleteWith
 import io.whozoss.agentos.caseEvent.lastUserIdOrNull
@@ -19,9 +20,14 @@ import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
+import io.whozoss.agentos.confirmation.ConfirmationAuthority
+import io.whozoss.agentos.confirmation.ConfirmationDelegations
+import io.whozoss.agentos.confirmation.openConfirmation
+import io.whozoss.agentos.confirmation.principalOf
 import io.whozoss.agentos.delegation.SubCaseManager
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.exception.ForbiddenException
 import io.whozoss.agentos.exception.PromptResolutionException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
@@ -40,6 +46,7 @@ import io.whozoss.agentos.prompt.ResolvedCommand
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
@@ -54,6 +61,8 @@ import io.whozoss.agentos.sdk.caseEvent.TransientCaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.run.RunOrigin
+import io.whozoss.agentos.sdk.run.RunPrincipal
 import io.whozoss.agentos.usage.RunCostService
 import io.whozoss.agentos.usage.UsageOutcome
 import io.whozoss.agentos.usage.UsageRecord
@@ -155,6 +164,13 @@ class CaseServiceImpl(
      * without it notifies nobody. Last, so that no positional construction of the service breaks.
      */
     private val caseEventNotifier: CaseEventNotifier? = null,
+    /**
+     * Decides who may answer a tool confirmation (see [ConfirmationAuthority]). Optional, like the other collaborators,
+     * so that a service built by hand keeps compiling: without it the answer of a confirmation is not checked here and
+     * the endpoint permission (Case WRITE) is the only rule, as before the delegation settings existed. The running
+     * service always has it.
+     */
+    private val confirmationAuthority: ConfirmationAuthority? = null,
 ) : CaseService,
     SubCaseManager {
     /**
@@ -357,6 +373,24 @@ class CaseServiceImpl(
         caseId: UUID,
         agentNames: List<String>,
     ): Case = edit(caseId) { it.copy(invitedAgentNames = agentNames) }
+
+    override fun setConfirmationDelegation(
+        caseId: UUID,
+        delegation: ConfirmationDelegation?,
+    ): Case {
+        val current = findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
+        if (delegation != null) {
+            val namespace =
+                namespaceService.findById(current.namespaceId)
+                    ?: throw ResourceNotFoundException("Namespace not found: ${current.namespaceId}")
+            // A case narrows the namespace setting and never widens it: checked on save, 400 otherwise.
+            ConfirmationDelegations.requireValidForCase(
+                delegation,
+                namespace.effectiveConfirmationDelegation(caseConfig.confirmationDelegationDefault),
+            )
+        }
+        return edit(caseId) { it.copy(confirmationDelegation = delegation) }
+    }
 
     /** A model name must answer to an alias or an API model name of the namespace or the platform. */
     private fun requireKnownModel(
@@ -568,15 +602,15 @@ class CaseServiceImpl(
                             agentName = agentName,
                         ).isNotEmpty()
             },
-            runAgent = { agentName, events, eventsProvider, userId, shouldContinue ->
+            runAgent = { agentName, events, eventsProvider, principal, shouldContinue ->
                 // caseId/namespaceId are already set by CaseRuntime.run for the whole turn.
-                withLogContext(LogContext.AGENT_NAME to agentName, LogContext.USER_ID to userId) {
+                withLogContext(LogContext.AGENT_NAME to agentName, LogContext.USER_ID to principal.userId) {
                     runAgent(
                         agentName,
                         case.id,
                         events,
                         eventsProvider,
-                        userId,
+                        principal,
                         shouldContinue,
                     )
                 }
@@ -599,14 +633,18 @@ class CaseServiceImpl(
         rerunOf: UUID?,
         mode: CaseMessageMode?,
         agentName: String?,
+        origin: RunOrigin,
     ) {
         val postedContext = stripReservedContextKeys(sessionContext)
         validateMessageRequest(caseId, content, answerToEventId, rerunOf, mode, agentName)
+        // Answering a tool confirmation is the only way a run acts on somebody's approval: who may give it is decided
+        // before anything is written, so a refused answer leaves the conversation as it was.
+        val acting = authorizeConfirmationAnswer(caseId, actor, answerToEventId, mode)
         when (mode) {
             CaseMessageMode.AGENT ->
-                handleAddressedAgentMessage(caseId, actor, content, postedContext, requireNotNull(agentName))
+                handleAddressedAgentMessage(caseId, actor, content, postedContext, requireNotNull(agentName), acting)
             CaseMessageMode.HUMAN -> handleHumanDiscussionMessage(caseId, actor, content, postedContext)
-            null -> handleLegacyMessage(caseId, actor, content, answerToEventId, postedContext, rerunOf)
+            null -> handleLegacyMessage(caseId, actor, content, answerToEventId, postedContext, rerunOf, acting, origin)
         }
     }
 
@@ -652,6 +690,46 @@ class CaseServiceImpl(
         validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
     }
 
+    /**
+     * Decides whether [actor] may answer the tool confirmation this message would answer, and returns the user the
+     * resumed run keeps acting for (the principal of the confirmation) when the answer is not the principal's own.
+     *
+     * A message answers the open confirmation when there is one, it starts an agent turn (any mode but `HUMAN`, which
+     * is passive) and it either names that confirmation or answers nothing. Refused with 403, naming the setting, when
+     * [ConfirmationAuthority] says so: the settings are read now, not when the confirmation was asked. Returns null
+     * when there is nothing to decide or the principal answers.
+     */
+    private fun authorizeConfirmationAnswer(
+        caseId: UUID,
+        actor: Actor,
+        answerToEventId: UUID?,
+        mode: CaseMessageMode?,
+    ): UUID? {
+        val answerer = runCatching { UUID.fromString(actor.id) }.getOrNull()
+        val authority = confirmationAuthority
+        val events =
+            if (authority != null && mode != CaseMessageMode.HUMAN) getCaseRuntime(caseId).conversationSnapshot() else emptyList()
+        // The reply either names the confirmation it answers (the Companion does) or names nothing (the chat).
+        val pending = events.openConfirmation()?.takeIf { answerToEventId == null || answerToEventId == it.id }
+        return when {
+            pending == null || answerer == null || authority == null -> null
+            else -> {
+                val case = getById(caseId)
+                val namespace =
+                    namespaceService.findById(case.namespaceId)
+                        ?: throw ResourceNotFoundException("Namespace not found: ${case.namespaceId}")
+                // A confirmation recorded before principals existed has its principal read from the history.
+                val principal = events.principalOf(pending)
+                val decision =
+                    authority.mayAnswer(answerer, pending.copy(principalUserId = principal), case, namespace)
+                when (decision) {
+                    is ConfirmationAuthority.Decision.Refused -> throw ForbiddenException(decision.reason)
+                    ConfirmationAuthority.Decision.Allowed -> principal?.takeIf { it != answerer }
+                }
+            }
+        }
+    }
+
     /** A message addressed to [agentName] by the explicit AGENT mode: starts a turn of that agent. */
     private fun handleAddressedAgentMessage(
         caseId: UUID,
@@ -659,6 +737,7 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         postedContext: Map<String, Any?>?,
         agentName: String,
+        actingAs: UUID? = null,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
         val case = getById(caseId)
@@ -669,7 +748,7 @@ class CaseServiceImpl(
         val target = shadowedAgentConfig(candidates)
             ?: throw ResponseStatusException(
                 HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-        val started = startAddressedTurn(caseId, case, actor, content, postedContext, target)
+        val started = startAddressedTurn(caseId, case, actor, content, postedContext, target, actingAs)
         // The agent is addressed by the first word; a person named further on is a mention.
         when {
             started -> mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
@@ -697,6 +776,8 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         postedContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        actingAs: UUID? = null,
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
     ) {
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
@@ -705,7 +786,7 @@ class CaseServiceImpl(
                 rerunOf != null -> contentForRerun(runtime, caseId, actor, content, rerunOf)
                 else -> content
             }
-        postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf)
+        postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf, actingAs, origin)
     }
 
     /**
@@ -726,6 +807,7 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         sessionContext: Map<String, Any?>?,
         target: io.whozoss.agentos.agentConfig.AgentConfig,
+        actingAs: UUID? = null,
     ): Boolean {
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
@@ -745,7 +827,7 @@ class CaseServiceImpl(
             if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return false
             val ready = runtime.addAddressedMessage(actor, content, sessionContext,
                 AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
-                    agentId = target.id, agentName = target.name), owner)
+                    agentId = target.id, agentName = target.name), owner, actingAs)
             if (ready && activeRuntimes[caseId] === runtime) {
                 roomCoordinator.onFloorGiven(caseId, target.name)
                 launchRun(runtime, owner)
@@ -771,6 +853,8 @@ class CaseServiceImpl(
     ) {
         val case = findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
         if (case.status.isTerminal()) throw ConflictException("Reopen the case before giving the floor to an agent")
+        // The floor message starts a turn, so it would be read as the reply to a confirmation waiting on the run.
+        val acting = authorizeConfirmationAnswer(caseId, actor, null, null)
         val userId = runCatching { UUID.fromString(actor.id) }.getOrNull()
         val candidates =
             userId
@@ -802,6 +886,7 @@ class CaseServiceImpl(
             listOf(MessageContent.Text(text)),
             mapOf(SessionContextKeys.HAND_RAISE to handRaiseContext),
             target,
+            acting,
         )
         logger.info { "Case $caseId: ${actor.id} gave the floor to ${target.name} (raised hand)" }
     }
@@ -814,13 +899,17 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        actingAs: UUID? = null,
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
         when (val outcome = resolvePromptCommands(runtime, content, userId)) {
             is PromptResolutionOutcome.Failed ->
-                handlePromptResolutionFailure(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.error)
+                handlePromptResolutionFailure(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.error, origin)
             is PromptResolutionOutcome.Resolved ->
-                startResolvedTurn(runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.commands)
+                startResolvedTurn(
+                    runtime, caseId, actor, content, answerToEventId, sessionContext, rerunOf, outcome.commands, actingAs, origin,
+                )
         }
     }
 
@@ -881,11 +970,12 @@ class CaseServiceImpl(
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
         error: PromptResolutionException,
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
     ) {
         // The message names the prompt the user typed (cycle, missing argument): it never reaches the log above
         // DEBUG. It reaches the case through the WarnEvent below.
         logger.warnSafe(error) { "Prompt resolution failed for case $caseId" }
-        runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
+        runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf, origin)
         runtime.emitEvent(
             storeEvent(
                 WarnEvent(
@@ -977,10 +1067,13 @@ class CaseServiceImpl(
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
         commands: List<ResolvedCommand>,
+        actingAs: UUID? = null,
+        origin: RunOrigin = RunOrigin.INTERACTIVE,
     ) {
         val parts = buildTurnMessageParts(content, commands)
-        runtime.addUserMessage(actor, parts.first, answerToEventId, sessionContext, rerunOf)
-        parts.queued.forEach { runtime.enqueueCommand(it) }
+        runtime.addUserMessage(actor, parts.first, answerToEventId, sessionContext, rerunOf, origin, actingAs)
+        // Each queued command keeps its author: it starts a turn acting for them, whoever posts before it is drained.
+        parts.queued.forEach { runtime.enqueueCommand(it, actor, origin) }
 
         // run() is self-guarding via an AtomicBoolean — launch unconditionally.
         launchRun(runtime)
@@ -1245,10 +1338,13 @@ class CaseServiceImpl(
         caseId: UUID,
         events: List<CaseEvent>,
         eventsProvider: () -> List<CaseEvent>,
-        userId: UUID?,
+        principal: RunPrincipal,
         shouldContinue: () -> Boolean,
     ) {
         val runtime = activeRuntimes[caseId] ?: throw ResourceNotFoundException("No active case runtime found: $caseId")
+        // Fixed for the whole run: every tool context, credential lookup, usage record and event below reads it, never
+        // the history again, so another member posting meanwhile cannot change who this run acts for.
+        val userId = principal.userId
 
         requireNotNull(userId) {
             "Cannot run agent for case $caseId: no user identity found in event history"
@@ -1267,9 +1363,10 @@ class CaseServiceImpl(
                 caseId = caseId,
                 caseCreatedAt = runtime.caseCreatedAt,
                 userId = userId,
+                principal = principal,
                 caseEventsProvider = eventsProvider,
                 emitEvent = { event ->
-                    val saved = storeEvent(event)
+                    val saved = storeEvent(event.actingAs(userId))
                     runtime.emitEvent(saved)
                     saved
                 },
@@ -1296,6 +1393,7 @@ class CaseServiceImpl(
                         namespaceId = runtime.namespaceId,
                         caseId = caseId,
                         message = e.message ?: "Agent $agentName cannot run in ADVANCED execution mode on its model",
+                        actingUserId = userId,
                     ),
                 ).also { saved -> runtime.emitEvent(saved) }
                 throw e
@@ -1318,6 +1416,9 @@ class CaseServiceImpl(
                         agentName = agent.name,
                         llmProvider = agent.llmProvider,
                         llmModel = agent.llmModel,
+                        actingUserId = userId,
+                        triggeredByEventId = principal.triggeredByEventId,
+                        runOrigin = principal.origin,
                     )
                 storeEvent(runningEvent).also { saved -> runtime.eventLog.publishPersisted(saved) }
             }
@@ -1334,6 +1435,7 @@ class CaseServiceImpl(
                             namespaceId = runtime.namespaceId,
                             caseId = caseId,
                             message = "Agent $agentName error: ${error.message}",
+                            actingUserId = userId,
                         ),
                     ).also { saved ->
                         runtime.emitEvent(saved)
@@ -1367,7 +1469,7 @@ class CaseServiceImpl(
                         } else {
                             event
                         }
-                    val saved = storeEvent(enriched)
+                    val saved = storeEvent(enriched.actingAs(userId))
                     when {
                         enriched.caseId == caseId && enriched !is TransientCaseEvent -> runtime.eventLog.publishPersisted(saved)
                         else -> runtime.eventLog.emitTransient(saved)

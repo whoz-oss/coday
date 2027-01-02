@@ -151,4 +151,18 @@ interface CaseApi : EntityCrudApi<CaseDto> {
         id: UUID,
         request: CaseModelRequest,
     ): CaseDto
+
+    @Operation(
+        summary = "Set the confirmation delegation of a case",
+        description =
+            "PUT /api/cases/{id}/confirmation-delegation — set the case-level setting that says whether a case " +
+                "administrator may approve or reject the tool confirmations of the user a run acts for. It is read only " +
+                "when the namespace setting is PER_CASE. Only ALLOW and DISALLOW are valid, and the listed tools must be " +
+                "a subset of the tools the namespace allows (400 otherwise): a case narrows and never widens. A null " +
+                "value removes the setting, which reads as DISALLOW. Returns the updated Case DTO.",
+    )
+    fun setConfirmationDelegation(
+        id: UUID,
+        request: CaseConfirmationDelegationRequest,
+    ): CaseDto
 }

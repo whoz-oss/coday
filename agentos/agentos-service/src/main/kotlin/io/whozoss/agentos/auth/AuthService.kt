@@ -26,6 +26,13 @@ interface AuthService {
     fun resolveAuthSetting(name: String): AuthSetting
 
     /**
+     * Whether the credential behind the auth setting [name] is the user's own (see
+     * [io.whozoss.agentos.authSetting.AuthSettingService.isPersonalCredential]). It decides who may approve the use
+     * of a tool that runs with it.
+     */
+    fun isPersonalCredential(name: String): Boolean
+
+    /**
      * Resolve the user's credential for the given AuthSetting.
      * Returns null if the user has not authenticated yet.
      *

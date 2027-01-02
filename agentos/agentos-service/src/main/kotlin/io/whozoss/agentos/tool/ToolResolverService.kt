@@ -3,6 +3,7 @@ package io.whozoss.agentos.tool
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.auth.CredentialProvider
+import io.whozoss.agentos.sdk.auth.isUserScoped
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -45,7 +46,10 @@ class ToolResolverService(
      *   respondent that would block the case forever.
      * @param context Runtime context forwarded to each [ToolPlugin.provideTools] call.
      * @param credentialProviderFactory Builds the [CredentialProvider] for a config's
-     *   `authSettingName`; a `null` result leaves the context without a provider.
+     *   `authSettingName`; a `null` result leaves the context without a provider. When the provider says it supplies
+     *   the user's own account (see [io.whozoss.agentos.sdk.auth.ScopedCredentialProvider]), the context of the plugin
+     *   carries [ToolContext.credentialUserScoped] and the names of the tools of that config are reported in
+     *   [ToolResolution.personalCredentialTools].
      * @return The resolved tools and the names of the integrations whose plugin threw (see [ToolResolution]).
      *   A failing integration never fails the run: its tools are missing and its name is reported, its full
      *   error is logged here.
@@ -70,6 +74,7 @@ class ToolResolverService(
                     (config.name in explicitlyNamedNames || config.autoGrant)
             }
         val failedIntegrations = mutableListOf<String>()
+        val personalTools = mutableSetOf<String>()
         val allTools =
             integrationConfigs
                 .mapNotNull { config ->
@@ -84,6 +89,7 @@ class ToolResolverService(
                                 context = context,
                                 credentialProviderFactory = credentialProviderFactory,
                                 onFailure = { failedIntegrations.add(config.name) },
+                                onPersonal = { names -> personalTools.addAll(names) },
                             )
                         }
                 }.flatten()
@@ -91,6 +97,7 @@ class ToolResolverService(
         return ToolResolution(
             tools = dedupToolsByName(allTools),
             failedIntegrations = failedIntegrations.distinct(),
+            personalCredentialTools = personalTools,
         )
     }
 
@@ -130,11 +137,14 @@ class ToolResolverService(
         context: ToolContext,
         credentialProviderFactory: (String) -> CredentialProvider?,
         onFailure: () -> Unit,
+        onPersonal: (List<String>) -> Unit,
     ): List<StandardTool<*>>? {
+        var personal = false
         val enrichedContext =
             config.authSettingName?.let { name ->
                 credentialProviderFactory(name)?.let { provider ->
-                    context.copy(credentialProvider = provider, authSettingName = name)
+                    personal = provider.isUserScoped
+                    context.copy(credentialProvider = provider, authSettingName = name, credentialUserScoped = personal)
                 }
             } ?: context
         val tools =
@@ -169,6 +179,7 @@ class ToolResolverService(
                     allowedNames = allowedNames,
                 )
             }.also { tools ->
+                if (personal) onPersonal(tools.map { it.name })
                 logger.debug {
                     "[ToolResolver] Resolved ${tools.size} tools for integration ${config.name} on agent ${context.agentName}"
                 }

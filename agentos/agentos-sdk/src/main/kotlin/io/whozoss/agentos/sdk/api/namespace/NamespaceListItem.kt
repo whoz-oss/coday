@@ -2,6 +2,7 @@ package io.whozoss.agentos.sdk.api.namespace
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.swagger.v3.oas.annotations.media.Schema
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegation
 import java.util.UUID
 
 /**
@@ -40,6 +41,12 @@ data class NamespaceListItem(
     val role: String,
     @field:Schema(description = "Resolved cases admins see. Read-only.")
     val adminCaseListingEffective: AdminCaseListing? = null,
+    @field:Schema(
+        description =
+            "Resolved confirmation delegation of the namespace (its own setting, else the platform default). " +
+                "Read-only: the setting itself is on the namespace.",
+    )
+    val confirmationDelegationEffective: ConfirmationDelegation? = null,
     @field:Schema(description = "Whether the caller starred this namespace. Read-only, per user.")
     val favorite: Boolean = false,
     @field:Schema(

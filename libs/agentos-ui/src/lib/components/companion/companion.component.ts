@@ -1,6 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { CaseControllerService } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, EmptyStateComponent, IconButtonDirective } from '@whoz-oss/design-system'
+import { ConfirmationDelegationApiService } from '../../services/confirmation-delegation-api.service'
+import { ConfirmationAnswerability } from '../../services/confirmation-delegation.models'
 import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import {
   CompanionStateService,
@@ -32,6 +35,42 @@ export class CompanionComponent {
   private readonly companionState = inject(CompanionStateService)
   private readonly caseController = inject(CaseControllerService)
   private readonly companionNav = inject(CompanionNavigationService)
+  private readonly delegationApi = inject(ConfirmationDelegationApiService)
+  private readonly destroyRef = inject(DestroyRef)
+
+  /** Notification groups — read directly from the shared service signal. */
+  protected readonly groups = this.companionState.groups
+
+  /**
+   * Whether the user may answer each pending confirmation, by the id of its notification: asked of the server, which
+   * applies the delegation rules with the settings as they are now. A card whose answer is not known yet, or could not
+   * be read, keeps its buttons (the server still refuses a wrong answer): only a known "no" replaces them with the name
+   * of the user whose run it is.
+   */
+  protected readonly answerability = signal<Record<string, ConfirmationAnswerability>>({})
+  private readonly asked = new Set<string>()
+
+  constructor() {
+    // Asks once per confirmation card, when it first shows. Never from the template: a read must not send a request.
+    effect(() => {
+      const confirmations = this.groups()
+        .flatMap((group) => group.notifications)
+        .filter((n): n is ConfirmationNotification => n.kind === 'confirmation')
+      untracked(() => confirmations.forEach((n) => this.askAnswerability(n)))
+    })
+  }
+
+  private askAnswerability(n: ConfirmationNotification): void {
+    if (this.asked.has(n.id) || !n.sourceEventId) return
+    this.asked.add(n.id)
+    this.delegationApi
+      .answerability(n.caseId, n.sourceEventId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (result) => this.answerability.update((all) => ({ ...all, [n.id]: result })),
+        error: () => undefined,
+      })
+  }
 
   /**
    * Created by CompanionPipService synchronously inside the triggering click handler
@@ -40,8 +79,10 @@ export class CompanionComponent {
    */
   readonly audioContext = input<AudioContext | null>(null)
 
-  /** Notification groups — read directly from the shared service signal. */
-  protected readonly groups = this.companionState.groups
+  /** The known answerability of a confirmation card, or null while it is not known (the buttons stay). */
+  protected answerabilityOf(n: ConfirmationNotification): ConfirmationAnswerability | null {
+    return this.answerability()[n.id] ?? null
+  }
 
   // ---------------------------------------------------------------------------
   // User interactions

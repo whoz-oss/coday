@@ -23,6 +23,8 @@ class AuthServiceImpl(
 ) : AuthService {
     override fun resolveAuthSetting(name: String): AuthSetting = authSettingService.resolveAuthSetting(namespaceId, userId, name)
 
+    override fun isPersonalCredential(name: String): Boolean = authSettingService.isPersonalCredential(namespaceId, userId, name)
+
     override fun resolveCredential(authSettingId: UUID): Credential? = credentialService.resolve(userId, authSettingId)
 
     override fun storeCredential(credential: Credential): Credential = credentialService.store(credential)

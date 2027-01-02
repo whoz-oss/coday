@@ -569,6 +569,81 @@ describe('NamespaceFormComponent (maximum tool rounds)', () => {
     })
   })
 
+  describe('who can answer a tool confirmation', () => {
+    type Control = { value: string; setValue: (v: string) => void }
+    const mode = () =>
+      (component as unknown as { confirmationDelegationModeControl: Control }).confirmationDelegationModeControl
+    const tools = () =>
+      (component as unknown as { confirmationDelegationToolsControl: Control }).confirmationDelegationToolsControl
+    const sent = () => controller.updateNamespace.mock.calls[0][1]
+
+    it('shows the stored setting, its tools one per line', () => {
+      editing({ confirmationDelegation: { mode: 'ALLOW', allowedTools: ['GITHUB__*', 'FILES__writeFile'] } } as never)
+
+      expect(mode().value).toBe('ALLOW')
+      expect(tools().value).toBe('GITHUB__*\nFILES__writeFile')
+    })
+
+    it('shows the default when the namespace sets none', () => {
+      editing()
+
+      expect(mode().value).toBe('')
+    })
+
+    it('sends the setting with its tools, read one per line or per comma', () => {
+      editing()
+      mode().setValue('ALLOW')
+      tools().setValue('GITHUB__*\n FILES__writeFile, GITHUB__*')
+
+      internals().submit()
+
+      expect(sent().confirmationDelegation).toEqual({ mode: 'ALLOW', allowedTools: ['GITHUB__*', 'FILES__writeFile'] })
+    })
+
+    it('sends DISALLOW without tools, whatever was typed before', () => {
+      editing()
+      tools().setValue('GITHUB__*')
+      mode().setValue('DISALLOW')
+
+      internals().submit()
+
+      expect(sent().confirmationDelegation).toEqual({ mode: 'DISALLOW', allowedTools: [] })
+    })
+
+    it('sends the default as absent, which clears an existing setting', () => {
+      editing({ confirmationDelegation: { mode: 'ALLOW', allowedTools: [] } } as never)
+      mode().setValue('')
+
+      internals().submit()
+
+      expect(sent().confirmationDelegation).toBeUndefined()
+    })
+
+    it('refuses a malformed tool pattern and does not submit', () => {
+      editing()
+      mode().setValue('ALLOW')
+      tools().setValue('GIT*__push')
+
+      internals().submit()
+
+      expect(controller.updateNamespace).not.toHaveBeenCalled()
+    })
+
+    it('shows the list of tools only when administrators may answer', () => {
+      fixture.detectChanges()
+      const field = () => (fixture.nativeElement as HTMLElement).querySelector('#ns-confirmation-delegation-tools')
+      expect(field()).toBeNull()
+
+      mode().setValue('ALLOW')
+      fixture.detectChanges()
+      expect(field()).not.toBeNull()
+
+      mode().setValue('DISALLOW')
+      fixture.detectChanges()
+      expect(field()).toBeNull()
+    })
+  })
+
   describe('template', () => {
     const input = (): HTMLInputElement => {
       const el = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('#ns-max-tool-rounds')

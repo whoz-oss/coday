@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import io.whozoss.agentos.sdk.api.confirmation.ConfirmationDelegationMode
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
 import org.springframework.boot.context.properties.ConfigurationProperties
 
@@ -14,6 +15,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * - AGENTOS_CASE_GLOBAL_EVENTS_POLL_INTERVAL_MS
  * - AGENTOS_CASE_SUMMARY_ENABLED
  * - AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT
+ * - AGENTOS_CASE_CONFIRMATION_DELEGATION_DEFAULT
  * - AGENTOS_CASE_ROOM_OBSERVER_ENABLED
  * - AGENTOS_CASE_ROOM_OBSERVER_DEBOUNCE_MS
  * - AGENTOS_CASE_ROOM_OBSERVER_DISMISS_COOLDOWN_MESSAGES
@@ -94,6 +96,19 @@ data class CaseConfigProperties(
      * Defaults to [AdminCaseListing.OWN].
      */
     val adminCaseListingDefault: AdminCaseListing = AdminCaseListing.OWN,
+
+    /**
+     * Platform default of the namespace setting [io.whozoss.agentos.namespace.Namespace.confirmationDelegation]: who
+     * may answer a tool confirmation of a run besides the user it acts for. A namespace that sets it keeps its own
+     * value; `null` there inherits this one. Read when a confirmation is answered, so it applies to pending ones too.
+     *
+     * [ConfirmationDelegationMode.DISALLOW]: only that user. [ConfirmationDelegationMode.ALLOW]: case administrators
+     * too, for every tool (a tool running with a personal account still has to be named). [ConfirmationDelegationMode.PER_CASE]:
+     * each case decides, starting at DISALLOW. Environment variable `AGENTOS_CASE_CONFIRMATION_DELEGATION_DEFAULT`.
+     *
+     * Defaults to [ConfirmationDelegationMode.DISALLOW].
+     */
+    val confirmationDelegationDefault: ConfirmationDelegationMode = ConfirmationDelegationMode.DISALLOW,
 
     /**
      * Whether the agents invited into a case ([Case.invitedAgentNames]) watch its discussion and raise their hand
