@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import mu.KLogging
 
@@ -18,6 +19,9 @@ internal class UnknownTool(
     override val description = "A tool the request does not declare"
     override val inputSchema = """{"type":"object","properties":{}}"""
     override val version = "1"
+
+    /** It only fails: a call to an undeclared tool must answer "does not exist", never ask for a confirmation. */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Nothing>? = null
 
     override suspend fun execute(

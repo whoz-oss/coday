@@ -62,6 +62,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
+import io.whozoss.agentos.toolPolicy.ConfirmationPolicy
+import io.whozoss.agentos.toolPolicy.ToolsConfigProperties
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
@@ -118,6 +120,8 @@ class AgentServiceImpl(
      * adds no memory, which is what a run with no memory gets anyway.
      */
     private val agentMemoryContext: AgentMemoryContext? = null,
+    /** Platform settings of tool output and tool-call confirmation (`agentos.tools`). */
+    private val toolsConfig: ToolsConfigProperties = ToolsConfigProperties(),
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -702,6 +706,7 @@ class AgentServiceImpl(
                         imageCharCost = agentConfigProperties.imageCharCost,
                         maxAttachedImages = agentConfigProperties.maxAttachedImages,
                         redirectGuideline = redirectGuideline,
+                        envelope = ToolOutputEnvelope(toolsConfig.untrustedEnvelope.enabled),
                     )
                 AgentAdvanced(
                     metadata = EntityMetadata(id = agentId),
@@ -719,6 +724,7 @@ class AgentServiceImpl(
                     requestedReasoningEffort = modelConfig.reasoningEffort,
                     toolMetricsService = toolMetricsService,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    toolPolicy = ConfirmationPolicy(toolsConfig.confirmationSettings()),
                 )
             }
 
@@ -749,6 +755,9 @@ class AgentServiceImpl(
                     toolMetricsService = toolMetricsService,
                     maxAttachedImages = agentConfigProperties.maxAttachedImages,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    envelope = ToolOutputEnvelope(toolsConfig.untrustedEnvelope.enabled),
+                    toolPolicy = ConfirmationPolicy(toolsConfig.confirmationSettings()),
+                    runsWithoutToolConfirmation = toolsConfig.confirmation.simpleAgentWithoutConfirmation,
                 )
             }
         }

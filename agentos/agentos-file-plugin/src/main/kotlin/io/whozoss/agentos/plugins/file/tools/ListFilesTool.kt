@@ -4,6 +4,7 @@ import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.TimeoutCancellationException
 import java.nio.file.Files
@@ -35,6 +36,8 @@ class ListFilesTool(
         """.trimIndent()
 
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
 
     override val paramType: Class<Input> = Input::class.java
 

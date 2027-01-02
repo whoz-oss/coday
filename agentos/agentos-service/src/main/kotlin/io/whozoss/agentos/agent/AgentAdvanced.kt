@@ -32,6 +32,12 @@ import io.whozoss.agentos.sdk.tool.EnrichmentPhaseTrace
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.toolPolicy.ConfirmationPolicy
+import io.whozoss.agentos.toolPolicy.RunTaint
+import io.whozoss.agentos.toolPolicy.ToolCall
+import io.whozoss.agentos.toolPolicy.ToolCallDecision
+import io.whozoss.agentos.toolPolicy.ToolCallPolicy
+import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.util.AttemptFailure
 import io.whozoss.agentos.util.AttemptResult
 import io.whozoss.agentos.util.AttemptSuccess
@@ -75,6 +81,11 @@ class AgentAdvanced(
      * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
      */
     private val exposeProviderResponseBody: Boolean = true,
+    /**
+     * Decides, for every tool call, whether it runs, needs the user's confirmation or is refused: the tool's own
+     * [StandardTool.getConfirmationMode] is one input of it, not the decision.
+     */
+    private val toolPolicy: ToolCallPolicy = ConfirmationPolicy(),
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -432,8 +443,24 @@ class AgentAdvanced(
 
         val tool = context.tools.firstOrNull { it.name == intention.toolName }
         val toolCtx = tool?.let { buildToolContext(it.name, namespaceId, caseId, toolRequestId) }
-        val confirmationMode =
-            tool?.getConfirmationMode(parameters.args, toolCtx) ?: ConfirmationMode.NONE
+        val decision =
+            if (tool != null && toolCtx != null) decideToolCall(tool, parameters.args, toolCtx, accumulatedEvents) else ToolCallDecision.Allow
+        if (decision is ToolCallDecision.Refuse) {
+            // Nothing runs; the model reads why and every request keeps its response.
+            val refused =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = parameters.toolRequestId,
+                    toolName = parameters.toolName,
+                    output = MessageContent.Text(decision.reason),
+                    success = false,
+                )
+            emitEvent(refused)
+            accumulatedEvents.add(refused)
+            return GateOutcome.ContinueLoop
+        }
+        val confirmationMode = (decision as? ToolCallDecision.Confirm)?.mode ?: ConfirmationMode.NONE
         return when {
             tool != null && toolCtx != null && confirmationMode != ConfirmationMode.NONE -> {
                 handleConfirmationGate(
@@ -487,6 +514,26 @@ class AgentAdvanced(
                 }
             }
         }
+    }
+
+    /**
+     * Asks the [toolPolicy] about one impending call. The taint of the turn is rebuilt from [events] each time: it is never
+     * kept, so a restart or another agent taking over in the same turn sees the same answer.
+     */
+    private suspend fun decideToolCall(
+        tool: StandardTool<*>,
+        argsJson: String?,
+        toolCtx: ToolContext,
+        events: List<CaseEvent>,
+    ): ToolCallDecision {
+        val taint =
+            RunTaint.rebuild(events.sinceContextReset()) { toolName ->
+                context.tools.firstOrNull { it.name == toolName }?.externalContent == true
+            }
+        return toolPolicy.decide(
+            ToolCall(tool.name, tool.getConfirmationMode(argsJson, toolCtx), tool.getEffect(argsJson, toolCtx)),
+            taint,
+        )
     }
 
     /**
@@ -640,7 +687,7 @@ class AgentAdvanced(
                     output = MessageContent.Text(result.output),
                     success = result.success,
                     durationMs = durationMs,
-                    toolMetadata = result.metadata,
+                    toolMetadata = RunTaint.markedMetadata(result.metadata, tool.externalContent && result.success),
                     images = result.images,
                     structuredOutput = result.structuredOutput,
                 )
@@ -960,7 +1007,11 @@ class AgentAdvanced(
                 toolName = pending.toolName,
                 output = MessageContent.Text(resultText),
                 success = effectiveSuccess,
-                toolMetadata = toolResult?.metadata ?: emptyMap(),
+                toolMetadata =
+                    RunTaint.markedMetadata(
+                        toolResult?.metadata ?: emptyMap(),
+                        tool.externalContent && effectiveSuccess,
+                    ),
             )
         emitEvent(syntheticResponse)
         appendTo += syntheticResponse
@@ -1667,7 +1718,7 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
                         output = MessageContent.Text(result.output),
                         success = result.success,
                         durationMs = durationMs,
-                        toolMetadata = result.metadata,
+                        toolMetadata = RunTaint.markedMetadata(result.metadata, tool.externalContent && result.success),
                         images = result.images,
                         structuredOutput = result.structuredOutput,
                     )

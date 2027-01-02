@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 
 /**
@@ -21,6 +22,9 @@ class ClearContextTool(
 ) : StandardTool<Nothing> {
     override val name: String = buildToolName(configName)
     override val version: String = "1.0.0"
+
+    /** Only the conversation's own context is reset; nothing outside the case changes. */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Nothing>? = null
 
     override val description: String =

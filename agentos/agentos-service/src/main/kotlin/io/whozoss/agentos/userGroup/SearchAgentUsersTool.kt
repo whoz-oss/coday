@@ -2,6 +2,7 @@ package io.whozoss.agentos.userGroup
 
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.workflow.SearchResult
 import io.whozoss.agentos.workflow.SearchResultItem
@@ -49,6 +50,8 @@ class SearchAgentUsersTool(
     override val inputSchema: String = AGENT_USERS_INPUT_SCHEMA
 
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<ListAgentUsersTool.Input> = ListAgentUsersTool.Input::class.java
 
     override fun outputSchema(): JsonNode = SearchResult.SCHEMA

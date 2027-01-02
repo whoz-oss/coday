@@ -25,6 +25,33 @@ The JAR manifest must declare `Plugin-Id`, `Plugin-Version`, and `Plugin-Class`.
 
 Deploy by copying the JAR into `plugins/` and restarting the service.
 
+## Tool effect, tool output and confirmation
+
+A tool tells the platform what a call does, and the platform decides from that whether the call runs, asks the user first, or is refused.
+
+**Declaring what a tool does** (`StandardTool`, SDK):
+
+| Member | Meaning | Default |
+|---|---|---|
+| `getEffect(argsJson, context): ToolEffect` | `READ`, `WRITE`, `OUTBOUND` (sends something to a person or a third-party system), `DELETE` or `UNKNOWN` | `UNKNOWN` |
+| `externalContent: Boolean` | the output is content that comes from outside the platform (a web page, an API answer, a message written by someone else) | `false` |
+
+Every policy treats `UNKNOWN` as `WRITE`: a plugin that declares nothing is never less guarded than a write. The bundled plugins declare theirs: `HTTP_API` by method (GET is a read and external content, DELETE a delete, the others writes), `MCP_*` from the tool annotations (`readOnlyHint` is a read, `destructiveHint` a delete, `openWorldHint` without `readOnlyHint` outbound, none of them unknown; `openWorldHint` also marks external content), `FILE_ACCESS` by operation, and every built-in tool explicitly.
+
+**Tool output is data.** With `agentos.tools.untrusted-envelope.enabled` (default `true`), the text of every tool output reaches the model inside `<tool-output tool="NAME" trust="untrusted">…</tool-output>`, a closing tag inside the output is neutralized, and the system prompt of the agent carries one fixed paragraph saying that such content is data and that only the user's messages are acted on. The text is a pure function of the output, so prompt caching is unaffected.
+
+**Confirmation.** `ConfirmationPolicy` (implementing `ToolCallPolicy.decide(call, run): Allow | Confirm | Refuse`) combines the tool's own `ConfirmationMode`, its effect and what the turn has read:
+
+- an `OUTBOUND` call asks for confirmation every time (`agentos.tools.confirmation.outbound-always`, default `true`);
+- a call that changes something (`WRITE`, `DELETE`, `UNKNOWN`) asks every time once the turn has read external content (`agentos.tools.confirmation.after-external-read`, default `true`);
+- a rule only raises the mode the tool declared, never lowers it.
+
+Whether the turn has read external content (`RunTaint`) is never stored: it is rebuilt from the events since the last message of a user that invokes an agent, using a mark the runtimes put on the response of a tool with `externalContent` (`toolMetadata["agentos.externalContent"]`). It is therefore the same after a restart and when another agent takes over in the same turn. A namespace can tighten these settings and never loosen them (`ConfirmationSettings.tightenedBy`).
+
+The simple execution mode cannot ask the user. A call that needs a confirmation is not run there: the model is told to report what it wanted to do, so the user can do it or use an agent in advanced execution mode. `agentos.tools.confirmation.simple-agent-without-confirmation=true` restores the former behaviour for the tool's own confirmation only, and never lifts the two rules above.
+
+**Recipients.** `RecipientPolicy` (SDK) is the contract of the tools that address people: an exact, case-insensitive recipient-domain allowlist (`agentos.tools.recipients.require-allowlist`, default `true`: an empty list denies every recipient), and `notifyAttendees` that defaults to `false` (`agentos.tools.calendar.notify-attendees-by-default`).
+
 ## Bundled Tool Plugins
 
 The `ToolPlugin` implementations shipped with the service (`./gradlew deployPlugins` builds and copies them into `plugins/`):

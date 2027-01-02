@@ -3,6 +3,7 @@ package io.whozoss.agentos.redirect
 import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 
 /**
@@ -112,6 +113,9 @@ class RedirectTool(
     }
 
     override val version: String = "1.0.0"
+
+    /** Hands the turn to another agent of the same case, which reads the same events (and the same taint). */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
 
     /**

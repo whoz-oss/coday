@@ -44,6 +44,11 @@ data class AgentAdvancedContext(
      * them carries a non-blank guideline. See [AgentServiceImpl.resolveRedirectGuideline].
      */
     val redirectGuideline: String? = null,
+    /**
+     * How tool output is presented to the model (`agentos.tools.untrusted-envelope.enabled`). Off when the context is built
+     * by hand, so that a test or a tool that builds its own context sees the plain text.
+     */
+    val envelope: ToolOutputEnvelope = ToolOutputEnvelope.DISABLED,
 ) {
     /**
      * Build the complete message list for a single LLM call.
@@ -69,7 +74,12 @@ data class AgentAdvancedContext(
             .joinToString("\n\n")
             .takeUnless { it.isBlank() }
         val messages = if (operationalMessage != null) history + UserMessage(operationalMessage) else history
-        return listOfNotNull(systemPrompt?.let { SystemMessage(it) }) + messages
+        // The fixed notice comes first: it never changes, so it stays in the prefix the provider caches.
+        val system =
+            listOfNotNull(envelope.systemNotice(hasTools = tools.isNotEmpty()), systemPrompt)
+                .joinToString("\n\n")
+                .takeUnless { it.isBlank() }
+        return listOfNotNull(system?.let { SystemMessage(it) }) + messages
     }
 
     /**
@@ -176,7 +186,7 @@ data class AgentAdvancedContext(
         // for each tool_call_id — OpenAI returns 400 otherwise. Use the real response if
         // available, or synthesize a placeholder so the message list stays well-formed.
         val response = responsesByRequestId[event.toolRequestId]
-        val responseText = response?.let { toolResponseText(it, plan) } ?: "[No response recorded]"
+        val responseText = response?.let { toolResponseText(it, plan, envelope) } ?: "[No response recorded]"
 
         messages.add(
             ToolResponseMessage
@@ -194,7 +204,7 @@ data class AgentAdvancedContext(
         // Provider tool responses are text-only: the images ride in a follow-up user
         // message with Media attachments right after the tool response.
         if (response != null && plan.hasAttachedMedia(event.toolRequestId)) {
-            messages.add(toolImagesUserMessage(event.toolName, response.images))
+            messages.add(toolImagesUserMessage(event.toolName, response.images, envelope))
         }
         return messages
     }
@@ -207,7 +217,7 @@ data class AgentAdvancedContext(
         val status =
             when {
                 response == null || response.success -> "Success"
-                else -> "Failed: ${extractText(response.output)}"
+                else -> "Failed: ${envelope.wrap(response.toolName, extractText(response.output))}"
             }
         val imagesSuffix =
             response?.images?.size?.takeIf { it > 0 }?.let { " | $it image(s) (not shown)" } ?: ""

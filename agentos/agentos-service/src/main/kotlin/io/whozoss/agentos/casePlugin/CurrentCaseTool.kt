@@ -2,6 +2,7 @@ package io.whozoss.agentos.casePlugin
 
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -23,6 +24,8 @@ class CurrentCaseTool(
 ) : StandardTool<Nothing> {
     override val name: String = buildToolName(configName)
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Nothing>? = null
 
     override val description: String =

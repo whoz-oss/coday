@@ -24,6 +24,7 @@ import io.whozoss.agentos.prompt.PromptTranslationCacheProperties
 import io.whozoss.agentos.queryUser.QueryUserConfigProperties
 import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.service.config.AgentOsPluginsConfigProperties
+import io.whozoss.agentos.toolPolicy.ToolsConfigProperties
 import io.whozoss.agentos.user.PersonalNamespaceProperties
 import io.whozoss.agentos.userGroup.UserGroupToolConfigProperties
 import org.springframework.boot.autoconfigure.SpringBootApplication
@@ -67,6 +68,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     SchedulerProperties::class,
     ChatBridgeProperties::class,
     ConfigAgentProperties::class,
+    ToolsConfigProperties::class,
 )
 class AgentOSApplication
 

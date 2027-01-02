@@ -11,6 +11,7 @@ import io.whozoss.agentos.plugins.http.openapi.ToolNaming
 import io.whozoss.agentos.sdk.tool.ConfirmationMode
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
@@ -49,6 +50,15 @@ class HttpApiTool(
 
     override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?): ConfirmationMode =
         if (descriptor.method == HttpMethod.GET) ConfirmationMode.NONE else ConfirmationMode.EVERY_TIME
+
+    /**
+     * GET is a read, DELETE a delete, every other method (POST, PUT, PATCH) a write. The API is not ours: an operation
+     * that sends something to a person is still a write here, its integration decides what else to require.
+     */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = effectOf(descriptor.method)
+
+    /** What a GET returns comes from a system outside the platform, possibly from content written by someone else. */
+    override val externalContent: Boolean = descriptor.method == HttpMethod.GET
 
     override fun getConfirmationInstructions(): String =
         if (descriptor.method == HttpMethod.GET) {
@@ -175,5 +185,13 @@ class HttpApiTool(
     companion object : KLogging() {
         const val VERSION = "1"
         private const val NANOS_PER_MILLI = 1_000_000L
+
+        /** The effect of an operation by its HTTP method: reads do not change anything, DELETE removes, the rest writes. */
+        internal fun effectOf(method: HttpMethod): ToolEffect =
+            when (method) {
+                HttpMethod.GET -> ToolEffect.READ
+                HttpMethod.DELETE -> ToolEffect.DELETE
+                HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH -> ToolEffect.WRITE
+            }
     }
 }

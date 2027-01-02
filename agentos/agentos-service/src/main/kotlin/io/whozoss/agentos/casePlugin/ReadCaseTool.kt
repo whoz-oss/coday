@@ -2,6 +2,7 @@ package io.whozoss.agentos.casePlugin
 
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import java.util.UUID
@@ -57,6 +58,8 @@ class ReadCaseTool(
             "caseId may be agentos://case/<uuid>, a bare id, or a link containing case=<uuid>. Cite cases by their " +
             "bare reference agentos://case/<uuid> in your answers."
     override val version: String = "1.2.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
     override val inputSchema: String = INPUT_SCHEMA
 
