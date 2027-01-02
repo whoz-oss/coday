@@ -25,6 +25,12 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.toolPolicy.ConfirmReason
+import io.whozoss.agentos.toolPolicy.ConfirmationPolicy
+import io.whozoss.agentos.toolPolicy.RunTaint
+import io.whozoss.agentos.toolPolicy.ToolCall
+import io.whozoss.agentos.toolPolicy.ToolCallDecision
+import io.whozoss.agentos.toolPolicy.ToolCallPolicy
 import io.whozoss.agentos.usage.CostRunStopped
 import io.whozoss.agentos.util.causeChain
 import kotlinx.coroutines.CancellationException
@@ -140,6 +146,16 @@ class AgentSimple(
      * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
      */
     private val exposeProviderResponseBody: Boolean = true,
+    /** How tool output is presented to the model (`agentos.tools.untrusted-envelope.enabled`). Off when built by hand. */
+    private val envelope: ToolOutputEnvelope = ToolOutputEnvelope.DISABLED,
+    /** Decides whether a tool call runs, needs the user's confirmation or is refused. */
+    private val toolPolicy: ToolCallPolicy = ConfirmationPolicy(),
+    /**
+     * Legacy behaviour (`agentos.tools.confirmation.simple-agent-without-confirmation`, off by default): run a call
+     * whose tool asks for confirmation instead of refusing it. This agent has no way to ask the user, so by default such
+     * a call is not run. The rules about content from outside the platform and about outbound calls stay in force.
+     */
+    private val runsWithoutToolConfirmation: Boolean = false,
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -148,6 +164,15 @@ class AgentSimple(
         flow {
             val namespaceId = events.firstOrNull()?.namespaceId ?: throw IllegalArgumentException("No events provided")
             val caseId = events.firstOrNull()?.caseId ?: throw IllegalArgumentException("No events provided")
+
+            // What the turn has read from outside the platform so far: rebuilt from the events, so it is the same after a
+            // restart, then raised by the callbacks as tools return. Callbacks run on other threads.
+            val taint =
+                AtomicReference(
+                    RunTaint.rebuild(events.sinceContextReset()) { toolName ->
+                        tools.firstOrNull { it.name == toolName }?.externalContent == true
+                    },
+                )
 
             // Tool callbacks run on Spring AI / Reactor threads where the thread-local MDC of this
             // coroutine is absent: capture it once, at the start of the run, and re-apply it in each callback.
@@ -170,7 +195,7 @@ class AgentSimple(
             try {
                 // Build the system message from systemPrompt + instructions (either or both may be null)
                 val effectiveSystemMessage =
-                    listOfNotNull(systemPrompt, instructions)
+                    listOfNotNull(envelope.systemNotice(hasTools = tools.isNotEmpty()), systemPrompt, instructions)
                         .joinToString("\n")
                         .takeUnless { it.isBlank() }
                         ?.let { SystemMessage(it) }
@@ -223,6 +248,7 @@ class AgentSimple(
                             imageContinuations,
                             shouldContinue,
                             rounds,
+                            taint,
                         )
                     }
 
@@ -246,6 +272,7 @@ class AgentSimple(
                                     imageContinuations,
                                     shouldContinue,
                                     rounds,
+                                    taint,
                                 ).call(toolInput, toolContext)
                             }
 
@@ -803,7 +830,7 @@ class AgentSimple(
         val toolResponseMessages =
             requests.map { request ->
                 val response = toolResponses[request.toolRequestId]
-                val output = response?.let { toolResponseText(it, plan) } ?: "[No response recorded]"
+                val output = response?.let { toolResponseText(it, plan, envelope) } ?: "[No response recorded]"
                 ToolResponseMessage.ToolResponse(replayCallId(request), request.toolName, output)
             }
         messages.add(ToolResponseMessage.builder().responses(toolResponseMessages).build())
@@ -812,7 +839,7 @@ class AgentSimple(
         requests.forEach { request ->
             val response = toolResponses[request.toolRequestId]
             if (response != null && plan.hasAttachedMedia(request.toolRequestId)) {
-                messages.add(toolImagesUserMessage(request.toolName, response.images))
+                messages.add(toolImagesUserMessage(request.toolName, response.images, envelope))
             }
         }
     }
@@ -850,6 +877,7 @@ class AgentSimple(
         imageContinuations: AtomicInteger,
         shouldContinue: () -> Boolean,
         rounds: ToolCallRounds,
+        taint: AtomicReference<RunTaint>,
     ): ToolCallback =
         object : ToolCallback {
             // Expose the tool's own schema verbatim — no reflection-based generation.
@@ -958,7 +986,8 @@ class AgentSimple(
                                 // MDCContext() captures the MDC of this thread, which withMdc has just merged:
                                 // the run's keys plus the foreign keys (e.g. an infra trace id) of the callback thread.
                                 runBlocking(Dispatchers.IO + MDCContext()) {
-                                    tool.executeWithJson(argumentCoercion.coerce(toolInput), context)
+                                    confirmationRefusal(tool, toolInput, context, taint.get())
+                                        ?: tool.executeWithJson(argumentCoercion.coerce(toolInput), context)
                                 }
                             } catch (e: AgentInterrupt) {
                                 // Interrupt is not an error: emit a successful response so traces
@@ -1022,6 +1051,10 @@ class AgentSimple(
                     success = executionResult.success,
                 )
 
+                // Content read from outside the platform taints the rest of the turn.
+                val external = tool.externalContent && executionResult.success
+                if (external) taint.updateAndGet { it.after(tool.name) }
+
                 // Reset the turn mark so the next measurement starts from when
                 // we hand the tool result back to the LLM.
                 if (llmTurnMark != null && llmTurnIndex != null) {
@@ -1038,7 +1071,7 @@ class AgentSimple(
                         output = MessageContent.Text(executionResult.output),
                         success = executionResult.success,
                         durationMs = toolDuration.inWholeMilliseconds,
-                        toolMetadata = executionResult.metadata,
+                        toolMetadata = RunTaint.markedMetadata(executionResult.metadata, external),
                         // Images are preserved on the event (persistence, SSE) and attached to the
                         // conversation by convertEventsToMessages (UserMessage+Media).
                         images = executionResult.images,
@@ -1057,9 +1090,48 @@ class AgentSimple(
                     imageContinuations.incrementAndGet()
                     throw ToolImagesProduced()
                 }
-                return executionResult.output
+                return envelope.wrap(tool.name, executionResult.output)
             }
         }
+
+    /**
+     * The result to give the model instead of running the call, when the policy asks for the user's confirmation and this
+     * agent cannot ask for it; null when the call may run.
+     *
+     * Nothing is run and nothing is sent: the model is told to report what it wanted to do, so the user can do it or run it
+     * with an agent in advanced execution mode, which asks. [runsWithoutToolConfirmation] lets a call through only when the
+     * tool itself is the one asking.
+     */
+    private suspend fun confirmationRefusal(
+        tool: StandardTool<*>,
+        argsJson: String?,
+        context: ToolContext,
+        taint: RunTaint,
+    ): ToolExecutionResult? {
+        val decision =
+            toolPolicy.decide(
+                ToolCall(tool.name, tool.getConfirmationMode(argsJson, context), tool.getEffect(argsJson, context)),
+                taint,
+            )
+        return when {
+            decision is ToolCallDecision.Allow -> {
+                null
+            }
+
+            decision is ToolCallDecision.Confirm && decision.reason == ConfirmReason.TOOL_REQUIRES && runsWithoutToolConfirmation -> {
+                null
+            }
+
+            decision is ToolCallDecision.Refuse -> {
+                ToolExecutionResult.error(decision.reason, errorType = REFUSED_ERROR_TYPE)
+            }
+
+            else -> {
+                logger.info { "[AgentSimple] agent=$name tool '${tool.name}' not run: needs the user's confirmation" }
+                ToolExecutionResult.error(CONFIRMATION_REQUIRED_OUTPUT, errorType = CONFIRMATION_REQUIRED_ERROR_TYPE)
+            }
+        }
+    }
 
     companion object : KLogging() {
         /**
@@ -1067,6 +1139,18 @@ class AgentSimple(
          * sees them right away. Bounds the extra calls of a model looping on image tools.
          */
         internal const val MAX_IMAGE_CONTINUATIONS = 8
+
+        /** [ToolExecutionResult.errorType] of a call not run because it needs a confirmation this agent cannot ask for. */
+        const val CONFIRMATION_REQUIRED_ERROR_TYPE = "CONFIRMATION_REQUIRED"
+
+        /** [ToolExecutionResult.errorType] of a call a policy refuses. */
+        const val REFUSED_ERROR_TYPE = "REFUSED"
+
+        /** What the model reads when a call was not run for lack of a confirmation. Fixed text: it carries no argument. */
+        const val CONFIRMATION_REQUIRED_OUTPUT =
+            "This action was not run: it needs the user's confirmation, and this agent cannot ask for it. " +
+                "Tell the user what you intended to do and why, and that they can do it themselves or run it with " +
+                "an agent that asks for confirmation. Do not try again."
 
         /**
          * A provider call id every provider accepts: Anthropic refuses a tool_use id outside `[a-zA-Z0-9_-]`, OpenAI

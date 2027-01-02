@@ -6,6 +6,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -67,6 +68,12 @@ class ShareCaseTool(
 
     override val name: String = buildToolName(configName)
     override val version: String = "1.0.0"
+
+    /**
+     * A write, not outbound: the tool grants nothing by itself. It suspends the run on a question written by the server
+     * to the requesting user, and only their answer followed by an identical call grants the role.
+     */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.WRITE
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =

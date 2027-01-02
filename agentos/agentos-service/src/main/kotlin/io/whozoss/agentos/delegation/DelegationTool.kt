@@ -14,6 +14,7 @@ import io.whozoss.agentos.sdk.caseEvent.SubCaseStartedEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -136,6 +137,12 @@ class DelegationTool(
             }
         }
     override val version = "1.0.0"
+
+    /**
+     * A write: the task handed to a sub-agent is written by the model and the sub-agent runs with its own tools, so a
+     * delegation after content from outside the platform has been read needs the user's confirmation like any write.
+     */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.WRITE
     override val paramType: Class<Args> = Args::class.java
 
     /** One line per allowed agent, `- name: description`, sorted by name so the prompt prefix stays stable. */

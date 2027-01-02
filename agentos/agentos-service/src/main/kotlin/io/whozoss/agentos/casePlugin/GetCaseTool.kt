@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -35,6 +36,8 @@ class GetCaseTool(
 
     override val name: String = buildToolName(configName)
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
     override val inputSchema: String = INPUT_SCHEMA
 

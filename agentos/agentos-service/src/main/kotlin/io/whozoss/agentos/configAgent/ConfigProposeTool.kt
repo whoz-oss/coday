@@ -4,6 +4,7 @@ import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.git.GitRepositoryIntegration
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
@@ -30,6 +31,9 @@ class ConfigProposeTool(
 ) : StandardTool<ProposeInput> {
     override val name: String = ConfigAgentIntegration.PROPOSE_TOOL_NAME
     override val version: String = "1.0.0"
+
+    /** Only freezes a plan: the user applies it from a card, with their own rights. */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<ProposeInput> = ProposeInput::class.java
 
     override val description: String =

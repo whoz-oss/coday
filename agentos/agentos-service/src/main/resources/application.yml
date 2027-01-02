@@ -118,6 +118,29 @@ agentos:
     # The Kotlin default of UsageConfigProperties stays false, so that classes built by hand are inert;
     # this file is what makes it true for the running service.
     enabled: ${AGENTOS_USAGE_ENABLED:true}
+  tools:
+    untrusted-envelope:
+      # The output of every tool reaches the model inside a <tool-output> element, and the system prompt says it is data.
+      # Turning it off only restores the plain text. Override with env var: AGENTOS_TOOLS_UNTRUSTED_ENVELOPE_ENABLED
+      enabled: ${AGENTOS_TOOLS_UNTRUSTED_ENVELOPE_ENABLED:true}
+    confirmation:
+      # A call that changes something asks for confirmation once the turn has read content from outside the platform.
+      # Override with env var: AGENTOS_TOOLS_CONFIRMATION_AFTER_EXTERNAL_READ
+      after-external-read: ${AGENTOS_TOOLS_CONFIRMATION_AFTER_EXTERNAL_READ:true}
+      # A call that sends something to a person or a third-party system always asks for confirmation.
+      # Override with env var: AGENTOS_TOOLS_CONFIRMATION_OUTBOUND_ALWAYS
+      outbound-always: ${AGENTOS_TOOLS_CONFIRMATION_OUTBOUND_ALWAYS:true}
+      # Legacy behaviour, off by default: the simple execution mode runs a call whose tool asks for confirmation instead
+      # of refusing it. Override with env var: AGENTOS_TOOLS_CONFIRMATION_SIMPLE_AGENT_WITHOUT_CONFIRMATION
+      simple-agent-without-confirmation: ${AGENTOS_TOOLS_CONFIRMATION_SIMPLE_AGENT_WITHOUT_CONFIRMATION:false}
+    recipients:
+      # A tool that addresses people sends nothing until its integration lists the recipient domains it may reach.
+      # Override with env var: AGENTOS_TOOLS_RECIPIENTS_REQUIRE_ALLOWLIST
+      require-allowlist: ${AGENTOS_TOOLS_RECIPIENTS_REQUIRE_ALLOWLIST:true}
+    calendar:
+      # Whether the attendees of an event are notified when the call does not say.
+      # Override with env var: AGENTOS_TOOLS_CALENDAR_NOTIFY_ATTENDEES_BY_DEFAULT
+      notify-attendees-by-default: ${AGENTOS_TOOLS_CALENDAR_NOTIFY_ATTENDEES_BY_DEFAULT:false}
   git:
     worker:
       enabled: ${AGENTOS_GIT_WORKER_ENABLED:true}

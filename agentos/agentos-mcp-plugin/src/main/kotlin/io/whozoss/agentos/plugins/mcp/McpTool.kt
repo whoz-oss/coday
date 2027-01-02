@@ -7,6 +7,7 @@ import io.whozoss.agentos.sdk.logging.errorSafe
 import io.whozoss.agentos.sdk.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import mu.KLogging
 import tools.jackson.core.JacksonException
@@ -40,6 +41,12 @@ class McpTool(
     override val paramType: Class<Input> = Input::class.java
 
     override val inputSchema: String = buildInputSchema(mcpTool)
+
+    /** What the MCP server says of the tool, see [effectOf]. Hints, not guarantees. */
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = effectOf(mcpTool.annotations())
+
+    /** A tool that reaches beyond the server's own closed domain returns content written by others. */
+    override val externalContent: Boolean = mcpTool.annotations()?.openWorldHint() == true
 
     /**
      * Raw JSON arguments from the LLM, passed through verbatim to the MCP server.
@@ -116,6 +123,25 @@ class McpTool(
 
     companion object : KLogging() {
         private val objectMapper = jacksonObjectMapper()
+
+        /**
+         * The effect a tool declares through its MCP annotations, which are hints and not guarantees:
+         * - `readOnlyHint` true: [ToolEffect.READ];
+         * - otherwise `destructiveHint` true: [ToolEffect.DELETE];
+         * - otherwise `openWorldHint` true: [ToolEffect.OUTBOUND] (it reaches entities outside the server);
+         * - otherwise, and without annotations: [ToolEffect.UNKNOWN], which every policy treats as a write.
+         *
+         * A tool that states `readOnlyHint` false and nothing else stays [ToolEffect.UNKNOWN] rather than [ToolEffect.WRITE]:
+         * the policies read both the same way, and it does not claim more than the server said.
+         */
+        internal fun effectOf(annotations: McpSchema.ToolAnnotations?): ToolEffect =
+            when {
+                annotations == null -> ToolEffect.UNKNOWN
+                annotations.readOnlyHint() == true -> ToolEffect.READ
+                annotations.destructiveHint() == true -> ToolEffect.DELETE
+                annotations.openWorldHint() == true -> ToolEffect.OUTBOUND
+                else -> ToolEffect.UNKNOWN
+            }
 
         /**
          * What the model sees when the integration could not be reached, as opposed to the tool answering with an

@@ -89,10 +89,11 @@ internal fun MessageContent.Image.toSpringAiMedia(): Media =
 internal fun toolImagesUserMessage(
     toolName: String,
     images: List<MessageContent.Image>,
+    envelope: ToolOutputEnvelope = ToolOutputEnvelope.DISABLED,
 ): UserMessage =
     UserMessage
         .builder()
-        .text("[Attached: ${images.size} image(s) produced by tool $toolName, see tool result above]")
+        .text(envelope.imagesNotice(toolName, images.size))
         .media(images.map { it.toSpringAiMedia() })
         .build()
 
@@ -104,11 +105,13 @@ internal fun toolImagesUserMessage(
  * When images fall outside the budget (oldest, evicted), a marker is appended telling
  * the LLM the images are no longer attached and it should re-call the tool if needed.
  *
- * Shared by both runtimes so the marker text cannot drift between them.
+ * Shared by both runtimes so the marker text cannot drift between them. The whole text, marker included, goes
+ * through [envelope]: what the model reads of a tool is data, and it is the same text live and on replay.
  */
 internal fun toolResponseText(
     response: ToolResponseEvent,
     plan: ToolReplayPlan,
+    envelope: ToolOutputEnvelope = ToolOutputEnvelope.DISABLED,
 ): String {
     val text =
         when (val content = response.output) {
@@ -117,12 +120,14 @@ internal fun toolResponseText(
             is MessageContent.Audio -> "[audio ${content.mimeType}]"
             is MessageContent.Annotation -> content.promptText()
         }
-    return when {
-        response.images.isEmpty() -> text
-        plan.hasAttachedMedia(response.toolRequestId) -> text
-        // images come via follow-up UserMessage
-        else -> text + "\n[${response.images.size} image(s) no longer attached, call the tool again if needed]"
-    }
+    val rendered =
+        when {
+            response.images.isEmpty() -> text
+            plan.hasAttachedMedia(response.toolRequestId) -> text
+            // images come via follow-up UserMessage
+            else -> text + "\n[${response.images.size} image(s) no longer attached, call the tool again if needed]"
+        }
+    return envelope.wrap(response.toolName, rendered)
 }
 
 /**

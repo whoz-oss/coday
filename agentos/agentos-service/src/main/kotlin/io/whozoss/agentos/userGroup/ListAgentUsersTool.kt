@@ -4,6 +4,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import java.util.UUID
 
@@ -53,6 +54,8 @@ class ListAgentUsersTool(
     override val inputSchema: String = AGENT_USERS_INPUT_SCHEMA
 
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
 
     override fun outputSchema(): JsonNode = MEMBER_ARRAY_SCHEMA

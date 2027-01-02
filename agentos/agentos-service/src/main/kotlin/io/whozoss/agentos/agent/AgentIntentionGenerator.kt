@@ -63,7 +63,7 @@ class AgentIntentionGenerator {
                 lastUserInteractionAfterLastToolCall is AnswerEvent -> "The user has just answered a question from the agent. Determine the next action based on their answer."
                 lastUserInteractionAfterLastToolCall is MessageEvent -> "The user has just sent a new message. Determine the next action based on their message."
                 lastToolResponse?.success == true -> "Last tool '${lastToolResponse.toolName}' executed without technical issue."
-                lastToolResponse?.success == false -> "Last tool '${lastToolResponse.toolName}' FAILED: ${(lastToolResponse.output as? MessageContent.Text)?.content}"
+                lastToolResponse?.success == false -> "Last tool '${lastToolResponse.toolName}' FAILED: ${context.envelope.wrap(lastToolResponse.toolName, (lastToolResponse.output as? MessageContent.Text)?.content.orEmpty())}"
                 else -> ""
             }
         val redirectGuideline = context.redirectGuideline.orEmpty()

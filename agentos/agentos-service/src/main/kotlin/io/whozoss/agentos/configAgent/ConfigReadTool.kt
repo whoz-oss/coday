@@ -3,6 +3,7 @@ package io.whozoss.agentos.configAgent
 import io.whozoss.agentos.sdk.api.configChange.ConfigKind
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import tools.jackson.databind.ObjectMapper
 import java.util.UUID
@@ -30,6 +31,8 @@ class ConfigReadTool(
 
     override val name: String = ConfigAgentIntegration.READ_TOOL_NAME
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =

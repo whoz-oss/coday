@@ -147,6 +147,36 @@ interface StandardTool<T> {
      */
     fun onRejected(): String = "Action cancelled."
 
+    // ─── Tool effect ────────────────────────────────────────────────────────────────────────
+    //
+    // The platform decides whether a call needs the user's confirmation from the tool's own
+    // [getConfirmationMode], from what the call does ([getEffect]) and from what the run has read
+    // so far (see [externalContent]). A tool that declares nothing is treated as a write.
+
+    /**
+     * What this call does to the world outside the conversation, see [ToolEffect]. The default, [ToolEffect.UNKNOWN],
+     * is treated as [ToolEffect.WRITE] by every policy: declare the real effect.
+     *
+     * May depend on the arguments (one HTTP tool per operation, an MCP tool with its own hints). Like
+     * [getConfirmationMode] it is called on every call: keep it cheap and free of side effects.
+     *
+     * @param argsJson Raw JSON args produced by the LLM for the impending tool call
+     * @param context Execution context, null when the tool is described outside a run
+     */
+    fun getEffect(
+        argsJson: String? = null,
+        context: ToolContext? = null,
+    ): ToolEffect = ToolEffect.UNKNOWN
+
+    /**
+     * True when the output of this tool is content that comes from outside the platform (a web page, an API
+     * answer, a message written by someone else). Once such a tool has succeeded in a turn, the platform asks for
+     * confirmation before the next call that changes something in the same turn.
+     *
+     * A property of the tool, not of one call: false by default.
+     */
+    val externalContent: Boolean get() = false
+
     // ─── Parameter preparation for advanced execution ───────────────────────────────────────
 
     /**

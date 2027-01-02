@@ -2,6 +2,7 @@ package io.whozoss.agentos.skill
 
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolEffect
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.util.SensitiveFileDetector
 import io.whozoss.agentos.sdk.util.StringUtils
@@ -20,6 +21,8 @@ class SkillReadTool(
 
     override val name: String = "readSkill"
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =
@@ -74,6 +77,8 @@ class SkillReadResourceTool(
 
     override val name: String = "readSkillResource"
     override val version: String = "1.0.0"
+
+    override fun getEffect(argsJson: String?, context: ToolContext?): ToolEffect = ToolEffect.READ
     override val paramType: Class<Input> = Input::class.java
 
     override val description: String =
