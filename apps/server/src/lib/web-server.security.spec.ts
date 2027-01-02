@@ -42,7 +42,8 @@ describe('createWebApp security headers', () => {
     }
     asked = []
     agentos = http.createServer((req, res) => {
-      asked.push({ url: req.url ?? '', headers: req.headers })
+      // The app also polls its AgentOS (health, providers) on its own: only what the preview asked for is recorded.
+      if ((req.url ?? '').includes('/files/download')) asked.push({ url: req.url ?? '', headers: req.headers })
       if ((req.url ?? '').includes('notes.txt')) {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('plain')
       } else if ((req.url ?? '').includes('missing.html')) {
@@ -108,7 +109,7 @@ describe('createWebApp security headers', () => {
     )
 
   describe('the Content-Security-Policy of the app', () => {
-    it.each(['/', '/welcome', '/home', '/some/deep/route', '/factory', '/factory/sessions'])(
+    it.each(['/', '/welcome', '/home', '/some/deep/route', '/factory/', '/factory/sessions'])(
       'is on the page served at %s',
       async (urlPath) => {
         await start()

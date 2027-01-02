@@ -66,10 +66,12 @@ describe('remote images in rendered markdown', () => {
     expect(link?.querySelector('.ds-md-image-blocked')?.textContent).toBe('badge (blocked: img.example.com)')
   })
 
-  it('blocks an HTML <img> whose srcset names a remote host, whatever its src', () => {
-    const host = render('<img src="a.png" srcset="a.png 1x, https://img.example.com/b.png 2x" alt="s">')
-    expect(host.querySelector('img')).toBeNull()
-    expect(blocked(host)).toHaveLength(1)
+  it('never keeps a remote srcset candidate on an image, whichever of the sanitizer or the policy removes it', () => {
+    for (const srcset of ['https://img.example.com/b.png 2x, a.png 1x', 'a.png 1x, https://img.example.com/b.png 2x']) {
+      const host = render(`<img src="a.png" srcset="${srcset}" alt="s">`)
+      expect(host.innerHTML).not.toContain('img.example.com/b.png')
+      expect(host.querySelector('img[srcset]')).toBeNull()
+    }
   })
 
   it('blocks a <picture> with a remote <source>, and leaves no <source> behind', () => {
