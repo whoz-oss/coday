@@ -429,6 +429,37 @@ class AuthSettingServiceImplSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // hasUserScopedLayer — whose account the credential of a resolved setting is
+        // -------------------------------------------------------------------------
+
+        "hasUserScopedLayer is true when the user has their own layer of the setting, global or in the namespace" {
+            val nsId = UUID.randomUUID()
+            val userId = UUID.randomUUID()
+            listOf<Pair<UUID?, UUID?>>(null to userId, nsId to userId).forEach { (ns, user) ->
+                val repo = mockk<AuthSettingRepository>()
+                every { repo.findAllForScope(nsId, userId) } returns
+                    listOf(setting(namespaceId = null, userId = null, name = "github"), setting(namespaceId = ns, userId = user, name = "github"))
+
+                newService(repo).hasUserScopedLayer(nsId, userId, "github") shouldBe true
+            }
+        }
+
+        "hasUserScopedLayer is false when only the platform and the namespace layers exist, or when the name is another one" {
+            val nsId = UUID.randomUUID()
+            val userId = UUID.randomUUID()
+            val repo = mockk<AuthSettingRepository>()
+            every { repo.findAllForScope(nsId, userId) } returns
+                listOf(
+                    setting(namespaceId = null, userId = null, name = "github"),
+                    setting(namespaceId = nsId, userId = null, name = "github"),
+                    setting(namespaceId = null, userId = userId, name = "jira"),
+                )
+
+            newService(repo).hasUserScopedLayer(nsId, userId, "github") shouldBe false
+            newService(repo).hasUserScopedLayer(nsId, userId, "missing") shouldBe false
+        }
+
+        // -------------------------------------------------------------------------
         // resolveSharedAuthSetting — platform and namespace-shared layers only
         // -------------------------------------------------------------------------
 

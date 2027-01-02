@@ -25,6 +25,8 @@ import java.util.UUID
  *
  * [delegation] is stored only when it is `false`: a node without it (every case created before the setting existed)
  * reads as `true`, so no migration is needed.
+ *
+ * [usedPersonalIntegration] is stored only when it is `true`: a node without it reads as `false`, so no migration either.
  */
 @Node("Case")
 data class CaseNode(
@@ -45,6 +47,7 @@ data class CaseNode(
     val summaryMessageCount: Int? = null,
     val invitedAgentNames: List<String>? = null,
     val projectId: String? = null,
+    val usedPersonalIntegration: Boolean? = null,
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
     val modified: Instant = Instant.now(),
@@ -81,6 +84,7 @@ data class CaseNode(
             summaryMessageCount = summaryMessageCount,
             invitedAgentNames = invitedAgentNames.orEmpty(),
             projectId = projectId?.let { UUID.fromString(it) },
+            usedPersonalIntegration = usedPersonalIntegration ?: false,
         )
 
     companion object {
@@ -102,6 +106,7 @@ data class CaseNode(
                 summaryMessageCount = case.summaryMessageCount,
                 invitedAgentNames = case.invitedAgentNames.takeIf { it.isNotEmpty() },
                 projectId = case.projectId?.toString(),
+                usedPersonalIntegration = case.usedPersonalIntegration.takeIf { it },
                 created = case.metadata.created,
                 createdBy = case.metadata.createdBy,
                 modified = case.metadata.modified,

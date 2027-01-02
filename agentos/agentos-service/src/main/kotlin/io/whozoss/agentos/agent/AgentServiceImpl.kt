@@ -9,6 +9,7 @@ import io.whozoss.agentos.auth.StaticCredentialFactory
 import io.whozoss.agentos.authSetting.AuthSetting
 import io.whozoss.agentos.authSetting.AuthType
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.whozoss.agentos.caseFlow.PersonalIntegrationUseRecorder
 import io.whozoss.agentos.chat.AiProviderErrorProperties
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.chat.ChatClientProvider
@@ -118,6 +119,11 @@ class AgentServiceImpl(
      * adds no memory, which is what a run with no memory gets anyway.
      */
     private val agentMemoryContext: AgentMemoryContext? = null,
+    /**
+     * Marks the case when a run hands it a credential of a user-scoped Auth Setting (the retention purge can be limited to
+     * such cases). Optional: a service built by hand without it records nothing.
+     */
+    private val personalIntegrationUseRecorder: PersonalIntegrationUseRecorder? = null,
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -298,6 +304,9 @@ class AgentServiceImpl(
                 val scopedAuthService = authServiceFactory.create(context.namespaceId, userId)
                 val provider: CredentialProvider = {
                     val setting = scopedAuthService.resolveAuthSetting(authSettingName)
+                    context.caseId?.let {
+                        personalIntegrationUseRecorder?.record(it, context.namespaceId, userId, authSettingName)
+                    }
                     logger.debug { "CredentialProvider for '$authSettingName': resolved authType=${setting.authType}" }
                     if (setting.authType in OAUTH_AUTH_TYPES && context.caseId != null && context.emitEvent != null) {
                         // OAuth types: delegate to OAuthFlowService for full lifecycle

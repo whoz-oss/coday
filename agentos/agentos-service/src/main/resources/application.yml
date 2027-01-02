@@ -118,6 +118,24 @@ agentos:
     # The Kotlin default of UsageConfigProperties stays false, so that classes built by hand are inert;
     # this file is what makes it true for the running service.
     enabled: ${AGENTOS_USAGE_ENABLED:true}
+  retention:
+    # Data retention: a daily purge deletes for good, with everything stored for them, the top-level cases (and their
+    # sub-cases) whose last activity is older than case-max-age-days. Off by default: nothing is purged unless this is
+    # true. Read at startup. See agentos/docs/data-retention.md.
+    # Override with env var: AGENTOS_RETENTION_ENABLED
+    enabled: ${AGENTOS_RETENTION_ENABLED:false}
+    # Age, in days, after which a case that nobody touched is purged. Required (positive) when enabled is true, or the
+    # service does not start. Override with env var: AGENTOS_RETENTION_CASE_MAX_AGE_DAYS
+    case-max-age-days: ${AGENTOS_RETENTION_CASE_MAX_AGE_DAYS:}
+    # Purge only the cases in which a credential of a user-scoped (personal) Auth Setting was used; the other cases are
+    # kept whatever their age. Override with env var: AGENTOS_RETENTION_ONLY_PERSONAL_INTEGRATIONS
+    only-personal-integrations: ${AGENTOS_RETENTION_ONLY_PERSONAL_INTEGRATIONS:false}
+    # Only count what would be purged and log the counts (ids and counts, never content); delete nothing. Use it to
+    # check a setting before enabling the purge for real. Override with env var: AGENTOS_RETENTION_DRY_RUN
+    dry-run: ${AGENTOS_RETENTION_DRY_RUN:false}
+    # When the purge runs: a Spring cron expression, in UTC. Default 03:30 every day. Only one instance runs it per day.
+    # Override with env var: AGENTOS_RETENTION_CRON
+    cron: ${AGENTOS_RETENTION_CRON:0 30 3 * * *}
   git:
     worker:
       enabled: ${AGENTOS_GIT_WORKER_ENABLED:true}

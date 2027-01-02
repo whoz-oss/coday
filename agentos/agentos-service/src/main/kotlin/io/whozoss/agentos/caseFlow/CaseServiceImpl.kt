@@ -155,6 +155,16 @@ class CaseServiceImpl(
      * without it notifies nobody. Last, so that no positional construction of the service breaks.
      */
     private val caseEventNotifier: CaseEventNotifier? = null,
+    /**
+     * Removes the files a deleted message referenced (its voice recording). Optional: a service built by hand without
+     * it leaves them, which is what it did before.
+     */
+    private val messageFileEraser: MessageFileEraser? = null,
+    /**
+     * Removes the mention notifications that quote a deleted message. Optional: a service built by hand without it
+     * leaves them, which is what it did before.
+     */
+    private val mentionSnippetEraser: MentionSnippetEraser? = null,
 ) : CaseService,
     SubCaseManager {
     /**
@@ -1700,8 +1710,14 @@ class CaseServiceImpl(
                 throw AccessDeniedException("Only the author of a message can delete it")
         }
         val toDelete = log.eventsToDeleteWith(eventId)
+        // What the deleted events held or referenced, read before they are gone: their voice recordings and their text.
+        val deletedMessages = log.filter { it.id in toDelete }.filterIsInstance<MessageEvent>()
+        val files = deletedMessages.flatMap { it.content }.filterIsInstance<MessageContent.Audio>().map { it.path }
         // Persistence first, memory second, like rewindCase: a live runtime runs its agents on its in-memory history.
         caseEventService.hardDelete(caseId, toDelete)
+        messageFileEraser?.erase(case, files)
+        mentionSnippetEraser?.erase(caseId, deletedMessages.map { it.content })
+        forgetSummaryOf(case)
         val runtime = activeRuntimes[caseId]
         runtime?.removeEvents(toDelete)
         // The hands up may be about the message that is gone: see CaseRoomCoordinator.onMessageDeleted.
@@ -1983,6 +1999,26 @@ class CaseServiceImpl(
                 } finally {
                     summariesInFlight.remove(case.id)
                 }
+            }
+        }
+    }
+
+    /**
+     * Forgets the summary of [case] once a message of it was hard-deleted: the summary is generated from the messages and
+     * may quote the deleted one, so keeping it would keep the message readable (and searchable, the case search matches the
+     * summary). It is cleared, not refreshed here: the refresh rule counts messages, and would leave the old text in place
+     * until three more arrived. The next turn that settles writes a new one from what is left.
+     *
+     * Not a hook of the conversation: it writes the case node only, and only when there is something to forget. A failure
+     * is logged with the id and never undoes the deletion.
+     */
+    private fun forgetSummaryOf(case: Case) {
+        if (case.summary != null || case.summaryMessageCount != null) {
+            try {
+                val updated = edit(case.id) { it.copy(summary = null, summaryMessageCount = null) }
+                caseListUpdateBroadcaster.publishCaseUpdated(updated.namespaceId)
+            } catch (e: Exception) {
+                logger.warnSafe(e) { "Could not clear the summary of case ${case.id} after a message deletion" }
             }
         }
     }

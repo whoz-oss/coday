@@ -22,6 +22,7 @@ import io.whozoss.agentos.chatbridge.ChatBridgeProperties
 import io.whozoss.agentos.prompt.PromptBatchTranslationProperties
 import io.whozoss.agentos.prompt.PromptTranslationCacheProperties
 import io.whozoss.agentos.queryUser.QueryUserConfigProperties
+import io.whozoss.agentos.retention.RetentionConfigProperties
 import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.service.config.AgentOsPluginsConfigProperties
 import io.whozoss.agentos.user.PersonalNamespaceProperties
@@ -67,6 +68,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     SchedulerProperties::class,
     ChatBridgeProperties::class,
     ConfigAgentProperties::class,
+    RetentionConfigProperties::class,
 )
 class AgentOSApplication
 

@@ -72,14 +72,18 @@ interface CaseEventNodeNeo4jRepository : Neo4jRepository<CaseEventNode, String> 
     ): List<CaseEventNode>
 
     /**
-     * Physically remove the events [eventIds] of [caseId], with their relationships (`DETACH DELETE`).
-     * An id that belongs to another case is not touched. Returns the number of nodes removed.
+     * Physically remove the events [eventIds] of [caseId], with their relationships (`DETACH DELETE`) and the
+     * `Feedback` nodes attached to them (`FEEDBACK_ON`, free-text comment included), which would otherwise outlive
+     * their event. An id that belongs to another case is not touched. Returns the number of events removed.
      *
      * The one hard delete of the event store: every other deletion is a soft delete (`removed = true`).
      */
     @Query(
         $$"""MATCH (e:CaseEvent)
             WHERE e.caseId = $caseId AND e.id IN $eventIds
+            OPTIONAL MATCH (f:Feedback) WHERE f.caseEventId = e.id
+            WITH e, collect(f) AS feedbacks
+            FOREACH (x IN feedbacks | DETACH DELETE x)
             DETACH DELETE e
             RETURN count(*)
             """,
@@ -88,4 +92,37 @@ interface CaseEventNodeNeo4jRepository : Neo4jRepository<CaseEventNode, String> 
         @Param("caseId") caseId: String,
         @Param("eventIds") eventIds: List<String>,
     ): Long
+
+    /**
+     * Physically removes up to [batch] events of [caseIds], with their relationships: called again until it removes
+     * less than [batch], so that no transaction holds the whole history of a large case. Returns how many went.
+     */
+    @Transactional
+    @Query(
+        $$"""MATCH (e:CaseEvent) WHERE e.caseId IN $caseIds
+            WITH e LIMIT $batch
+            DETACH DELETE e
+            RETURN count(*)
+            """,
+    )
+    fun eraseBatchByCaseIds(
+        @Param("caseIds") caseIds: List<String>,
+        @Param("batch") batch: Int,
+    ): Long
+
+    /**
+     * The timestamp of the most recent event of [caseIds], every type counted, as a single-column `collect` of at most
+     * one map `{latest: ...}` (a ZonedDateTime, as in [findLastMessageTimestamps]). Empty when none has an event.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (e:CaseEvent) WHERE e.caseId IN $caseIds
+            WITH max(e.timestamp) AS latest
+            WHERE latest IS NOT NULL
+            RETURN collect({latest: latest})
+            """,
+    )
+    fun findLatestTimestamp(
+        @Param("caseIds") caseIds: List<String>,
+    ): List<Map<String, Any>>
 }

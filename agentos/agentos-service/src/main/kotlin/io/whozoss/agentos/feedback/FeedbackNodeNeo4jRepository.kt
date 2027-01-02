@@ -2,6 +2,7 @@ package io.whozoss.agentos.feedback
 
 import org.springframework.data.neo4j.repository.Neo4jRepository
 import org.springframework.data.neo4j.repository.query.Query
+import org.springframework.transaction.annotation.Transactional
 
 /**
  * Spring Data Neo4j repository for [FeedbackNode].
@@ -57,4 +58,9 @@ interface FeedbackNodeNeo4jRepository : Neo4jRepository<FeedbackNode, String> {
         caseEventId: String,
         userId: String,
     ): FeedbackNode?
+
+    /** Physically removes the feedback of the cases [caseIds], comments included. Returns how many nodes went. */
+    @Transactional
+    @Query($$"MATCH (f:Feedback) WHERE f.caseId IN $caseIds DETACH DELETE f RETURN count(*)")
+    fun eraseByCaseIds(caseIds: List<String>): Int
 }

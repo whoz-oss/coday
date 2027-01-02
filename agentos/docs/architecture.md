@@ -24,6 +24,7 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | `generation` | `StructuredLlmClient` — one-shot, non-streaming LLM call returning a small JSON object, run on a bounded dispatcher (`agentos.generation.max-concurrent-calls`) with a timeout (`agentos.generation.timeout-seconds`); shared by the proposal-only generation features (loop-config search block, scheduled-prompt proposal) |
 | `namespace` | `Namespace` / `NamespaceController` — multi-tenancy grouping |
 | `plugin` | `PluginService` — PF4J plugin loading and management |
+| `retention` | `CaseRetentionPurge` / `CaseRetentionJob` — the optional daily purge of the cases nobody touched (`agentos.retention.*`, off by default); `CaseHardDeleter` (in `caseFlow`) does the erasing (see `data-retention.md`) |
 | `tool` | `ToolRegistry` / `ToolExecutorService` / `ToolController` — tool registry and execution |
 | `version` | `VersionController` — read-only release version of the running service, from Spring Boot build info |
 

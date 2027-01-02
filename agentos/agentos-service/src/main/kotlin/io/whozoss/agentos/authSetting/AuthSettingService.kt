@@ -72,6 +72,19 @@ interface AuthSettingService :
     ): AuthSetting
 
     /**
+     * Whether the setting named [name], as [userId] resolves it in [namespaceId], has a layer that belongs to that user
+     * (user-global or user x namespace): the credential the user gets is then, at least in part, their own.
+     *
+     * [resolveAuthSetting] cannot answer this: the merged setting keeps the identity of its lowest layer. False when no
+     * layer has that name.
+     */
+    fun hasUserScopedLayer(
+        namespaceId: UUID,
+        userId: UUID,
+        name: String,
+    ): Boolean
+
+    /**
      * The same fold as [resolveAuthSetting], restricted to the platform and namespace-shared layers,
      * for operations that act for no user (a background worker, a namespace clone).
      *

@@ -554,4 +554,50 @@ class ExchangeStorageServiceSpec :
             Files.exists(service.projectDirectory(namespaceId, projectId)) shouldBe false
             Files.readString(outside.resolve("precious.txt")) shouldBe "keep"
         }
+
+        "deleting a case directory removes its files, a reserved entry included, and only its own" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val gone = UUID.randomUUID()
+            val kept = UUID.randomUUID()
+            val goneRoot = service.caseRoot(namespaceId, gone, createdAt)
+            service.writeNew(goneRoot, "docs/a.md", "a".toByteArray(), ExchangeScope.CASE)
+            Files.createDirectories(goneRoot.resolve("repo/.git"))
+            Files.writeString(goneRoot.resolve("repo/.git/HEAD"), "ref")
+            // Another case created the same day, so in the same date folder.
+            service.writeNew(service.caseRoot(namespaceId, kept, createdAt), "b.md", "b".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(service.namespaceRoot(namespaceId), "shared.md", "s".toByteArray(), ExchangeScope.NAMESPACE)
+
+            val removed = service.deleteCaseDirectory(namespaceId, gone, createdAt)
+
+            (removed > 0) shouldBe true
+            Files.exists(goneRoot) shouldBe false
+            service.readContent(service.caseRoot(namespaceId, kept, createdAt), "b.md").content shouldBe "b"
+            service.readContent(service.namespaceRoot(namespaceId), "shared.md").content shouldBe "s"
+        }
+
+        "deleting the directory of a case that has none removes nothing, and can be repeated" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+
+            service.deleteCaseDirectory(namespaceId, caseId, createdAt) shouldBe 0
+            service.deleteCaseDirectory(namespaceId, caseId, createdAt) shouldBe 0
+        }
+
+        "deleting a case directory removes a link as a link and never follows it" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val outside = Files.createTempDirectory("outside")
+            Files.writeString(outside.resolve("precious.txt"), "keep")
+            val root = service.caseRoot(namespaceId, caseId, createdAt)
+            Files.createDirectories(root)
+            Files.createSymbolicLink(root.resolve("link"), outside)
+
+            service.deleteCaseDirectory(namespaceId, caseId, createdAt)
+
+            Files.exists(root) shouldBe false
+            Files.readString(outside.resolve("precious.txt")) shouldBe "keep"
+        }
     })

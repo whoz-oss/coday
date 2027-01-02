@@ -113,6 +113,12 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.defaults.max-attached-images", "Tool-response images attached to a prompt"),
         property("agentos.case.idle-eviction-grace-ms", "Delay before an idle case runtime is evicted"),
         property("agentos.case.sse-heartbeat-interval-ms", "Interval of the SSE keep-alive frames"),
+        // --- Data retention ---
+        property("agentos.retention.enabled", "Daily purge of the cases nobody touched for a while"),
+        property("agentos.retention.case-max-age-days", "Age after which a case is purged"),
+        property("agentos.retention.only-personal-integrations", "Purge only the cases that used a personal integration"),
+        property("agentos.retention.dry-run", "Log what the purge would remove, delete nothing"),
+        property("agentos.retention.cron", "When the purge runs (cron, UTC)"),
         // --- Prompts and scheduler ---
         property("agentos.prompt.batch-translation.parallelism-limit", "Concurrent prompt translations"),
         property("agentos.prompt.translation.cache.max-size", "Entries of the translation cache"),

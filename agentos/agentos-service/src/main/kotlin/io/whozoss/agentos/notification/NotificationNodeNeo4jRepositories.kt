@@ -2,6 +2,7 @@ package io.whozoss.agentos.notification
 
 import org.springframework.data.neo4j.repository.Neo4jRepository
 import org.springframework.data.neo4j.repository.query.Query
+import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 /**
@@ -190,6 +191,46 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
     fun deleteExpired(
         now: Instant,
         batch: Int,
+    ): Int
+
+    /**
+     * Physically removes the notifications about the cases [caseIds] (a mention carries a snippet of the message) and
+     * their deliveries, whatever their expiry. Returns how many notifications went.
+     */
+    @Transactional
+    @Query(
+        $$"""
+        MATCH (n:Notification)
+        WHERE n.entityType = 'Case' AND n.entityId IN $caseIds
+        OPTIONAL MATCH (d:NotificationDelivery {notificationId: n.id})
+        WITH n, collect(d) AS deliveries
+        FOREACH (x IN deliveries | DETACH DELETE x)
+        DETACH DELETE n
+        RETURN count(*)
+        """,
+    )
+    fun eraseAboutCases(caseIds: List<String>): Int
+
+    /**
+     * Physically removes the notifications of [typeId] about the case [caseId] whose stored variables contain [needle]
+     * (the `"snippet":"..."` pair of a deleted message), and their deliveries. Returns how many notifications went.
+     */
+    @Transactional
+    @Query(
+        $$"""
+        MATCH (n:Notification)
+        WHERE n.entityType = 'Case' AND n.entityId = $caseId AND n.typeId = $typeId AND n.variablesJson CONTAINS $needle
+        OPTIONAL MATCH (d:NotificationDelivery {notificationId: n.id})
+        WITH n, collect(d) AS deliveries
+        FOREACH (x IN deliveries | DETACH DELETE x)
+        DETACH DELETE n
+        RETURN count(*)
+        """,
+    )
+    fun eraseMentionsQuoting(
+        caseId: String,
+        typeId: String,
+        needle: String,
     ): Int
 }
 
