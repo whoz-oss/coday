@@ -26,6 +26,7 @@
   <ng-template #viewerTpl let-ref>
     <agentos-exchange-content-viewer
       [file]="ref"
+      [ownerId]="activeOwnerId()"
       [content]="selectedContent()"
       [blobUrl]="blobUrl()"
       [blob]="blob()"

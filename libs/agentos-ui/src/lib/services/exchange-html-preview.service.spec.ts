@@ -1,16 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { buildSandboxedHtmlDocument } from './exchange-content.utils'
 import { ExchangeHtmlPreviewService, HTML_PREVIEW_URL_TTL_MS } from './exchange-html-preview.service'
-
-/** jsdom has no Blob.text(). */
-function readBlob(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(reader.error)
-    reader.readAsText(blob)
-  })
-}
 
 describe('ExchangeHtmlPreviewService', () => {
   const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }
@@ -22,35 +11,40 @@ describe('ExchangeHtmlPreviewService', () => {
     jest.restoreAllMocks()
   })
 
-  it('opens a sandboxing wrapper (never the raw file) from a blob URL, then revokes it later', () => {
-    jest.useFakeTimers()
-    const create = jest.fn().mockReturnValue('blob:http://localhost/abc')
-    const revoke = jest.fn()
-    URL.createObjectURL = create
-    URL.revokeObjectURL = revoke
-    const open = jest.spyOn(window, 'open').mockReturnValue(null)
+  describe('openInNewTab', () => {
+    it('opens the tab page of the preview, noopener, and never makes a blob of the file', () => {
+      const create = jest.fn()
+      URL.createObjectURL = create
+      const open = jest.spyOn(window, 'open').mockReturnValue(null)
 
-    TestBed.inject(ExchangeHtmlPreviewService).openInNewTab('<script>1</script>', 'report.html')
+      TestBed.inject(ExchangeHtmlPreviewService).openInNewTab('/preview/exchange-tab/case/c-1/report.html')
 
-    const blob = create.mock.calls[0]![0] as Blob
-    expect(blob.type).toBe('text/html')
-    expect(open).toHaveBeenCalledWith('blob:http://localhost/abc', '_blank', 'noopener')
-    expect(revoke).not.toHaveBeenCalled()
+      expect(open).toHaveBeenCalledWith('/preview/exchange-tab/case/c-1/report.html', '_blank', 'noopener')
+      expect(create).not.toHaveBeenCalled()
+    })
 
-    jest.advanceTimersByTime(HTML_PREVIEW_URL_TTL_MS)
-    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/abc')
-  })
+    it('keeps the query of the tab URL, and normalizes what the browser would', () => {
+      const open = jest.spyOn(window, 'open').mockReturnValue(null)
+      TestBed.inject(ExchangeHtmlPreviewService).openInNewTab(
+        `${window.location.origin}/preview/exchange-tab/namespace/n-1/a%20b.html?x=1`
+      )
+      expect(open).toHaveBeenCalledWith('/preview/exchange-tab/namespace/n-1/a%20b.html?x=1', '_blank', 'noopener')
+    })
 
-  it('writes the sandboxed wrapper document into the blob', async () => {
-    const create = jest.fn().mockReturnValue('blob:x')
-    URL.createObjectURL = create
-    URL.revokeObjectURL = jest.fn()
-    jest.spyOn(window, 'open').mockReturnValue(null)
-
-    TestBed.inject(ExchangeHtmlPreviewService).openInNewTab('<p>x</p>', 'a.html')
-
-    const blob = create.mock.calls[0]![0] as Blob
-    expect(await readBlob(blob)).toBe(buildSandboxedHtmlDocument('<p>x</p>', 'a.html'))
+    it.each([
+      ['another origin', 'https://other.example/preview/exchange-tab/case/c-1/a.html'],
+      ['a protocol-relative URL', '//other.example/preview/exchange-tab/case/c-1/a.html'],
+      ['the frame route, which refuses to be a page', '/preview/exchange/case/c-1/a.html'],
+      ['another path of the app', '/api/agentos/api/cases'],
+      ['a path that leaves the route', '/preview/exchange-tab/../../api/x'],
+      ['a blob URL', 'blob:http://localhost/7b2c'],
+      ['a data URL', 'data:text/html,<script>1</script>'],
+      ['a javascript URL', 'javascript:alert(1)'],
+    ])('refuses %s', (_label, url) => {
+      const open = jest.spyOn(window, 'open').mockReturnValue(null)
+      TestBed.inject(ExchangeHtmlPreviewService).openInNewTab(url)
+      expect(open).not.toHaveBeenCalled()
+    })
   })
 
   describe('openBlobInNewTab', () => {

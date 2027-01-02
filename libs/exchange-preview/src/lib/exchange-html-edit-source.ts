@@ -2,7 +2,7 @@
  * Source text of the editing logic of the bridge of the HTML preview: it runs INSIDE the sandboxed iframe, on the
  * document of the page, so that the CSS of the page applies to what is inserted.
  *
- * It is kept as source text, like the serializer of `exchange-html-srcdoc`, so that the very same code runs in the
+ * It is kept as source text, like the serializer of `exchange-html-bridge`, so that the very same code runs in the
  * iframe (`var E=(function(){...})()`) and in the unit tests (`new Function(EXCHANGE_EDIT_SOURCE)()`, on a jsdom
  * Document): no second copy that could drift apart. Every function takes the `doc` it works on.
  *

@@ -223,17 +223,23 @@
     } @else if (format() === 'html') {
       <!--
         The sandbox MUST stay a static attribute (Angular forbids binding it) and MUST NEVER contain
-        allow-same-origin or allow-top-navigation: the file is authored by agents, and with same-origin its
-        scripts would run with the session of the app. Known limitation: relative resources
-        (<img src="img/a.png">) do not resolve from a srcdoc.
+        allow-same-origin, allow-top-navigation or allow-popups-to-escape-sandbox: the page runs in an opaque origin,
+        apart from the app. The frame loads the preview route
+        of the server (src), which serves the SAVED file under a policy of its own and with the selection bridge added.
       -->
-      <iframe
-        #previewFrame
-        class="exchange-content-viewer__iframe"
-        [srcdoc]="htmlSrcdoc()"
-        [title]="'Preview of ' + filename()"
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-      ></iframe>
+      @if (htmlSrc(); as src) {
+        <iframe
+          #previewFrame
+          class="exchange-content-viewer__iframe"
+          [src]="src"
+          [title]="'Preview of ' + filename()"
+          sandbox="allow-scripts allow-popups"
+        ></iframe>
+      } @else {
+        <div class="exchange-content-viewer__center">
+          <ds-spinner size="md" label="Loading preview" />
+        </div>
+      }
     } @else {
       <pre #docRoot class="exchange-content-viewer__pre">{{ displayContent() }}</pre>
     }

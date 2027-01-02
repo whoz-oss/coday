@@ -195,6 +195,8 @@ export class ExchangeDrawerComponent {
 
   // ── Current selection / viewer ────────────────────────────────────────────────
   readonly activeFile = input<ExchangeFileRef | null>(null)
+  /** Id of the case, namespace or project the active file belongs to: the viewer names the file it previews with it. */
+  readonly activeOwnerId = input<string | null>(null)
   readonly selectedContent = input<string | null>(null)
   readonly blobUrl = input<string | null>(null)
   readonly blob = input<Blob | null>(null)

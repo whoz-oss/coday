@@ -49,6 +49,7 @@ describe('ExchangeContentViewerComponent selection popover', () => {
   function create(path = 'notes/todo.md', content = 'one two three', canEdit = true): void {
     fixture = TestBed.createComponent(ExchangeContentViewerComponent)
     fixture.componentRef.setInput('file', ref(path))
+    fixture.componentRef.setInput('ownerId', 'c-1')
     fixture.componentRef.setInput('content', content)
     fixture.componentRef.setInput('status', 'ready')
     fixture.componentRef.setInput('canEdit', canEdit)
@@ -494,9 +495,9 @@ describe('ExchangeContentViewerComponent selection popover', () => {
       expect(popover()!.style.top).toBe('8px')
     })
 
-    it('keeps the sandbox without same-origin', () => {
+    it('keeps the sandbox without same-origin nor any way out of it', () => {
       create('page.html', '<p>hello world</p>', false)
-      expect(iframe().getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox')
+      expect(iframe().getAttribute('sandbox')).toBe('allow-scripts allow-popups')
     })
   })
 })

@@ -1,27 +1,29 @@
 import { Injectable } from '@angular/core'
-import { buildSandboxedHtmlDocument, PDF_MIME_TYPE } from './exchange-content.utils'
+import { EXCHANGE_PREVIEW_TAB_PREFIX, sameOriginPreviewUrl } from '@whoz-oss/exchange-preview'
+import { PDF_MIME_TYPE } from './exchange-content.utils'
 
-/** How long the blob URL of a wrapper document lives: revoking too early can break the load of the new tab. */
+/** How long the blob URL of a PDF lives: revoking too early can break the load of the new tab. */
 export const HTML_PREVIEW_URL_TTL_MS = 60_000
 
 /**
- * Opens an HTML file in a new browser tab, without downloading it.
+ * Opens a file in a new browser tab, without downloading it.
  *
  * Kept in a tiny injectable so the window / Blob side effects can be mocked in tests.
  */
 @Injectable({ providedIn: 'root' })
 export class ExchangeHtmlPreviewService {
   /**
-   * Must be called synchronously from a click handler, or popup blockers will refuse the new tab.
+   * Opens the tab page of an HTML preview (`htmlPreviewTabUrl`): a page of the server that only frames the preview,
+   * under the same sandbox and policy as the preview of the app. Must be called synchronously from a click handler, or
+   * popup blockers will refuse the new tab.
    *
-   * The tab shows a wrapper document (see `buildSandboxedHtmlDocument`), never the raw content: a blob URL
-   * shares the origin of the app, so the file's own scripts would run with the user's session.
+   * Only a same-origin tab URL is opened: the raw file is never opened in a tab of its own, and never from a `blob:` or
+   * `data:` URL, which would run with the origin of the app.
    */
-  openInNewTab(content: string, filename: string): void {
-    const html = buildSandboxedHtmlDocument(content, filename)
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+  openInNewTab(tabUrl: string): void {
+    const url = sameOriginPreviewUrl(tabUrl, window.location.origin, EXCHANGE_PREVIEW_TAB_PREFIX)
+    if (!url) return
     window.open(url, '_blank', 'noopener')
-    setTimeout(() => URL.revokeObjectURL(url), HTML_PREVIEW_URL_TTL_MS)
   }
 
   /**

@@ -345,6 +345,22 @@ a.agentos-case-ref {
   }
 }
 
+// A remote image of rendered markdown that was not loaded (its host is not trusted): an inert inline chip with the alt
+// text and the host, so the reader sees what was there. Global like .ds-md-table (innerHTML carries no component
+// attribute). Written by the markdown renderer of agentos-ui (`markdown-image-policy.ts`).
+.ds-md-image-blocked {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 0.4em;
+  border: 1px dashed var(--color-divider);
+  border-radius: var(--radius-sm, 0);
+  color: var(--color-text-secondary);
+  font-size: 0.9em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  vertical-align: bottom;
+}
+
 .ds-control.ds-indent {
   width: calc(100% - 1.5rem);
 }

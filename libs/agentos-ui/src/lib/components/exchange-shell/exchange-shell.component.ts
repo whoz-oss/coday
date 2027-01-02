@@ -102,6 +102,11 @@ export class ExchangeShellComponent {
 
   // ── Current selection / viewer content ────────────────────────────────────────
   protected readonly selectedFile = signal<ExchangeFileRef | null>(null)
+  /** Owner (case, namespace or project id) of the selected file, for the preview of an HTML file. */
+  protected selectedOwnerId(): string | null {
+    const ref = this.selectedFile()
+    return ref ? this.state.ownerIdOf(ref.scope) : null
+  }
   protected readonly selectedContent = signal<string | null>(null)
   /**
    * Object URL of the previewed image or PDF, and the typed blob behind it. Owned here so the URL can be revoked

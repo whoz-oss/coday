@@ -32,6 +32,8 @@ const baseURL = process.env['BASE_URL'] || devClientUrl
  */
 export default defineConfig({
   ...nxE2EPreset(fileURLToPath(import.meta.url), { testDir: './src' }),
+  // The security headers smoke test starts its own stack (real Express over the built client): own config and target.
+  testIgnore: /csp-smoke\.spec\.ts$/,
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     baseURL,

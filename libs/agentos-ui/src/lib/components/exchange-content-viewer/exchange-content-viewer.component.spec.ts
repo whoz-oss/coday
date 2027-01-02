@@ -42,13 +42,19 @@ describe('ExchangeContentViewerComponent copy relative path', () => {
 
 describe('ExchangeContentViewerComponent html preview', () => {
   const REPORT = '<h1>Report</h1><script>document.title = "ran"</script>'
+  const OWNER = 'c-1'
   let openInNewTab: jest.Mock
   let open: jest.Mock
   let closedWith: unknown
 
   function setup(
     path = 'reports/report.html',
-    inputs: { status?: 'loading' | 'ready' | 'error'; canView?: boolean; content?: string | null } = {}
+    inputs: {
+      status?: 'loading' | 'ready' | 'error'
+      canView?: boolean
+      content?: string | null
+      owner?: string | null
+    } = {}
   ) {
     openInNewTab = jest.fn()
     closedWith = undefined
@@ -62,6 +68,7 @@ describe('ExchangeContentViewerComponent html preview', () => {
     })
     const fixture = TestBed.createComponent(ExchangeContentViewerComponent)
     fixture.componentRef.setInput('file', { scope: ExchangeFileEntryScopeEnum.CASE, path })
+    fixture.componentRef.setInput('ownerId', inputs.owner === undefined ? OWNER : inputs.owner)
     fixture.componentRef.setInput('status', inputs.status ?? 'ready')
     fixture.componentRef.setInput('canView', inputs.canView ?? true)
     fixture.componentRef.setInput('content', inputs.content === undefined ? REPORT : inputs.content)
@@ -72,22 +79,30 @@ describe('ExchangeContentViewerComponent html preview', () => {
     return { fixture, el, button }
   }
 
-  it('runs the file in a sandbox that allows scripts but never the app origin', () => {
+  it('runs the file in a sandbox that allows scripts but never the app origin, nor an escape from the sandbox', () => {
     const { el } = setup()
     const iframe = el.querySelector('iframe')!
-    const sandbox = iframe.getAttribute('sandbox')!
-    expect(sandbox).toContain('allow-scripts')
-    expect(sandbox).toContain('allow-popups')
-    expect(sandbox).not.toContain('allow-same-origin')
-    expect(sandbox).not.toContain('allow-top-navigation')
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-popups')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-top-navigation')
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-popups-to-escape-sandbox')
     expect(iframe.title).toBe('Preview of report.html')
   })
 
-  it('does not let Angular strip the scripts of the srcdoc', () => {
+  it('loads the preview route of the server, with the bridge, and never carries the file in the page', () => {
     const { el } = setup()
-    const srcdoc = el.querySelector('iframe')!.getAttribute('srcdoc')!
-    expect(srcdoc).toContain(REPORT)
-    expect(srcdoc).toContain('<script>document.title')
+    const iframe = el.querySelector('iframe')!
+    expect(iframe.getAttribute('src')).toMatch(
+      /^\/preview\/exchange\/case\/c-1\/reports\/report\.html\?bridge=1&v=\d+$/
+    )
+    expect(iframe.hasAttribute('srcdoc')).toBe(false)
+    expect(el.innerHTML).not.toContain('document.title')
+  })
+
+  it('shows no frame, only a spinner, while the file cannot be named (no owner)', () => {
+    const { el } = setup('reports/report.html', { owner: null })
+    expect(el.querySelector('iframe')).toBeNull()
+    expect(el.querySelector('ds-spinner')).not.toBeNull()
   })
 
   it('offers the full view and the new tab next to the other actions, for a ready html file', () => {
@@ -115,19 +130,20 @@ describe('ExchangeContentViewerComponent html preview', () => {
     ['on error', { status: 'error' as const }],
     ['when the file cannot be viewed', { canView: false }],
     ['without content', { content: null }],
+    ['without an owner', { owner: null }],
   ])('does not offer them %s', (_label, inputs) => {
     const { button } = setup('report.html', inputs)
     expect(button('Open full view')).toBeNull()
     expect(button('Open in new tab')).toBeNull()
   })
 
-  it('opens the file in a new tab through the service, with its content and name', () => {
+  it('opens the tab page of the preview through the service, never the file itself', () => {
     const { button } = setup()
     button('Open in new tab')!.click()
-    expect(openInNewTab).toHaveBeenCalledWith(REPORT, 'report.html')
+    expect(openInNewTab).toHaveBeenCalledWith('/preview/exchange-tab/case/c-1/reports/report.html')
   })
 
-  it('opens the full view in a dialog that covers the viewport', () => {
+  it('opens the full view in a dialog that covers the viewport, with the file to load and not its content', () => {
     const { button } = setup()
     button('Open full view')!.click()
     expect(open).toHaveBeenCalledTimes(1)
@@ -135,7 +151,12 @@ describe('ExchangeContentViewerComponent html preview', () => {
     expect(component).toBe(ExchangeHtmlFullViewComponent)
     expect(config).toEqual(
       expect.objectContaining({
-        data: { kind: 'html', content: REPORT, filename: 'report.html' },
+        data: {
+          kind: 'html',
+          file: { scope: ExchangeFileEntryScopeEnum.CASE, path: 'reports/report.html' },
+          ownerId: OWNER,
+          filename: 'report.html',
+        },
         width: '100vw',
         height: '100vh',
         maxWidth: '100vw',
@@ -190,6 +211,7 @@ describe('ExchangeContentViewerComponent pdf preview', () => {
     })
     const fixture = TestBed.createComponent(ExchangeContentViewerComponent)
     fixture.componentRef.setInput('file', { scope: ExchangeFileEntryScopeEnum.CASE, path })
+    fixture.componentRef.setInput('ownerId', 'c-1')
     fixture.componentRef.setInput('status', inputs.status ?? 'ready')
     fixture.componentRef.setInput('canView', inputs.canView ?? true)
     fixture.componentRef.setInput('blobUrl', inputs.blobUrl === undefined ? URL_OF_PDF : inputs.blobUrl)
@@ -219,7 +241,7 @@ describe('ExchangeContentViewerComponent pdf preview', () => {
   })
 
   it('never gives an iframe a URL that is not a blob: URL', () => {
-    const { el } = setup('report.pdf', { blobUrl: 'https://evil.example/x.pdf' })
+    const { el } = setup('report.pdf', { blobUrl: 'https://other.example/x.pdf' })
     expect(el.querySelector('iframe')).toBeNull()
     expect(el.querySelector('ds-spinner')).not.toBeNull()
   })
@@ -296,11 +318,12 @@ describe('ExchangeContentViewerComponent pdf preview', () => {
     expect(requested).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'reports/report.pdf' })
   })
 
-  it('keeps HTML in the sandbox: a blob URL given for an html file is ignored', () => {
+  it('keeps HTML in the sandbox: a blob URL given for an html file is ignored, the frame loads the preview route', () => {
     const { el, button } = setup('page.html', { blobUrl: URL_OF_PDF })
     // No content: nothing to open, and nothing is rendered from the blob.
     expect(el.querySelector('iframe')!.getAttribute('sandbox')).toContain('allow-scripts')
-    expect(el.querySelector('iframe')!.hasAttribute('src')).toBe(false)
+    expect(el.querySelector('iframe')!.getAttribute('src')).not.toContain('blob:')
+    expect(el.querySelector('iframe')!.getAttribute('src')).toContain('/preview/exchange/case/c-1/page.html')
     expect(button('Open full view')).toBeNull()
     expect(button('Open in new tab')).toBeNull()
   })

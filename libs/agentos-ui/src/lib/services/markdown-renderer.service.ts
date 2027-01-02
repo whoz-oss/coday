@@ -1,9 +1,11 @@
 import { inject, Injectable } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
+import { TRUSTED_IMAGE_HOSTS } from '@whoz-oss/agentos-api-client'
 import DOMPurify from 'dompurify'
 import { Marked, Renderer, TokenizerExtension } from 'marked'
 import { COPY_FEEDBACK_MS, copyText } from './clipboard.utils'
 import { CASE_REFERENCE_SOURCE, caseLink, caseReference, parseCaseReference } from './case-reference.utils'
+import { applyImagePolicy } from './markdown-image-policy'
 
 const CODE_CLASS = 'ds-md-code'
 const COPY_BUTTON_CLASS = 'ds-md-code__copy'
@@ -49,6 +51,13 @@ const markdown = new Marked({ extensions: [caseReferenceExtension] })
 export interface MarkdownRenderOptions {
   /** Offer a copy button on fenced code blocks (default true). */
   copyButton?: boolean
+  /**
+   * Hosts whose remote images load, exact or `*.` suffix (default: none). Every other `http(s)` image is replaced by an
+   * inert placeholder: see `blockRemoteImage`.
+   */
+  trustedImageHosts?: readonly string[]
+  /** Origin of the app, whose own images stay (default: `location.origin`). For tests. */
+  origin?: string
 }
 
 function isExternal(href: string): boolean {
@@ -128,27 +137,46 @@ function ensureCopyListener(): void {
 
 /**
  * THE sanitized Markdown pipeline (marked, then DOMPurify) as an HTML string, shared by the chat messages, the
- * delegation outcomes and the editor of the exchange viewer (which needs the markup itself, not a trusted value).
+ * delegation outcomes, the inspect pages and the editor of the exchange viewer (which needs the markup itself, not a
+ * trusted value).
+ *
+ * A DOMPurify hook runs on every element once its attributes are cleaned: an `<img>` (with its `srcset` and
+ * `<picture>`) that would load from a host outside `trustedImageHosts` is replaced by an inert placeholder, and the
+ * other ways to load a picture (`poster`, `background`, a `style` with `url(...)`) are stripped. The hook lives for one
+ * call only, so two renderings with different hosts can never see each other's.
  */
-export function renderSanitizedMarkdown(text: string, { copyButton = true }: MarkdownRenderOptions = {}): string {
+export function renderSanitizedMarkdown(
+  text: string,
+  { copyButton = true, trustedImageHosts = [], origin }: MarkdownRenderOptions = {}
+): string {
   if (!text) return ''
   if (copyButton) ensureCopyListener()
   const renderer = copyButton ? renderers.withCopy : renderers.withoutCopy
   const html = markdown.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
-  return DOMPurify.sanitize(html, {
-    ADD_TAGS: ['span'],
-    ADD_ATTR: ['aria-hidden', 'aria-label', 'target', 'rel', CASE_REF_ATTRIBUTE, CASE_REF_LABEL_ATTRIBUTE],
-    ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
-  })
+  const policy = { trustedImageHosts, origin: origin ?? window.location.origin }
+  const imageHook = (node: Element): void => applyImagePolicy(node, policy)
+  DOMPurify.addHook('afterSanitizeAttributes', imageHook)
+  try {
+    return DOMPurify.sanitize(html, {
+      ADD_TAGS: ['span'],
+      ADD_ATTR: ['aria-hidden', 'aria-label', 'target', 'rel', CASE_REF_ATTRIBUTE, CASE_REF_LABEL_ATTRIBUTE],
+      ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    })
+  } finally {
+    DOMPurify.removeHook('afterSanitizeAttributes', imageHook)
+  }
 }
 
-/** Single sanitized Markdown pipeline shared by chat messages and delegation outcomes. */
+/** Single sanitized Markdown pipeline shared by chat messages, delegation outcomes and the inspect pages. */
 @Injectable({ providedIn: 'root' })
 export class MarkdownRendererService {
   private readonly sanitizer = inject(DomSanitizer)
+  private readonly trustedImageHosts = inject(TRUSTED_IMAGE_HOSTS)
 
   render(text: string, options: MarkdownRenderOptions = {}): SafeHtml {
     if (!text) return ''
-    return this.sanitizer.bypassSecurityTrustHtml(renderSanitizedMarkdown(text, options))
+    return this.sanitizer.bypassSecurityTrustHtml(
+      renderSanitizedMarkdown(text, { trustedImageHosts: this.trustedImageHosts, ...options })
+    )
   }
 }

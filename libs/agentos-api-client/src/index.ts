@@ -4,6 +4,7 @@ export { CumulativeUsageApiService, type CumulativeUsageDto } from './custom/cum
 
 // Custom — hand-written, safe from regeneration
 export { CaseEventSseService } from './custom/case-event-sse.service'
+export { TRUSTED_IMAGE_HOSTS } from './custom/trusted-image-hosts.token'
 export {
   NAMESPACE_CASE_LIST_UPDATED_EVENT,
   NamespaceCaseListUpdateSseService,
